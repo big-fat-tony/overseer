@@ -170,7 +170,7 @@
                             <span>{dateText(r)}</span>
                             <span>{queueOf(r)}</span>
                             {#if info.position}<span>{POSITION_LABELS[info.position] ?? info.position}</span>{/if}
-                            {#if info.kills != null}<span>{info.kills}/{info.deaths}/{info.assists}{#if k != null} · {k.toFixed(1)} KDA{/if}</span>{/if}
+                            {#if info.kills != null}<span>{info.kills}/{info.deaths}/{info.assists}{#if k != null}&nbsp;· {k.toFixed(1)} KDA{/if}</span>{/if}
                             {#if info.cs != null}<span>{info.cs} CS</span>{/if}
                             {#if info.durationS}<span>{duration(info.durationS)}</span>{/if}
                             {#if info.account}<span title="Account">{info.account}</span>{/if}
@@ -237,8 +237,8 @@
         align-items: center;
     }
     .chip {
-        border: 1px solid var(--border);
-        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        background: rgba(255, 255, 255, 0.03);
         color: var(--text);
         border-radius: 999px;
         padding: 3px 11px;
@@ -351,6 +351,17 @@
     }
     .ghost {
         background: transparent;
+        color: var(--text);
+        border: 1px solid var(--border-strong);
+    }
+    .ghost:hover:not(:disabled) {
+        border-color: var(--accent);
+    }
+    .actions button {
+        font-size: 0.85rem;
+        padding: 3px 10px;
+        border-radius: 6px;
+        cursor: pointer;
     }
     .link {
         background: none;

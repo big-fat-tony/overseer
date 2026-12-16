@@ -1,0 +1,51 @@
+// The sidebar: sections of pages. `feature` names the feature a page belongs to, for its
+// on/off dot.
+
+/**
+ * @typedef {{ href: string, label: string, icon: string, feature?: string }} NavItem
+ * @type {{ title: string | null, items: NavItem[] }[]}
+ */
+export const NAV = [
+    {
+        title: null,
+        items: [{ href: "/", label: "Home", icon: "⌂" }],
+    },
+    {
+        title: "Review",
+        items: [
+            { href: "/videos", label: "Videos", icon: "▶" },
+            { href: "/features/MatchStats", label: "Match Stats", icon: "◔", feature: "MatchStats" },
+        ],
+    },
+    {
+        title: "Champ select",
+        items: [
+            { href: "/features/MatchReady", label: "Accept match", icon: "✓", feature: "MatchReady" },
+            { href: "/features/AutoPickBan", label: "Pick & ban", icon: "⚔", feature: "AutoPickBan" },
+            { href: "/features/RunePicker", label: "Runes", icon: "✦", feature: "RunePicker" },
+            { href: "/features/ItemSets", label: "Item sets", icon: "▣", feature: "ItemSets" },
+        ],
+    },
+    {
+        title: "Recording",
+        items: [
+            { href: "/features/Recorder", label: "Recorder", icon: "●", feature: "Recorder" },
+            { href: "/features/YouTube", label: "YouTube", icon: "⇪", feature: "YouTube" },
+        ],
+    },
+    {
+        title: "More",
+        items: [
+            { href: "/features", label: "All features", icon: "☰" },
+            { href: "/features/LeagueLog", label: "Client log", icon: "≡", feature: "LeagueLog" },
+            { href: "/features/IngameLog", label: "In-game log", icon: "≡", feature: "IngameLog" },
+        ],
+    },
+]
+
+/** Whether `href` is the current page or a parent of it ("/" only for itself). */
+export function isActive(href, path) {
+    if (href === "/") return path === "/"
+    if (href === "/features") return path === "/features" || path === "/features/"
+    return path === href || path.startsWith(href + "/")
+}

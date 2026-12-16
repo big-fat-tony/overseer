@@ -1681,7 +1681,7 @@ impl YouTubeService {
             .await
             .map_err(|e| RiotError::Other(format!("{e:#}")))?;
         let key = vault::riot_api_key().ok().flatten();
-        riot::game(
+        riot::game_near(
             &self.http,
             key.as_deref(),
             &self.cache_dir.join("matches"),
@@ -1689,6 +1689,7 @@ impl YouTubeService {
             game_id,
         )
         .await
+        .map(|(_, v)| v)
     }
 
     /// The server a game was played on. Asked of the League client for every game, since the

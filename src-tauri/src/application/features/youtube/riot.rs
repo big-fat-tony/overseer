@@ -43,6 +43,48 @@ pub fn region(platform: &str) -> &'static str {
     }
 }
 
+/// The servers whose matches the same regional host serves, `platform` first.
+pub fn platforms_near(platform: &str) -> Vec<String> {
+    let all: &[&str] = match region(platform) {
+        "americas" => &["NA1", "BR1", "LA1", "LA2"],
+        "asia" => &["KR", "JP1"],
+        "sea" => &["OC1", "PH2", "SG2", "TH2", "TW2", "VN2"],
+        _ => &["EUW1", "EUN1", "TR1", "RU", "ME1"],
+    };
+    let first = platform.to_uppercase();
+    std::iter::once(first.clone())
+        .chain(all.iter().map(|p| p.to_string()).filter(|p| *p != first))
+        .collect()
+}
+
+/// Like `game`, but when Riot does not know the game on `platform`, tries the other servers of
+/// its region: a game played on another account (EUNE while the client is signed in on EUW)
+/// can't be placed by the League client. Returns the server it was found on.
+pub async fn game_near(
+    http: &Client,
+    key: Option<&str>,
+    cache: &Path,
+    platform: &str,
+    game_id: i64,
+) -> Result<(String, Value), RiotError> {
+    let mut first_err = None;
+    for p in platforms_near(platform) {
+        match game(http, key, cache, &p, game_id).await {
+            Ok(v) => {
+                if first_err.is_some() {
+                    log::info!("youtube: game {game_id} was played on {p}, not {platform}");
+                }
+                return Ok((p, v));
+            }
+            Err(RiotError::NotFound(id)) => {
+                first_err.get_or_insert(RiotError::NotFound(id));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(first_err.unwrap_or_else(|| RiotError::NotFound(match_id(platform, game_id))))
+}
+
 pub fn match_id(platform: &str, game_id: i64) -> String {
     format!("{}_{game_id}", platform.to_uppercase())
 }
@@ -124,8 +166,34 @@ mod tests {
     fn platforms_map_to_their_region() {
         assert_eq!(region("EUW1"), "europe");
         assert_eq!(region("na1"), "americas");
+        assert_eq!(platforms_near("eun1")[..2], ["EUN1", "EUW1"]);
+        assert_eq!(platforms_near("KR"), ["KR", "JP1"]);
         assert_eq!(region("KR"), "asia");
         assert_eq!(region("OC1"), "sea");
         assert_eq!(match_id("euw1", 8078018491), "EUW1_8078018491");
+    }
+
+    /// Finds a real game from a wrong server guess: OVERSEER_NEAR_TEST="<platform>|<game id>".
+    #[tokio::test]
+    #[ignore]
+    async fn finds_a_real_game_on_another_server() {
+        let spec = std::env::var("OVERSEER_NEAR_TEST").expect("OVERSEER_NEAR_TEST");
+        let (platform, id) = spec.split_once('|').unwrap();
+        let key = crate::application::features::youtube::oauth::vault::riot_api_key().unwrap();
+        let cache = std::env::temp_dir().join("overseer-near-test");
+        let (found, v) = game_near(
+            &Client::new(),
+            key.as_deref(),
+            &cache,
+            platform,
+            id.parse().unwrap(),
+        )
+        .await
+        .unwrap();
+        println!(
+            "found on {found}, {} participants",
+            v["match"]["participants"].as_array().map_or(0, |a| a.len())
+        );
+        let _ = std::fs::remove_dir_all(&cache);
     }
 }

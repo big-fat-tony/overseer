@@ -53,13 +53,22 @@ impl BanPickRequest {
                             } else if enemy_team_ids.contains(&action.actorCellId) {
                                 their_team_locked.push(action.championId as i32);
                             }
-                        } else {
+                        } else if my_team_ids.contains(&action.actorCellId) {
+                            // Only teammates' hovers: an enemy hover is no reason to spare it.
                             intended.push(action.championId as i32);
                         }
                     }
 
                     _ => {}
                 }
+            }
+        }
+
+        // Teammates' declared picks, in case the hover isn't on their pick action yet.
+        for p in &session.myTeam {
+            let cid = p.championPickIntent as i32;
+            if cid != 0 && !intended.contains(&cid) && !my_team_locked.contains(&cid) {
+                intended.push(cid);
             }
         }
 
@@ -93,5 +102,87 @@ impl BanPickRequest {
         self.pickable
             .as_ref()
             .is_none_or(|ids| ids.contains(&champion_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const ME: i64 = 2;
+    const ALLY: i64 = 1;
+    const ENEMY: i64 = 7;
+
+    fn pick(id: i64, actor: i64, champ: i64, completed: bool) -> serde_json::Value {
+        json!({ "id": id, "actorCellId": actor, "championId": champ,
+                "completed": completed, "isInProgress": false, "type": "pick" })
+    }
+
+    fn session(actions: Vec<serde_json::Value>, ally_intent: i64) -> ChampSelectSessionPayload {
+        serde_json::from_value(json!({
+            "actions": [actions],
+            "myTeam": [
+                { "cellId": ALLY, "championId": 0, "assignedPosition": "jungle",
+                  "championPickIntent": ally_intent },
+                { "cellId": ME, "championId": 0, "assignedPosition": "bottom" }
+            ],
+            "theirTeam": [ { "cellId": ENEMY, "championId": 0 } ],
+            "localPlayerCellId": ME,
+            "queueId": 420,
+            "timer": { "phase": "BAN_PICK" }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn ally_hover_on_pick_action_is_intended() {
+        let s = session(vec![pick(1, ALLY, 64, false)], 0);
+        assert_eq!(
+            BanPickRequest::from_session(&s, "bottom").intended_picks,
+            vec![64]
+        );
+    }
+
+    #[test]
+    fn ally_declared_intent_is_intended() {
+        let s = session(vec![pick(1, ALLY, 0, false)], 64);
+        assert_eq!(
+            BanPickRequest::from_session(&s, "bottom").intended_picks,
+            vec![64]
+        );
+    }
+
+    #[test]
+    fn intent_and_action_hover_are_not_duplicated() {
+        let s = session(vec![pick(1, ALLY, 64, false)], 64);
+        assert_eq!(
+            BanPickRequest::from_session(&s, "bottom").intended_picks,
+            vec![64]
+        );
+    }
+
+    #[test]
+    fn enemy_hover_is_not_intended() {
+        let s = session(vec![pick(1, ENEMY, 64, false)], 0);
+        assert!(BanPickRequest::from_session(&s, "bottom")
+            .intended_picks
+            .is_empty());
+    }
+
+    #[test]
+    fn locked_ally_pick_is_not_intended() {
+        let s = session(vec![pick(1, ALLY, 64, true)], 64);
+        let r = BanPickRequest::from_session(&s, "bottom");
+        assert!(r.intended_picks.is_empty());
+        assert_eq!(r.my_team, vec![64]);
+    }
+
+    #[test]
+    fn own_hover_is_my_pick() {
+        let s = session(vec![pick(2, ME, 21, false)], 0);
+        let r = BanPickRequest::from_session(&s, "bottom");
+        assert_eq!(r.my_pick, Some(21));
+        assert_eq!(r.intended_picks, vec![21]);
     }
 }

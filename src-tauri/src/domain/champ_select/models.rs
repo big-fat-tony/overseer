@@ -26,6 +26,9 @@ pub struct CsPlayer {
     pub cellId: i64,
     pub championId: i64,
     pub assignedPosition: Option<String>,
+    /// The champion this player declared (hovered) but hasn't locked in; 0 when none.
+    #[serde(default)]
+    pub championPickIntent: i64,
 }
 
 #[allow(non_snake_case)]

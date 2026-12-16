@@ -90,12 +90,20 @@ mod tests {
     const DRAVEN: i32 = 119;
 
     fn request(my_pick: Option<i32>, banned: Vec<i32>) -> BanPickRequest {
+        with_ally_hovers(my_pick, banned, vec![])
+    }
+
+    fn with_ally_hovers(
+        my_pick: Option<i32>,
+        banned: Vec<i32>,
+        ally_hovers: Vec<i32>,
+    ) -> BanPickRequest {
         BanPickRequest {
             role: "bottom".into(),
             banned,
             my_team: vec![],
             their_team: vec![],
-            intended_picks: my_pick.into_iter().collect(),
+            intended_picks: my_pick.into_iter().chain(ally_hovers).collect(),
             queue_id: 420,
             my_pick,
             pickable: None,
@@ -146,5 +154,28 @@ mod tests {
     async fn never_bans_our_own_pick() {
         let d = strategy().await.decide(&request(Some(MF), vec![])).await;
         assert_eq!(d.champion_id(), KALISTA);
+    }
+
+    #[tokio::test]
+    async fn skips_a_ban_an_ally_is_hovering() {
+        // Yunara's own ban (Draven) is hovered by a teammate: fall back to the role bans.
+        let d = strategy()
+            .await
+            .decide(&with_ally_hovers(Some(YUNARA), vec![], vec![DRAVEN]))
+            .await;
+        assert_eq!(d.champion_id(), MF);
+    }
+
+    #[tokio::test]
+    async fn no_ban_when_allies_hover_every_candidate() {
+        let d = strategy()
+            .await
+            .decide(&with_ally_hovers(
+                Some(YUNARA),
+                vec![],
+                vec![DRAVEN, MF, KALISTA],
+            ))
+            .await;
+        assert!(!d.has_choice());
     }
 }

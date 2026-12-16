@@ -1,7 +1,7 @@
 //! Recorded games in a SQLite database (`match-stats.db` in the app's data folder),
 //! one row per game, one column per stat, so it can be queried with any SQLite tool.
 
-use crate::domain::match_stats::{LpChange, MatchRecord, PlayerLine, RankSnapshot};
+use crate::domain::match_stats::{LpChange, MatchRecord, Placement, PlayerLine, RankSnapshot};
 use crate::domain::match_timeline::{Frame, GameEvent, Timeline};
 use crate::domain::sync_ext::LockExt;
 use anyhow::Result;
@@ -76,6 +76,9 @@ const MIGRATIONS: &[&str] = &["
     ALTER TABLE games ADD COLUMN timeline_version INTEGER NOT NULL DEFAULT 0;
     UPDATE games SET timeline_version = 1
      WHERE EXISTS (SELECT 1 FROM frames f WHERE f.game_id = games.game_id);
+", "
+    -- Placement games: JSON of domain::match_stats::Placement, set instead of the LP columns.
+    ALTER TABLE games ADD COLUMN placement TEXT;
 "];
 
 /// What a stored timeline holds; older ones are fetched again by the next import.
@@ -86,9 +89,10 @@ const COLUMNS: &str =
     champion_id, kills, deaths, assists, cs, gold,
     opp_champion_id, opp_kills, opp_deaths, opp_assists, opp_cs, opp_gold,
     lp_queue_type, lp_before_tier, lp_before_division, lp_before_lp,
-    lp_after_tier, lp_after_division, lp_after_lp, lp_delta";
+    lp_after_tier, lp_after_division, lp_after_lp, lp_delta, placement";
 
-const LP_COLUMNS: [&str; 8] = [
+/// Set after the game by Match Stats; an upsert without them keeps what is stored.
+const KEPT_COLUMNS: [&str; 9] = [
     "lp_queue_type",
     "lp_before_tier",
     "lp_before_division",
@@ -97,6 +101,7 @@ const LP_COLUMNS: [&str; 8] = [
     "lp_after_division",
     "lp_after_lp",
     "lp_delta",
+    "placement",
 ];
 
 pub struct MatchStatsStore {
@@ -227,14 +232,19 @@ impl MatchStatsStore {
     pub fn upsert(&self, r: &MatchRecord) -> Result<()> {
         let opp = r.opponent.as_ref();
         let lp = r.lp.as_ref();
-        let keep_lp = LP_COLUMNS
+        let placement = r
+            .placement
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        let keep_lp = KEPT_COLUMNS
             .iter()
             .map(|c| format!("{c} = COALESCE(excluded.{c}, games.{c})"))
             .collect::<Vec<_>>()
             .join(", ");
         let sql = format!(
             "INSERT INTO games ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-                ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)
+                ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)
              ON CONFLICT (game_id) DO UPDATE SET
                 played_at = excluded.played_at, duration_s = excluded.duration_s,
                 queue_id = excluded.queue_id, game_mode = excluded.game_mode,
@@ -280,6 +290,7 @@ impl MatchStatsStore {
                 lp.map(|l| &l.after.division),
                 lp.map(|l| l.after.lp),
                 lp.map(|l| l.delta),
+                placement,
             ],
         )?;
         if let Some(t) = &r.timeline {
@@ -349,6 +360,14 @@ impl MatchStatsStore {
         Ok(())
     }
 
+    pub fn set_placement(&self, game_id: i64, placement: &Placement) -> Result<()> {
+        self.conn.lock_or_recover().execute(
+            "UPDATE games SET placement = ?2 WHERE game_id = ?1",
+            params![game_id, serde_json::to_string(placement)?],
+        )?;
+        Ok(())
+    }
+
     pub fn delete(&self, game_id: i64) -> Result<()> {
         self.conn
             .lock_or_recover()
@@ -386,6 +405,10 @@ fn from_row(row: &Row) -> rusqlite::Result<MatchRecord> {
         }),
         None => None,
     };
+    // An unreadable placement is dropped rather than failing the whole history.
+    let placement = row
+        .get::<_, Option<String>>("placement")?
+        .and_then(|j| serde_json::from_str::<Placement>(&j).ok());
     Ok(MatchRecord {
         game_id: row.get("game_id")?,
         played_at: row.get("played_at")?,
@@ -405,6 +428,7 @@ fn from_row(row: &Row) -> rusqlite::Result<MatchRecord> {
         },
         opponent,
         lp,
+        placement,
         source: row.get("source")?,
         timeline: None,
     })
@@ -441,6 +465,7 @@ mod tests {
                 gold: 9800,
             }),
             lp: None,
+            placement: None,
             source: "live".into(),
             timeline: None,
         }
@@ -485,6 +510,29 @@ mod tests {
         let got = &s.list().unwrap()[0];
         assert_eq!(got.lp, Some(lp(22)));
         assert_eq!(got.source, "history");
+    }
+
+    #[test]
+    fn placement_is_stored_and_kept() {
+        let s = MatchStatsStore::in_memory().unwrap();
+        s.upsert(&record(1, 1000)).unwrap();
+        let p = Placement {
+            queue_type: "RANKED_SOLO_5x5".into(),
+            played: 5,
+            total: 5,
+            placed: Some(RankSnapshot {
+                tier: "GOLD".into(),
+                division: "I".into(),
+                lp: 12,
+            }),
+        };
+        s.set_placement(1, &p).unwrap();
+        assert_eq!(s.list().unwrap()[0].placement, Some(p.clone()));
+        // Importing the game again doesn't lose it.
+        s.upsert(&record(1, 1000)).unwrap();
+        let got = &s.list().unwrap()[0];
+        assert_eq!(got.placement, Some(p));
+        assert_eq!(got.lp, None);
     }
 
     fn timeline() -> Timeline {

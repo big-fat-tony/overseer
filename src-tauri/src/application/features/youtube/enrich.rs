@@ -5,7 +5,7 @@
 //! `played_at`; one started mid-game (overseer opened late) starts during the game.
 
 use crate::application::features::recorder::game_info::{GameInfo, TeamMember};
-use crate::domain::match_stats::{ranked_queue_type, MatchRecord, RankSnapshot};
+use crate::domain::match_stats::{ranked_queue_type, MatchRecord, Placement, RankSnapshot};
 
 /// How long before a game's recorded start a recording may begin.
 const EARLY_MS: i64 = 5 * 60 * 1000;
@@ -55,9 +55,22 @@ pub fn is_ranked(info: &GameInfo) -> Option<bool> {
 
 pub fn lp_pending(rec: &MatchRecord) -> bool {
     rec.lp.is_none()
+        && rec.placement.is_none()
         && !rec.remake
         && rec.source == "live"
         && ranked_queue_type(rec.queue_id).is_some()
+}
+
+/// "Placements 2/5", or "Placed Gold I" once placed.
+pub fn placement_text(p: &Placement) -> String {
+    match &p.placed {
+        Some(r) => {
+            let rank = rank_text(r);
+            let tier = rank.split(',').next().unwrap_or(&rank);
+            format!("Placed {tier}")
+        }
+        None => format!("Placements {}/{}", p.played, p.total),
+    }
 }
 
 /// Champion names compare without case, spaces or punctuation ("Kai'Sa" = "Kaisa").
@@ -114,6 +127,14 @@ pub fn apply(
             };
         }
     }
+    if info.lp_delta.is_none() && info.placement.is_none() {
+        if let Some(p) = &rec.placement {
+            info.placement = Some(placement_text(p));
+            if let Some(r) = &p.placed {
+                info.rank_after = Some(rank_text(r));
+            }
+        }
+    }
     if info.duration_s <= 0.0 {
         info.duration_s = rec.duration_s as f64;
     }
@@ -162,6 +183,7 @@ mod tests {
                 ..Default::default()
             }),
             lp: None,
+            placement: None,
             source: "live".into(),
             timeline: None,
         }
@@ -289,6 +311,37 @@ mod tests {
         let mut normal = record(0, 1800, true);
         normal.queue_id = 400;
         assert!(!lp_pending(&normal));
+    }
+
+    #[test]
+    fn placement_comes_from_the_match_record() {
+        let mut rec = record(0, 1800, false);
+        rec.placement = Some(Placement {
+            queue_type: "RANKED_SOLO_5x5".into(),
+            played: 1,
+            total: 5,
+            placed: None,
+        });
+        assert!(!lp_pending(&rec));
+        let mut info = GameInfo::default();
+        apply(&mut info, &rec, None, None);
+        assert_eq!(info.placement.as_deref(), Some("Placements 1/5"));
+        assert_eq!((info.lp_delta, info.rank_after.as_deref()), (None, None));
+
+        rec.placement = Some(Placement {
+            queue_type: "RANKED_SOLO_5x5".into(),
+            played: 5,
+            total: 5,
+            placed: Some(RankSnapshot {
+                tier: "GOLD".into(),
+                division: "I".into(),
+                lp: 12,
+            }),
+        });
+        let mut info = GameInfo::default();
+        apply(&mut info, &rec, None, None);
+        assert_eq!(info.placement.as_deref(), Some("Placed Gold I"));
+        assert_eq!(info.rank_after.as_deref(), Some("Gold I, 12 LP"));
     }
 
     #[test]

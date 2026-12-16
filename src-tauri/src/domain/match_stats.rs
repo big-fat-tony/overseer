@@ -41,6 +41,19 @@ pub struct LpChange {
     pub delta: i64,
 }
 
+/// A placement game: how far into the queue's placements it was and, after the last one,
+/// the rank placed at. Placement games have no LP change.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Placement {
+    pub queue_type: String,
+    /// Placement games played, this one included.
+    pub played: i64,
+    pub total: i64,
+    /// The rank placed at, once the last placement game is done.
+    pub placed: Option<RankSnapshot>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchRecord {
@@ -59,6 +72,9 @@ pub struct MatchRecord {
     /// The enemy in the same position, when positions are known.
     pub opponent: Option<PlayerLine>,
     pub lp: Option<LpChange>,
+    /// Set instead of `lp` for a placement game.
+    #[serde(default)]
+    pub placement: Option<Placement>,
     /// "live" when recorded at the end of the game, "history" when imported afterwards.
     pub source: String,
     /// The lane minute by minute, when the client's timeline was read.
@@ -99,14 +115,25 @@ pub fn ladder_value(rank: &RankSnapshot) -> Option<i64> {
 }
 
 /// This queue's rank in `/lol-ranked/v1/current-ranked-stats`, with its games played.
-pub fn rank_in(ranked_stats: &Value, queue_type: &str) -> Option<(RankSnapshot, i64)> {
+/// Where the player stands in one ranked queue (`/lol-ranked/v1/current-ranked-stats`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Standing {
+    /// None while unranked. During placements the client shows a provisional estimate here;
+    /// it is not a real rank.
+    pub rank: Option<RankSnapshot>,
+    /// Wins plus losses: moves once the game is counted.
+    pub games: i64,
+    /// (placement games remaining, placement games in all) while placements are running.
+    pub provisional: Option<(i64, i64)>,
+}
+
+pub fn standing_in(ranked_stats: &Value, queue_type: &str) -> Option<Standing> {
     let q = ranked_stats
         .get("queues")?
         .as_array()?
         .iter()
         .find(|q| q.get("queueType").and_then(Value::as_str) == Some(queue_type))?;
-    let games = q.get("wins").and_then(Value::as_i64).unwrap_or(0)
-        + q.get("losses").and_then(Value::as_i64).unwrap_or(0);
+    let int = |k: &str| q.get(k).and_then(Value::as_i64).unwrap_or(0);
     let rank = RankSnapshot {
         tier: q
             .get("tier")
@@ -118,10 +145,53 @@ pub fn rank_in(ranked_stats: &Value, queue_type: &str) -> Option<(RankSnapshot, 
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
-        lp: q.get("leaguePoints").and_then(Value::as_i64).unwrap_or(0),
+        lp: int("leaguePoints"),
     };
-    ladder_value(&rank)?;
-    Some((rank, games))
+    let provisional = q
+        .get("isProvisional")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        .then(|| {
+            let total = match int("provisionalGameThreshold") {
+                n if n > 0 => n,
+                _ => 5,
+            };
+            (int("provisionalGamesRemaining").clamp(0, total), total)
+        });
+    Some(Standing {
+        rank: ladder_value(&rank).map(|_| rank),
+        games: int("wins") + int("losses"),
+        provisional,
+    })
+}
+
+/// What a counted ranked game did to the player's standing.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RankOutcome {
+    Lp(LpChange),
+    Placement(Placement),
+}
+
+/// Compares the standing before and after a game. A provisional rank is never compared:
+/// a game during placements, or the one that ends them, is a placement.
+pub fn rank_outcome(queue_type: &str, before: &Standing, after: &Standing) -> Option<RankOutcome> {
+    let placement = |played: i64, total: i64, placed: Option<RankSnapshot>| {
+        RankOutcome::Placement(Placement {
+            queue_type: queue_type.to_string(),
+            played,
+            total,
+            placed,
+        })
+    };
+    if let Some((remaining, total)) = after.provisional {
+        return Some(placement(total - remaining, total, None));
+    }
+    let after_rank = after.rank.clone()?;
+    match (&before.provisional, &before.rank) {
+        (Some((_, total)), _) => Some(placement(*total, *total, Some(after_rank))),
+        (None, None) => Some(placement(5, 5, Some(after_rank))),
+        (None, Some(b)) => lp_change(queue_type, b.clone(), after_rank).map(RankOutcome::Lp),
+    }
 }
 
 pub fn lp_change(queue_type: &str, before: RankSnapshot, after: RankSnapshot) -> Option<LpChange> {
@@ -389,6 +459,7 @@ pub fn record_from_game(
         me: line(me.raw),
         opponent,
         lp: None,
+        placement: None,
         source: source.to_string(),
         timeline,
     })
@@ -532,13 +603,95 @@ mod tests {
     }
 
     #[test]
-    fn rank_in_reads_queue_and_games() {
+    fn standing_reads_queue_and_games() {
         let stats = json!({ "queues": [
             { "queueType": "RANKED_SOLO_5x5", "tier": "GOLD", "division": "IV", "leaguePoints": 60, "wins": 2, "losses": 3 },
             { "queueType": "RANKED_FLEX_SR", "tier": "", "division": "NA", "leaguePoints": 0, "wins": 0, "losses": 0 }
         ]});
-        let (r, games) = rank_in(&stats, "RANKED_SOLO_5x5").unwrap();
-        assert_eq!((r.lp, games), (60, 5));
-        assert!(rank_in(&stats, "RANKED_FLEX_SR").is_none());
+        let solo = standing_in(&stats, "RANKED_SOLO_5x5").unwrap();
+        assert_eq!(solo.rank, Some(rank("GOLD", "IV", 60)));
+        assert_eq!((solo.games, solo.provisional), (5, None));
+        let flex = standing_in(&stats, "RANKED_FLEX_SR").unwrap();
+        assert_eq!((flex.rank, flex.games), (None, 0));
+        assert!(standing_in(&stats, "RANKED_TFT").is_none());
+    }
+
+    #[test]
+    fn standing_reads_placements() {
+        // As the client shows it after the first placement game.
+        let stats = json!({ "queues": [{
+            "queueType": "RANKED_SOLO_5x5", "tier": "GOLD", "division": "III", "leaguePoints": 0,
+            "wins": 0, "losses": 1, "isProvisional": true,
+            "provisionalGameThreshold": 5, "provisionalGamesRemaining": 4
+        }]});
+        let s = standing_in(&stats, "RANKED_SOLO_5x5").unwrap();
+        assert_eq!((s.games, s.provisional), (1, Some((4, 5))));
+    }
+
+    fn standing(
+        rank: Option<RankSnapshot>,
+        games: i64,
+        provisional: Option<(i64, i64)>,
+    ) -> Standing {
+        Standing {
+            rank,
+            games,
+            provisional,
+        }
+    }
+
+    const SOLO: &str = "RANKED_SOLO_5x5";
+
+    #[test]
+    fn first_placement_game() {
+        let before = standing(None, 0, Some((5, 5)));
+        let after = standing(Some(rank("GOLD", "III", 0)), 1, Some((4, 5)));
+        let Some(RankOutcome::Placement(p)) = rank_outcome(SOLO, &before, &after) else {
+            panic!("not a placement");
+        };
+        assert_eq!((p.played, p.total, p.placed), (1, 5, None));
+    }
+
+    #[test]
+    fn provisional_ranks_are_never_compared() {
+        // The client's estimate moves between placement games; that is no LP change.
+        let before = standing(Some(rank("GOLD", "III", 0)), 1, Some((4, 5)));
+        let after = standing(Some(rank("GOLD", "II", 0)), 2, Some((3, 5)));
+        assert!(matches!(
+            rank_outcome(SOLO, &before, &after),
+            Some(RankOutcome::Placement(Placement {
+                played: 2,
+                placed: None,
+                ..
+            }))
+        ));
+    }
+
+    #[test]
+    fn last_placement_game_places() {
+        let before = standing(Some(rank("GOLD", "II", 0)), 4, Some((1, 5)));
+        let after = standing(Some(rank("GOLD", "I", 12)), 5, None);
+        let Some(RankOutcome::Placement(p)) = rank_outcome(SOLO, &before, &after) else {
+            panic!("not a placement");
+        };
+        assert_eq!((p.played, p.total), (5, 5));
+        assert_eq!(p.placed, Some(rank("GOLD", "I", 12)));
+    }
+
+    #[test]
+    fn ranked_game_changes_lp() {
+        let before = standing(Some(rank("GOLD", "IV", 60)), 5, None);
+        let after = standing(Some(rank("GOLD", "IV", 85)), 6, None);
+        let Some(RankOutcome::Lp(lp)) = rank_outcome(SOLO, &before, &after) else {
+            panic!("not an LP change");
+        };
+        assert_eq!(lp.delta, 25);
+    }
+
+    #[test]
+    fn no_outcome_without_a_rank_after() {
+        let before = standing(None, 0, None);
+        let after = standing(None, 1, None);
+        assert!(rank_outcome(SOLO, &before, &after).is_none());
     }
 }

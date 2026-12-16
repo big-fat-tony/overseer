@@ -1109,7 +1109,7 @@ impl YouTubeService {
                         let mut data = overlay::page_data(&game, &lane, &notices, &st);
                         data["thumb"] = json!({
                             "result": info.result,
-                            "lp": metadata::lp_text(info),
+                            "lp": metadata::thumb_change_text(info),
                             // "Gold III, 1 LP": the rank after the game
                             "rank": info.rank_after,
                         });

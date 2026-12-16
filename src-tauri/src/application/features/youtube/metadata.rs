@@ -64,6 +64,25 @@ pub fn lp_text(info: &GameInfo) -> Option<String> {
     })
 }
 
+/// What the game did to the rank: the LP change, or the placement ("Placements 2/5",
+/// "Placed Gold I") for a placement game.
+pub fn rank_change_text(info: &GameInfo) -> Option<String> {
+    lp_text(info).or_else(|| info.placement.clone())
+}
+
+/// The thumbnail's line under the rank: the LP change, the placement progress, or "Placed"
+/// next to the rank placed at.
+pub fn thumb_change_text(info: &GameInfo) -> Option<String> {
+    lp_text(info).or_else(|| {
+        let p = info.placement.as_ref()?;
+        Some(if info.rank_after.is_some() {
+            "Placed".to_string()
+        } else {
+            p.clone()
+        })
+    })
+}
+
 fn kda(info: &GameInfo) -> Option<String> {
     Some(format!(
         "{}/{}/{}",
@@ -195,7 +214,7 @@ pub fn title(info: &GameInfo) -> String {
     let outcome: Vec<String> = [
         result_word(info.result.as_deref()).map(str::to_string),
         kda(info),
-        lp_text(info),
+        rank_change_text(info),
     ]
     .into_iter()
     .flatten()
@@ -248,7 +267,7 @@ pub fn description(info: &GameInfo) -> String {
     };
     let lp = match (lp_text(info), rank) {
         (Some(l), Some(r)) => Some(format!("{l} ({r})")),
-        (l, _) => l,
+        (l, _) => l.or_else(|| info.placement.clone()),
     };
     match (result_word(info.result.as_deref()), lp) {
         (Some(r), Some(l)) => head.push(format!("Result: {r}, {l}")),
@@ -396,6 +415,7 @@ mod tests {
             lp_delta: None,
             rank_after: None,
             rank_move: None,
+            placement: None,
             game_start_s: None,
             queue_id: None,
             started_at: "2026-12-14T20:31:05+01:00".into(),
@@ -536,6 +556,30 @@ mod tests {
             ..jinx_game()
         };
         assert!(title(&shielded).contains("±0 LP"));
+    }
+
+    #[test]
+    fn placements_show_instead_of_lp() {
+        let placing = GameInfo {
+            result: Some("Lose".into()),
+            placement: Some("Placements 1/5".into()),
+            ..jinx_game()
+        };
+        assert!(title(&placing).contains("Defeat 8/2/10 Placements 1/5 ·"));
+        assert!(description(&placing).contains("\nResult: Defeat, Placements 1/5\n"));
+        assert_eq!(
+            thumb_change_text(&placing).as_deref(),
+            Some("Placements 1/5")
+        );
+
+        let placed = GameInfo {
+            placement: Some("Placed Gold I".into()),
+            rank_after: Some("Gold I, 12 LP".into()),
+            ..jinx_game()
+        };
+        assert!(title(&placed).contains("Victory 8/2/10 Placed Gold I ·"));
+        assert!(description(&placed).contains("\nResult: Victory, Placed Gold I\n"));
+        assert_eq!(thumb_change_text(&placed).as_deref(), Some("Placed"));
     }
 
     #[test]

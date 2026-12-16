@@ -55,6 +55,10 @@ pub struct GameInfo {
     /// "promoted" or "demoted" when the game changed the division.
     #[serde(default)]
     pub rank_move: Option<String>,
+    /// For a placement game instead of an LP change: "Placements 2/5", or "Placed Gold I"
+    /// after the last one.
+    #[serde(default)]
+    pub placement: Option<String>,
     /// Seconds into the video at which the game clock reads 0:00 (after the loading screen).
     #[serde(default)]
     pub game_start_s: Option<f64>,
@@ -153,6 +157,7 @@ pub fn build(
         lp_delta: None,
         rank_after: None,
         rank_move: None,
+        placement: None,
         game_start_s: None,
         queue_id: None,
         started_at: started_at.to_string(),

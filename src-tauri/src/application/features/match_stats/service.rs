@@ -3,8 +3,8 @@
 
 use crate::adapters::outbound::live_client_api::LiveClientApi;
 use crate::domain::match_stats::{
-    lp_change, positions_from_eog, positions_from_live_players, rank_in, ranked_queue_type,
-    record_from_game, KnownPositions, RankSnapshot,
+    positions_from_eog, positions_from_live_players, rank_outcome, ranked_queue_type,
+    record_from_game, standing_in, KnownPositions, RankOutcome, Standing,
 };
 use crate::domain::match_stats_store::MatchStatsStore;
 use crate::domain::ports::LcuApiPort;
@@ -19,8 +19,8 @@ const RANKED_STATS: &str = "/lol-ranked/v1/current-ranked-stats";
 #[derive(Default)]
 struct Current {
     game_id: i64,
-    /// Rank in this game's ranked queue before it started, with games played then.
-    rank_before: Option<(RankSnapshot, i64)>,
+    /// Standing in this game's ranked queue before it started.
+    rank_before: Option<Standing>,
     live_positions: HashMap<String, String>,
 }
 
@@ -93,7 +93,7 @@ impl MatchStatsService {
         if let Some(queue_type) = ranked_queue_type(queue_id) {
             match self.api.get(RANKED_STATS).await {
                 Ok(stats) => {
-                    let before = rank_in(&stats, queue_type);
+                    let before = standing_in(&stats, queue_type);
                     let mut cur = self.current.lock().unwrap();
                     if cur.game_id == game_id {
                         cur.rank_before = before;
@@ -214,10 +214,8 @@ impl MatchStatsService {
             return log::error!("MatchStats: could not save game {game_id}: {e}");
         }
 
-        // LP: wait for the ranked queue's game count to move, then compare.
-        let (Some(queue_type), Some((before, games_before))) =
-            (ranked_queue_type(queue_id), rank_before)
-        else {
+        // LP or placement: wait for the ranked queue's game count to move, then compare.
+        let (Some(queue_type), Some(before)) = (ranked_queue_type(queue_id), rank_before) else {
             return;
         };
         if remake {
@@ -225,13 +223,31 @@ impl MatchStatsService {
         }
         for _ in 0..36 {
             if let Ok(stats) = self.api.get(RANKED_STATS).await {
-                if let Some((after, games)) = rank_in(&stats, queue_type) {
-                    if games != games_before {
-                        if let Some(change) = lp_change(queue_type, before, after) {
-                            log::info!("MatchStats: game {game_id} LP {:+}", change.delta);
-                            if let Err(e) = self.store.set_lp(game_id, &change) {
-                                log::error!("MatchStats: could not save LP for {game_id}: {e}");
+                if let Some(after) = standing_in(&stats, queue_type) {
+                    if after.games != before.games {
+                        let saved = match rank_outcome(queue_type, &before, &after) {
+                            Some(RankOutcome::Lp(change)) => {
+                                log::info!("MatchStats: game {game_id} LP {:+}", change.delta);
+                                self.store.set_lp(game_id, &change)
                             }
+                            Some(RankOutcome::Placement(p)) => {
+                                log::info!(
+                                    "MatchStats: game {game_id} placement {}/{}{}",
+                                    p.played,
+                                    p.total,
+                                    p.placed
+                                        .as_ref()
+                                        .map(|r| format!(", placed {} {}", r.tier, r.division))
+                                        .unwrap_or_default()
+                                );
+                                self.store.set_placement(game_id, &p)
+                            }
+                            None => Ok(()),
+                        };
+                        if let Err(e) = saved {
+                            log::error!(
+                                "MatchStats: could not save the rank change for {game_id}: {e}"
+                            );
                         }
                         return;
                     }

@@ -11,6 +11,12 @@ export const date = (ms) => new Date(ms).toLocaleDateString(undefined, { day: "n
 export const pct = (v) => `${Math.round(v)}%`
 export const signed = (v, digits = 0) =>
     v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(digits)
+/**
+ * A least-squares fit (see linearFit) as words: "trending +0.4 per 10 games".
+ * `delta` formats the change over 10 games.
+ */
+export const trendText = (fit, delta = (v) => signed(v, 1)) =>
+    fit ? `trending ${delta(fit.slope * 10)} per 10 games` : ""
 export const num = (v, digits = 1) => (v == null ? "–" : v.toFixed(digits))
 
 /** 6:05 from milliseconds or minutes. */

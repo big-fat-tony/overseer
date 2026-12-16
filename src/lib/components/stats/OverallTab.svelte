@@ -3,9 +3,9 @@
     import LineChart from "./LineChart.svelte"
     import {
         METRICS, MMR_WINDOW, MMR_FACTOR, queueName, metricValues, rollingMean, cumulativeMean,
-        linearTrend, mean, rankSeries, rankLabel, rankTicks, POSITIONS,
+        linearTrend, linearFit, trendSeries, mean, rankSeries, rankLabel, rankTicks, POSITIONS,
     } from "$lib/stats/compute.js"
-    import { C1, C2, C3, ROLLING, date, pct, signed, num } from "$lib/stats/format.js"
+    import { C1, C2, C3, ROLLING, date, pct, signed, num, trendText } from "$lib/stats/format.js"
 
     /** @type {any[]} filtered games, oldest first */
     export let games = []
@@ -48,7 +48,9 @@
     $: statSeries = [
         { name: "Each game", color: C1, kind: "dots", values },
         { name: `Average of last ${ROLLING}`, color: C2, kind: "line", values: rollingMean(values, ROLLING) },
+        trendSeries(values, C3),
     ]
+    $: statFit = linearFit(values)
     $: withOpponent = games.filter((g) => g.opponent).length
 
     // Tiles
@@ -66,7 +68,9 @@
     $: rankChart = [
         { name: "Rank", color: C1, kind: "line", values: rankShown.map((r) => r.rank) },
         { name: "MMR guess", color: C2, kind: "dashed", values: rankShown.map((r) => r.mmr) },
+        trendSeries(rankShown.map((r) => r.rank), C3, "Rank trend"),
     ]
+    $: rankFit = linearFit(rankShown.map((r) => r.rank))
     $: latestRank = rankShown[rankShown.length - 1]
     $: lpNet = rankShown.reduce((a, r) => a + r.game.lp.delta, 0)
     $: rankTitle = (i) => {
@@ -135,6 +139,9 @@
                 which is known for games recorded live in ranked and draft queues.
             </p>
         {:else}
+            {#if statFit}
+                <p class="muted small trend">Average {statFormat(mean(values))}, {trendText(statFit, (v) => signed(v, statDigits || 1))}</p>
+            {/if}
             <LineChart series={statSeries} yFormat={statFormat} zeroLine={m.diverging} tooltipTitle={title} />
             {#if m.diverging}
                 <p class="muted small">
@@ -181,6 +188,9 @@
                 <span class="tile-sub">last {MMR_WINDOW} games</span>
             </div>
         </div>
+        {#if rankFit}
+            <p class="muted small trend">Rank {trendText(rankFit, (v) => `${signed(v, 0)} LP`)}</p>
+        {/if}
         <LineChart series={rankChart} yDomain={rankDomain} left={92}
                    yTicks={(lo, hi) => rankTicks(lo, hi)} yFormat={(v) => rankLabel(v, false)}
                    tooltipTitle={rankTitle} />

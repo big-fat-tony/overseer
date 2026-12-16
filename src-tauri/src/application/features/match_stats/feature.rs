@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use crate::application::features::match_stats::service::MatchStatsService;
 use crate::domain::events::{EventType, LeagueEvent};
@@ -21,6 +22,9 @@ impl LeagueEventSubscriber for GameflowSubscriber {
 pub struct MatchStatsFeature {
     league_pub: Arc<dyn LeagueEventPublisherPort>,
     subscriber: Arc<dyn LeagueEventSubscriber>,
+    service: Arc<MatchStatsService>,
+    /// Stops the running background import.
+    import_stop: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl MatchStatsFeature {
@@ -30,7 +34,11 @@ impl MatchStatsFeature {
     ) -> Self {
         Self {
             league_pub,
-            subscriber: Arc::new(GameflowSubscriber { service }),
+            subscriber: Arc::new(GameflowSubscriber {
+                service: service.clone(),
+            }),
+            service,
+            import_stop: Mutex::new(None),
         }
     }
 }
@@ -46,9 +54,17 @@ impl Feature for MatchStatsFeature {
 
     fn enable(&self) {
         self.league_pub.subscribe(self.subscriber.clone());
+        let stop = Arc::new(AtomicBool::new(false));
+        if let Some(old) = self.import_stop.lock().unwrap().replace(stop.clone()) {
+            old.store(true, Ordering::SeqCst);
+        }
+        tauri::async_runtime::spawn(self.service.clone().auto_import(stop));
     }
 
     fn disable(&self) {
         self.league_pub.unsubscribe(&self.subscriber);
+        if let Some(stop) = self.import_stop.lock().unwrap().take() {
+            stop.store(true, Ordering::SeqCst);
+        }
     }
 }

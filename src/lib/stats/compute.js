@@ -91,17 +91,32 @@ export function cumulativeMean(values) {
     })
 }
 
-/** Least-squares line through the known values, evaluated at every index. */
-export function linearTrend(values) {
-    const pts = values.map((v, i) => [i, v]).filter(([, v]) => v != null)
-    if (pts.length < 2) return values.map(() => null)
+/**
+ * Least-squares line through the known values against their index (game number):
+ * { slope per game, intercept, n known values }, or null with fewer than two.
+ */
+export function linearFit(values) {
+    const pts = values.map((v, i) => [i, v]).filter(([, v]) => v != null && Number.isFinite(v))
+    if (pts.length < 2) return null
     const n = pts.length
     const mx = pts.reduce((a, [x]) => a + x, 0) / n
     const my = pts.reduce((a, [, y]) => a + y, 0) / n
     const sxx = pts.reduce((a, [x]) => a + (x - mx) ** 2, 0)
     const sxy = pts.reduce((a, [x, y]) => a + (x - mx) * (y - my), 0)
     const slope = sxx ? sxy / sxx : 0
-    return values.map((_, i) => my + slope * (i - mx))
+    return { slope, intercept: my - slope * mx, n }
+}
+
+/** Least-squares line through the known values, evaluated at every index. */
+export function linearTrend(values) {
+    const fit = linearFit(values)
+    if (!fit) return values.map(() => null)
+    return values.map((_, i) => fit.intercept + fit.slope * i)
+}
+
+/** A trend line as a chart series, dashed. */
+export function trendSeries(values, color, name = "Trend") {
+    return { name, color, kind: "dashed", values: linearTrend(values) }
 }
 
 export const mean = (values) => {

@@ -5,6 +5,7 @@ import {
     filterGames,
     ladderValue,
     linearTrend,
+    linearFit,
     mean,
     metricValues,
     queueName,
@@ -272,5 +273,15 @@ describe("rankSeries", () => {
 
     it("handles empty input", () => {
         expect(rankSeries([], 420)).toEqual([])
+    })
+})
+
+describe("linearFit", () => {
+    it("gives slope per game and intercept, skipping gaps", () => {
+        expect(linearFit([1, null, 5])).toEqual({ slope: 2, intercept: 1, n: 2 })
+    })
+    it("needs two known values", () => {
+        expect(linearFit([null, 3])).toBeNull()
+        expect(linearFit([])).toBeNull()
     })
 })

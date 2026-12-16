@@ -1,5 +1,7 @@
 //! Records each finished game: rank before it, positions while it runs, the full match and the
-//! LP change after it. Also imports the client's recent match history on request.
+//! LP change after it. Also imports the client's recent match history by itself (see
+//! `auto_import`), which catches games played while overseer was closed and timelines the
+//! client had not finished yet.
 
 use crate::adapters::outbound::live_client_api::LiveClientApi;
 use crate::domain::match_stats::{
@@ -10,10 +12,15 @@ use crate::domain::match_stats_store::MatchStatsStore;
 use crate::domain::ports::LcuApiPort;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::time::{sleep, Duration, Instant};
 
 const RANKED_STATS: &str = "/lol-ranked/v1/current-ranked-stats";
+/// How often match history is looked through again while the client is open.
+const IMPORT_EVERY: Duration = Duration::from_secs(30 * 60);
+/// How long after a game to look again, for a timeline the client had not made yet.
+const IMPORT_AFTER_GAME: Duration = Duration::from_secs(5 * 60);
 
 /// What is known about the game in progress.
 #[derive(Default)]
@@ -29,6 +36,10 @@ pub struct MatchStatsService {
     store: Arc<MatchStatsStore>,
     current: Mutex<Current>,
     finished: Mutex<HashSet<i64>>,
+    /// One import at a time (the background one and the page's button).
+    importing: tokio::sync::Mutex<()>,
+    /// When the background import should run next, sooner than `IMPORT_EVERY`.
+    import_at: Mutex<Option<Instant>>,
 }
 
 impl MatchStatsService {
@@ -38,6 +49,8 @@ impl MatchStatsService {
             store,
             current: Mutex::new(Current::default()),
             finished: Mutex::new(HashSet::new()),
+            importing: tokio::sync::Mutex::new(()),
+            import_at: Mutex::new(None),
         })
     }
 
@@ -83,7 +96,10 @@ impl MatchStatsService {
                     return;
                 }
                 let me = self.clone();
-                tokio::spawn(async move { me.finish_game(game_id, queue_id).await });
+                tokio::spawn(async move {
+                    me.clone().finish_game(game_id, queue_id).await;
+                    *me.import_at.lock().unwrap() = Some(Instant::now() + IMPORT_AFTER_GAME);
+                });
             }
             _ => {}
         }
@@ -258,8 +274,39 @@ impl MatchStatsService {
         log::warn!("MatchStats: ranked stats did not change after game {game_id}");
     }
 
+    /// Keeps the recorded games complete without anyone pressing Import: looks through match
+    /// history when an account signs in to the client (games played while overseer was closed),
+    /// a few minutes after each game (its timeline), and every half hour. Only asks the local
+    /// client, so it costs nothing. Runs until `stop` is set.
+    pub async fn auto_import(self: Arc<Self>, stop: Arc<AtomicBool>) {
+        let mut last: Option<(String, Instant)> = None;
+        while !stop.load(Ordering::SeqCst) {
+            // fails while the client is closed: nothing to do then
+            if let Ok(puuid) = self.puuid().await {
+                let soon = self
+                    .import_at
+                    .lock()
+                    .unwrap()
+                    .is_some_and(|t| Instant::now() >= t);
+                let due = match &last {
+                    Some((p, at)) => *p != puuid || at.elapsed() >= IMPORT_EVERY || soon,
+                    None => true,
+                };
+                if due {
+                    *self.import_at.lock().unwrap() = None;
+                    if let Err(e) = self.import_history().await {
+                        log::warn!("MatchStats: automatic import: {e:#}");
+                    }
+                    last = Some((puuid, Instant::now()));
+                }
+            }
+            sleep(Duration::from_secs(30)).await;
+        }
+    }
+
     /// Adds the games in the client's match history that are not recorded yet. No LP for these.
     pub async fn import_history(&self) -> anyhow::Result<usize> {
+        let _one_at_a_time = self.importing.lock().await;
         let puuid = self.puuid().await?;
         let mut ids = Vec::new();
         for page in 0..5 {

@@ -105,8 +105,9 @@
             </p>
         </div>
         <div class="actions">
-            <button on:click={runImport} disabled={importing}>
-                {importing ? "Importing…" : "Import recent games"}
+            <button on:click={runImport} disabled={importing}
+                    title="Match history is also looked through by itself: when the client opens, after each game and every half hour">
+                {importing ? "Checking…" : "Check match history now"}
             </button>
         </div>
     </header>
@@ -122,8 +123,8 @@
 
     {#if loaded && !records.length}
         <div class="card empty">
-            <p>No games yet. Games are recorded when they end, or use <b>Import recent games</b> to pull the
-                client's match history with timelines (no LP changes for those).</p>
+            <p>No games yet. Games are recorded when they end, and the client's match history is pulled in
+                by itself while the League client is open (no LP changes for those).</p>
         </div>
     {:else if loaded}
         <div class="filters">
@@ -173,7 +174,7 @@
         {#if tab !== "overall" && timed.length < games.length}
             <p class="muted small">
                 {games.length - timed.length} of {games.length} games have no timeline and are left out here.
-                <b>Import recent games</b> fills in the ones still in the client's match history.
+                Timelines still in the client's match history are filled in by themselves.
             </p>
         {/if}
 

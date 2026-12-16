@@ -269,3 +269,7 @@
     color: var(--accent);
     font-weight: 600;
 }
+
+.match-stats .trend {
+    margin: 0 0 6px;
+}

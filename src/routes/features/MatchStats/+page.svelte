@@ -7,6 +7,7 @@
     import MapTab from "$lib/components/stats/MapTab.svelte"
     import HabitsTab from "$lib/components/stats/HabitsTab.svelte"
     import MistakesTab from "$lib/components/stats/MistakesTab.svelte"
+    import WinFactorsTab from "$lib/components/stats/WinFactorsTab.svelte"
     import { loadItemCatalog } from "$lib/items/catalog.js"
     import { hasTimeline, DEFAULT_PHASES } from "$lib/stats/phases.js"
     import "$lib/stats/stats.css"
@@ -52,6 +53,7 @@
         power: "Stronger or weaker",
         mid: "Mid game",
         late: "Late game",
+        wins: "What wins",
         mistakes: "Mistakes",
         map: "Map",
         habits: "Habits",
@@ -220,6 +222,8 @@
             <PhaseTab games={timed} {champ} from={midEnd} to={null} {earlyEnd} />
         {:else if tab === "map"}
             <MapTab games={timed} {champ} version={catalog?.version} {earlyEnd} {midEnd} />
+        {:else if tab === "wins"}
+            <WinFactorsTab games={timed} />
         {:else if tab === "mistakes"}
             <MistakesTab games={timed} {champ} {earlyEnd} {watch} hasVideo={(g) => !!videoOf(g)} />
         {:else if tab === "habits"}

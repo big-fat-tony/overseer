@@ -30,6 +30,7 @@
     <div class="topbar">
         <div class="nav">
             <Breadcrumbs />
+            <a class="quick" href="/videos" title="Find a recording">Videos</a>
         </div>
         <div class="ver">
             {#if v}v{v}{/if}
@@ -68,6 +69,18 @@
     .nav {
         display: flex;
         align-items: center;
+        gap: 16px;
+    }
+
+    .quick {
+        color: var(--text);
+        text-decoration: none;
+        font-weight: 600;
+        opacity: 0.8;
+    }
+
+    .quick:hover {
+        opacity: 1;
     }
 
     .ver {

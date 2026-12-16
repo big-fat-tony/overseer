@@ -4,6 +4,8 @@
     import PhaseTab from "$lib/components/stats/PhaseTab.svelte"
     import OverallTab from "$lib/components/stats/OverallTab.svelte"
     import PowerTab from "$lib/components/stats/PowerTab.svelte"
+    import MapTab from "$lib/components/stats/MapTab.svelte"
+    import HabitsTab from "$lib/components/stats/HabitsTab.svelte"
     import { loadItemCatalog } from "$lib/items/catalog.js"
     import { hasTimeline, DEFAULT_PHASES } from "$lib/stats/phases.js"
     import "$lib/stats/stats.css"
@@ -42,6 +44,8 @@
         power: "Stronger or weaker",
         mid: "Mid game",
         late: "Late game",
+        map: "Map",
+        habits: "Habits",
         overall: "Overall",
     }
 
@@ -171,7 +175,7 @@
             {/each}
         </nav>
 
-        {#if tab !== "overall" && timed.length < games.length}
+        {#if !["overall", "habits"].includes(tab) && timed.length < games.length}
             <p class="muted small">
                 {games.length - timed.length} of {games.length} games have no timeline and are left out here.
                 Timelines still in the client's match history are filled in by themselves.
@@ -187,6 +191,10 @@
             <PhaseTab games={timed} {champ} from={earlyEnd} to={midEnd} {earlyEnd} />
         {:else if tab === "late"}
             <PhaseTab games={timed} {champ} from={midEnd} to={null} {earlyEnd} />
+        {:else if tab === "map"}
+            <MapTab games={timed} {champ} version={catalog?.version} {earlyEnd} {midEnd} />
+        {:else if tab === "habits"}
+            <HabitsTab {games} />
         {:else}
             <OverallTab {games} {records} {last} {champ} {remove} />
         {/if}

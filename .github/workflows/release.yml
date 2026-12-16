@@ -115,7 +115,8 @@ jobs:
         working-directory: ./src-tauri/target/release/
         run: |
           $ver = "${{ steps.version.outputs.version }}"
-          $out = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/publish"
+          # inside the workspace: the gist action only takes paths relative to it
+          $out = New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE/publish"
 
           $setup = Get-ChildItem -File bundle/nsis/*-setup.exe | Select-Object -First 1
           if (-not $setup) { throw "No NSIS installer in bundle/nsis" }
@@ -186,5 +187,5 @@ jobs:
         with:
           token: ${{ secrets.GIST_TOKEN }}
           gist_id: ${{ secrets.GIST_ID }}
-          file_path: ${{ steps.files.outputs.dir }}/latest.json
+          file_path: publish/latest.json
           gist_file_name: overseer-updater.json

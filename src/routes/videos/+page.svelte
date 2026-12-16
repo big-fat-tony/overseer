@@ -3,6 +3,7 @@
     import { onMount } from "svelte"
     import { openUrl } from "@tauri-apps/plugin-opener"
     import { youtubeRecordings, youtubePlay, revealInExplorer } from "$lib/commands.js"
+    import VideoPlayer from "$lib/components/VideoPlayer.svelte"
     import {
         filterVideos, DEFAULT_FILTERS, DATE_RANGES, SORTS, POSITION_LABELS,
         playedAt, resultOf, opponentOf, kda, queueOf, uploadState, topChampions,
@@ -15,6 +16,8 @@
     let error = ""
     let filters = { ...DEFAULT_FILTERS }
     let search
+    /** @type {any} the row being watched */
+    let playing = null
 
     onMount(async () => {
         try {
@@ -176,7 +179,10 @@
                     </div>
                     <div class="actions">
                         {#if r.exists}
-                            <button disabled={r.recording} on:click={() => act(() => youtubePlay(r.path))}>Play</button>
+                            <button disabled={r.recording} on:click={() => (playing = r)}
+                                    title="Watch here, with chapters">Play</button>
+                            <button class="ghost" disabled={r.recording} on:click={() => act(() => youtubePlay(r.path))}
+                                    title="Open in your usual video player">Open</button>
                             <button class="ghost" on:click={() => act(() => revealInExplorer(r.path))}>Folder</button>
                         {/if}
                         {#if r.url}
@@ -192,6 +198,11 @@
         </ul>
     {/if}
 </div>
+
+{#if playing}
+    <VideoPlayer path={playing.path} title={playing.title || playing.name} chapters={playing.info?.chapters ?? []}
+                 on:close={() => (playing = null)} />
+{/if}
 
 <style>
     .videos {

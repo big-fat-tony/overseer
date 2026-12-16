@@ -1,6 +1,6 @@
 use serde_json::Value;
 use std::sync::Arc;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::application::features::youtube::cleanup::CleanupPlan;
 use crate::application::features::youtube::service::{
@@ -125,6 +125,20 @@ pub async fn youtube_cleanup(
 #[tauri::command]
 pub fn youtube_play(path: String, yt: State<Arc<YouTubeService>>) -> Result<(), String> {
     yt.play(&path).map_err(|e| format!("{e:#}"))
+}
+
+/// Lets the app's own video player read one recording (through the asset protocol, which
+/// allows nothing else). The page then loads it with `convertFileSrc(path)`.
+#[tauri::command]
+pub fn allow_video(
+    app: AppHandle,
+    path: String,
+    yt: State<Arc<YouTubeService>>,
+) -> Result<(), String> {
+    let p = yt.check_recording(&path).map_err(|e| format!("{e:#}"))?;
+    app.asset_protocol_scope()
+        .allow_file(p)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

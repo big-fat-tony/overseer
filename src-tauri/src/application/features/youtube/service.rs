@@ -605,6 +605,13 @@ impl YouTubeService {
     /// Open a recording in the default video player. Only MP4 files the uploader knows of
     /// (in the recorder's folder, or in its upload list) are opened.
     pub fn play(&self, path: &str) -> Result<()> {
+        let p = self.check_recording(path)?;
+        tauri_plugin_opener::open_path(p, None::<&str>).map_err(|e| anyhow!("opening {path}: {e}"))
+    }
+
+    /// `path` is an existing recording: an MP4 in the recordings folder, or one in the upload
+    /// book. What may be played, in the app or outside it.
+    pub fn check_recording<'a>(&self, path: &'a str) -> Result<&'a Path> {
         let p = Path::new(path);
         let is_mp4 = p
             .extension()
@@ -623,7 +630,7 @@ impl YouTubeService {
         if !p.is_file() {
             bail!("{path} no longer exists");
         }
-        tauri_plugin_opener::open_path(p, None::<&str>).map_err(|e| anyhow!("opening {path}: {e}"))
+        Ok(p)
     }
 
     /// Which uploaded recordings can be deleted from disk, checked against YouTube.

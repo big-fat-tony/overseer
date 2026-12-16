@@ -6,14 +6,22 @@
     import PowerTab from "$lib/components/stats/PowerTab.svelte"
     import MapTab from "$lib/components/stats/MapTab.svelte"
     import HabitsTab from "$lib/components/stats/HabitsTab.svelte"
+    import MistakesTab from "$lib/components/stats/MistakesTab.svelte"
     import { loadItemCatalog } from "$lib/items/catalog.js"
     import { hasTimeline, DEFAULT_PHASES } from "$lib/stats/phases.js"
     import "$lib/stats/stats.css"
     import { features } from "$lib/stores/features.js"
-    import { listMatchStats, importMatchHistory, deleteMatchStat, listChampions } from "$lib/commands.js"
+    import { listMatchStats, importMatchHistory, deleteMatchStat, listChampions, youtubeRecordings } from "$lib/commands.js"
+    import VideoPlayer from "$lib/components/VideoPlayer.svelte"
+    import { recordingFor, videoTime } from "$lib/videos/match.js"
     import { POSITIONS, queueName, filterGames } from "$lib/stats/compute.js"
 
     let records = []
+    /** recordings on disk, to watch a game's moments; loaded when first needed */
+    /** @type {any[] | null} */
+    let recordings = null
+    /** @type {{ path: string, start: number, title: string, chapters: any[] } | null} */
+    let playing = null
     let champions = new Map()
     /** @type {any} */
     let catalog = null
@@ -44,6 +52,7 @@
         power: "Stronger or weaker",
         mid: "Mid game",
         late: "Late game",
+        mistakes: "Mistakes",
         map: "Map",
         habits: "Habits",
         overall: "Overall",
@@ -93,6 +102,24 @@
     }
 
     $: champ = (id) => champions.get(id) ?? `#${id}`
+
+    $: if (tab === "mistakes" && recordings == null) {
+        recordings = []
+        youtubeRecordings().then((r) => (recordings = r)).catch(() => {})
+    }
+    $: videoOf = (g) => recordingFor(g, recordings ?? [], champions.get(g.me.championId))
+
+    function watch(g, tMs) {
+        const r = videoOf(g)
+        if (!r) return
+        const vs = g.opponent ? ` vs ${champ(g.opponent.championId)}` : ""
+        playing = {
+            path: r.path,
+            start: videoTime(r, tMs),
+            title: `${champ(g.me.championId)}${vs} · ${g.win ? "Win" : "Loss"}`,
+            chapters: r.info?.chapters ?? [],
+        }
+    }
 
     $: queuesPresent = [...new Set(records.map((r) => r.queueId))].sort((a, b) => a - b)
     $: positionsPresent = Object.keys(POSITIONS).filter((p) => records.some((r) => r.position === p))
@@ -193,6 +220,8 @@
             <PhaseTab games={timed} {champ} from={midEnd} to={null} {earlyEnd} />
         {:else if tab === "map"}
             <MapTab games={timed} {champ} version={catalog?.version} {earlyEnd} {midEnd} />
+        {:else if tab === "mistakes"}
+            <MistakesTab games={timed} {champ} {earlyEnd} {watch} hasVideo={(g) => !!videoOf(g)} />
         {:else if tab === "habits"}
             <HabitsTab {games} />
         {:else}
@@ -200,3 +229,8 @@
         {/if}
     {/if}
 </div>
+
+{#if playing}
+    <VideoPlayer path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
+                 on:close={() => (playing = null)} />
+{/if}

@@ -139,3 +139,7 @@ export function youtubeRemove(path) {
 export function youtubeEditLocally(path) {
     return invoke("youtube_edit_locally", { path });
 }
+
+export function allowVideo(path) {
+    return invoke("allow_video", { path });
+}

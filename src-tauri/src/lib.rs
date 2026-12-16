@@ -218,6 +218,7 @@ pub fn run() {
             youtube_upload,
             youtube_play,
             youtube_check_uploads,
+            allow_video,
             youtube_cleanup_preview,
             youtube_cleanup,
             youtube_retry,

@@ -882,6 +882,7 @@ impl YouTubeService {
         };
         let mut names = HashMap::new();
         let lookup = self.enrich(&mut info, &self.history(), &mut names).await;
+        info.alt_account = self.config().alt_account(info.account.as_deref());
         // Match Stats records a game a minute or two after it ends and its LP change a little
         // later; the title cannot change once the upload starts, so a fresh recording waits for
         // them (but not forever: Match Stats may be off).
@@ -1112,6 +1113,8 @@ impl YouTubeService {
                             "lp": metadata::thumb_change_text(info),
                             // "Gold III, 1 LP": the rank after the game
                             "rank": info.rank_after,
+                            // "Name#TAG" when played on an alt account
+                            "alt": info.alt_account,
                         });
                         page = Some((data, lane, notices));
                     }

@@ -28,6 +28,13 @@ pub struct ChapterMark {
 #[serde(rename_all = "camelCase")]
 pub struct GameInfo {
     pub champion: String,
+    /// Riot ID of the account that played, "Name#TAG"; none for older recordings.
+    #[serde(default)]
+    pub account: Option<String>,
+    /// The account, when it is not the player's main account (YouTube setting); worked out
+    /// when the game is described, not saved.
+    #[serde(skip)]
+    pub alt_account: Option<String>,
     #[serde(default)]
     pub position: String,
     /// Your team, you included.
@@ -90,6 +97,15 @@ fn names_of(p: &Value) -> Vec<String> {
     names
 }
 
+/// "Name#TAG" for a player-list entry.
+fn riot_id_of(p: &Value) -> Option<String> {
+    let (game, tag) = (str_of(p, "riotIdGameName"), str_of(p, "riotIdTagLine"));
+    if !game.is_empty() && !tag.is_empty() {
+        return Some(format!("{game}#{tag}"));
+    }
+    Some(str_of(p, "riotId").to_string()).filter(|id| id.contains('#'))
+}
+
 fn find_me<'a>(active_name: &str, list: &'a [Value]) -> Option<&'a Value> {
     let game_name = active_name.split('#').next().unwrap_or(active_name);
     list.iter()
@@ -144,6 +160,10 @@ pub fn build(
         champion: me
             .map(|p| str_of(p, "championName").to_string())
             .unwrap_or_default(),
+        account: me
+            .and_then(riot_id_of)
+            .or_else(|| Some(active_name.to_string()).filter(|n| n.contains('#'))),
+        alt_account: None,
         position: me
             .map(|p| str_of(p, "position").to_string())
             .unwrap_or_default(),
@@ -238,6 +258,7 @@ mod tests {
             1800.0,
         );
         assert_eq!(info.champion, "Jinx");
+        assert_eq!(info.account.as_deref(), Some("Me#EUW"));
         assert_eq!(info.position, "BOTTOM");
         assert_eq!(info.allies.len(), 2);
         assert_eq!(

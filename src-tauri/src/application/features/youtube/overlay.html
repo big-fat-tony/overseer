@@ -97,6 +97,11 @@
   #thumb .col { position: absolute; left: 140px; top: 170px; width: 1500px; }
   #thumb .result { display: inline-block; font-size: 120px; font-weight: 800; letter-spacing: .06em; line-height: 1;
     padding: 22px 44px 26px; border-radius: 18px; color: #05080d; }
+  /* played on an alt account: beside the result */
+  #thumb .alt { display: inline-block; vertical-align: top; margin-left: 34px; font-size: 64px; font-weight: 700;
+    line-height: 1; padding: 50px 36px 50px; border-radius: 18px; border: 5px solid rgba(255,255,255,.4);
+    color: var(--text); background: rgba(5,8,13,.55); letter-spacing: .02em; }
+  #thumb .alt b { color: var(--muted); font-weight: 800; margin-right: 22px; letter-spacing: .08em; }
   #thumb .champ { font-size: 230px; font-weight: 800; line-height: .95; margin-top: 60px; letter-spacing: -.01em;
     text-shadow: 0 8px 40px rgba(0,0,0,.6); }
   #thumb .vs { display: flex; align-items: center; gap: 34px; margin-top: 40px; font-size: 100px; font-weight: 600; color: var(--muted); }
@@ -264,6 +269,11 @@ function item() {
   </div>`;
 }
 
+// Riot IDs are typed by players: never put one into the page as markup.
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 function thumb() {
   const T = G.thumb || {};
   const win = T.result ? T.result === 'Win' : me.win;
@@ -277,7 +287,7 @@ function thumb() {
     ${me.champion.splash ? `<img class="splash" src="${me.champion.splash}">` : ''}
     <div class="shade"></div>
     <div class="col">
-      <div class="result" style="background:${win ? 'var(--ahead)' : 'var(--behind)'}">${win ? 'VICTORY' : 'DEFEAT'}</div>
+      <div class="result" style="background:${win ? 'var(--ahead)' : 'var(--behind)'}">${win ? 'VICTORY' : 'DEFEAT'}</div>${T.alt ? `<div class="alt"><b>ALT</b>${esc(T.alt)}</div>` : ''}
       <div class="champ">${me.champion.name}</div>
       ${opp ? `<div class="vs">vs <img class="round" src="${opp.champion.icon}"><b>${opp.champion.name}</b></div>` : ''}
     </div>

@@ -40,6 +40,7 @@
     $: editVideo = $settings.editVideo ?? true
     $: whilePlaying = $settings.whilePlaying ?? false
     $: rankedOnly = $settings.rankedOnly ?? false
+    $: mainAccount = $settings.mainAccount ?? ""
     $: configured = status && status.clientId && status.hasClientSecret
     $: if (status && !clientEdited) clientId = status.clientId
 
@@ -329,6 +330,16 @@
                     <span>Upload ranked games only</span>
                 </label>
                 <div class="muted small">For automatic uploads and Upload all. The Upload button on a recording still uploads any game.</div>
+            </div>
+
+            <div class="field">
+                <label class="label" for="main-account">Main account</label>
+                <input id="main-account" type="text" placeholder="Name#TAG" value={mainAccount}
+                       on:change={(e) => saveSetting("mainAccount", e.currentTarget.value.trim())} />
+                <div class="muted small">
+                    Games played on any other account get an "ALT" badge on the cover and a line in the description.
+                    Leave empty to mark nothing. Recordings made before this version don't know their account.
+                </div>
             </div>
 
             {#if status.current?.stage}

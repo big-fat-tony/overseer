@@ -17,6 +17,9 @@ pub struct YouTubeConfig {
     pub while_playing: bool,
     /// `rankedOnly`: automatic uploads and "Upload all" take ranked games only.
     pub ranked_only: bool,
+    /// `mainAccount`: the player's main Riot ID ("Name#TAG"). Games played on any other
+    /// account are marked as alt-account games. Empty: nothing is marked.
+    pub main_account: String,
 }
 
 impl Default for YouTubeConfig {
@@ -28,6 +31,7 @@ impl Default for YouTubeConfig {
             edit_video: true,
             while_playing: false,
             ranked_only: false,
+            main_account: String::new(),
         }
     }
 }
@@ -61,6 +65,25 @@ impl YouTubeConfig {
         if let Some(b) = settings.get("rankedOnly").and_then(Value::as_bool) {
             self.ranked_only = b;
         }
+        if let Some(s) = settings.get("mainAccount").and_then(Value::as_str) {
+            self.main_account = s.trim().to_string();
+        }
+    }
+
+    /// The account, when it is known and isn't the main one. Riot IDs compare without case
+    /// and spaces around the parts.
+    pub fn alt_account(&self, account: Option<&str>) -> Option<String> {
+        let norm = |s: &str| {
+            s.split('#')
+                .map(|p| p.trim().to_lowercase())
+                .collect::<Vec<_>>()
+                .join("#")
+        };
+        let account = account?.trim();
+        if self.main_account.is_empty() || account.is_empty() {
+            return None;
+        }
+        (norm(account) != norm(&self.main_account)).then(|| account.to_string())
     }
 }
 
@@ -82,5 +105,20 @@ mod tests {
             (c.privacy.as_str(), c.auto_upload, c.client_id.as_str()),
             ("unlisted", false, "id")
         );
+    }
+
+    #[test]
+    fn alt_account_is_any_account_but_the_main_one() {
+        let mut c = YouTubeConfig::default();
+        // no main account set: nothing is an alt
+        assert_eq!(c.alt_account(Some("Smurf#EUNE")), None);
+        c.apply(&json!({"mainAccount": " Preaches#EUW "}));
+        assert_eq!(c.alt_account(Some("preaches # euw")), None);
+        assert_eq!(
+            c.alt_account(Some("Smurf#EUNE")).as_deref(),
+            Some("Smurf#EUNE")
+        );
+        // an older recording doesn't know its account
+        assert_eq!(c.alt_account(None), None);
     }
 }

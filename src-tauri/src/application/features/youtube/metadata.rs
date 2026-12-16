@@ -260,6 +260,9 @@ pub fn description(info: &GameInfo) -> String {
         matchup = format!("{matchup}, {}", position_name(&info.position));
     }
     head.push(matchup);
+    if let Some(alt) = &info.alt_account {
+        head.push(format!("Played on my alt account: {alt}"));
+    }
     let rank = match (info.rank_move.as_deref(), info.rank_after.as_deref()) {
         (Some(m), Some(r)) => Some(format!("{m} to {r}")),
         (None, Some(r)) => Some(format!("now {r}")),
@@ -396,6 +399,8 @@ mod tests {
     fn jinx_game() -> GameInfo {
         GameInfo {
             champion: "Jinx".into(),
+            account: None,
+            alt_account: None,
             position: "BOTTOM".into(),
             allies: vec![
                 member("Jinx", "BOTTOM"),
@@ -556,6 +561,21 @@ mod tests {
             ..jinx_game()
         };
         assert!(title(&shielded).contains("±0 LP"));
+    }
+
+    #[test]
+    fn alt_account_is_named_in_the_description() {
+        let alt = GameInfo {
+            account: Some("Smurf#EUNE".into()),
+            alt_account: Some("Smurf#EUNE".into()),
+            ..jinx_game()
+        };
+        assert!(description(&alt).contains("\nPlayed on my alt account: Smurf#EUNE\n"));
+        let main = GameInfo {
+            account: Some("Preaches#EUW".into()),
+            ..jinx_game()
+        };
+        assert!(!description(&main).contains("alt account"));
     }
 
     #[test]

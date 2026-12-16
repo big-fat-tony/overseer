@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ci:
+    name: Lint and test
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Svelte check
+        # Non-blocking for now: ~600 implicit-any errors from strict checkJs in jsconfig.json.
+        # Remove continue-on-error once they are fixed.
+        continue-on-error: true
+        run: pnpm check
+
+      - name: Frontend tests
+        run: pnpm run --if-present test
+
+      # tauri::generate_context! embeds frontendDist (../build), so it must exist before cargo runs.
+      - name: Build frontend
+        run: pnpm build
+
+      # Installs the channel and components pinned in src-tauri/rust-toolchain.toml
+      # (nightly, needed for Cargo bindeps). No hard-coded channel here.
+      - name: Install Rust toolchain
+        working-directory: src-tauri
+        run: |
+          rustup toolchain install
+          rustup component add rustfmt clippy
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: cargo fmt
+        working-directory: src-tauri
+        run: cargo fmt --all --check
+
+      - name: cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test

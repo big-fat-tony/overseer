@@ -32,25 +32,37 @@ jobs:
           node-version: 20
           cache: pnpm
 
-      - name: Install cargo-edit
-        run: cargo install cargo-edit
-
       - name: Set Cargo.toml version
-        run: cargo set-version ${{ steps.version.outputs.version }}
+        shell: pwsh
         working-directory: src-tauri
+        run: |
+          # Replace only the first `version = "..."` line, i.e. the one in [package].
+          $toml = Get-Content Cargo.toml -Raw
+          $re = [regex]::new('(?m)^version\s*=\s*"[^"]*"')
+          if (-not $re.IsMatch($toml)) { throw "No package version found in Cargo.toml" }
+          $toml = $re.Replace($toml, 'version = "${{ steps.version.outputs.version }}"', 1)
+          Set-Content Cargo.toml $toml -NoNewline -Encoding utf8NoBOM
 
       - name: Set package.json version
         run: pnpm version ${{ steps.version.outputs.version }} --no-git-tag-version
 
-      - uses: dtolnay/rust-toolchain@nightly
+      # Installs the pinned nightly (plus components) declared in src-tauri/rust-toolchain.toml.
+      - name: Install Rust toolchain
+        working-directory: src-tauri
+        run: |
+          rustup toolchain install
+          rustc -vV
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
 
       - run: pnpm install
 
       - name: Build Tauri app
         run: pnpm tauri build
         env:
+          OVERSEER_ENABLE_UPDATER: "1"
           TAURI_SIGNING_PRIVATE_KEY: "${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}"
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}"
 
@@ -63,19 +75,28 @@ jobs:
         working-directory: ./src-tauri/target/release/
         run: |
           $zip="Overseer_${{ github.ref_name }}_x64_en-US.zip"
-          7z a -tzip -mm=Deflate $zip Overseer.exe
+          # The recorder runs libobs in a separate process (libobs/extprocess_recorder.exe),
+          # bundled as a resource next to the exe; the portable build needs it too.
+          if (-not (Test-Path libobs/extprocess_recorder.exe)) { throw "libobs/extprocess_recorder.exe missing from target/release" }
+          7z a -tzip -mm=Deflate $zip Overseer.exe libobs
 
-      - name: Generate SHA256 checksum
+      - name: Generate SHA256 checksums
         shell: pwsh
         working-directory: ./src-tauri/target/release/
         run: |
-          certutil -hashfile Overseer.exe SHA256 > Overseer_${{ github.ref_name }}_SHA256.txt
+          # sha256sum-compatible list of every uploaded asset (portable zip + NSIS installer/signature).
+          # Verify with: sha256sum -c Overseer_<tag>_SHA256SUMS.txt (after downloading assets to one folder)
+          $assets = @(Get-ChildItem -File "Overseer_${{ github.ref_name }}_x64_en-US.zip") + @(Get-ChildItem -File bundle/nsis)
+          if ($assets.Count -lt 2) { throw "Expected portable zip and NSIS assets, found: $($assets.Name -join ', ')" }
+          $lines = $assets | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
+          $lines | Set-Content "Overseer_${{ github.ref_name }}_SHA256SUMS.txt" -Encoding utf8NoBOM
+          Get-Content "Overseer_${{ github.ref_name }}_SHA256SUMS.txt"
 
       - uses: ncipollo/release-action@v1
         with:
           artifacts: |
             ./src-tauri/target/release/*.zip
-            ./src-tauri/target/release/*SHA256.txt
+            ./src-tauri/target/release/*SHA256SUMS.txt
             ./src-tauri/target/release/bundle/nsis/*
           prerelease: false
           body: |

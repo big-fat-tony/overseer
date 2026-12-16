@@ -1180,28 +1180,43 @@ impl YouTubeService {
         .await
     }
 
-    /// The server the games are played on, from the League client (remembered after).
+    /// The server a game was played on. Asked of the League client for every game, since the
+    /// player may have accounts on several servers (EUW1, EUN1, ...); the last server seen is
+    /// remembered for when the client can't be asked.
     async fn platform(&self, game_id: i64) -> Result<String> {
-        if let Some(p) = self
+        let remembered = self
             .store
             .get(PLATFORM_KEY)
-            .and_then(|v| v.as_str().map(str::to_string))
-        {
-            return Ok(p);
-        }
-        let g = self
+            .and_then(|v| v.as_str().map(str::to_string));
+        let asked = self
             .lcu
             .get(&format!("/lol-match-history/v1/games/{game_id}"))
             .await
-            .map_err(|e| {
-                anyhow!("open the League client once, so overseer learns your server ({e:#})")
-            })?;
-        let p = g["platformId"]
-            .as_str()
-            .filter(|p| !p.is_empty())
-            .ok_or_else(|| anyhow!("the League client named no server"))?;
-        self.store.set(PLATFORM_KEY, json!(p));
-        Ok(p.to_string())
+            .map_err(|e| anyhow!("{e:#}"))
+            .and_then(|g| {
+                g["platformId"]
+                    .as_str()
+                    .filter(|p| !p.is_empty())
+                    .map(str::to_string)
+                    .ok_or_else(|| anyhow!("the League client named no server"))
+            });
+        match asked {
+            Ok(p) => {
+                if remembered.as_deref() != Some(p.as_str()) {
+                    self.store.set(PLATFORM_KEY, json!(p));
+                }
+                Ok(p)
+            }
+            Err(e) => match remembered {
+                Some(p) => {
+                    log::warn!("youtube: server of game {game_id} unknown ({e:#}); trying {p}");
+                    Ok(p)
+                }
+                None => Err(anyhow!(
+                    "open the League client, so overseer learns which server game {game_id} was on ({e:#})"
+                )),
+            },
+        }
     }
 
     /// Data Dragon's champions, runes and items for a game version.

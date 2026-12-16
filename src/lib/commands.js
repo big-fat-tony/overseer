@@ -112,6 +112,10 @@ export function youtubePlay(path) {
     return invoke("youtube_play", { path });
 }
 
+export function youtubeCheckUploads() {
+    return invoke("youtube_check_uploads");
+}
+
 export function youtubeCleanupPreview() {
     return invoke("youtube_cleanup_preview");
 }
@@ -130,4 +134,8 @@ export function youtubeRetry(path) {
 
 export function youtubeRemove(path) {
     return invoke("youtube_remove", { path });
+}
+
+export function youtubeEditLocally(path) {
+    return invoke("youtube_edit_locally", { path });
 }

@@ -3,7 +3,7 @@
 //! Uploads pause while the recorder is recording or saving a game, so they never take
 //! bandwidth from a game in progress, and resume from where they stopped.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -32,7 +32,7 @@ use super::uploads::{
     next_quota_reset, same_path, video_url, Enqueued, UploadBook, UploadEntry, UploadState,
 };
 use crate::application::features::recorder::config::default_folder;
-use crate::application::features::recorder::game_info::{self, GameInfo};
+use crate::application::features::recorder::game_info::{self, EditMark, GameInfo};
 use crate::application::features::recorder::status::RecorderStatus;
 use crate::domain::match_stats::MatchRecord;
 use crate::domain::match_stats_store::MatchStatsStore;
@@ -58,12 +58,39 @@ enum Lookup {
 
 /// The League server, as the client names it ("EUW1"), once learnt.
 const PLATFORM_KEY: &str = "youtube.platform";
+/// Recordings replaced by their edited version: normalised path → [`EditMark`]. Shown on the
+/// page; the tag in the file itself is what keeps a video from being edited twice.
+const EDITED_KEY: &str = "youtube.editedFiles";
+
+/// What the overlay is drawn from: the game's data, the lane and the item notices.
+type Page = (serde_json::Value, overlay::Lane, Vec<overlay::Notice>);
 
 /// Why an edited copy could not be made yet.
 enum EditWait {
     /// Try again later, with this message for the user.
     Later(String),
+    /// Try again right away (the recording changed under us).
+    Soon(String),
     Failed(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LocalEditState {
+    Queued,
+    Editing,
+    Failed,
+}
+
+/// A recording to edit on disk only (the Edit button), without uploading it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalEdit {
+    pub path: String,
+    pub state: LocalEditState,
+    pub message: Option<String>,
+    /// Unix seconds before which a queued edit is not tried again.
+    pub retry_after: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -131,6 +158,12 @@ pub struct RecordingRow {
     pub url: Option<String>,
     /// A ranked game; None when its queue is not known.
     pub ranked: Option<bool>,
+    /// The file on disk is the edited video (loading screen cut, panels drawn in).
+    pub edited: bool,
+    /// Waiting for, or being given, the edit on disk (the Edit button).
+    pub local_edit: Option<LocalEdit>,
+    /// What is known of the game: the summary (or file name), filled in from Match Stats.
+    pub info: GameInfo,
 }
 
 pub struct YouTubeService {
@@ -158,6 +191,9 @@ pub struct YouTubeService {
     cancel: Mutex<Option<String>>,
     running: AtomicBool,
     wake: Notify,
+    /// Held while a recording is edited and replaced, so two never work on one file.
+    editing: tokio::sync::Mutex<()>,
+    local: Mutex<Vec<LocalEdit>>,
 }
 
 fn now() -> i64 {
@@ -214,6 +250,8 @@ impl YouTubeService {
             cancel: Mutex::new(None),
             running: AtomicBool::new(false),
             wake: Notify::new(),
+            editing: tokio::sync::Mutex::new(()),
+            local: Mutex::new(Vec::new()),
         })
     }
 
@@ -262,6 +300,32 @@ impl YouTubeService {
                     .map(PathBuf::from)
             })
             .unwrap_or_else(default_folder)
+    }
+
+    fn edited_files(&self) -> serde_json::Map<String, Value> {
+        match self.store.get(EDITED_KEY) {
+            Some(Value::Object(m)) => m,
+            _ => serde_json::Map::new(),
+        }
+    }
+
+    fn remember_edited(&self, path: &str, mark: Option<EditMark>) {
+        let mut m = self.edited_files();
+        let key = path_key(path);
+        match mark {
+            Some(mark) => {
+                if m.contains_key(&key) {
+                    return;
+                }
+                m.insert(key, json!(mark));
+            }
+            None => {
+                if m.remove(&key).is_none() {
+                    return;
+                }
+            }
+        }
+        self.store.set(EDITED_KEY, Value::Object(m));
     }
 
     pub fn status(&self) -> YouTubeStatus {
@@ -430,30 +494,33 @@ impl YouTubeService {
         }
     }
 
-    /// Ask YouTube about uploaded videos not yet confirmed; ones it removed or rejected fail,
-    /// with the reason, so they can be retried.
-    async fn check_uploads(&self) {
-        let ids = self.book.lock_or_recover().unchecked_ids();
+    /// Ask YouTube about uploaded videos: the ones not confirmed yet, or with `all` every one
+    /// (a confirmed video can be deleted later). Ones it removed or rejected fail, with the
+    /// reason, so they can be retried. Returns how many were found gone.
+    pub async fn check_uploads(&self, all: bool) -> Result<usize> {
+        let ids = {
+            let book = self.book.lock_or_recover();
+            if all {
+                book.uploaded_ids()
+            } else {
+                book.unchecked_ids()
+            }
+        };
         if ids.is_empty() {
-            return;
+            return Ok(0);
         }
         let checks = match self.access_token().await {
             Ok(token) => upload::video_checks(&self.http, &token, &ids).await,
             Err(e) => Err(e),
         };
-        match checks {
-            Ok(checks) => {
-                let gone = self.edit_book(|b| b.apply_checks(&checks));
-                if gone > 0 {
-                    log::warn!(
-                        "youtube: {gone} uploaded video(s) were removed or rejected by YouTube"
-                    );
-                    // a "too long" rejection means the channel cannot take long videos: ask again
-                    *self.long_ok.lock_or_recover() = None;
-                }
-            }
-            Err(e) => log::warn!("youtube: checking uploaded videos: {e:#}"),
+        let checks = checks.map_err(|e| anyhow!("checking uploaded videos: {e:#}"))?;
+        let gone = self.edit_book(|b| b.apply_checks(&checks));
+        if gone > 0 {
+            log::warn!("youtube: {gone} uploaded video(s) were removed or rejected by YouTube");
+            // a "too long" rejection means the channel cannot take long videos: ask again
+            *self.long_ok.lock_or_recover() = None;
         }
+        Ok(gone)
     }
 
     /// Whether the channel may upload videos over 15 minutes; asked at most every 10 minutes.
@@ -604,6 +671,7 @@ impl YouTubeService {
             }
             if ok {
                 log::info!("youtube: deleted {} (on YouTube)", item.path);
+                self.remember_edited(&item.path, None);
                 done.deleted += 1;
                 done.bytes += item.size;
             }
@@ -683,6 +751,9 @@ impl YouTubeService {
         files.truncate(200);
 
         let book = self.book.lock_or_recover().clone();
+        let edited_files = self.edited_files();
+        let cfg = self.config();
+        let local = self.local.lock_or_recover().clone();
         let history = self.history();
         let mut names = HashMap::new();
         let mut rows: Vec<RecordingRow> = Vec::with_capacity(files.len());
@@ -692,11 +763,19 @@ impl YouTubeService {
             let upload = book.get(&path).cloned();
             let mut info = summary.clone().unwrap_or_else(|| info_from_name(&p));
             self.enrich(&mut info, &history, &mut names).await;
+            info.alt_account = cfg.alt_account(info.account.as_deref());
             let title = upload
                 .as_ref()
                 .and_then(|u| u.title.clone())
                 .unwrap_or_else(|| metadata::title(&info));
             let ranked = enrich::is_ranked(&info);
+            let edited = summary.as_ref().is_some_and(|s| s.edited.is_some())
+                || edited_files.contains_key(&path_key(&path))
+                || upload
+                    .as_ref()
+                    .and_then(|u| u.edit.as_ref())
+                    .is_some_and(|e| e.in_place);
+            let local_edit = local.iter().find(|l| same_path(&l.path, &path)).cloned();
             rows.push(RecordingRow {
                 name: p
                     .file_name()
@@ -718,6 +797,9 @@ impl YouTubeService {
                 upload,
                 path,
                 ranked,
+                edited,
+                local_edit,
+                info,
             });
         }
         // uploads whose file has since moved or been deleted
@@ -741,6 +823,9 @@ impl YouTubeService {
                     url: e.url(),
                     upload: Some(e.clone()),
                     ranked: None,
+                    edited: false,
+                    local_edit: None,
+                    info: info_from_name(p),
                 });
             }
         }
@@ -809,6 +894,7 @@ impl YouTubeService {
         self.running.store(true, Ordering::SeqCst);
         log::info!("youtube: uploader started");
         let mut seen = self.recorder.get().last_file;
+        self.sweep_edit_dir();
         self.settle_legacy().await;
         let mut last_check: Option<Instant> = None;
 
@@ -829,12 +915,15 @@ impl YouTubeService {
                 }
             }
 
-            // what YouTube made of finished uploads: every 2 minutes while some are unconfirmed
+            // what YouTube made of finished uploads: every 2 minutes while some are unconfirmed.
+            // Confirmed ones are only asked about again from the Check YouTube button.
             if self.signed_in.load(Ordering::SeqCst)
                 && last_check.is_none_or(|t| t.elapsed() > Duration::from_secs(120))
             {
                 last_check = Some(Instant::now());
-                self.check_uploads().await;
+                if let Err(e) = self.check_uploads(false).await {
+                    log::warn!("youtube: {e:#}");
+                }
             }
 
             let ready = self.signed_in.load(Ordering::SeqCst)
@@ -851,6 +940,15 @@ impl YouTubeService {
                 self.upload_one(&path, &stop).await;
                 *self.current.lock_or_recover() = None;
                 continue;
+            }
+
+            // recordings to edit on disk only (the Edit button), between uploads
+            if self.config().while_playing || !self.recorder.busy() {
+                if let Some(path) = self.next_local(now()) {
+                    self.edit_local_one(&path).await;
+                    *self.current.lock_or_recover() = None;
+                    continue;
+                }
             }
 
             tokio::select! {
@@ -872,6 +970,12 @@ impl YouTubeService {
             Some(e) => e,
             None => return,
         };
+        // already replaced by its edited version? (also brings its summary onto that timeline)
+        let f = file.clone();
+        let mark = tokio::task::spawn_blocking(move || edit_mark(&f))
+            .await
+            .ok()
+            .flatten();
         let f = file.clone();
         let mut info = match tokio::task::spawn_blocking(move || describe_recording(&f)).await {
             Ok(info) => info,
@@ -918,14 +1022,23 @@ impl YouTubeService {
             return;
         }
 
-        // the edited copy (loading screen cut, panels), made once and kept until uploaded
+        // the edited video (loading screen cut, panels): made once, either a copy kept until
+        // uploaded or the recording itself, replaced
         let mut upload_file = file.clone();
-        if self.config().edit_video || entry.edit.is_some() {
-            match self.edited(path, &entry, &mut info, &lookup).await {
+        if self.config().edit_video || entry.edit.is_some() || mark.is_some() {
+            let in_place = self.config().edit_in_place();
+            match self
+                .edited(path, &entry, &mut info, &lookup, mark, in_place)
+                .await
+            {
                 Ok(Some(e)) => upload_file = PathBuf::from(&e.file),
                 Ok(None) => {}
                 Err(EditWait::Later(m)) => {
                     self.edit_book(|b| b.defer(path, &m, now() + 10 * 60));
+                    return;
+                }
+                Err(EditWait::Soon(m)) => {
+                    self.edit_book(|b| b.defer(path, &m, now()));
                     return;
                 }
                 Err(EditWait::Failed(m)) => {
@@ -1026,6 +1139,37 @@ impl YouTubeService {
                     }
                 }
                 if let Some(e) = edited {
+                    // a copy uploaded because the recording could not be replaced before: try
+                    // again now, so the recording on disk is the uploaded video
+                    let e = if !e.in_place && self.config().edit_in_place() {
+                        match self.put_in_place(path, e.clone()).await {
+                            Ok(placed) => {
+                                let size = std::fs::metadata(path).map(|m| m.len()).ok();
+                                self.edit_book(|b| {
+                                    if let Some(x) =
+                                        b.entries.iter_mut().find(|x| same_path(&x.path, path))
+                                    {
+                                        x.size = size.unwrap_or(x.size);
+                                    }
+                                });
+                                placed
+                            }
+                            Err(m) => {
+                                self.edit_book(|b| {
+                                    if let Some(x) =
+                                        b.entries.iter_mut().find(|x| same_path(&x.path, path))
+                                    {
+                                        x.message = Some(format!(
+                                            "Uploaded, but the recording on disk was not replaced with the edited video: {m}"
+                                        ));
+                                    }
+                                });
+                                e
+                            }
+                        }
+                    } else {
+                        e
+                    };
                     remove_edited(&e);
                 }
             }
@@ -1073,71 +1217,125 @@ impl YouTubeService {
         });
     }
 
-    /// The edited copy to upload, made now if need be; `info` is moved onto its timeline (the
-    /// chapters and length, for the description). Ok(None): upload the recording as it is.
+    /// The edited video to upload, made now if need be; `info` is moved onto its timeline (the
+    /// chapters and length, for the description) unless it already describes it. `mark`: the
+    /// recording was already replaced by its edited version, so it is uploaded as it is.
+    /// `in_place`: a new edit replaces the recording. Ok(None): upload the recording as it is.
     async fn edited(
         &self,
         path: &str,
         entry: &UploadEntry,
         info: &mut GameInfo,
         lookup: &Lookup,
+        mark: Option<EditMark>,
+        in_place: bool,
     ) -> Result<Option<Edited>, EditWait> {
-        let video_time = info.game_start_s.is_some();
         if let Some(e) = entry.edit.clone().filter(|e| Path::new(&e.file).is_file()) {
-            shift_info(info, &e, video_time);
+            if e.in_place {
+                // the recording itself: described on the edited timeline already
+                return Ok(Some(e));
+            }
+            if mark.is_none() {
+                // a copy made earlier
+                shift_info(info, e.cut, e.game_start);
+                if !in_place {
+                    return Ok(Some(e));
+                }
+                let _guard = self.editing.lock().await;
+                return Ok(Some(match self.put_in_place(path, e.clone()).await {
+                    Ok(placed) => {
+                        self.edit_book(|b| b.set_edit(path, Some(placed.clone())));
+                        placed
+                    }
+                    Err(m) => {
+                        log::warn!("youtube: {m}; uploading the edited copy");
+                        e
+                    }
+                }));
+            }
+            // the recording was edited on disk since (the Edit button): the copy is not needed
+            remove_edited(&e);
+            self.edit_book(|b| b.set_edit(path, None));
+        }
+
+        let title = metadata::title(info);
+        if let Some(m) = mark {
+            // already edited: upload it as it is, with a thumbnail when the game's data is there
+            self.edit_book(|b| b.processing(path));
+            let thumb = self.thumbnail_only(path, info, lookup, &title).await;
+            let e = Edited {
+                file: path.to_string(),
+                cut: m.cut,
+                game_start: m.game_start,
+                thumb,
+                in_place: true,
+            };
+            self.remember_edited(path, Some(m));
+            self.edit_book(|b| b.set_edit(path, Some(e.clone())));
             return Ok(Some(e));
         }
-        let title = metadata::title(info);
+
+        let _guard = self.editing.lock().await;
+        // edited on disk while this upload was being described
+        let f = PathBuf::from(path);
+        if tokio::task::spawn_blocking(move || edit_mark(&f))
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            return Err(EditWait::Soon(
+                "The recording was just edited; starting over".into(),
+            ));
+        }
         self.edit_book(|b| b.processing(path));
         self.set_stage(path, &title, "Getting the game's data from Riot…");
-
-        // the overlay's data: none when the game is not known to Match Stats or Riot
-        let mut page: Option<(serde_json::Value, overlay::Lane, Vec<overlay::Notice>)> = None;
-        if let Lookup::Found {
-            game_id,
-            champion_id,
-            ..
-        } = lookup
-        {
-            match self.game_data(*game_id).await {
-                Ok(game) => match overlay::lane(&game["match"], *champion_id) {
-                    Some(lane) => {
-                        let st = self
-                            .static_data(game["match"]["gameVersion"].as_str().unwrap_or(""))
-                            .await
-                            .map_err(|e| EditWait::Failed(format!("Data Dragon: {e:#}")))?;
-                        let notices = overlay::notices(&game["timeline"], &lane, |i| st.is_completed(i));
-                        let mut data = overlay::page_data(&game, &lane, &notices, &st);
-                        data["thumb"] = json!({
-                            "result": info.result,
-                            "lp": metadata::thumb_change_text(info),
-                            // "Gold III, 1 LP": the rank after the game
-                            "rank": info.rank_after,
-                            // "Name#TAG" when played on an alt account
-                            "alt": info.alt_account,
-                        });
-                        page = Some((data, lane, notices));
-                    }
-                    None => log::warn!("youtube: {path}: champion {champion_id} not in game {game_id}"),
-                },
-                Err(RiotError::NoKey) => {
-                    return Err(EditWait::Later("Waiting for a Riot API key (YouTube page) to draw the overlay".into()))
-                }
-                Err(RiotError::KeyRejected) => {
-                    return Err(EditWait::Later(
-                        "Riot did not accept the API key; paste a fresh one on the YouTube page to continue".into(),
-                    ))
-                }
-                Err(RiotError::NotFound(id)) => log::warn!("youtube: {path}: Riot has no game {id}; no overlay"),
-                Err(e) => return Err(EditWait::Failed(e.to_string())),
-            }
-        } else {
-            log::info!(
-                "youtube: {path}: game not found in Match Stats; cutting the loading screen only"
-            );
-        }
+        let page = self.page(path, lookup).await?;
+        let page = page.map(|(mut data, lane, notices)| {
+            data["thumb"] = thumb_data(info);
+            (data, lane, notices)
+        });
 
         self.set_stage(path, &title, "Editing the video (loading screen, panels)…");
+        let edited = self.make(path, info, page, true).await?;
+        log::info!(
+            "youtube: edited {path} -> {} (cut {:.1} s)",
+            edited.file,
+            edited.cut
+        );
+        let edited = if in_place {
+            self.set_stage(
+                path,
+                &title,
+                "Replacing the recording with the edited video…",
+            );
+            match self.put_in_place(path, edited.clone()).await {
+                Ok(placed) => placed,
+                Err(m) => {
+                    // uploaded from the copy; replaced once the upload is done, if it can be
+                    log::warn!("youtube: {m}; uploading the edited copy");
+                    edited
+                }
+            }
+        } else {
+            edited
+        };
+        self.edit_book(|b| {
+            b.set_edit(path, Some(edited.clone()));
+            b.set_session(path, None);
+        });
+        shift_info(info, edited.cut, edited.game_start);
+        Ok(Some(edited))
+    }
+
+    /// Cut and draw the recording into a copy beside it (blocking work, off the runtime).
+    async fn make(
+        &self,
+        path: &str,
+        info: &GameInfo,
+        page: Option<Page>,
+        thumbnail: bool,
+    ) -> Result<Edited, EditWait> {
         let src = PathBuf::from(path);
         let known_start = info.game_start_s;
         let chapters: Vec<(f64, String)> = info
@@ -1145,25 +1343,335 @@ impl YouTubeService {
             .iter()
             .map(|c| (c.start, c.title.clone()))
             .collect();
-        let job =
-            tokio::task::spawn_blocking(move || make_edited(&src, known_start, chapters, page))
-                .await
-                .map_err(|e| EditWait::Failed(e.to_string()))?;
-        let edited = match job {
-            Ok(e) => e,
-            Err(e) => return Err(EditWait::Failed(format!("{e:#}"))),
-        };
-        log::info!(
-            "youtube: edited {path} -> {} (cut {:.1} s)",
-            edited.file,
-            edited.cut
+        tokio::task::spawn_blocking(move || {
+            make_edited(&src, known_start, chapters, page, thumbnail)
+        })
+        .await
+        .map_err(|e| EditWait::Failed(e.to_string()))?
+        .map_err(|e| EditWait::Failed(format!("{e:#}")))
+    }
+
+    /// Replace the recording with an edited copy, once the copy checks out. Err: why not; the
+    /// copy and the recording are then as they were.
+    async fn put_in_place(&self, path: &str, copy: Edited) -> Result<Edited, String> {
+        let src = PathBuf::from(path);
+        let placed = tokio::task::spawn_blocking(move || apply_in_place(&src, &copy))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("{e:#}"))?;
+        log::info!("youtube: {path} replaced by its edited version");
+        self.remember_edited(
+            path,
+            Some(EditMark {
+                cut: placed.cut,
+                game_start: placed.game_start,
+            }),
         );
-        self.edit_book(|b| {
-            b.set_edit(path, Some(edited.clone()));
-            b.set_session(path, None);
+        Ok(placed)
+    }
+
+    /// The overlay's data: none when the game is not known to Match Stats or Riot.
+    async fn page(&self, path: &str, lookup: &Lookup) -> Result<Option<Page>, EditWait> {
+        let Lookup::Found {
+            game_id,
+            champion_id,
+            ..
+        } = lookup
+        else {
+            log::info!(
+                "youtube: {path}: game not found in Match Stats; cutting the loading screen only"
+            );
+            return Ok(None);
+        };
+        match self.game_data(*game_id).await {
+            Ok(game) => match overlay::lane(&game["match"], *champion_id) {
+                Some(lane) => {
+                    let st = self
+                        .static_data(game["match"]["gameVersion"].as_str().unwrap_or(""))
+                        .await
+                        .map_err(|e| EditWait::Failed(format!("Data Dragon: {e:#}")))?;
+                    let notices =
+                        overlay::notices(&game["timeline"], &lane, |i| st.is_completed(i));
+                    let data = overlay::page_data(&game, &lane, &notices, &st);
+                    Ok(Some((data, lane, notices)))
+                }
+                None => {
+                    log::warn!("youtube: {path}: champion {champion_id} not in game {game_id}");
+                    Ok(None)
+                }
+            },
+            Err(RiotError::NoKey) => Err(EditWait::Later(
+                "Waiting for a Riot API key (YouTube page) to draw the overlay".into(),
+            )),
+            Err(RiotError::KeyRejected) => Err(EditWait::Later(
+                "Riot did not accept the API key; paste a fresh one on the YouTube page to continue"
+                    .into(),
+            )),
+            Err(RiotError::NotFound(id)) => {
+                log::warn!("youtube: {path}: Riot has no game {id}; no overlay");
+                Ok(None)
+            }
+            Err(e) => Err(EditWait::Failed(e.to_string())),
+        }
+    }
+
+    /// The thumbnail alone, for a recording edited earlier; none when the game's data can't be
+    /// had (the upload goes ahead without it).
+    async fn thumbnail_only(
+        &self,
+        path: &str,
+        info: &GameInfo,
+        lookup: &Lookup,
+        title: &str,
+    ) -> Option<String> {
+        self.set_stage(path, title, "Drawing the thumbnail…");
+        let (mut data, _, _) = match self.page(path, lookup).await {
+            Ok(Some(p)) => p,
+            Ok(None) => return None,
+            Err(EditWait::Later(m) | EditWait::Soon(m) | EditWait::Failed(m)) => {
+                log::warn!("youtube: no thumbnail for {path}: {m}");
+                return None;
+            }
+        };
+        data["thumb"] = thumb_data(info);
+        let src = PathBuf::from(path);
+        tokio::task::spawn_blocking(move || {
+            let dir = edit_dir(&src);
+            let stem = file_stem(&src);
+            let jpg = dir.join(format!("{stem}.thumb.jpg"));
+            let work = dir.join(&stem);
+            let made = std::fs::create_dir_all(&work)
+                .map_err(anyhow::Error::from)
+                .and_then(|_| make_thumbnail(&work.join("thumb"), &data, &jpg));
+            let _ = std::fs::remove_dir_all(&work);
+            match made {
+                Ok(()) => Some(jpg.display().to_string()),
+                Err(e) => {
+                    log::warn!("youtube: thumbnail for {}: {e:#}", src.display());
+                    None
+                }
+            }
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    // ---- editing on disk only (the Edit button) ----
+
+    /// Queue a recording to be replaced by its edited version, without uploading it.
+    pub fn edit_locally(&self, path: &str) -> Result<()> {
+        let p = Path::new(path);
+        if !p.is_file() {
+            bail!("{path} no longer exists");
+        }
+        let in_folder = p.parent().is_some_and(|d| {
+            same_path(
+                &d.display().to_string(),
+                &self.recorder_folder().display().to_string(),
+            )
         });
-        shift_info(info, &edited, video_time);
-        Ok(Some(edited))
+        let known = self.book.lock_or_recover().get(path).is_some();
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if !(in_folder || known) || !name.ends_with(".mp4") || name.ends_with(".tmp.mp4") {
+            bail!("not a recording: {path}");
+        }
+        if self
+            .recorder
+            .get()
+            .current_file
+            .as_deref()
+            .is_some_and(|c| same_path(c, path))
+        {
+            bail!("that game is still being recorded");
+        }
+        if !self.running.load(Ordering::SeqCst) {
+            bail!("turn YouTube Uploads on in Features to edit recordings");
+        }
+        {
+            let mut local = self.local.lock_or_recover();
+            match local.iter_mut().find(|l| same_path(&l.path, path)) {
+                Some(l) if l.state == LocalEditState::Failed => {
+                    l.state = LocalEditState::Queued;
+                    l.message = None;
+                    l.retry_after = None;
+                }
+                Some(_) => {}
+                None => local.push(LocalEdit {
+                    path: path.to_string(),
+                    state: LocalEditState::Queued,
+                    message: None,
+                    retry_after: None,
+                }),
+            }
+        }
+        self.wake();
+        Ok(())
+    }
+
+    fn next_local(&self, now: i64) -> Option<String> {
+        self.local
+            .lock_or_recover()
+            .iter()
+            .find(|l| l.state == LocalEditState::Queued && l.retry_after.is_none_or(|t| t <= now))
+            .map(|l| l.path.clone())
+    }
+
+    fn set_local(&self, path: &str, f: impl FnOnce(&mut LocalEdit)) {
+        if let Some(l) = self
+            .local
+            .lock_or_recover()
+            .iter_mut()
+            .find(|l| same_path(&l.path, path))
+        {
+            f(l);
+        }
+    }
+
+    async fn edit_local_one(&self, path: &str) {
+        self.set_local(path, |l| {
+            l.state = LocalEditState::Editing;
+            l.message = None;
+        });
+        match self.edit_local(path).await {
+            Ok(()) => self
+                .local
+                .lock_or_recover()
+                .retain(|l| !same_path(&l.path, path)),
+            Err(EditWait::Later(m)) => self.set_local(path, |l| {
+                l.state = LocalEditState::Queued;
+                l.message = Some(m);
+                l.retry_after = Some(now() + 2 * 60);
+            }),
+            Err(EditWait::Soon(m)) => self.set_local(path, |l| {
+                l.state = LocalEditState::Queued;
+                l.message = Some(m);
+                l.retry_after = None;
+            }),
+            Err(EditWait::Failed(m)) => {
+                log::warn!("youtube: editing {path} on disk: {m}");
+                self.set_local(path, |l| {
+                    l.state = LocalEditState::Failed;
+                    l.message = Some(m);
+                })
+            }
+        }
+    }
+
+    async fn edit_local(&self, path: &str) -> Result<(), EditWait> {
+        let file = PathBuf::from(path);
+        if !file.is_file() {
+            return Err(EditWait::Failed("the file no longer exists".into()));
+        }
+        if self
+            .recorder
+            .get()
+            .current_file
+            .as_deref()
+            .is_some_and(|c| same_path(c, path))
+        {
+            return Err(EditWait::Later(
+                "Waiting for the game to finish recording".into(),
+            ));
+        }
+        let _guard = self.editing.lock().await;
+        let f = file.clone();
+        if let Some(m) = tokio::task::spawn_blocking(move || edit_mark(&f))
+            .await
+            .ok()
+            .flatten()
+        {
+            self.remember_edited(path, Some(m));
+            return Ok(());
+        }
+        // an upload's edited copy, made earlier: put that in place instead of editing again
+        let copy = self
+            .book
+            .lock_or_recover()
+            .get(path)
+            .and_then(|e| e.edit.clone())
+            .filter(|e| !e.in_place && Path::new(&e.file).is_file());
+        if let Some(copy) = copy {
+            let placed = self
+                .put_in_place(path, copy)
+                .await
+                .map_err(EditWait::Failed)?;
+            self.edit_book(|b| b.set_edit(path, Some(placed)));
+            return Ok(());
+        }
+
+        let f = file.clone();
+        let mut info = tokio::task::spawn_blocking(move || describe_recording(&f))
+            .await
+            .map_err(|e| EditWait::Failed(e.to_string()))?;
+        let lookup = self
+            .enrich(&mut info, &self.history(), &mut HashMap::new())
+            .await;
+        // Match Stats records a game a minute or two after it ends: wait for it, for the panels
+        let age = std::fs::metadata(&file)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .unwrap_or(Duration::MAX);
+        if matches!(lookup, Lookup::NotFound) && age < LP_WAIT {
+            return Err(EditWait::Later(
+                "Waiting for Match Stats to record the game".into(),
+            ));
+        }
+        let title = metadata::title(&info);
+        self.set_stage(path, &title, "Getting the game's data from Riot…");
+        let page = self.page(path, &lookup).await?;
+        self.set_stage(
+            path,
+            &title,
+            "Editing the video on disk (loading screen, panels)…",
+        );
+        let copy = self.make(path, &info, page, false).await?;
+        match self.put_in_place(path, copy.clone()).await {
+            Ok(_) => Ok(()),
+            Err(m) => {
+                remove_edited(&copy);
+                Err(EditWait::Failed(m))
+            }
+        }
+    }
+
+    /// Edited copies and work folders left behind (an older version, a crash, uploads taken
+    /// off the queue): everything in the edit folder no upload still needs.
+    fn sweep_edit_dir(&self) {
+        let dir = self.recorder_folder().join(EDIT_DIR);
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            return;
+        };
+        let needed: Vec<String> = self
+            .book
+            .lock_or_recover()
+            .entries
+            .iter()
+            .filter_map(|e| e.edit.as_ref())
+            .flat_map(|e| std::iter::once(e.file.clone()).chain(e.thumb.clone()))
+            .collect();
+        for entry in rd.filter_map(|e| e.ok()) {
+            let p = entry.path();
+            let s = p.display().to_string();
+            if needed.iter().any(|n| same_path(n, &s)) {
+                continue;
+            }
+            let gone = if p.is_dir() {
+                std::fs::remove_dir_all(&p)
+            } else {
+                std::fs::remove_file(&p)
+            };
+            match gone {
+                Ok(()) => log::info!("youtube: removed leftover {s}"),
+                Err(e) => log::warn!("youtube: removing leftover {s}: {e}"),
+            }
+        }
+        let _ = std::fs::remove_dir(&dir); // only when empty
     }
 
     /// Riot's data for a game: the match and its timeline.
@@ -1450,14 +1958,16 @@ pub fn describe_recording(p: &Path) -> GameInfo {
     info
 }
 
-/// Move a recording's description onto the edited copy's timeline.
-fn shift_info(info: &mut GameInfo, e: &Edited, video_time: bool) {
+/// Move a recording's description onto the edited video's timeline: `cut` seconds off the
+/// start, the game clock at 0:00 `game_start` seconds into the recording.
+fn shift_info(info: &mut GameInfo, cut: f64, game_start: Option<f64>) {
+    let video_time = info.game_start_s.is_some();
     let chapters: Vec<(f64, String)> = info
         .chapters
         .iter()
         .map(|c| (c.start, c.title.clone()))
         .collect();
-    let shifted = edit::shift_chapters(&chapters, e.cut, e.game_start.unwrap_or(e.cut), video_time);
+    let shifted = edit::shift_chapters(&chapters, cut, game_start.unwrap_or(cut), video_time);
     for (c, (t, title)) in info.chapters.iter_mut().zip(
         shifted
             .iter()
@@ -1467,11 +1977,38 @@ fn shift_info(info: &mut GameInfo, e: &Edited, video_time: bool) {
         c.title = title.clone();
     }
     info.chapters.retain(|c| c.start.is_finite());
-    info.duration_s = (info.duration_s - e.cut).max(0.0);
+    info.duration_s = (info.duration_s - cut).max(0.0);
+    info.game_start_s = info.game_start_s.map(|g| g - cut);
 }
 
+/// What the thumbnail shows besides the champions.
+fn thumb_data(info: &GameInfo) -> Value {
+    json!({
+        "result": info.result,
+        "lp": metadata::thumb_change_text(info),
+        // "Gold III, 1 LP": the rank after the game
+        "rank": info.rank_after,
+        // "Name#TAG" when played on an alt account
+        "alt": info.alt_account,
+    })
+}
+
+/// A path as a key: without regard to case or slash direction, as [`same_path`] compares.
+fn path_key(path: &str) -> String {
+    path.replace('/', "\\").to_lowercase()
+}
+
+fn file_stem(p: &Path) -> String {
+    p.file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("recording")
+        .to_string()
+}
+
+/// Delete an edited copy and its thumbnail; the recording itself (an edit in place) stays.
 fn remove_edited(e: &Edited) {
-    for f in std::iter::once(&e.file).chain(e.thumb.as_ref()) {
+    let file = (!e.in_place).then_some(&e.file);
+    for f in file.into_iter().chain(e.thumb.as_ref()) {
         let f = Path::new(f);
         if f.exists() {
             match std::fs::remove_file(f) {
@@ -1480,6 +2017,72 @@ fn remove_edited(e: &Edited) {
             }
         }
     }
+}
+
+/// How the recording was edited, if it already is its edited version: the tag in the file
+/// says so, or (the file can't be read) the game summary. A summary still on the recording's
+/// timeline (overseer closed between replacing the video and updating it) is moved now.
+fn edit_mark(src: &Path) -> Option<EditMark> {
+    let summary = game_info::read(src);
+    let tagged = edit::probe(src).ok().and_then(|i| i.edited);
+    match (tagged, summary) {
+        (Some(m), Some(s)) if s.edited.is_none() => {
+            if let Err(e) = mark_summary(src, m) {
+                log::warn!("youtube: updating the summary of {}: {e:#}", src.display());
+            }
+            Some(m)
+        }
+        (Some(m), _) => Some(m),
+        (None, s) => s.and_then(|s| s.edited),
+    }
+}
+
+/// Move the game summary beside the recording onto the edited video's timeline, and mark it.
+/// Done once: a marked summary is left alone.
+fn mark_summary(src: &Path, mark: EditMark) -> Result<()> {
+    let Some(mut info) = game_info::read(src) else {
+        return Ok(());
+    };
+    if info.edited.is_some() {
+        return Ok(());
+    }
+    shift_info(&mut info, mark.cut, mark.game_start);
+    info.edited = Some(mark);
+    let path = game_info::sidecar_path(src);
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&info)?)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+/// Replace the recording with its edited copy (blocking): checked first, renamed over it, then
+/// the game summary moved onto the new timeline and the recorder's leftover chapters file (in
+/// the old timeline; the chapters are in the video now) removed.
+fn apply_in_place(src: &Path, copy: &Edited) -> Result<Edited> {
+    let original = edit::probe(src).context("reading the recording")?;
+    if original.edited.is_some() {
+        remove_edited(copy);
+        bail!("{} was already edited", src.display());
+    }
+    let file = Path::new(&copy.file);
+    edit::verify(file, &original, copy.cut)?;
+    edit::replace(src, file)?;
+    let mark = EditMark {
+        cut: copy.cut,
+        game_start: copy.game_start,
+    };
+    if let Err(e) = mark_summary(src, mark) {
+        log::warn!("youtube: updating the summary of {}: {e:#}", src.display());
+    }
+    let chapters = src.with_file_name(format!("{}.chapters.txt", file_stem(src)));
+    if chapters.is_file() {
+        let _ = std::fs::remove_file(&chapters);
+    }
+    Ok(Edited {
+        file: src.display().to_string(),
+        in_place: true,
+        ..copy.clone()
+    })
 }
 
 /// Draw the thumbnail (the `thumb` panel) into `work` and save it as a 1280x720 JPEG at `out`,
@@ -1514,11 +2117,13 @@ fn make_thumbnail(work: &Path, data: &serde_json::Value, out: &Path) -> Result<(
     Ok(())
 }
 
-/// Where edited copies are made: a folder beside the recordings, on the same drive.
+/// The folder beside the recordings where edited copies are made.
+const EDIT_DIR: &str = ".overseer-upload";
+
+/// Where edited copies are made: a folder beside the recordings, on the same drive, so a copy
+/// can replace its recording by a rename.
 fn edit_dir(src: &Path) -> PathBuf {
-    src.parent()
-        .unwrap_or(Path::new("."))
-        .join(".overseer-upload")
+    src.parent().unwrap_or(Path::new(".")).join(EDIT_DIR)
 }
 
 /// Cut the loading screen and draw the panels (blocking: ffmpeg and Edge).
@@ -1526,9 +2131,13 @@ fn make_edited(
     src: &Path,
     known_start: Option<f64>,
     chapters: Vec<(f64, String)>,
-    page: Option<(serde_json::Value, overlay::Lane, Vec<overlay::Notice>)>,
+    page: Option<Page>,
+    thumbnail: bool,
 ) -> Result<Edited> {
     let info = edit::probe(src)?;
+    if info.edited.is_some() {
+        bail!("{} is already edited", src.display());
+    }
     let kf = edit::keyframes(src)?;
     let cut = edit::cut_point(&kf, known_start);
     // older recordings: the scene-change keyframe is where the game clock starts
@@ -1601,7 +2210,7 @@ fn make_edited(
 
     // the thumbnail; a failure only costs the thumbnail
     let mut thumb = None;
-    if let Some((data, _, _)) = &page {
+    if let (Some((data, _, _)), true) = (&page, thumbnail) {
         let jpg = dir.join(format!("{stem}.thumb.jpg"));
         match make_thumbnail(&work.join("thumb"), data, &jpg) {
             Ok(()) => thumb = Some(jpg.display().to_string()),
@@ -1624,6 +2233,7 @@ fn make_edited(
         overlays,
         blur,
         chapters: shifted,
+        mark: EditMark { cut, game_start },
     };
     let made = edit::make(&job, &info);
     let _ = std::fs::remove_dir_all(&work);
@@ -1633,6 +2243,7 @@ fn make_edited(
         cut,
         game_start,
         thumb,
+        in_place: false,
     })
 }
 
@@ -1665,6 +2276,163 @@ async fn fetch_static(http: &reqwest::Client, game_version: &str) -> Result<over
 #[cfg(test)]
 mod edit_tests {
     use super::*;
+
+    use crate::application::features::recorder::game_info::ChapterMark;
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("overseer-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn summary(duration: f64) -> GameInfo {
+        GameInfo {
+            champion: "Jinx".into(),
+            game_start_s: Some(3.0),
+            started_at: "2026-12-14T20:31:00+01:00".into(),
+            duration_s: duration,
+            chapters: vec![
+                ChapterMark {
+                    start: 0.0,
+                    title: "Start".into(),
+                },
+                ChapterMark {
+                    start: 5.0,
+                    title: "Kill".into(),
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_summary_moves_to_the_edited_timeline_once() {
+        let dir = temp("mark-summary");
+        let video = dir.join("2026-12-14_20-31 Jinx.mp4");
+        std::fs::write(&video, b"not a video").unwrap();
+        game_info::write(&video, &summary(8.0)).unwrap();
+        let mark = EditMark {
+            cut: 3.0,
+            game_start: Some(3.0),
+        };
+        mark_summary(&video, mark).unwrap();
+        mark_summary(&video, mark).unwrap(); // a second time changes nothing
+        let s = game_info::read(&video).unwrap();
+        assert_eq!(s.edited, Some(mark));
+        assert_eq!(s.duration_s, 5.0);
+        assert_eq!(s.game_start_s, Some(0.0));
+        assert_eq!(
+            s.chapters
+                .iter()
+                .map(|c| (c.start, c.title.as_str()))
+                .collect::<Vec<_>>(),
+            [(0.0, "Start"), (2.0, "Kill")]
+        );
+        // the file can't be read, the summary says it is edited: edited
+        assert_eq!(edit_mark(&video), Some(mark));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_edit_in_place_is_never_deleted() {
+        let dir = temp("remove-edited");
+        let video = dir.join("a.mp4");
+        let thumb = dir.join("a.thumb.jpg");
+        std::fs::write(&video, b"v").unwrap();
+        std::fs::write(&thumb, b"t").unwrap();
+        remove_edited(&Edited {
+            file: video.display().to_string(),
+            cut: 1.0,
+            game_start: None,
+            thumb: Some(thumb.display().to_string()),
+            in_place: true,
+        });
+        assert!(video.is_file() && !thumb.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn have_ffmpeg() -> bool {
+        ["ffmpeg", "ffprobe"].iter().all(|t| {
+            std::process::Command::new(t)
+                .arg("-version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+        })
+    }
+
+    /// A tiny synthetic recording is cut, checked and put in its own place; it is then never
+    /// edited again. Skipped without ffmpeg.
+    #[test]
+    fn a_recording_is_replaced_by_its_edit_once() {
+        if !have_ffmpeg() {
+            eprintln!("no ffmpeg on PATH; skipped");
+            return;
+        }
+        let dir = temp("edit-in-place");
+        let video = dir.join("2026-12-14_20-31 Jinx.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-v", "error", "-y"])
+            .args(["-f", "lavfi", "-i", "testsrc=size=320x240:rate=30"])
+            .args(["-f", "lavfi", "-i", "sine=frequency=440"])
+            .args(["-t", "8", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .args([
+                "-g",
+                "30",
+                "-keyint_min",
+                "30",
+                "-sc_threshold",
+                "0",
+                "-c:a",
+                "aac",
+            ])
+            .arg(&video)
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        game_info::write(&video, &summary(8.0)).unwrap();
+        std::fs::write(
+            dir.join("2026-12-14_20-31 Jinx.chapters.txt"),
+            ";FFMETADATA1\n",
+        )
+        .unwrap();
+        let modified = std::fs::metadata(&video).unwrap().modified().unwrap();
+        assert_eq!(edit_mark(&video), None);
+
+        let chapters = vec![(0.0, "Start".to_string()), (5.0, "Kill".to_string())];
+        let copy = make_edited(&video, Some(3.0), chapters.clone(), None, false).unwrap();
+        assert!((copy.cut - 3.0).abs() < 0.05, "{copy:?}");
+        let placed = apply_in_place(&video, &copy).unwrap();
+        assert!(placed.in_place && same_path(&placed.file, &video.display().to_string()));
+        assert!(
+            !Path::new(&copy.file).exists(),
+            "the copy became the recording"
+        );
+        assert!(!dir.join("2026-12-14_20-31 Jinx.chapters.txt").exists());
+        assert_eq!(
+            std::fs::metadata(&video).unwrap().modified().unwrap(),
+            modified
+        );
+
+        let info = edit::probe(&video).unwrap();
+        assert!((info.duration - 5.0).abs() < 0.5, "{}", info.duration);
+        let mark = info.edited.expect("tagged");
+        assert!((mark.cut - copy.cut).abs() < 1e-3);
+        let (_, ch) = probe::probe(&video).unwrap();
+        assert_eq!(ch.len(), 2);
+        assert!((ch[1].start - (5.0 - copy.cut)).abs() < 0.01, "{ch:?}");
+        let s = game_info::read(&video).unwrap();
+        assert!(s.edited.is_some() && (s.duration_s - (8.0 - copy.cut)).abs() < 1e-6);
+
+        // never twice
+        assert!(edit_mark(&video).is_some());
+        assert!(make_edited(&video, Some(3.0), chapters, None, false).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Draws the thumbnail of a real game: OVERSEER_THUMB_TEST="<out.jpg>|<platform>|<game id>|<champion id>".
     #[tokio::test]
@@ -1726,6 +2494,7 @@ mod edit_tests {
                 info.game_start_s,
                 chapters,
                 Some((data, lane, notices)),
+                true,
             )
         })
         .await

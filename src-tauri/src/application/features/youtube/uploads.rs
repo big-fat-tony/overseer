@@ -50,7 +50,8 @@ pub struct UploadEntry {
     /// before overseer kept track of channels (see [`UploadBook::legacy_ids`]).
     #[serde(default)]
     pub channel: Option<String>,
-    /// The edited copy being uploaded instead of the recording, once made.
+    /// The edited video being uploaded, once made: a copy beside the recording, or (with
+    /// `in_place`) the recording itself after it was replaced.
     #[serde(default)]
     pub edit: Option<Edited>,
     /// YouTube has processed the video and kept it (see [`UploadBook::apply_checks`]).
@@ -70,6 +71,10 @@ pub struct Edited {
     /// The thumbnail to set once the video is up.
     #[serde(default)]
     pub thumb: Option<String>,
+    /// `file` is the recording itself, replaced by its edited version: never deleted, and
+    /// never edited or shifted again.
+    #[serde(default)]
+    pub in_place: bool,
 }
 
 impl UploadEntry {
@@ -300,6 +305,15 @@ impl UploadBook {
             }
             e.bytes_sent = sent;
         }
+    }
+
+    /// Every uploaded video of this channel, confirmed or not: a confirmed video can still be
+    /// deleted later, in YouTube Studio.
+    pub fn uploaded_ids(&self) -> Vec<String> {
+        self.mine()
+            .filter(|e| e.state == UploadState::Done)
+            .filter_map(|e| e.video_id.clone())
+            .collect()
     }
 
     /// Uploaded videos of this channel whose fate on YouTube is not known yet.

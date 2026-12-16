@@ -12,6 +12,37 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::application::features::recorder::game_info::EditMark;
+
+/// The MP4 tag an edited video carries, so it is never edited again whatever else is lost.
+pub const TAG: &str = "overseer_edit";
+
+/// The tag's value: "v1 cut=79.200 game_start=79.000" (`game_start=none` when not known).
+pub fn tag_value(m: &EditMark) -> String {
+    let gs = m
+        .game_start
+        .map(|g| format!("{g:.3}"))
+        .unwrap_or_else(|| "none".into());
+    format!("v1 cut={:.3} game_start={gs}", m.cut)
+}
+
+/// The mark in a tag's value; any value at all means the video was edited, so one that can't
+/// be read still gives a mark (with nothing cut).
+pub fn parse_tag(v: &str) -> EditMark {
+    let mut m = EditMark {
+        cut: 0.0,
+        game_start: None,
+    };
+    for part in v.split_whitespace() {
+        if let Some(c) = part.strip_prefix("cut=") {
+            m.cut = c.parse().unwrap_or(0.0);
+        } else if let Some(g) = part.strip_prefix("game_start=") {
+            m.game_start = g.parse().ok();
+        }
+    }
+    m
+}
+
 fn tool(name: &str) -> Command {
     let mut cmd = Command::new(name);
     #[cfg(windows)]
@@ -48,13 +79,15 @@ pub struct VideoInfo {
     pub pix_fmt: String,
     pub bit_rate: u64,
     pub duration: f64,
+    /// The file is already an edited video (see [`TAG`]).
+    pub edited: Option<EditMark>,
 }
 
 pub fn probe(src: &Path) -> Result<VideoInfo> {
     let mut cmd = tool("ffprobe");
     cmd.args(["-v", "error", "-select_streams", "v:0", "-show_entries"])
         .arg(
-            "stream=codec_name,width,height,r_frame_rate,pix_fmt,bit_rate:format=duration,bit_rate",
+            "stream=codec_name,width,height,r_frame_rate,pix_fmt,bit_rate:format=duration,bit_rate:format_tags=overseer_edit",
         )
         .args(["-of", "json"])
         .arg(src);
@@ -75,6 +108,7 @@ pub fn probe(src: &Path) -> Result<VideoInfo> {
             .or_else(|| num(&v["format"]["bit_rate"]))
             .unwrap_or(12e6) as u64,
         duration: num(&v["format"]["duration"]).unwrap_or(0.0),
+        edited: v["format"]["tags"][TAG].as_str().map(parse_tag),
     })
 }
 
@@ -230,6 +264,8 @@ pub struct Job<'a> {
     pub blur: Option<(f64, f64)>,
     /// Chapters in the edited video's time.
     pub chapters: Vec<(f64, String)>,
+    /// Written into the edited video as its [`TAG`].
+    pub mark: EditMark,
 }
 
 fn secs(t: f64) -> String {
@@ -512,9 +548,11 @@ pub fn make(job: &Job, info: &VideoInfo) -> Result<()> {
             "2",
             "-c",
             "copy",
-            "-movflags",
-            "+faststart",
+            "-metadata",
         ])
+        .arg(format!("{TAG}={}", tag_value(&job.mark)))
+        // the tag is not one MP4 knows: written as a custom key
+        .args(["-movflags", "+faststart+use_metadata_tags"])
         .arg(job.out);
         run(cmd, "joining the video").map(|_| ())
     };
@@ -563,6 +601,72 @@ pub fn shift_chapters(
         out[0].0 = 0.0;
     }
     out
+}
+
+/// Check an edited video before it replaces its recording: readable, the same picture, tagged,
+/// and as long as the recording less the cut (give or take a few seconds of rounding at the
+/// ends).
+pub fn verify(edited: &Path, original: &VideoInfo, cut: f64) -> Result<()> {
+    let e = probe(edited).context("reading the edited video")?;
+    let expected = original.duration - cut;
+    if e.edited.is_none() {
+        bail!("the edited video lacks its {TAG} tag");
+    }
+    if e.codec != original.codec || e.width != original.width || e.height != original.height {
+        bail!(
+            "the edited video is {} {}x{}, the recording {} {}x{}",
+            e.codec,
+            e.width,
+            e.height,
+            original.codec,
+            original.width,
+            original.height
+        );
+    }
+    if !(e.duration > 0.0 && (e.duration - expected).abs() <= 3.0) {
+        bail!(
+            "the edited video lasts {:.1} s, expected {:.1} s",
+            e.duration,
+            expected
+        );
+    }
+    Ok(())
+}
+
+/// Put the edited video in the recording's place, under the recording's name: a rename on the
+/// same drive, so at every moment one of the two is there in full. The recording's dates are
+/// kept, so lists sorted by date don't change. On failure (the recording open in a player)
+/// both files are left as they were.
+pub fn replace(original: &Path, edited: &Path) -> Result<()> {
+    if let Ok(meta) = std::fs::metadata(original) {
+        let mut times = std::fs::FileTimes::new();
+        if let Ok(t) = meta.modified() {
+            times = times.set_modified(t);
+        }
+        if let Ok(t) = meta.accessed() {
+            times = times.set_accessed(t);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::FileTimesExt;
+            if let Ok(t) = meta.created() {
+                times = times.set_created(t);
+            }
+        }
+        let set = std::fs::OpenOptions::new()
+            .write(true)
+            .open(edited)
+            .and_then(|f| f.set_times(times));
+        if let Err(e) = set {
+            log::warn!("youtube: keeping the dates of {}: {e}", original.display());
+        }
+    }
+    std::fs::rename(edited, original).with_context(|| {
+        format!(
+            "replacing {} with its edited version (is it open in a player?)",
+            original.display()
+        )
+    })
 }
 
 pub fn edited_name(src: &Path) -> Result<PathBuf> {
@@ -652,6 +756,23 @@ mod tests {
     }
 
     #[test]
+    fn the_tag_round_trips() {
+        let m = EditMark {
+            cut: 79.2,
+            game_start: Some(79.0),
+        };
+        assert_eq!(tag_value(&m), "v1 cut=79.200 game_start=79.000");
+        assert_eq!(parse_tag(&tag_value(&m)), m);
+        let none = EditMark {
+            cut: 0.0,
+            game_start: None,
+        };
+        assert_eq!(parse_tag(&tag_value(&none)), none);
+        // anything at all still means edited
+        assert_eq!(parse_tag("garbled").cut, 0.0);
+    }
+
+    #[test]
     fn chapter_file_escapes_titles() {
         let s = chapter_file(&[(0.0, "Start".into()), (12.5, "Kill; a=b".into())], 20.0);
         assert!(s.starts_with(";FFMETADATA1\n"));
@@ -669,6 +790,7 @@ mod tests {
             pix_fmt: "yuv420p".into(),
             bit_rate: 12_000_000,
             duration: 1746.3,
+            edited: None,
         };
         let o = Overlay {
             png: "runes.png".into(),

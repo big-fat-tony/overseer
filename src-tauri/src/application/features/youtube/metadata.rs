@@ -433,6 +433,7 @@ mod tests {
                 mark(390.0, "Assist: Thresh > Lux"),
                 mark(1860.0, "Victory"),
             ],
+            edited: None,
         }
     }
 

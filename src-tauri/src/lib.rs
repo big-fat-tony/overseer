@@ -217,10 +217,12 @@ pub fn run() {
             youtube_recordings,
             youtube_upload,
             youtube_play,
+            youtube_check_uploads,
             youtube_cleanup_preview,
             youtube_cleanup,
             youtube_retry,
             youtube_reupload,
+            youtube_edit_locally,
             youtube_remove
         ])
         .setup(move |app| setup_services(app, league_pub, ingame_pub))

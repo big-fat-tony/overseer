@@ -17,6 +17,8 @@
         youtubePlay,
         youtubeCleanupPreview,
         youtubeCleanup,
+        youtubeCheckUploads,
+        youtubeEditLocally,
         revealInExplorer,
     } from "$lib/commands.js"
 
@@ -38,6 +40,7 @@
     $: privacy = ["unlisted", "public"].includes($settings.privacy) ? $settings.privacy : "private"
     $: autoUpload = $settings.autoUpload ?? true
     $: editVideo = $settings.editVideo ?? true
+    $: replaceOriginal = $settings.replaceOriginal ?? true
     $: whilePlaying = $settings.whilePlaying ?? false
     $: rankedOnly = $settings.rankedOnly ?? false
     $: mainAccount = $settings.mainAccount ?? ""
@@ -147,6 +150,23 @@
         if (ok) run(() => youtubeReupload(row.path))
     }
 
+    async function editLocally(row) {
+        const ok = await ask(
+            `Edit "${row.title}" on this computer?\n\n` +
+                `The loading screen is cut off and the panels are drawn in, as on YouTube. The edited video replaces ` +
+                `the recording under the same name: the original can't be brought back.`,
+            { title: "Edit the recording", kind: "warning" },
+        )
+        if (ok) run(() => youtubeEditLocally(row.path))
+    }
+
+    function canEdit(row) {
+        const busy = ["processing", "uploading"].includes(row.upload?.state)
+        return row.exists && !row.recording && !row.edited && !busy && (!row.localEdit || row.localEdit.state === "failed")
+    }
+
+    const localLabels = { queued: "Edit queued", editing: "Editing", failed: "Edit failed" }
+
     async function uploadAll() {
         const rows = [...notUploaded].sort((a, b) => a.modified - b.modified) // oldest first
         if (!rows.length) return
@@ -162,6 +182,18 @@
             for (const r of rows) await youtubeUpload(r.path)
             notice = `Queued ${rows.length} recording${rows.length === 1 ? "" : "s"}.`
         })
+    }
+
+    let checking = false
+    async function checkUploads() {
+        checking = true
+        await run(async () => {
+            const gone = await youtubeCheckUploads()
+            notice = gone
+                ? `${gone} video${gone === 1 ? " is" : "s are"} no longer on YouTube: marked failed below, so you can upload ${gone === 1 ? "it" : "them"} again.`
+                : "Every uploaded video is still on YouTube."
+        })
+        checking = false
     }
 
     async function freeSpace() {
@@ -312,7 +344,21 @@
                 </label>
                 <div class="muted small">
                     Cuts off the loading screen, shows the lane's runes and lane gold for the first seconds, and item notices
-                    during the game. Needs a Riot API key for the panels; your recording itself is not changed.
+                    during the game. Needs a Riot API key for the panels.
+                </div>
+            </div>
+
+            <div class="field">
+                <label class="check">
+                    <input type="checkbox" checked={replaceOriginal} disabled={!editVideo}
+                           on:change={(e) => saveSetting("replaceOriginal", e.currentTarget.checked)} />
+                    <span>Replace the recording on this computer with the edited video</span>
+                </label>
+                <div class="muted small">
+                    The edited video overwrites the original recording (same file name), so playing it here shows the cut and
+                    the panels too. The loading screen and the unedited video are gone for good. Off: the edit is a temporary
+                    copy, deleted after the upload, and your recording is not changed. A recording is only ever edited once;
+                    use Edit on a recording to edit one without uploading it.
                 </div>
             </div>
 
@@ -430,6 +476,11 @@
         <div class="settings-card">
             <div class="row center">
                 <h3 class="grow">Recordings</h3>
+                {#if recordings.some((r) => r.upload?.state === "done")}
+                    <button disabled={checking || !status.signedIn}
+                            title="Ask YouTube whether every uploaded video is still there; deleted ones can be uploaded again"
+                            on:click={checkUploads}>{checking ? "Checking…" : "Check YouTube"}</button>
+                {/if}
                 {#if notUploaded.length > 0}
                     <button disabled={!status.signedIn} title="Queue every recording not on this channel, failed ones included" on:click={uploadAll}
                         >Upload all ({notUploaded.length})</button>
@@ -459,8 +510,16 @@
                             {#if row.upload?.message && row.upload.state !== "done"}
                                 <div class="small {row.upload.state === 'failed' ? 'error' : 'muted'}">{row.upload.message}</div>
                             {/if}
+                            {#if row.localEdit?.message}
+                                <div class="small {row.localEdit.state === 'failed' ? 'error' : 'muted'}">{row.localEdit.message}</div>
+                            {/if}
                         </div>
                         <div class="actions">
+                            {#if row.edited}
+                                <span class="badge edited" title="The file on this computer is the edited video">Edited</span>
+                            {:else if row.localEdit}
+                                <span class="badge {row.localEdit.state === 'failed' ? 'failed' : 'processing'}">{localLabels[row.localEdit.state]}</span>
+                            {/if}
                             {#if rowState(row) !== "none"}
                                 <span class="badge {rowState(row)}">
                                     {rowState(row) === "recording" ? "Recording" : stateLabels[rowState(row)]}
@@ -480,6 +539,11 @@
                             {/if}
                             {#if row.upload && row.upload.state !== "done"}
                                 <button title="Take off the queue" on:click={() => run(() => youtubeRemove(row.path))}>✕</button>
+                            {/if}
+                            {#if canEdit(row)}
+                                <button class="link" disabled={!status.running}
+                                        title="Cut the loading screen and draw the panels into this recording on disk, replacing the original, without uploading it"
+                                        on:click={() => editLocally(row)}>Edit</button>
                             {/if}
                             {#if row.exists}
                                 <button class="link" title="Play in your video player" on:click={() => run(() => youtubePlay(row.path))}>Play</button>
@@ -713,6 +777,11 @@
     .badge.uploading, .badge.queued, .badge.processing {
         border-color: #4f9be0;
         color: #4f9be0;
+    }
+
+    .badge.edited {
+        border-color: #a07be0;
+        color: #a07be0;
     }
 
     .badge.failed, .badge.recording {

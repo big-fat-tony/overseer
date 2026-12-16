@@ -78,6 +78,20 @@ pub struct GameInfo {
     pub duration_s: f64,
     #[serde(default)]
     pub chapters: Vec<ChapterMark>,
+    /// Set once the video was replaced by its edited version (loading screen cut, panels drawn
+    /// in): the times above are then the edited video's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited: Option<EditMark>,
+}
+
+/// How an edited video maps onto the recording it replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditMark {
+    /// Seconds cut off the start of the recording.
+    pub cut: f64,
+    /// Seconds into the original recording at which the game clock read 0:00, when known.
+    pub game_start: Option<f64>,
 }
 
 fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -189,6 +203,7 @@ pub fn build(
                 title: c.title.clone(),
             })
             .collect(),
+        edited: None,
     }
 }
 

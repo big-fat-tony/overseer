@@ -86,6 +86,16 @@ pub fn youtube_upload(path: String, yt: State<Arc<YouTubeService>>) -> Result<St
     }
 }
 
+/// Ask YouTube about every uploaded video now; ones deleted or rejected become failed uploads
+/// that can be uploaded again. Returns how many were found gone.
+#[tauri::command]
+pub async fn youtube_check_uploads(yt: State<'_, Arc<YouTubeService>>) -> Result<usize, String> {
+    yt.inner()
+        .check_uploads(true)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
 /// Which uploaded recordings could be deleted from disk, and which are kept and why.
 #[tauri::command]
 pub async fn youtube_cleanup_preview(
@@ -130,4 +140,11 @@ pub fn youtube_retry(path: String, yt: State<Arc<YouTubeService>>) -> bool {
 #[tauri::command]
 pub fn youtube_remove(path: String, yt: State<Arc<YouTubeService>>) -> bool {
     yt.remove(&path)
+}
+
+/// Replace a recording on disk with its edited version (loading screen cut, panels drawn in),
+/// without uploading it. Runs in the uploader, between uploads.
+#[tauri::command]
+pub fn youtube_edit_locally(path: String, yt: State<Arc<YouTubeService>>) -> Result<(), String> {
+    yt.edit_locally(&path).map_err(|e| format!("{e:#}"))
 }

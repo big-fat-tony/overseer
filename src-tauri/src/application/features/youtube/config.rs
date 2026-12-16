@@ -13,6 +13,9 @@ pub struct YouTubeConfig {
     /// `editVideo`: upload an edited copy: the loading screen cut, the rune and lane gold
     /// panels at the start, item notices during the game.
     pub edit_video: bool,
+    /// `replaceOriginal`: with `edit_video`, the edited video replaces the recording on disk
+    /// (same name), so it plays the same locally; the unedited recording is gone.
+    pub replace_original: bool,
     /// `whilePlaying`: edit and upload while a game is being recorded, instead of pausing.
     pub while_playing: bool,
     /// `rankedOnly`: automatic uploads and "Upload all" take ranked games only.
@@ -29,6 +32,7 @@ impl Default for YouTubeConfig {
             privacy: "private".into(),
             auto_upload: true,
             edit_video: true,
+            replace_original: true,
             while_playing: false,
             ranked_only: false,
             main_account: String::new(),
@@ -46,6 +50,11 @@ pub fn privacy(s: &str) -> &'static str {
 }
 
 impl YouTubeConfig {
+    /// Uploads replace the recording on disk with the edited video.
+    pub fn edit_in_place(&self) -> bool {
+        self.edit_video && self.replace_original
+    }
+
     pub fn apply(&mut self, settings: &Value) {
         if let Some(s) = settings.get("clientId").and_then(Value::as_str) {
             self.client_id = s.trim().to_string();
@@ -58,6 +67,9 @@ impl YouTubeConfig {
         }
         if let Some(b) = settings.get("editVideo").and_then(Value::as_bool) {
             self.edit_video = b;
+        }
+        if let Some(b) = settings.get("replaceOriginal").and_then(Value::as_bool) {
+            self.replace_original = b;
         }
         if let Some(b) = settings.get("whilePlaying").and_then(Value::as_bool) {
             self.while_playing = b;

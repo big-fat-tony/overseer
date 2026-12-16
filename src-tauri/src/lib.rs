@@ -38,7 +38,7 @@ use crate::domain::ports::LockfilePort;
 
 /// The settings store, in the app's data folder (tauri-plugin-store resolves relative paths
 /// against `BaseDirectory::AppData`).
-const SETTINGS_STORE: &str = "overseer.json";
+pub(crate) const SETTINGS_STORE: &str = "overseer.json";
 /// What the settings store was called before; copied to `SETTINGS_STORE` once, then left alone.
 const LEGACY_SETTINGS_STORE: &str = "overseer-test.json";
 
@@ -201,6 +201,8 @@ pub fn run() {
             check_update,
             install_update,
             get_current_version,
+            get_update_channel,
+            set_update_channel,
             recorder_status,
             recorder_default_folder,
             reveal_in_explorer,

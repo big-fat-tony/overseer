@@ -12,7 +12,8 @@ use std::str::FromStr;
 use std::sync::Arc;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
-use tauri_plugin_updater::UpdaterExt;
+use tauri_plugin_store::StoreExt;
+use tauri_plugin_updater::{Updater, UpdaterExt};
 
 #[tauri::command]
 pub fn list_features(state: State<Arc<FeatureManager>>) -> Vec<FeatureInfo> {
@@ -122,6 +123,71 @@ pub struct UpdateInfo {
 /// A build made from source would otherwise offer to replace itself with the upstream release.
 const UPDATER_ENABLED: bool = option_env!("OVERSEER_ENABLE_UPDATER").is_some();
 
+/// Where each update channel's manifest lives. Stable is the gist every installed version reads;
+/// nightly is the rolling "nightly" pre-release that every push to main rebuilds.
+const STABLE_ENDPOINT: &str =
+    "https://gist.githubusercontent.com/big-fat-tony/9fc26848c998b8a47a347a3b4109adfa/raw/";
+const NIGHTLY_ENDPOINT: &str =
+    "https://github.com/big-fat-tony/overseer/releases/download/nightly/latest.json";
+const CHANNEL_KEY: &str = "app.updateChannel";
+
+/// A nightly build ("0.2.2-nightly.14") stays on nightly until told otherwise.
+pub fn default_channel(version: &str) -> &'static str {
+    if version.contains('-') {
+        "nightly"
+    } else {
+        "stable"
+    }
+}
+
+fn update_channel(app: &AppHandle) -> String {
+    app.store(crate::SETTINGS_STORE)
+        .ok()
+        .and_then(|s| s.get(CHANNEL_KEY))
+        .and_then(|v| v.as_str().map(str::to_string))
+        .filter(|c| c == "stable" || c == "nightly")
+        .unwrap_or_else(|| default_channel(&app.package_info().version.to_string()).into())
+}
+
+/// The updater for the chosen channel. On stable, a nightly build is offered the latest stable
+/// release even when its version is lower, so switching back to stable is a way back.
+fn updater_for(app: &AppHandle) -> Result<Updater, String> {
+    let channel = update_channel(app);
+    let endpoint = if channel == "nightly" {
+        NIGHTLY_ENDPOINT
+    } else {
+        STABLE_ENDPOINT
+    };
+    let leave_nightly = channel == "stable";
+    app.updater_builder()
+        .endpoints(vec![endpoint.parse().map_err(|e| format!("{e}"))?])
+        .map_err(|e| e.to_string())?
+        .version_comparator(move |current, remote| {
+            remote.version > current
+                || (leave_nightly && !current.pre.is_empty() && remote.version.pre.is_empty())
+        })
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_update_channel(app: AppHandle) -> String {
+    update_channel(&app)
+}
+
+#[tauri::command]
+pub fn set_update_channel(app: AppHandle, channel: String) -> Result<(), String> {
+    if channel != "stable" && channel != "nightly" {
+        return Err(format!("unknown update channel {channel}"));
+    }
+    let store = app
+        .store(crate::SETTINGS_STORE)
+        .map_err(|e| e.to_string())?;
+    store.set(CHANNEL_KEY, Value::String(channel.clone()));
+    log::info!("updates: channel set to {channel}");
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn check_update(
     app: AppHandle,
@@ -132,7 +198,7 @@ pub async fn check_update(
     }
 
     let current = app.package_info().version.to_string();
-    let updater = app.updater().map_err(|e| e.to_string())?;
+    let updater = updater_for(&app)?;
     let result = updater.check().await.map_err(|e| e.to_string())?;
 
     Ok(result.map(|u| UpdateInfo {
@@ -147,7 +213,7 @@ pub async fn install_update(app: AppHandle, on_event: Channel<UpdateEvent>) -> R
         return Err("updates are disabled in this build".into());
     }
 
-    let updater = app.updater().map_err(|e| e.to_string())?;
+    let updater = updater_for(&app)?;
     let update = updater.check().await.map_err(|e| e.to_string())?;
 
     let Some(update) = update else {
@@ -182,4 +248,15 @@ pub async fn install_update(app: AppHandle, on_event: Channel<UpdateEvent>) -> R
 #[tauri::command]
 pub fn get_current_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nightly_builds_default_to_the_nightly_channel() {
+        assert_eq!(default_channel("0.2.2-nightly.14"), "nightly");
+        assert_eq!(default_channel("0.2.1"), "stable");
+    }
 }

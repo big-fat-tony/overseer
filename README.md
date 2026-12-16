@@ -51,6 +51,13 @@ Download the latest release from
 Each release lists SHA-256 checksums of its assets. Overseer can check for updates and install
 them in place (signed updates via the Tauri updater).
 
+Next to the version in the top bar, choose the update channel:
+
+- **Stable**: published releases.
+- **Nightly**: a build of every push to `main` ([Nightly](https://github.com/big-fat-tony/overseer/releases/tag/nightly)
+  pre-release), for testing changes before a release. Switching back to Stable offers the latest
+  release, even if it is older than the nightly you run.
+
 ## Development
 
 Requirements:
@@ -86,4 +93,24 @@ cd src-tauri && cargo test
 - `src-tauri/`: Rust back end. `domain/` holds the feature and event model and ports,
   `application/features/` one module per feature, `adapters/` the LCU, Live Client, Data
   Dragon and recorder integrations.
-- `.github/workflows/release.yml`: builds and publishes a release.
+- `.github/workflows/ci.yml`: lint and tests on every push and pull request.
+- `.github/workflows/release.yml`: builds and publishes nightlies and releases (below).
+
+### Releasing
+
+- **Nightly**: automatic. Every push to `main` (except Markdown-only changes) builds
+  `<next patch>-nightly.<run>`, replaces the files of the `nightly` pre-release and its
+  `latest.json`, which apps on the Nightly channel update from. A newer push cancels a nightly
+  still building.
+- **Stable**: Actions → Release → *Run workflow* on `main`, or
+
+  ```sh
+  gh workflow run release.yml                    # next patch, e.g. 0.2.1 -> 0.2.2
+  gh workflow run release.yml -f version=0.3.0   # a version of your choice
+  ```
+
+  It builds, creates the GitHub release `v<version>` (and its tag) with generated notes, and
+  points the stable updater (the gist every installed version reads) at it. No manual tagging.
+
+Both reuse one Rust cache that nightly builds save, so a release compiles little more than the
+`overseer` crate itself.

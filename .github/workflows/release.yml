@@ -1,12 +1,31 @@
 name: Release
 
+# Two channels, one build:
+# - nightly: every push to main. Version <next patch>-nightly.<run number>, published as the
+#   rolling "nightly" pre-release; apps on the Nightly update channel pick it up.
+# - stable: "Run workflow" (or `gh workflow run release.yml`), optionally with a version;
+#   default is the next patch after the latest stable release. Publishes release v<version>
+#   (GitHub creates the tag) and points the stable updater at it.
 on:
   push:
-    tags: [ "v*" ]
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 0.3.0 (empty: next patch)"
+        required: false
+        default: ""
+
+concurrency:
+  group: release-${{ github.event_name }}
+  # a newer push replaces a nightly still building; a stable release always finishes
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   release:
-    name: cargo release
+    name: build and publish
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     environment: build release
     runs-on: windows-latest
     permissions:
@@ -15,13 +34,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Extract version from tag
+      - name: Work out the version
         id: version
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          $raw="${{ github.ref_name }}"
-          $v=$raw.TrimStart("v")
-          echo "version=$v" >> $env:GITHUB_OUTPUT
+          $latest = gh release list --exclude-pre-releases --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName'
+          if (-not $latest) { $latest = "v0.0.0" }
+          $v = [version]($latest.TrimStart("v"))
+          $next = "{0}.{1}.{2}" -f $v.Major, $v.Minor, ($v.Build + 1)
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $ver = "$env:INPUT_VERSION".Trim().TrimStart("v")
+            if (-not $ver) { $ver = $next }
+            if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "Version '$ver' is not MAJOR.MINOR.PATCH" }
+            if (gh release view "v$ver" --json tagName 2>$null) { throw "Release v$ver already exists" }
+            $channel = "stable"; $tag = "v$ver"
+          } else {
+            $ver = "$next-nightly.${{ github.run_number }}"
+            $channel = "nightly"; $tag = "nightly"
+          }
+          "Latest stable: $latest -> building $ver ($channel)"
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          "channel=$channel" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          # `gh release view` above fails when the release is new; that's not this step failing
+          exit 0
 
       - uses: pnpm/action-setup@v4
         with:
@@ -53,11 +92,15 @@ jobs:
           rustup toolchain install
           rustc -vV
 
+      # One cache for both channels. Only pushes to main save it: a stable run (also on main)
+      # restores it, so only the overseer crate itself is compiled again.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: release
+          save-if: ${{ github.event_name == 'push' }}
 
-      - run: pnpm install
+      - run: pnpm install --frozen-lockfile
 
       - name: Build Tauri app
         run: pnpm tauri build
@@ -66,68 +109,82 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: "${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}"
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}"
 
-      - name: Show NSIS contents
-        run: dir src-tauri/target/release/bundle/nsis
-        shell: pwsh
-
-      - name: Create portable zip
+      - name: Collect release files
+        id: files
         shell: pwsh
         working-directory: ./src-tauri/target/release/
         run: |
-          $zip="Overseer_${{ github.ref_name }}_x64_en-US.zip"
+          $ver = "${{ steps.version.outputs.version }}"
+          $out = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/publish"
+
+          $setup = Get-ChildItem -File bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw "No NSIS installer in bundle/nsis" }
+          Copy-Item $setup.FullName, "$($setup.FullName).sig" $out
+
           # The recorder runs libobs in a separate process (libobs/extprocess_recorder.exe),
           # bundled as a resource next to the exe; the portable build needs it too.
           if (-not (Test-Path libobs/extprocess_recorder.exe)) { throw "libobs/extprocess_recorder.exe missing from target/release" }
-          7z a -tzip -mm=Deflate $zip Overseer.exe libobs
+          7z a -tzip -mm=Deflate "$out/Overseer_${ver}_x64_en-US.zip" Overseer.exe libobs
 
-      - name: Generate SHA256 checksums
-        shell: pwsh
-        working-directory: ./src-tauri/target/release/
+          # The updater's manifest: the installer and its signature.
+          $url = "https://github.com/${{ github.repository }}/releases/download/${{ steps.version.outputs.tag }}/$($setup.Name)"
+          @{
+            version   = $ver
+            notes     = "${{ steps.version.outputs.channel }} build of ${{ github.sha }}"
+            pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = @{ "windows-x86_64" = @{ signature = (Get-Content "$($setup.FullName).sig" -Raw); url = $url } }
+          } | ConvertTo-Json -Depth 10 | Set-Content "$out/latest.json" -Encoding utf8NoBOM
+
+          # sha256sum-compatible list of the files above. Verify with: sha256sum -c <this file>
+          $assets = Get-ChildItem -File $out
+          $assets | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } |
+            Set-Content "$out/Overseer_${ver}_SHA256SUMS.txt" -Encoding utf8NoBOM
+          Get-ChildItem $out | Format-Table Name, Length
+          "dir=$out" >> $env:GITHUB_OUTPUT
+
+      # The rolling "nightly" tag follows main; the release keeps its id and gets new files.
+      - name: Move the nightly tag
+        if: steps.version.outputs.channel == 'nightly'
         run: |
-          # sha256sum-compatible list of every uploaded asset (portable zip + NSIS installer/signature).
-          # Verify with: sha256sum -c Overseer_<tag>_SHA256SUMS.txt (after downloading assets to one folder)
-          $assets = @(Get-ChildItem -File "Overseer_${{ github.ref_name }}_x64_en-US.zip") + @(Get-ChildItem -File bundle/nsis)
-          if ($assets.Count -lt 2) { throw "Expected portable zip and NSIS assets, found: $($assets.Name -join ', ')" }
-          $lines = $assets | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
-          $lines | Set-Content "Overseer_${{ github.ref_name }}_SHA256SUMS.txt" -Encoding utf8NoBOM
-          Get-Content "Overseer_${{ github.ref_name }}_SHA256SUMS.txt"
+          git tag -f nightly ${{ github.sha }}
+          git push -f origin refs/tags/nightly
 
-      - uses: ncipollo/release-action@v1
+      - name: Publish nightly
+        if: steps.version.outputs.channel == 'nightly'
+        uses: ncipollo/release-action@v1
         with:
-          artifacts: |
-            ./src-tauri/target/release/*.zip
-            ./src-tauri/target/release/*SHA256SUMS.txt
-            ./src-tauri/target/release/bundle/nsis/*
+          tag: nightly
+          name: Nightly
+          commit: ${{ github.sha }}
+          prerelease: true
+          makeLatest: false
+          allowUpdates: true
+          removeArtifacts: true
+          artifacts: ${{ steps.files.outputs.dir }}/*
+          body: |
+            Nightly build **${{ steps.version.outputs.version }}** of ${{ github.sha }}.
+            Built from every push to main; not for general use. Apps on the Nightly update channel install it automatically.
+
+      - name: Publish stable release
+        if: steps.version.outputs.channel == 'stable'
+        uses: ncipollo/release-action@v1
+        with:
+          tag: ${{ steps.version.outputs.tag }}
+          commit: ${{ github.sha }}
           prerelease: false
+          makeLatest: true
+          generateReleaseNotes: true
+          artifacts: ${{ steps.files.outputs.dir }}/*
           body: |
             Windows-x64 installer and portable version.
             The portable version requires a WebView2 runtime.
 
-      - name: Prepare updater JSON
-        id: updater
-        shell: pwsh
-        run: |
-          $ver = "${{ steps.version.outputs.version }}"
-          $date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss+00:00")
-          $assetUrl = "https://github.com/${{ github.repository }}/releases/download/v$ver/Overseer_${ver}_x64-setup.exe"
-          $sigPath = "./src-tauri/target/release/bundle/nsis/Overseer_${ver}_x64-setup.exe.sig"
-          $signature = Get-Content $sigPath -Raw
-          $json = @{
-            version = $ver
-            pub_date = $date
-            platforms = @{
-              "windows-x86_64" = @{
-                signature = $signature
-                url = $assetUrl
-              }
-            }
-          } | ConvertTo-Json -Depth 10
-          $json | Out-File updater.json -Encoding utf8
-
-      - name: Update Gist
+      # Installed apps up to 0.2.x read the stable manifest from this gist.
+      - name: Point the stable updater at it
+        if: steps.version.outputs.channel == 'stable'
         uses: exuanbo/actions-deploy-gist@v1
         with:
           token: ${{ secrets.GIST_TOKEN }}
           gist_id: ${{ secrets.GIST_ID }}
-          file_path: updater.json
+          file_path: ${{ steps.files.outputs.dir }}/latest.json
           gist_file_name: overseer-updater.json

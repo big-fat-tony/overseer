@@ -6,6 +6,14 @@ class UpdateService {
         return invoke('check_update')
     }
 
+    getChannel() {
+        return invoke('get_update_channel')
+    }
+
+    setChannel(channel) {
+        return invoke('set_update_channel', { channel })
+    }
+
     install(onEvent) {
         const channel = new Channel()
         channel.onmessage = onEvent
@@ -19,6 +27,19 @@ class UpdateState {
         this.info = writable(null)
         this.installing = writable(false)
         this.progress = writable(0)
+        // "stable" or "nightly": which builds the updater offers
+        this.channel = writable(null)
+    }
+
+    async loadChannel() {
+        this.channel.set(await this.service.getChannel())
+    }
+
+    async setChannel(channel) {
+        await this.service.setChannel(channel)
+        this.channel.set(channel)
+        this.info.set(null)
+        await this.check()
     }
 
     async check() {

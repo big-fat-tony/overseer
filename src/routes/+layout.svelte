@@ -11,10 +11,15 @@
 
     let v = null
     version.value.subscribe(x => v = x)
+    let channel = null
+    update.channel.subscribe(x => channel = x)
 
     initLogsListener()
     features.refresh()
     update.check()
+    update.loadChannel()
+    // a nightly can land any time: look again every few minutes
+    setInterval(() => update.check(), 5 * 60 * 1000)
     version.load()
 </script>
 
@@ -26,7 +31,16 @@
         <div class="nav">
             <Breadcrumbs />
         </div>
-        <div class="ver">{#if v}v{v}{/if}</div>
+        <div class="ver">
+            {#if v}v{v}{/if}
+            {#if channel}
+                <select title="Which builds to update to. Nightly: a build of every change, for testing."
+                        value={channel} on:change={(e) => update.setChannel(e.currentTarget.value)}>
+                    <option value="stable">Stable</option>
+                    <option value="nightly">Nightly</option>
+                </select>
+            {/if}
+        </div>
     </div>
 
     <div class="surface">
@@ -59,5 +73,17 @@
     .ver {
         opacity: 0.7;
         font-size: 0.9rem;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .ver select {
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        padding: 1px 4px;
     }
 </style>

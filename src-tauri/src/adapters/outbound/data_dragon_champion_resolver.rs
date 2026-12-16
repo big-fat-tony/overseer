@@ -15,13 +15,15 @@ struct ChampionJsonData {
     name: String,
 }
 
+/// Champion (name, id) pairs, cached after the first lookup.
+type ChampionList = Vec<(String, i32)>;
 
 pub struct DataDragonChampionResolver {
     api: Arc<dyn DataDragonApiPort>,
     version: Arc<RwLock<Option<String>>>,
     name_to_id: Arc<RwLock<HashMap<String, i32>>>,
     id_to_name: Arc<RwLock<HashMap<i32, String>>>,
-    champions_cache: Arc<RwLock<Option<Vec<(String, i32)>>>>,
+    champions_cache: Arc<RwLock<Option<ChampionList>>>,
 }
 
 impl Clone for DataDragonChampionResolver {

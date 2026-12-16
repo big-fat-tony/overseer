@@ -28,6 +28,10 @@ pub enum FeatureId {
     MatchReady,
     AutoPickBan,
     RunePicker,
+    ItemSets,
+    Recorder,
+    MatchStats,
+    YouTube,
 }
 
 impl fmt::Display for FeatureId {
@@ -38,6 +42,10 @@ impl fmt::Display for FeatureId {
             FeatureId::MatchReady => write!(f, "MatchReady"),
             FeatureId::AutoPickBan => write!(f, "AutoPickBan"),
             FeatureId::RunePicker => write!(f, "RunePicker"),
+            FeatureId::ItemSets => write!(f, "ItemSets"),
+            FeatureId::Recorder => write!(f, "Recorder"),
+            FeatureId::MatchStats => write!(f, "MatchStats"),
+            FeatureId::YouTube => write!(f, "YouTube"),
         }
     }
 }
@@ -52,6 +60,10 @@ impl FromStr for FeatureId {
             "MatchReady" => Ok(FeatureId::MatchReady),
             "AutoPickBan" => Ok(FeatureId::AutoPickBan),
             "RunePicker" => Ok(FeatureId::RunePicker),
+            "ItemSets" => Ok(FeatureId::ItemSets),
+            "Recorder" => Ok(FeatureId::Recorder),
+            "MatchStats" => Ok(FeatureId::MatchStats),
+            "YouTube" => Ok(FeatureId::YouTube),
             _ => Err(anyhow::anyhow!("Unknown feature id: {}", s)),
         }
     }

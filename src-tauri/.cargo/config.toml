@@ -1,0 +1,3 @@
+[unstable]
+# libobs-recorder ships its recorder process as a binary artifact dependency
+bindeps = true

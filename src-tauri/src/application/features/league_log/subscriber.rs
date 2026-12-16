@@ -26,6 +26,6 @@ impl LeagueEventSubscriber for LeagueLogSubscriber {
             payload: json,
         };
 
-        let _ = self.log_pub.publish(entry);
+        self.log_pub.publish(entry);
     }
 }

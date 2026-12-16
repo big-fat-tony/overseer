@@ -88,4 +88,5 @@ pub trait ChampionResolverPort: Send + Sync {
 pub trait DataDragonApiPort: Send + Sync {
     async fn get_versions(&self) -> Result<Vec<String>>;
     async fn get_champions_json(&self, version: &str) -> Result<Value>;
+    async fn get_items_json(&self, version: &str) -> Result<Value>;
 }

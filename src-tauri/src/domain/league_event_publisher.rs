@@ -16,6 +16,12 @@ impl LeagueEventPublisher {
     }
 }
 
+impl Default for LeagueEventPublisher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl LeagueEventPublisherPort for LeagueEventPublisher {
     fn subscribe(&self, subscriber: Arc<dyn LeagueEventSubscriber>) {
         self.subscribers.lock().unwrap().push(subscriber);

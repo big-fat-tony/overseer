@@ -24,6 +24,7 @@ impl EventRegistry {
             "/lol-gameflow/v1/session" => EventType::GameflowSession,
             "/lol-gameflow/v1/gameflow-phase" => EventType::GameflowPhase,
             "/lol-champ-select/v1/session" => EventType::ChampSelectSession,
+            "/lol-matchmaking/v1/ready-check" => EventType::ReadyCheck,
             "/riot-messaging-service/v1/message/parties/v1/notifications" => {
                 EventType::PartiesNotification
             }

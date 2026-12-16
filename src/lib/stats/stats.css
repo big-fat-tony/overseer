@@ -1,0 +1,271 @@
+/* Shared look of the Match Stats page and its tabs. */
+
+.match-stats {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    max-width: 1000px;
+    margin: 0 auto;
+}
+
+.match-stats header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+}
+
+.match-stats h2 {
+    margin: 0 0 4px;
+}
+
+.match-stats h3 {
+    margin: 0 0 10px;
+    font-size: 1rem;
+    color: var(--text);
+    font-weight: 600;
+}
+
+.match-stats .muted {
+    color: var(--text-muted);
+    margin: 0;
+}
+
+.match-stats .small {
+    font-size: 0.82rem;
+    margin-top: 8px;
+}
+
+.match-stats .notice {
+    border: 1px solid var(--border-strong);
+    border-left: 3px solid var(--accent);
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 0.9rem;
+}
+
+.match-stats .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 16px 18px;
+}
+
+.match-stats .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 6px;
+}
+
+.match-stats .card-head h3 {
+    margin: 0;
+}
+
+.match-stats .empty p {
+    margin: 0;
+}
+
+.match-stats .filters {
+    display: flex;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+
+.match-stats .filters label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.match-stats select,
+.match-stats button {
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font: inherit;
+    font-size: 0.9rem;
+}
+
+.match-stats button {
+    cursor: pointer;
+}
+
+.match-stats button:hover:not(:disabled) {
+    border-color: var(--accent);
+}
+
+.match-stats button:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.match-stats .segmented {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+
+.match-stats .card-head .segmented {
+    margin-bottom: 0;
+}
+
+.match-stats .segmented button {
+    padding: 4px 10px;
+    font-size: 0.85rem;
+}
+
+.match-stats .segmented .selected {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.match-stats .check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+}
+
+.match-stats .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 12px;
+}
+
+.match-stats .tiles.inline {
+    margin-bottom: 14px;
+}
+
+.match-stats .tile {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.match-stats .tile-label {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+}
+
+.match-stats .tile-value {
+    font-size: 1.5rem;
+    font-weight: 600;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+
+.match-stats .small-value {
+    font-size: 1.15rem;
+}
+
+.match-stats .tile-sub {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.match-stats .table-wrap {
+    overflow-x: auto;
+}
+
+.match-stats table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+}
+
+.match-stats th,
+.match-stats td {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+}
+
+.match-stats th {
+    color: var(--text-muted);
+    font-weight: 600;
+    font-size: 0.78rem;
+}
+
+.match-stats .n {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.match-stats .result {
+    color: #eb6263;
+}
+
+.match-stats .result.win {
+    color: #0aac23;
+}
+
+.match-stats .link {
+    border: none;
+    background: none;
+    color: var(--text-muted);
+    padding: 0 4px;
+}
+
+.match-stats .link:hover {
+    color: var(--accent);
+}
+
+.match-stats .tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--border-strong);
+}
+
+.match-stats .tabs button {
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: none;
+    padding: 8px 14px;
+    color: var(--text-muted);
+    font-weight: 600;
+}
+
+.match-stats .tabs button.selected {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+}
+
+.match-stats .minutes {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-muted);
+}
+
+.match-stats .minutes input {
+    width: 56px;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font: inherit;
+    font-size: 0.9rem;
+}
+
+.match-stats .strong {
+    color: var(--accent);
+    font-weight: 600;
+}

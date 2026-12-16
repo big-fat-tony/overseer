@@ -39,3 +39,95 @@ export function listRunePages() {
 export function deleteRunePage(id) {
     return invoke("delete_rune_page", { id });
 }
+
+export function listItemBuilds() {
+    return invoke("list_item_builds");
+}
+
+export function saveItemBuild(build) {
+    return invoke("save_item_build", { build });
+}
+
+export function deleteItemBuild(id) {
+    return invoke("delete_item_build", { id });
+}
+
+export function listItems() {
+    return invoke("list_items");
+}
+
+export function recorderStatus() {
+    return invoke("recorder_status");
+}
+
+export function recorderDefaultFolder() {
+    return invoke("recorder_default_folder");
+}
+
+export function revealInExplorer(path) {
+    return invoke("reveal_in_explorer", { path });
+}
+
+export function listMatchStats() {
+    return invoke("list_match_stats");
+}
+
+export function importMatchHistory() {
+    return invoke("import_match_history");
+}
+
+export function deleteMatchStat(gameId) {
+    return invoke("delete_match_stat", { gameId });
+}
+
+export function youtubeStatus() {
+    return invoke("youtube_status");
+}
+
+export function youtubeSaveClient(clientId, clientSecret) {
+    return invoke("youtube_save_client", { clientId, clientSecret });
+}
+
+export function youtubeSaveRiotKey(key) {
+    return invoke("youtube_save_riot_key", { key });
+}
+
+export function youtubeSignIn() {
+    return invoke("youtube_sign_in");
+}
+
+export function youtubeSignOut() {
+    return invoke("youtube_sign_out");
+}
+
+export function youtubeRecordings() {
+    return invoke("youtube_recordings");
+}
+
+export function youtubeUpload(path) {
+    return invoke("youtube_upload", { path });
+}
+
+export function youtubePlay(path) {
+    return invoke("youtube_play", { path });
+}
+
+export function youtubeCleanupPreview() {
+    return invoke("youtube_cleanup_preview");
+}
+
+export function youtubeCleanup(paths) {
+    return invoke("youtube_cleanup", { paths });
+}
+
+export function youtubeReupload(path) {
+    return invoke("youtube_reupload", { path });
+}
+
+export function youtubeRetry(path) {
+    return invoke("youtube_retry", { path });
+}
+
+export function youtubeRemove(path) {
+    return invoke("youtube_remove", { path });
+}

@@ -1,0 +1,311 @@
+//! The recording loop: wait for a game, record it, then write its events as chapters.
+//!
+//! A game is detected through the Live Client API and the game window rather than LCU phases,
+//! so turning the recorder on (or starting overseer) mid-game still records the rest of it.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, bail, Result};
+use libobs_recorder::settings::{
+    AudioSource, Framerate, RateControl, RecorderSettings, Resolution, Window,
+};
+use libobs_recorder::Recorder as ObsRecorder;
+use tokio::time::sleep;
+
+use super::chapters::{self, Roster};
+use super::config::RecorderConfig;
+use super::game_info;
+use super::status::RecorderStatus;
+use crate::adapters::outbound::ffmpeg_chapter_writer::embed_chapters;
+use crate::adapters::outbound::game_window::{self, WINDOW_CLASS, WINDOW_PROCESS, WINDOW_TITLE};
+use crate::adapters::outbound::live_client_api::LiveClientApi;
+use crate::domain::ports::LcuApiPort;
+
+/// The feature was turned off, or overseer is closing.
+struct StopSignal {
+    feature: Arc<AtomicBool>,
+    status: Arc<RecorderStatus>,
+}
+
+impl StopSignal {
+    fn is_set(&self) -> bool {
+        self.feature.load(Ordering::SeqCst) || self.status.exiting()
+    }
+}
+
+/// Chapters start this many seconds before their event.
+const CHAPTER_LEAD_SECS: f64 = 10.0;
+
+/// The queue of the game in progress, from the League client: (queue id, ranked, name).
+/// None when the client cannot be asked.
+async fn current_queue(lcu: &dyn LcuApiPort) -> Option<(i64, bool, String)> {
+    let session = lcu.get("/lol-gameflow/v1/session").await.ok()?;
+    let q = session.pointer("/gameData/queue")?;
+    let id = q.get("id").and_then(serde_json::Value::as_i64)?;
+    let ranked = q
+        .get("isRanked")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let name = q
+        .get("description")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("this queue")
+        .to_string();
+    Some((id, ranked, name))
+}
+
+pub async fn run(
+    config: Arc<Mutex<RecorderConfig>>,
+    status: Arc<RecorderStatus>,
+    stop: Arc<AtomicBool>,
+    lcu: Arc<dyn LcuApiPort>,
+) {
+    let stop = StopSignal {
+        feature: stop,
+        status: status.clone(),
+    };
+    let live = LiveClientApi::new();
+    log::info!("recorder: waiting for a game");
+    status.waiting();
+
+    while !stop.is_set() {
+        if let Ok(me) = live.active_player_name().await {
+            if game_window::exists() {
+                let cfg = config.lock().unwrap().clone();
+                let queue = current_queue(lcu.as_ref()).await;
+                let skip = match &queue {
+                    Some((_, false, name)) if cfg.ranked_only => Some(name.clone()),
+                    // the client cannot be asked: record rather than miss a ranked game
+                    _ => None,
+                };
+                let result = match skip {
+                    Some(name) => {
+                        log::info!("recorder: not recording {name}: ranked games only");
+                        status.finished(
+                            None,
+                            format!("Not recorded: {name} is not ranked (ranked games only)"),
+                        );
+                        None
+                    }
+                    None => Some(
+                        record_game(&live, &cfg, &me, &status, &stop, queue.map(|q| q.0)).await,
+                    ),
+                };
+                match result {
+                    None => {}
+                    Some(result) => match result {
+                        Ok((path, message)) => {
+                            log::info!("recorder: {message}");
+                            status.finished(Some(&path), message);
+                        }
+                        Err(e) => {
+                            log::error!("recorder: {e:#}");
+                            status.finished(None, format!("Recording failed: {e:#}"));
+                        }
+                    },
+                }
+                status.waiting();
+                // one recording per game: wait for the window to close
+                while !stop.is_set() && game_window::exists() {
+                    sleep(Duration::from_secs(2)).await;
+                }
+                continue;
+            }
+        }
+        sleep(Duration::from_secs(2)).await;
+    }
+
+    status.off();
+    log::info!("recorder: stopped");
+}
+
+async fn record_game(
+    live: &LiveClientApi,
+    cfg: &RecorderConfig,
+    me: &str,
+    status: &RecorderStatus,
+    stop: &StopSignal,
+    queue_id: Option<i64>,
+) -> Result<(PathBuf, String)> {
+    let (width, height) = wait_for_window_size(stop).await?;
+    let mut players = live.player_list().await.unwrap_or_default();
+    let mut roster = Roster::new(me, &players);
+
+    std::fs::create_dir_all(&cfg.folder)
+        .map_err(|e| anyhow!("cannot create {}: {e}", cfg.folder.display()))?;
+    let champion = roster
+        .my_champion()
+        .filter(|c| !c.is_empty())
+        .unwrap_or("League");
+    let name = format!(
+        "{} {}",
+        chrono::Local::now().format("%Y-%m-%d_%H-%M"),
+        sanitize(champion)
+    );
+    let path = unique_path(&cfg.folder, &name);
+
+    let (out_w, out_h) = cfg.output_size(width, height);
+    let mut settings = RecorderSettings::new(
+        Window::new(
+            WINDOW_TITLE,
+            Some(WINDOW_CLASS.into()),
+            Some(WINDOW_PROCESS.into()),
+        ),
+        Resolution::new(width, height),
+        Resolution::new(out_w, out_h),
+        &path,
+    );
+    settings.set_framerate(Framerate::new(cfg.fps, 1));
+    settings.set_rate_control(RateControl::CQP(cfg.cqp()));
+    settings.set_audio_source(AudioSource::APPLICATION);
+    log::info!(
+        "recorder: {width}x{height} -> {out_w}x{out_h} @ {} fps, CQP {}, {}",
+        cfg.fps,
+        cfg.cqp(),
+        path.display()
+    );
+
+    // "recording" from here, so closing overseer waits for this game to be saved
+    status.recording(&path);
+    let recorder = tokio::task::spawn_blocking(move || start_recorder(settings)).await??;
+    let started = Instant::now();
+    let started_at = chrono::Local::now().to_rfc3339();
+    // the game clock read during the loading screen means nothing, so it is sampled all game
+    // and the offset worked out at the end
+    let mut clock: Vec<(f64, f64)> = Vec::new();
+
+    let mut events = Vec::new();
+    let mut window_missing = 0;
+    let mut ticks: u32 = 0;
+    loop {
+        ticks += 1;
+        sleep(Duration::from_secs(1)).await;
+        if stop.is_set() {
+            break;
+        }
+        if let Ok(ev) = live.events().await {
+            events = ev;
+        }
+        if let Ok(t) = live.game_time().await {
+            clock.push((started.elapsed().as_secs_f64(), t));
+        }
+        // scores for the game summary, and the roster if it was not ready at the start
+        if roster.my_champion().is_none() || ticks.is_multiple_of(5) {
+            if let Ok(list) = live.player_list().await {
+                if roster.my_champion().is_none() {
+                    roster = Roster::new(me, &list);
+                }
+                players = list;
+            }
+        }
+        if game_window::exists() {
+            window_missing = 0;
+        } else {
+            window_missing += 1;
+            if window_missing >= 3 {
+                break;
+            }
+        }
+    }
+
+    let duration = started.elapsed().as_secs_f64();
+    status.saving(&path);
+    tokio::task::spawn_blocking(move || stop_recorder(recorder)).await?;
+
+    if !path.exists() {
+        bail!("the recorder wrote no file at {}", path.display());
+    }
+
+    // game time at the start of the video (negative: the video starts during loading)
+    let offset = game_info::clock_offset(&clock).unwrap_or(0.0);
+    let chapters = chapters::build(&events, &roster, offset, duration, CHAPTER_LEAD_SECS);
+    let count = chapters.len();
+    let mut info = game_info::build(me, &players, &events, &chapters, &started_at, duration);
+    info.game_start_s = game_info::clock_offset(&clock).map(|o| -o);
+    info.queue_id = queue_id;
+    if let Err(e) = game_info::write(&path, &info) {
+        log::warn!("recorder: could not write the game summary: {e:#}");
+    }
+    let meta = chapters::to_ffmetadata(&chapters, duration);
+    let video = path.clone();
+    let message = match tokio::task::spawn_blocking(move || embed_chapters(&video, &meta)).await? {
+        Ok(()) => format!("Saved {} with {count} chapters", path.display()),
+        Err(e) => format!("Saved {} without chapters: {e:#}", path.display()),
+    };
+    Ok((path, message))
+}
+
+async fn wait_for_window_size(stop: &StopSignal) -> Result<(u32, u32)> {
+    for _ in 0..60 {
+        if let Some(size) = game_window::client_size() {
+            return Ok(size);
+        }
+        if stop.is_set() || !game_window::exists() {
+            break;
+        }
+        sleep(Duration::from_millis(500)).await;
+    }
+    bail!("could not read the game window's size (minimized?)")
+}
+
+fn start_recorder(settings: RecorderSettings) -> Result<ObsRecorder> {
+    let exe = std::env::current_exe()?
+        .parent()
+        .ok_or_else(|| anyhow!("overseer.exe has no folder"))?
+        .join("libobs")
+        .join("extprocess_recorder.exe");
+    if !exe.exists() {
+        bail!(
+            "{} is missing; rebuild overseer so libobs is copied next to it",
+            exe.display()
+        );
+    }
+
+    let mut rec = ObsRecorder::new_with_paths(Some(&exe), None, None, None)
+        .map_err(|e| anyhow!("starting the recorder process: {e}"))?;
+    if let Err(e) = rec.configure(&settings) {
+        let _ = rec.shutdown();
+        bail!("configuring the recorder: {e}");
+    }
+    log::info!(
+        "recorder: adapter {:?}, encoder {:?}",
+        rec.adapter_info(),
+        rec.selected_encoder()
+    );
+    if let Err(e) = rec.start_recording() {
+        let _ = rec.stop_recording();
+        let _ = rec.shutdown();
+        bail!("starting the recording: {e}");
+    }
+    Ok(rec)
+}
+
+fn stop_recorder(mut rec: ObsRecorder) {
+    if let Err(e) = rec.stop_recording() {
+        log::error!("recorder: stop_recording failed: {e}");
+    }
+    if let Err(e) = rec.shutdown() {
+        // the recorder process often exits before answering the final Exit (EOF): harmless
+        log::info!("recorder: shutdown: {e}");
+    }
+}
+
+fn sanitize(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
+        .collect()
+}
+
+fn unique_path(folder: &Path, name: &str) -> PathBuf {
+    let mut path = folder.join(format!("{name}.mp4"));
+    let mut n = 2;
+    while path.exists() {
+        path = folder.join(format!("{name} ({n}).mp4"));
+        n += 1;
+    }
+    path
+}

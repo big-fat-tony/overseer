@@ -9,6 +9,7 @@ pub enum EventType {
     GameflowSession,
     PartiesNotification,
     TeambuilderTBDGame,
+    ReadyCheck,
     Unknown,
 }
 

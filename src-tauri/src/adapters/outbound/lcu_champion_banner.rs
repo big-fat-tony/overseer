@@ -22,7 +22,10 @@ where
     S: BanStrategy + 'static,
 {
     async fn ban(&self, session: &ChampSelectSessionPayload, action: &CsAction, role: &str) {
-        let req = BanPickRequest::from_session(session, role);
+        // Pickable champions tell the ban strategy which champion we will end up playing.
+        let req = BanPickRequest::from_session(session, role)
+            .with_pickable(self.api.as_ref())
+            .await;
         info!("{:?}", req);
 
         let decision = self.strategy.decide(&req).await;

@@ -29,7 +29,7 @@ impl LeagueLockfileProvider {
 
         sys.refresh_processes(ProcessesToUpdate::All, true);
 
-        for (_pid, proc_) in sys.processes() {
+        for proc_ in sys.processes().values() {
             let name = proc_.name().to_string_lossy();
             if name.contains("LeagueClientUx.exe") {
                 if let Some(exe) = proc_.exe() {

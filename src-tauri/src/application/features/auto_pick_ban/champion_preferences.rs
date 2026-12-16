@@ -21,6 +21,11 @@ impl ChampionPreferences {
         g.get(&role.to_lowercase()).cloned().unwrap_or_default()
     }
 
+    #[cfg(test)]
+    pub async fn set_for_role(&self, role: &str, ids: Vec<i32>) {
+        self.data.write().await.insert(role.to_lowercase(), ids);
+    }
+
     pub async fn resolve_from_names(
         &self,
         role_map: HashMap<String, Vec<String>>,

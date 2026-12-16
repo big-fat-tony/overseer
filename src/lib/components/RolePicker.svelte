@@ -1,5 +1,7 @@
 <script>
     export let role = null
+    /** Show an "any" choice that sets role to null. */
+    export let allowAny = false
 
     const roles = [
         "top",
@@ -15,6 +17,15 @@
 </script>
 
 <div class="role-picker">
+    {#if allowAny}
+        <button
+                type="button"
+                class:selected={role === null}
+                on:click={() => choose(null)}
+        >
+            any
+        </button>
+    {/if}
     {#each roles as r}
         <button
                 type="button"

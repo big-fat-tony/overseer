@@ -1,8 +1,8 @@
 [package]
 name = "overseer"
 version = "0.0.1"
-description = "A Tauri App"
-authors = ["you"]
+description = "League of Legends client companion: auto pick/ban, runes, item sets, recording and YouTube uploads"
+authors = ["big-fat-tony"]
 edition = "2021"
 
 [lib]
@@ -11,6 +11,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+# The recorder runs libobs in its own process (extprocess_recorder.exe); build-helper copies
+# libobs and that exe into target/libobs, which tauri.conf.json bundles next to overseer.exe.
+libobs-recorder = { git = "https://github.com/big-fat-tony/libobs-recorder.git", rev = "fc85edafa0d428b84d3a313d44517899ca0fff2e", artifact = "bin:extprocess_recorder" }
+build-helper = { git = "https://github.com/big-fat-tony/libobs-recorder.git", rev = "fc85edafa0d428b84d3a313d44517899ca0fff2e" }
 
 [dependencies]
 tauri = { version = "2", features = ["unstable"] }
@@ -29,11 +33,21 @@ anyhow = "1.0.100"
 futures-util = "0.3.31"
 dirs = "6.0.0"
 sysinfo = "0.37.2"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "blocking"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "blocking", "stream"] }
 dashmap = "7.0.0-rc2"
 serde = { version = "1.0.228", features = ["derive"] }
 async-trait = "0.1.89"
 tauri-plugin-store = "2.4.1"
+tauri-plugin-dialog = "2"
+libobs-recorder = { git = "https://github.com/big-fat-tony/libobs-recorder.git", rev = "fc85edafa0d428b84d3a313d44517899ca0fff2e" }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+# YouTube uploads: the refresh token lives in the Windows Credential Manager; PKCE needs sha2 + rand
+keyring = { version = "3", features = ["windows-native"] }
+sha2 = "0.10"
+rand = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"

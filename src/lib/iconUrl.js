@@ -6,6 +6,6 @@ export const iconUrl = (path) => {
         return path;
     }
 
-    // Remote runes from DDragon
-    return `https://ddragon.canisback.com/img/${path}`;
+    // Remote runes from Riot's Data Dragon CDN
+    return `https://ddragon.leagueoflegends.com/cdn/img/${path}`;
 };

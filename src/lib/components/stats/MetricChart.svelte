@@ -1,0 +1,57 @@
+<script>
+    // A metric picker over one chart: each game as a dot, plus the average of the last 10.
+    import LineChart from "./LineChart.svelte"
+    import { rollingMean, mean } from "$lib/stats/compute.js"
+    import { C1, C2, ROLLING, signed, date, minutesClock } from "$lib/stats/format.js"
+
+    /** @type {any[]} */
+    export let games = []
+    /** key => { label, get(game, stats), diverging?, digits?, botOnly? } */
+    export let metrics = {}
+    /** game => phase stats handed to each metric's get */
+    export let statsFor = (/** @type {any} */ g) => null
+    export let champ = (/** @type {number} */ id) => `#${id}`
+    export let selected = Object.keys(metrics)[0]
+    export let showBotOnly = false
+
+    $: keys = Object.keys(metrics).filter((k) => showBotOnly || !metrics[k].botOnly)
+    $: if (!keys.includes(selected)) selected = keys[0]
+    $: m = metrics[selected]
+    $: values = games.map((g) => m.get(g, statsFor(g)))
+    $: known = values.filter((v) => v != null).length
+    $: digits = m.digits ?? 0
+    $: isClock = selected === "firstDeath"
+    $: format = (v) => (isClock ? minutesClock(v) : m.diverging ? signed(v, digits) : v.toFixed(digits))
+    $: series = [
+        { name: "Each game", color: C1, kind: "dots", values },
+        { name: `Average of last ${ROLLING}`, color: C2, kind: "line", values: rollingMean(values, ROLLING) },
+    ]
+    $: title = (i) => {
+        const g = games[i]
+        if (!g) return ""
+        const vs = g.opponent ? ` vs ${champ(g.opponent.championId)}` : ""
+        return `${date(g.playedAt)} · ${champ(g.me.championId)}${vs} · ${g.win ? "Win" : "Loss"}`
+    }
+    $: average = mean(values)
+</script>
+
+<div class="segmented">
+    {#each keys as key}
+        <button class:selected={selected === key} on:click={() => (selected = key)}>{metrics[key].label}</button>
+    {/each}
+</div>
+
+{#if !known}
+    <p class="muted">No games with this number yet.</p>
+{:else}
+    <p class="muted small summary">
+        Average {format(average)} over {known} game{known === 1 ? "" : "s"}
+    </p>
+    <LineChart {series} yFormat={format} zeroLine={!!m.diverging} tooltipTitle={title} />
+{/if}
+
+<style>
+    .summary {
+        margin: 0 0 6px;
+    }
+</style>

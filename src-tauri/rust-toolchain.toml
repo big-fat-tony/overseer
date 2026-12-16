@@ -1,0 +1,6 @@
+[toolchain]
+# Nightly is required for Cargo `bindeps` (see .cargo/config.toml). Pinned to a dated
+# nightly so local and CI builds don't break when nightly changes; bump deliberately.
+channel = "nightly-2026-09-15"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

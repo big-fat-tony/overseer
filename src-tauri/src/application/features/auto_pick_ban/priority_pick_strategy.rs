@@ -40,6 +40,11 @@ impl PickingStrategy for PriorityPickStrategy {
 
             info!("[PriorityPickStrategy] Checking champion_id={cid}");
 
+            if !request.can_pick(cid) {
+                info!("[PriorityPickStrategy] Skipping {cid} (not owned / not pickable)");
+                continue;
+            }
+
             if request.banned.contains(&cid) {
                 info!("[PriorityPickStrategy] Skipping {cid} (banned)");
                 continue;
@@ -65,5 +70,48 @@ impl PickingStrategy for PriorityPickStrategy {
         );
 
         no_decision()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(pickable: Option<Vec<i32>>) -> BanPickRequest {
+        BanPickRequest {
+            role: "top".into(),
+            banned: vec![],
+            my_team: vec![],
+            their_team: vec![],
+            intended_picks: vec![],
+            queue_id: 420,
+            my_pick: None,
+            pickable: pickable.map(|v| v.into_iter().collect()),
+        }
+    }
+
+    async fn strategy(prefs: Vec<i32>) -> PriorityPickStrategy {
+        let p = Arc::new(ChampionPreferences::new());
+        p.set_for_role("top", prefs).await;
+        PriorityPickStrategy::new(p)
+    }
+
+    #[tokio::test]
+    async fn skips_champions_the_player_does_not_own() {
+        let s = strategy(vec![266, 122, 86]).await;
+        let d = s.decide(&request(Some(vec![122, 86]))).await;
+        assert_eq!(d.champion_id(), 122);
+    }
+
+    #[tokio::test]
+    async fn no_decision_when_none_are_owned() {
+        let s = strategy(vec![266]).await;
+        assert!(!s.decide(&request(Some(vec![122]))).await.has_choice());
+    }
+
+    #[tokio::test]
+    async fn unknown_pickable_list_filters_nothing() {
+        let s = strategy(vec![266, 122]).await;
+        assert_eq!(s.decide(&request(None)).await.champion_id(), 266);
     }
 }

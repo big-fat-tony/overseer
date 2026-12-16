@@ -17,6 +17,12 @@ impl DataDragonApiAdapter {
     }
 }
 
+impl Default for DataDragonApiAdapter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[async_trait]
 impl DataDragonApiPort for DataDragonApiAdapter {
     async fn get_versions(&self) -> Result<Vec<String>> {
@@ -34,6 +40,17 @@ impl DataDragonApiPort for DataDragonApiAdapter {
     async fn get_champions_json(&self, version: &str) -> Result<Value> {
         let url = format!(
             "https://ddragon.leagueoflegends.com/cdn/{}/data/en_US/champion.json",
+            version
+        );
+
+        let resp = self.client.get(&url).send().await?;
+        resp.error_for_status_ref()?;
+        Ok(resp.json::<Value>().await?)
+    }
+
+    async fn get_items_json(&self, version: &str) -> Result<Value> {
+        let url = format!(
+            "https://ddragon.leagueoflegends.com/cdn/{}/data/en_US/item.json",
             version
         );
 

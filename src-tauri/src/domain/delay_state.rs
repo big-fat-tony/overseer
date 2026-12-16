@@ -19,3 +19,9 @@ impl DelayState {
         self.value.store(v, Ordering::Relaxed);
     }
 }
+
+impl Default for DelayState {
+    fn default() -> Self {
+        Self::new()
+    }
+}

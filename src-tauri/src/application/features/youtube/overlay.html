@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<!-- Overlay panels for uploaded recordings, drawn at 2560x1440 on a transparent page and
+     captured by headless Edge (render.rs). ?panel=runes|gold|item (&n=<notice index>) picks the
+     panel; data.js sets window.GAME, built by overlay.rs from Riot's match data. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --panel: rgba(9, 13, 20, 0.86);
+    --line: rgba(200, 170, 110, 0.55);
+    --gold: #c8aa6e;
+    --text: #f0e6d2;
+    --muted: #a09b8c;
+    --you: #0ac8b9;
+    --enemy: #e84057;
+    --ahead: #3fbf7f;
+    --behind: #e84057;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 2560px; height: 1440px; background: transparent; overflow: hidden; }
+  body { font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; color: var(--text); }
+  .panel {
+    position: absolute; background: var(--panel); border: 2px solid var(--line);
+    border-radius: 14px; box-shadow: 0 18px 60px rgba(0,0,0,.55);
+  }
+  .panel::before {           /* thin inner gold rule, as on the client's own frames */
+    content: ""; position: absolute; inset: 6px; border: 1px solid rgba(200,170,110,.18);
+    border-radius: 9px; pointer-events: none;
+  }
+  .kicker { font-size: 26px; letter-spacing: .22em; text-transform: uppercase; color: var(--gold); font-weight: 600; }
+  .round { border-radius: 50%; }
+  img { display: block; }
+
+  /* runes */
+  #runes { left: 330px; top: 170px; width: 1900px; padding: 40px 56px 44px; }
+  /* the lane partner's page: same layout, a size smaller */
+  .page.small .who img.champ { width: 84px; height: 84px; }
+  .page.small .who .name { font-size: 36px; }
+  .page.small .keystone { width: 92px; height: 92px; }
+  .page.small .minor { width: 52px; height: 52px; padding: 5px; }
+  .page.small .shard { width: 34px; height: 34px; padding: 4px; }
+  .page.small .shards { gap: 4px; }
+  .page.small .names { font-size: 21px; }
+  .page.small .tree { gap: 14px; }
+  #runes .head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 34px; }
+  #runes .sub { font-size: 26px; color: var(--muted); }
+  .sides { display: grid; grid-template-columns: 1fr 80px 1fr; align-items: center; }
+  .vs { text-align: center; font-size: 40px; color: var(--muted); font-weight: 300; }
+  .page { display: flex; flex-direction: column; gap: 26px; }
+  .page.right { align-items: flex-end; }
+  .who { display: flex; align-items: center; gap: 22px; }
+  .right .who { flex-direction: row-reverse; text-align: right; }
+  .who img.champ { width: 112px; height: 112px; border: 3px solid var(--you); }
+  .right .who img.champ { border-color: var(--enemy); }
+  .who .name { font-size: 46px; font-weight: 600; line-height: 1.05; }
+  .who .role { font-size: 24px; color: var(--muted); margin-top: 4px; }
+  .tag { font-size: 20px; font-weight: 700; letter-spacing: .12em; color: #031014; background: var(--you);
+         padding: 2px 10px; border-radius: 6px; margin-left: 12px; vertical-align: 6px; }
+  .tree { display: flex; align-items: center; gap: 18px; }
+  .right .tree { flex-direction: row-reverse; }
+  .keystone { width: 120px; height: 120px; background: rgba(255,255,255,.04); border: 2px solid rgba(200,170,110,.45); padding: 4px; }
+  .minor { width: 64px; height: 64px; background: rgba(255,255,255,.05); border: 1px solid rgba(200,170,110,.3); padding: 6px; }
+  .style { width: 44px; height: 44px; opacity: .9; }
+  .sep { width: 1px; height: 56px; background: rgba(200,170,110,.3); margin: 0 6px; }
+  .shard { width: 40px; height: 40px; background: rgba(0,0,0,.35); border: 1px solid rgba(200,170,110,.35); padding: 5px; }
+  .shards { display: flex; flex-direction: column; gap: 6px; }
+  .names { font-size: 24px; color: var(--muted); max-width: 820px; }
+  .names b { color: var(--text); font-weight: 600; }
+  .duo { margin-top: 38px; padding-top: 26px; border-top: 1px solid rgba(200,170,110,.2);
+         display: grid; grid-template-columns: 1fr 80px 1fr; align-items: center; }
+
+  /* gold diff */
+  #gold { left: 380px; top: 230px; width: 1800px; padding: 42px 56px 40px; }
+  #gold .head { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 18px; }
+  #gold h1 { font-size: 46px; font-weight: 600; margin-top: 8px; display: flex; align-items: center; gap: 16px; }
+  #gold h1 img { width: 56px; height: 56px; }
+  .final { text-align: right; }
+  .final .big { font-size: 64px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .final .lbl { font-size: 22px; color: var(--muted); margin-top: 6px; }
+  .stats { display: flex; gap: 14px; margin: 10px 0 18px; }
+  .stat { flex: 1; background: rgba(255,255,255,.04); border: 1px solid rgba(200,170,110,.18); border-radius: 10px; padding: 14px 20px; }
+  .stat .t { font-size: 20px; color: var(--muted); letter-spacing: .08em; text-transform: uppercase; }
+  .stat .v { font-size: 38px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 4px; }
+  .stat .v small { font-size: 22px; color: var(--muted); font-weight: 400; margin-left: 8px; }
+  svg text { font-family: inherit; }
+  .legend { display: flex; gap: 34px; font-size: 22px; color: var(--muted); margin-top: 8px; }
+  .legend i { display: inline-block; width: 34px; height: 0; border-top: 4px solid var(--text); vertical-align: middle; margin-right: 10px; }
+  .legend i.duo { border-top: 3px dashed var(--muted); }
+
+  /* thumbnail: drawn at 2560x1440, saved at 1280x720 */
+  #thumb { position: absolute; inset: 0; overflow: hidden; background: #05080d; }
+  #thumb .splash { position: absolute; right: -120px; top: 0; height: 100%; width: 2100px; object-fit: cover; object-position: 70% 20%; }
+  #thumb .shade { position: absolute; inset: 0;
+    background: linear-gradient(90deg, rgba(5,8,13,.97) 0%, rgba(5,8,13,.9) 30%, rgba(5,8,13,.35) 58%, rgba(5,8,13,0) 75%),
+                linear-gradient(0deg, rgba(5,8,13,.85) 0%, rgba(5,8,13,0) 35%); }
+  #thumb .col { position: absolute; left: 140px; top: 170px; width: 1500px; }
+  #thumb .result { display: inline-block; font-size: 120px; font-weight: 800; letter-spacing: .06em; line-height: 1;
+    padding: 22px 44px 26px; border-radius: 18px; color: #05080d; }
+  #thumb .champ { font-size: 230px; font-weight: 800; line-height: .95; margin-top: 60px; letter-spacing: -.01em;
+    text-shadow: 0 8px 40px rgba(0,0,0,.6); }
+  #thumb .vs { display: flex; align-items: center; gap: 34px; margin-top: 40px; font-size: 100px; font-weight: 600; color: var(--muted); }
+  #thumb .vs img { width: 150px; height: 150px; border: 6px solid var(--enemy); }
+  #thumb .vs b { color: var(--text); }
+  #thumb .foot { position: absolute; left: 140px; bottom: 110px; display: flex; align-items: center; gap: 70px; }
+  #thumb .kda { font-size: 150px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
+  #thumb .kda .d { color: var(--enemy); }
+  #thumb .rank { display: flex; align-items: center; gap: 26px; padding-left: 70px; border-left: 5px solid rgba(255,255,255,.18); }
+  /* the emblem fills x 511-766, y 237-452 of its 1280x720 image: placed so the emblem is 300px wide;
+     higher tiers' bigger wings spill out */
+  #thumb .rank .emblem { position: relative; width: 300px; height: 253px; flex: none; }
+  #thumb .rank .emblem img { position: absolute; width: 1500px; height: 844px; left: -599px; top: -278px;
+    filter: drop-shadow(0 6px 24px rgba(0,0,0,.6)); }
+  #thumb .rank .tier { font-size: 104px; font-weight: 800; line-height: 1; letter-spacing: .01em; }
+  #thumb .rank .lp { font-size: 64px; font-weight: 600; color: var(--muted); margin-top: 14px; font-variant-numeric: tabular-nums; }
+  #thumb .rank .lp b { margin-left: 26px; }
+
+  /* item notice */
+  #item { left: 50%; transform: translateX(-50%); top: 196px; padding: 16px 30px 16px 18px;
+          display: flex; align-items: center; gap: 20px; border-radius: 12px; }
+  #item img.c { width: 76px; height: 76px; border: 3px solid var(--enemy); }
+  #item.mine img.c { border-color: var(--you); }
+  #item img.i { width: 76px; height: 76px; border: 2px solid var(--gold); border-radius: 8px; }
+  #item .txt { display: flex; flex-direction: column; gap: 2px; }
+  #item .l1 { font-size: 32px; white-space: nowrap; }
+  #item .l1 b { font-weight: 600; }
+  #item .l2 { font-size: 22px; color: var(--muted); white-space: nowrap; }
+  #item .arrow { font-size: 30px; color: var(--muted); }
+</style>
+</head>
+<body>
+<script src="data.js"></script>
+<script>
+const G = window.GAME, P = new URLSearchParams(location.search);
+const el = (html) => { const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstChild; };
+const byPid = (pid) => G.players.find(p => p.pid === pid);
+const me = byPid(G.me), opp = byPid(G.opp);
+const roleName = { TOP: 'Top', JUNGLE: 'Jungle', MIDDLE: 'Mid', BOTTOM: 'Bot', UTILITY: 'Bot' };
+// the lane partner (bot lane only)
+const duo = (p) => p === me ? byPid(G.duo) : p === opp ? byPid(G.oppDuo) : null;
+const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+// stat shards: offense, flex, defence row; ids as in Riot's match data (perks.statPerks)
+const SHARD = {
+  5008: ['Adaptive Force', 'StatModsAdaptiveForceIcon'], 5005: ['Attack Speed', 'StatModsAttackSpeedIcon'],
+  5007: ['Ability Haste', 'StatModsCDRScalingIcon'], 5010: ['Move Speed', 'StatModsMovementSpeedIcon'],
+  5001: ['Health Scaling', 'StatModsHealthScalingIcon'], 5011: ['Health', 'StatModsHealthPlusIcon'],
+  5013: ['Tenacity and Slow Resist', 'StatModsTenacityIcon'],
+};
+const shardIcon = (id) => SHARD[id] ? `https://ddragon.leagueoflegends.com/cdn/img/perk-images/StatMods/${SHARD[id][1]}.png` : null;
+const hasShards = (p) => (p.shards || []).some(id => SHARD[id]);
+const k = (n) => (n < 0 ? '−' : '+') + (Math.abs(n) >= 1000 ? (Math.abs(n) / 1000).toFixed(1) + 'k' : Math.abs(n));
+
+function runePage(p, side, you, small) {
+  const [ks, ...rest] = p.runes;
+  const prim = rest.slice(0, 3), sec = rest.slice(3, 5);
+  const img = (r, c) => r ? `<img class="${c} round" src="${r.icon}">` : '';
+  return `
+  <div class="page ${side} ${small ? 'small' : ''}">
+    <div class="who">
+      <img class="champ round" src="${p.champion.icon}">
+      <div><div class="name">${p.champion.name}${you ? '<span class="tag">YOU</span>' : ''}</div>
+           <div class="role">${small ? (p.position === 'UTILITY' ? 'Support · ' : 'Bot · ') : ''}${p.primary.name} · ${p.secondary.name}</div></div>
+    </div>
+    <div class="tree">
+      ${img(ks, 'keystone')}
+      ${prim.map(r => img(r, 'minor')).join('')}
+      <div class="sep"></div>
+      <img class="style" src="${p.secondary.icon}">
+      ${sec.map(r => img(r, 'minor')).join('')}
+      ${hasShards(p) ? `<div class="sep"></div><div class="shards">${p.shards.map(id => `<img class="shard round" src="${shardIcon(id)}">`).join('')}</div>` : ''}
+    </div>
+    <div class="names"><b>${ks.name}</b> · ${rest.map(r => r.name).join(' · ')}${hasShards(p) ? `<br><span style="opacity:.8">${p.shards.map(id => SHARD[id] ? SHARD[id][0] : '?').join(' · ')}</span>` : ''}</div>
+  </div>`;
+}
+
+function runes() {
+  const a = duo(me), b = duo(opp);
+  return `
+  <div class="panel" id="runes">
+    <div class="head"><div class="kicker">Runes</div><div class="sub">${roleName[G.position] ? roleName[G.position] + ' lane' : ''}</div></div>
+    <div class="sides">${runePage(me, 'left', true)}${opp ? `<div class="vs">vs</div>${runePage(opp, 'right', false)}` : ''}</div>
+    ${a && b ? `<div class="duo">${runePage(a, 'left', false, true)}<div class="vs" style="font-size:30px">vs</div>${runePage(b, 'right', false, true)}</div>` : ''}
+  </div>`;
+}
+
+function gold() {
+  const f = G.frames, n = f.me.length;
+  const solo = f.me.map((x, i) => x.gold - f.opp[i].gold);
+  const pair = f.allyDuo && f.enemyDuo
+    ? f.me.map((x, i) => x.gold + f.allyDuo[i].gold - f.opp[i].gold - f.enemyDuo[i].gold) : null;
+  const at = (m, arr) => arr[Math.min(m, arr.length - 1)];
+  const cs10 = f.me[Math.min(10, n - 1)].cs - f.opp[Math.min(10, n - 1)].cs;
+  const xp15 = f.me[Math.min(15, n - 1)].xp - f.opp[Math.min(15, n - 1)].xp;
+  const final = solo[n - 1];
+  const sign = (v) => v > 0 ? 'var(--ahead)' : v < 0 ? 'var(--behind)' : 'var(--text)';
+
+  // chart
+  const W = 1688, H = 470, L = 90, R = 20, T = 24, B = 50;
+  const all = solo.concat(pair || []);
+  let lim = Math.max(1000, ...all.map(Math.abs));
+  const step = lim > 6000 ? 2000 : lim > 3000 ? 1000 : 500;
+  lim = Math.ceil(lim / step) * step;
+  const x = (i) => L + (W - L - R) * i / (n - 1);
+  const y = (v) => T + (H - T - B) * (lim - v) / (2 * lim);
+  const path = (arr) => arr.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  const area = `${path(solo)}L${x(n - 1)},${y(0)}L${x(0)},${y(0)}Z`;
+  let grid = '';
+  for (let v = -lim; v <= lim; v += step) {
+    grid += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="rgba(240,230,210,${v === 0 ? .45 : .09})" stroke-width="${v === 0 ? 2 : 1}"/>
+             <text x="${L - 16}" y="${y(v) + 8}" font-size="22" fill="#a09b8c" text-anchor="end">${v === 0 ? '0' : k(v)}</text>`;
+  }
+  for (let m = 0; m < n; m += 5) {
+    grid += `<text x="${x(m)}" y="${H - 12}" font-size="22" fill="#a09b8c" text-anchor="middle">${m}:00</text>`;
+  }
+  const last = `<circle cx="${x(n - 1)}" cy="${y(final)}" r="8" fill="${final >= 0 ? '#3fbf7f' : '#e84057'}"/>`;
+  const svg = `
+  <svg width="${W}" height="${H}">
+    <defs>
+      <clipPath id="up"><rect x="0" y="0" width="${W}" height="${y(0)}"/></clipPath>
+      <clipPath id="dn"><rect x="0" y="${y(0)}" width="${W}" height="${H}"/></clipPath>
+    </defs>
+    ${grid}
+    <path d="${area}" fill="rgba(63,191,127,.28)" clip-path="url(#up)"/>
+    <path d="${area}" fill="rgba(232,64,87,.28)" clip-path="url(#dn)"/>
+    ${pair ? `<path d="${path(pair)}" fill="none" stroke="#a09b8c" stroke-width="3" stroke-dasharray="10 8"/>` : ''}
+    <path d="${path(solo)}" fill="none" stroke="#3fbf7f" stroke-width="5" clip-path="url(#up)" stroke-linejoin="round"/>
+    <path d="${path(solo)}" fill="none" stroke="#e84057" stroke-width="5" clip-path="url(#dn)" stroke-linejoin="round"/>
+    ${last}
+  </svg>`;
+  const stat = (t, v, unit) => `<div class="stat"><div class="t">${t}</div><div class="v" style="color:${sign(v)}">${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(v).toLocaleString('en')}<small>${unit}</small></div></div>`;
+  return `
+  <div class="panel" id="gold">
+    <div class="head">
+      <div><div class="kicker">Lane gold</div>
+        <h1><img class="round" src="${me.champion.icon}">${me.champion.name} <span style="color:var(--muted);font-weight:300">vs</span> ${opp.champion.name}<img class="round" src="${opp.champion.icon}"></h1></div>
+      <div class="final"><div class="big" style="color:${sign(final)}">${final > 0 ? '+' : final < 0 ? '−' : '±'}${Math.abs(final).toLocaleString('en')}</div><div class="lbl">gold at ${clock(f.me[n - 1].t)}</div></div>
+    </div>
+    <div class="stats">
+      ${stat('Gold @ 10', at(10, solo), 'g')}
+      ${stat('Gold @ 15', at(15, solo), 'g')}
+      ${stat('CS @ 10', cs10, 'cs')}
+      ${stat('XP @ 15', xp15, 'xp')}
+    </div>
+    ${svg}
+    <div class="legend"><span><i></i>You vs ${opp.champion.name}</span>${pair ? `<span><i class="duo"></i>Bot lane 2v2 (with ${duo(me).champion.name} vs ${duo(opp).champion.name})</span>` : ''}</div>
+  </div>`;
+}
+
+function item() {
+  const ev = G.notices[+P.get('n')];
+  const p = byPid(ev.pid), it = ev.item;
+  const f = G.frames, m = Math.min(Math.floor(ev.t / 60), f.me.length - 1);
+  const diff = f.opp ? f.me[m].gold - f.opp[m].gold : null;
+  const mine = p.team === me.team;
+  return `
+  <div class="panel ${mine ? 'mine' : ''}" id="item">
+    <img class="c round" src="${p.champion.icon}">
+    <div class="arrow">›</div>
+    <img class="i" src="${it.icon}">
+    <div class="txt">
+      <div class="l1"><b>${p.champion.name}</b> completed <b style="color:var(--gold)">${it.name}</b></div>
+      <div class="l2">${clock(ev.t)}${diff === null ? '' : ` · lane gold <span style="color:${diff >= 0 ? 'var(--ahead)' : 'var(--behind)'}">${k(diff)}</span>`}</div>
+    </div>
+  </div>`;
+}
+
+function thumb() {
+  const T = G.thumb || {};
+  const win = T.result ? T.result === 'Win' : me.win;
+  const [kk, d, a] = me.kda;
+  // the LP change, green or red
+  const lp = T.lp ? `<b style="color:${T.lp.startsWith('+') ? 'var(--ahead)' : T.lp.startsWith('-') || T.lp.startsWith('−') ? 'var(--behind)' : 'var(--muted)'}">${T.lp}</b>` : '';
+  // "Gold IV, 22 LP" -> tier "Gold IV", lp "22 LP"
+  const rank = T.rank ? { tier: T.rank.split(',')[0].trim(), lp: (T.rank.split(',')[1] || '').trim() || null } : null;
+  return `
+  <div id="thumb">
+    ${me.champion.splash ? `<img class="splash" src="${me.champion.splash}">` : ''}
+    <div class="shade"></div>
+    <div class="col">
+      <div class="result" style="background:${win ? 'var(--ahead)' : 'var(--behind)'}">${win ? 'VICTORY' : 'DEFEAT'}</div>
+      <div class="champ">${me.champion.name}</div>
+      ${opp ? `<div class="vs">vs <img class="round" src="${opp.champion.icon}"><b>${opp.champion.name}</b></div>` : ''}
+    </div>
+    <div class="foot">
+      <div class="kda">${kk} / <span class="d">${d}</span> / ${a}</div>
+      ${rank ? `<div class="rank">
+        <div class="emblem"><img src="https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-emblem/emblem-${rank.tier.split(' ')[0].toLowerCase()}.png"></div>
+        <div><div class="tier">${rank.tier}</div><div class="lp">${rank.lp ?? ''}${lp}</div></div>
+      </div>` : (T.lp ? `<div class="rank"><div class="lp">${lp}</div></div>` : '')}
+    </div>
+  </div>`;
+}
+
+document.body.appendChild(el({ runes, gold, item, thumb }[P.get('panel')]()));
+</script>
+</body>
+</html>

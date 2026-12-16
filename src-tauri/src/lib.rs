@@ -2,15 +2,25 @@ pub mod adapters;
 pub mod application;
 pub mod domain;
 
-use crate::application::league_lifetime_manager::LeagueLifetimeManager;
-use crate::application::tauri_commands::*;
 use crate::application::dev_flag::DevFlag;
+use crate::application::features::match_stats::service::MatchStatsService;
+use crate::application::features::recorder::status::RecorderStatus;
+use crate::application::features::youtube::service::YouTubeService;
+use crate::application::league_lifetime_manager::LeagueLifetimeManager;
+use crate::application::match_stats_commands::*;
+use crate::application::recorder_commands::*;
+use crate::application::tauri_commands::*;
+use crate::application::youtube_commands::*;
 use crate::domain::feature_manager::FeatureManager;
 use crate::domain::feature_registry::FeatureRegistry;
+use crate::domain::item_build_manager::ItemBuildManager;
+use crate::domain::item_catalog::ItemCatalog;
+use crate::domain::match_stats_store::MatchStatsStore;
 use crate::domain::ports::LeagueEventPublisherPort;
 use crate::domain::rune_page_manager::RunePageManager;
 use std::sync::Arc;
 use tauri::Manager;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_log::{Target, TargetKind};
 use tauri_plugin_store::StoreExt;
 
@@ -26,26 +36,139 @@ use crate::adapters::inbound::league_lockfile_provider::LeagueLockfileProvider;
 use crate::domain::delay_state::DelayState;
 use crate::domain::ports::LockfilePort;
 
-fn init_core() -> (
-    Arc<LeagueEventPublisher>,
-    Arc<IngameEventPublisher>,
-    Arc<dyn domain::ports::LcuApiPort>,
-) {
+/// The settings store, in the app's data folder (tauri-plugin-store resolves relative paths
+/// against `BaseDirectory::AppData`).
+const SETTINGS_STORE: &str = "overseer.json";
+/// What the settings store was called before; copied to `SETTINGS_STORE` once, then left alone.
+const LEGACY_SETTINGS_STORE: &str = "overseer-test.json";
+
+fn init_core() -> (Arc<LeagueEventPublisher>, Arc<IngameEventPublisher>) {
     let league_pub = Arc::new(LeagueEventPublisher::new());
     let ingame_pub = IngameEventPublisher::new();
     league_pub.subscribe(ingame_pub.clone());
+    (league_pub, ingame_pub)
+}
 
+/// Copies the settings from the old store file when the new one doesn't exist yet. The old
+/// file is kept, so going back to an older build still finds its settings.
+fn migrate_settings_store(app: &tauri::AppHandle) {
+    let (Ok(new), Ok(old)) = (
+        tauri_plugin_store::resolve_store_path(app, SETTINGS_STORE),
+        tauri_plugin_store::resolve_store_path(app, LEGACY_SETTINGS_STORE),
+    ) else {
+        return;
+    };
+    if new.exists() || !old.exists() {
+        return;
+    }
+    match std::fs::copy(&old, &new) {
+        Ok(_) => log::info!("settings: copied {} to {}", old.display(), new.display()),
+        Err(e) => log::error!(
+            "settings: could not copy {} to {}: {e}",
+            old.display(),
+            new.display()
+        ),
+    }
+}
+
+/// Builds the services and hands them to Tauri. Without an LCU client nothing works, so if it
+/// can't be made, say so in a dialog and exit once it is closed instead of panicking.
+fn setup_services(
+    app: &mut tauri::App,
+    league_pub: Arc<LeagueEventPublisher>,
+    ingame_pub: Arc<IngameEventPublisher>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let lockfile: Arc<dyn LockfilePort> = Arc::new(LeagueLockfileProvider::new(None));
+    let lcu_api: Arc<dyn domain::ports::LcuApiPort> = match LcuApiAdapter::new(lockfile) {
+        Ok(api) => Arc::new(api),
+        Err(e) => {
+            log::error!("could not create the League client connection: {e:#}");
+            let handle = app.handle().clone();
+            app.dialog()
+                .message(format!(
+                    "Overseer could not set up its connection to the League client and has to close.\n\n{e:#}"
+                ))
+                .title("Overseer")
+                .kind(MessageDialogKind::Error)
+                .show(move |_| handle.exit(1));
+            return Ok(());
+        }
+    };
 
-    let lcu_api = Arc::new(LcuApiAdapter::new(lockfile.clone()).expect("Failed to init LCU API"))
-        as Arc<dyn domain::ports::LcuApiPort>;
+    let lifetime = Arc::new(LeagueLifetimeManager::new(league_pub.clone()));
+    app.manage(lifetime.clone());
+    let is_dev = cfg!(debug_assertions);
+    app.manage(DevFlag { is_dev });
 
-    (league_pub, ingame_pub, lcu_api)
+    tauri::async_runtime::spawn({
+        let lm = lifetime.clone();
+        async move { lm.run().await }
+    });
+
+    ingame_pub.clone().start();
+
+    migrate_settings_store(app.handle());
+    let store = app.store(SETTINGS_STORE)?;
+    let rpm = Arc::new(RunePageManager::new(store.clone()));
+    let ibm = Arc::new(ItemBuildManager::new(store.clone()));
+    let delay = Arc::new(DelayState::new());
+    let dd_api = Arc::new(DataDragonApiAdapter::new());
+    let dd_api_for_items: Arc<dyn domain::ports::DataDragonApiPort> = dd_api.clone();
+    let resolver = DataDragonChampionResolver::new(dd_api.clone());
+    let log_pub = TauriLogPublisherAdapter::new(app.handle().clone());
+    let recorder_status = Arc::new(RecorderStatus::new());
+    let match_stats = MatchStatsService::new(
+        lcu_api.clone(),
+        Arc::new(MatchStatsStore::open(
+            &app.path().app_data_dir()?.join("match-stats.db"),
+        )?),
+    );
+
+    let youtube = YouTubeService::new(
+        &app.path().app_data_dir()?,
+        store.clone(),
+        recorder_status.clone(),
+        match_stats.store().clone(),
+        Arc::new(DataDragonChampionResolver::new(dd_api.clone())),
+        lcu_api.clone(),
+    );
+
+    let registry = FeatureRegistry::new(
+        league_pub.clone(),
+        ingame_pub.clone(),
+        log_pub.clone(),
+        lcu_api.clone(),
+        dd_api.clone(),
+        delay.clone(),
+        rpm.clone(),
+        ibm.clone(),
+        recorder_status.clone(),
+        match_stats.clone(),
+        youtube.clone(),
+    );
+
+    let feature_manager = Arc::new(FeatureManager::new(registry, store.clone()));
+
+    app.manage(log_pub);
+    app.manage(feature_manager);
+    app.manage(league_pub);
+    app.manage(ingame_pub);
+    app.manage(delay);
+    app.manage(dd_api);
+    app.manage(resolver);
+    app.manage(rpm);
+    app.manage(ibm);
+    app.manage(recorder_status);
+    app.manage(match_stats);
+    app.manage(youtube);
+    app.manage(ItemCatalog::new(dd_api_for_items));
+
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let (league_pub, ingame_pub, lcu_api) = init_core();
+    let (league_pub, ingame_pub) = init_core();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -60,6 +183,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             list_features,
             enable_feature,
@@ -70,53 +194,59 @@ pub fn run() {
             save_rune_page,
             list_rune_pages,
             delete_rune_page,
+            list_item_builds,
+            save_item_build,
+            delete_item_build,
+            list_items,
             check_update,
             install_update,
-            get_current_version
+            get_current_version,
+            recorder_status,
+            recorder_default_folder,
+            reveal_in_explorer,
+            list_match_stats,
+            import_match_history,
+            delete_match_stat,
+            youtube_status,
+            youtube_save_client,
+            youtube_save_riot_key,
+            youtube_sign_in,
+            youtube_sign_out,
+            youtube_recordings,
+            youtube_upload,
+            youtube_play,
+            youtube_cleanup_preview,
+            youtube_cleanup,
+            youtube_retry,
+            youtube_reupload,
+            youtube_remove
         ])
-        .setup(move |app| {
-            let lifetime = Arc::new(LeagueLifetimeManager::new(league_pub.clone()));
-            app.manage(lifetime.clone());
-            let is_dev = cfg!(debug_assertions);
-            app.manage(DevFlag { is_dev });
-
-            tauri::async_runtime::spawn({
-                let lm = lifetime.clone();
-                async move { lm.run().await }
-            });
-
-            ingame_pub.clone().start();
-
-            let store = app.store("overseer-test.json")?;
-            let rpm = Arc::new(RunePageManager::new(store.clone()));
-            let delay = Arc::new(DelayState::new());
-            let dd_api = Arc::new(DataDragonApiAdapter::new());
-            let resolver = DataDragonChampionResolver::new(dd_api.clone());
-            let log_pub = TauriLogPublisherAdapter::new(app.handle().clone());
-
-            let registry = FeatureRegistry::new(
-                league_pub.clone(),
-                ingame_pub.clone(),
-                log_pub.clone(),
-                lcu_api.clone(),
-                dd_api.clone(),
-                delay.clone(),
-                rpm.clone(),
-            );
-
-            let feature_manager = Arc::new(FeatureManager::new(registry, store.clone()));
-
-            app.manage(log_pub);
-            app.manage(feature_manager);
-            app.manage(league_pub);
-            app.manage(ingame_pub);
-            app.manage(delay);
-            app.manage(dd_api);
-            app.manage(resolver);
-            app.manage(rpm);
-
-            Ok(())
-        })
-        .run(tauri::generate_context!())
-        .unwrap();
+        .setup(move |app| setup_services(app, league_pub, ingame_pub))
+        .build(tauri::generate_context!())
+        .expect("error while building overseer")
+        .run(|app, event| {
+            // A recording cut off by closing overseer would be unplayable: finish it first.
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                let Some(status) = app
+                    .try_state::<Arc<RecorderStatus>>()
+                    .map(|s| s.inner().clone())
+                else {
+                    return;
+                };
+                if status.busy() && !status.exiting() {
+                    api.prevent_exit();
+                    status.request_exit();
+                    log::info!("recorder: saving the recording before exiting");
+                    let app = app.clone();
+                    std::thread::spawn(move || {
+                        let deadline =
+                            std::time::Instant::now() + std::time::Duration::from_secs(120);
+                        while status.busy() && std::time::Instant::now() < deadline {
+                            std::thread::sleep(std::time::Duration::from_millis(250));
+                        }
+                        app.exit(0);
+                    });
+                }
+            }
+        });
 }

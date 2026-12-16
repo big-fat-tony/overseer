@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::domain::feature::{Feature, FeatureId};
+use crate::domain::item_build_manager::ItemBuildManager;
 use crate::domain::ports::{
     BannerPort, ChampionResolverPort, DataDragonApiPort, HovererPort, IngameEventPublisherPort,
     LcuApiPort, LeagueEventPublisherPort, LogPublisherPort, PickerPort,
@@ -13,9 +14,16 @@ use crate::application::features::auto_pick_ban::feature::AutoPickBanFeature;
 use crate::application::features::auto_pick_ban::priority_ban_strategy::PriorityBanStrategy;
 use crate::application::features::auto_pick_ban::priority_pick_strategy::PriorityPickStrategy;
 use crate::application::features::ingame_log::feature::IngameEventLogFeature;
+use crate::application::features::item_sets::feature::ItemSetsFeature;
 use crate::application::features::league_log::feature::LeagueEventLogFeature;
 use crate::application::features::match_ready::feature::MatchReadyFeature;
+use crate::application::features::match_stats::feature::MatchStatsFeature;
+use crate::application::features::match_stats::service::MatchStatsService;
+use crate::application::features::recorder::feature::RecorderFeature;
+use crate::application::features::recorder::status::RecorderStatus;
 use crate::application::features::rune_picker::feature::RunePickerFeature;
+use crate::application::features::youtube::feature::YouTubeFeature;
+use crate::application::features::youtube::service::YouTubeService;
 
 use crate::adapters::outbound::data_dragon_champion_resolver::DataDragonChampionResolver;
 use crate::adapters::outbound::lcu_champion_banner::ChampionBanner;
@@ -39,6 +47,10 @@ impl FeatureRegistry {
         data_dragon_api: Arc<dyn DataDragonApiPort>,
         delay: Arc<DelayState>,
         rune_pages: Arc<RunePageManager>,
+        item_builds: Arc<ItemBuildManager>,
+        recorder_status: Arc<RecorderStatus>,
+        match_stats: Arc<MatchStatsService>,
+        youtube: Arc<YouTubeService>,
     ) -> Self {
         let mut map = HashMap::<FeatureId, Arc<dyn Feature>>::new();
 
@@ -49,7 +61,10 @@ impl FeatureRegistry {
         let ban_prefs = Arc::new(BanPreferences::new());
 
         let pick_strategy = Arc::new(PriorityPickStrategy::new(pick_prefs.clone()));
-        let ban_strategy = Arc::new(PriorityBanStrategy::new(ban_prefs.clone()));
+        let ban_strategy = Arc::new(PriorityBanStrategy::new(
+            ban_prefs.clone(),
+            pick_strategy.clone(),
+        ));
 
         let hoverer: Arc<dyn HovererPort> =
             Arc::new(ChampionHoverer::new(lcu_api.clone(), pick_strategy.clone()));
@@ -97,6 +112,16 @@ impl FeatureRegistry {
         );
 
         map.insert(
+            FeatureId::ItemSets,
+            Arc::new(ItemSetsFeature::new(
+                league_pub.clone(),
+                lcu_api.clone(),
+                item_builds.clone(),
+                resolver.clone(),
+            )),
+        );
+
+        map.insert(
             FeatureId::AutoPickBan,
             Arc::new(AutoPickBanFeature::new(
                 league_pub.clone(),
@@ -109,6 +134,18 @@ impl FeatureRegistry {
             )),
         );
 
+        map.insert(
+            FeatureId::Recorder,
+            Arc::new(RecorderFeature::new(recorder_status, lcu_api.clone())),
+        );
+
+        map.insert(
+            FeatureId::MatchStats,
+            Arc::new(MatchStatsFeature::new(league_pub.clone(), match_stats)),
+        );
+
+        map.insert(FeatureId::YouTube, Arc::new(YouTubeFeature::new(youtube)));
+
         Self { map }
     }
 
@@ -119,9 +156,7 @@ impl FeatureRegistry {
     pub fn all(&self) -> Vec<Arc<dyn Feature>> {
         let mut features: Vec<Arc<dyn Feature>> = self.map.values().cloned().collect();
 
-        features.sort_by(|a, b| {
-            a.display_name().cmp(&b.display_name())
-        });
+        features.sort_by_key(|a| a.display_name());
 
         features
     }

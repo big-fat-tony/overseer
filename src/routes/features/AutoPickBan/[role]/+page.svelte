@@ -9,12 +9,14 @@
     let role;
     let pick = {};
     let ban = {};
+    let banByPick = {};
 
     $: role = $page.params.role;
 
     $: if ($loaded) {
         pick = $settings.pickPreferences ?? {};
         ban = $settings.banPreferences ?? {};
+        banByPick = $settings.banByPick ?? {};
     }
 
     const updatePick = (role, data) => {
@@ -25,6 +27,11 @@
     const updateBan = (role, data) => {
         ban = { ...ban, [role]: data };
         saveSetting("banPreferences", ban);
+    };
+
+    const updateBanByPick = (role, data) => {
+        banByPick = { ...banByPick, [role]: data };
+        saveSetting("banByPick", banByPick);
     };
 
     const goBack = () => goto("/features/AutoPickBan");
@@ -44,8 +51,10 @@
                     open={true}
                     picks={pick[role] ?? []}
                     bans={ban[role] ?? []}
+                    banByPick={banByPick[role] ?? {}}
                     on:updatePick={(e) => updatePick(role, e.detail)}
                     on:updateBan={(e) => updateBan(role, e.detail)}
+                    on:updateBanByPick={(e) => updateBanByPick(role, e.detail)}
             />
         </div>
 

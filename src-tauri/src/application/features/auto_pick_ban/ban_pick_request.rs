@@ -1,4 +1,6 @@
 use crate::domain::champ_select::models::ChampSelectSessionPayload;
+use crate::domain::ports::LcuApiPort;
+use std::collections::HashSet;
 
 #[derive(Debug, Clone)]
 pub struct BanPickRequest {
@@ -9,6 +11,9 @@ pub struct BanPickRequest {
     pub intended_picks: Vec<i32>,
     pub queue_id: i64,
     pub my_pick: Option<i32>,
+    /// Champions the player may pick (owned or free this week). `None` when the client
+    /// couldn't be asked; then nothing is filtered out.
+    pub pickable: Option<HashSet<i32>>,
 }
 
 impl BanPickRequest {
@@ -66,6 +71,27 @@ impl BanPickRequest {
             intended_picks: intended,
             queue_id: session.queueId,
             my_pick,
+            pickable: None,
         }
+    }
+
+    /// Asks the client which champions the player can pick right now.
+    pub async fn with_pickable(mut self, api: &dyn LcuApiPort) -> Self {
+        self.pickable = match api.get("/lol-champ-select/v1/pickable-champion-ids").await {
+            Ok(v) => serde_json::from_value::<Vec<i32>>(v)
+                .ok()
+                .map(|ids| ids.into_iter().collect()),
+            Err(e) => {
+                log::warn!("[BanPickRequest] Could not read pickable champions: {e}");
+                None
+            }
+        };
+        self
+    }
+
+    pub fn can_pick(&self, champion_id: i32) -> bool {
+        self.pickable
+            .as_ref()
+            .is_none_or(|ids| ids.contains(&champion_id))
     }
 }

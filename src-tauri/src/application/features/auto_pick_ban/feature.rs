@@ -95,6 +95,25 @@ impl AutoPickBanFeature {
     }
 }
 
+impl AutoPickBanFeature {
+    /// `{ role: { pick: [bans] } }`: bans to try first when that pick is the planned one.
+    fn apply_ban_by_pick_settings(&self, val: &Value) {
+        let Ok(map) =
+            serde_json::from_value::<HashMap<String, HashMap<String, Vec<String>>>>(val.clone())
+        else {
+            log::warn!("[AutoPickBan] banByPick has the wrong shape: {val}");
+            return;
+        };
+
+        let prefs = self.ban_prefs.clone();
+        let resolver = self.resolver.clone();
+
+        tauri::async_runtime::spawn(async move {
+            prefs.resolve_by_pick_from_names(map, resolver).await;
+        });
+    }
+}
+
 impl Feature for AutoPickBanFeature {
     fn id(&self) -> FeatureId {
         FeatureId::AutoPickBan
@@ -119,6 +138,10 @@ impl Feature for AutoPickBanFeature {
 
         if let Some(b) = settings.get("banPreferences") {
             self.apply_ban_settings(b);
+        }
+
+        if let Some(b) = settings.get("banByPick") {
+            self.apply_ban_by_pick_settings(b);
         }
     }
 }

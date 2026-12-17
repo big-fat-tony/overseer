@@ -1,6 +1,6 @@
 <script>
     import { update } from '$lib/stores/update.js'
-    import { get } from 'svelte/store'
+    import { Download } from '@lucide/svelte'
 
     let info = null
     update.info.subscribe(v => info = v)
@@ -9,38 +9,25 @@
 </script>
 
 {#if info}
-    <div class="banner">
-        <div class="text">
-            Update {info.latest} available (current: {info.current})
+    <div class="toasts">
+        <div class="toast" role="status">
+            <Download size={16} strokeWidth={1.75} aria-hidden="true" />
+            <div>
+                <div class="toast-title">Update {info.latest} available</div>
+                <div class="toast-body">Current: {info.current}</div>
+            </div>
+            <button class="btn btn-primary btn-sm" on:click={install}>
+                <Download size={14} aria-hidden="true" />Install
+            </button>
         </div>
-        <button class="action" on:click={install}>Install</button>
     </div>
 {/if}
 
 <style>
-    .banner {
-        position: fixed;
-        bottom: 20px;
-        right: 20px;
-        background: var(--surface);
-        padding: 14px 18px;
-        border-radius: var(--radius);
-        box-shadow: var(--shadow);
-        display: flex;
+    .toast {
         align-items: center;
-        gap: 12px;
-        border: 1px solid var(--border);
     }
-    .text {
-        color: var(--text);
-        font-weight: 500;
-    }
-    .action {
-        background: var(--accent);
-        padding: 6px 12px;
-        border-radius: 4px;
-        color: white;
-        border: none;
-        cursor: pointer;
+    .toast > :global(svg) {
+        margin-top: 0;
     }
 </style>

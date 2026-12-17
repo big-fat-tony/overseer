@@ -2,6 +2,7 @@
     import { page } from "$app/stores";
     import { onMount } from "svelte";
     import { listRunePages } from "$lib/commands.js";
+    import { ChevronRight } from "@lucide/svelte";
 
     let runePages = [];
 
@@ -28,45 +29,37 @@
         });
 </script>
 
-<nav class="navbar">
+<nav class="crumbs" aria-label="Breadcrumb">
     {#each segments as seg, i}
         {#if seg.isLast}
-            <span class="crumb current">{seg.label}</span>
+            <span class="crumb current" aria-current="page">{seg.label}</span>
         {:else}
-            <a class="crumb link" href={seg.href}>{seg.label}</a>
-            <span class="sep">/</span>
+            <a class="crumb" href={seg.href}>{seg.label}</a>
+            <ChevronRight size={14} aria-hidden="true" />
         {/if}
     {/each}
 </nav>
 
 <style>
-    .navbar {
+    .crumbs {
         display: flex;
         align-items: center;
-        gap: 8px;
-        padding: 10px 16px;
-        font-size: 0.95rem;
+        gap: var(--sp-1);
+        font-size: var(--fs-sm);
+        color: var(--text-faint);
     }
 
     .crumb {
-        color: #fff;
-        text-decoration: none;
+        color: var(--text-muted);
         white-space: nowrap;
-        opacity: 0.9;
     }
 
-    .crumb.link:hover {
-        text-decoration: underline;
-        opacity: 1;
+    a.crumb:hover {
+        color: var(--text);
     }
 
     .crumb.current {
-        opacity: 0.6;
-        cursor: default;
-    }
-
-    .sep {
-        color: #666;
-        opacity: 0.8;
+        color: var(--text);
+        font-weight: 600;
     }
 </style>

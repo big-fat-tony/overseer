@@ -12,6 +12,8 @@
     import ShardPicker from "$lib/components/runes/ShardPicker.svelte"
     import ChampionPicker from "$lib/components/ChampionPicker.svelte"
     import RolePicker from "$lib/components/RolePicker.svelte"
+    import PageHead from "$lib/components/PageHead.svelte"
+    import { Hexagon, ArrowLeft, Save, Trash2 } from "@lucide/svelte"
 
     export let mode = "new"
     export let existingPage = null
@@ -117,134 +119,151 @@
     }
 </script>
 
-<main class="rune-page">
+<div class="page">
+    <PageHead
+            icon={Hexagon}
+            title={mode === "new" ? "New rune page" : buildName || "Edit rune page"}
+            sub="Pick two paths, a rune per row and the bonus stats."
+    >
+        <a slot="actions" class="btn btn-ghost" href="/features/RunePicker">
+            <ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />Back
+        </a>
+    </PageHead>
 
-    <section class="top-select">
-        <PrimaryTreeSelect
-                primaryTreeId={primaryTreeId}
-                on:change={onPrimaryTreeChange}
-        />
+    <section class="section">
+        <div class="section-head"><h3>Runes</h3></div>
 
-        <SecondaryTreeSelect
-                primaryTreeId={primaryTreeId}
-                secondaryTreeId={secondaryTreeId}
-                on:change={onSecondaryTreeChange}
-        />
+        <div class="card rune-card">
+            <div class="top-select">
+                <PrimaryTreeSelect
+                        primaryTreeId={primaryTreeId}
+                        on:change={onPrimaryTreeChange}
+                />
+
+                <SecondaryTreeSelect
+                        primaryTreeId={primaryTreeId}
+                        secondaryTreeId={secondaryTreeId}
+                        on:change={onSecondaryTreeChange}
+                />
+            </div>
+
+            <div class="rune-grid">
+                <div class="primary0">
+                    <PrimaryRow
+                            primaryTreeId={primaryTreeId}
+                            rowIndex={0}
+                            selectedRuneId={primaryPicks[0]}
+                            on:change={onPrimaryRowChange}
+                    />
+                </div>
+
+                <div class="secondary0">
+                    <SecondarySlot
+                            secondaryTreeId={secondaryTreeId}
+                            pickedRuneId={secondaryPicks[0]}
+                            otherPickedRuneId={secondaryPicks[1]}
+                            slotIndex={0}
+                            on:change={onSecondarySlotChange}
+                    />
+                </div>
+
+                <div class="primary1">
+                    <PrimaryRow
+                            primaryTreeId={primaryTreeId}
+                            rowIndex={1}
+                            selectedRuneId={primaryPicks[1]}
+                            on:change={onPrimaryRowChange}
+                    />
+                </div>
+
+                <div class="secondary1">
+                    <SecondarySlot
+                            secondaryTreeId={secondaryTreeId}
+                            pickedRuneId={secondaryPicks[1]}
+                            otherPickedRuneId={secondaryPicks[0]}
+                            slotIndex={1}
+                            on:change={onSecondarySlotChange}
+                    />
+                </div>
+
+                <div class="primary2">
+                    <PrimaryRow
+                            primaryTreeId={primaryTreeId}
+                            rowIndex={2}
+                            selectedRuneId={primaryPicks[2]}
+                            on:change={onPrimaryRowChange}
+                    />
+                </div>
+
+                <div class="shards">
+                    <ShardPicker
+                            value={shards}
+                            on:change={onShardsChange}
+                    />
+                </div>
+
+                <div class="primary3">
+                    <PrimaryRow
+                            primaryTreeId={primaryTreeId}
+                            rowIndex={3}
+                            selectedRuneId={primaryPicks[3]}
+                            on:change={onPrimaryRowChange}
+                    />
+                </div>
+            </div>
+        </div>
     </section>
 
-    <section class="grid">
-        <div class="primary0">
-            <PrimaryRow
-                    primaryTreeId={primaryTreeId}
-                    rowIndex={0}
-                    selectedRuneId={primaryPicks[0]}
-                    on:change={onPrimaryRowChange}
+    <section class="section save-panel">
+        <div class="section-head"><h3>{mode === "new" ? "Save Rune Page" : "Edit Rune Page"}</h3></div>
+
+        <div class="field">
+            <label for="rune-page-name">Name</label>
+            <input
+                    id="rune-page-name"
+                    class="input"
+                    type="text"
+                    placeholder="Rune page name"
+                    bind:value={buildName}
             />
         </div>
 
-        <div class="secondary0">
-            <SecondarySlot
-                    secondaryTreeId={secondaryTreeId}
-                    pickedRuneId={secondaryPicks[0]}
-                    otherPickedRuneId={secondaryPicks[1]}
-                    slotIndex={0}
-                    on:change={onSecondarySlotChange}
-            />
+        <div class="field">
+            <span class="field-label">Champions</span>
+            <ChampionPicker bind:selectedChampions={selectedChampions} />
         </div>
 
-        <div class="primary1">
-            <PrimaryRow
-                    primaryTreeId={primaryTreeId}
-                    rowIndex={1}
-                    selectedRuneId={primaryPicks[1]}
-                    on:change={onPrimaryRowChange}
-            />
+        <div class="field">
+            <span class="field-label">Role</span>
+            <RolePicker bind:role={role} />
         </div>
 
-        <div class="secondary1">
-            <SecondarySlot
-                    secondaryTreeId={secondaryTreeId}
-                    pickedRuneId={secondaryPicks[1]}
-                    otherPickedRuneId={secondaryPicks[0]}
-                    slotIndex={1}
-                    on:change={onSecondarySlotChange}
-            />
-        </div>
-
-        <div class="primary2">
-            <PrimaryRow
-                    primaryTreeId={primaryTreeId}
-                    rowIndex={2}
-                    selectedRuneId={primaryPicks[2]}
-                    on:change={onPrimaryRowChange}
-            />
-        </div>
-
-        <div class="shards">
-            <ShardPicker
-                    value={shards}
-                    on:change={onShardsChange}
-            />
-        </div>
-
-        <div class="primary3">
-            <PrimaryRow
-                    primaryTreeId={primaryTreeId}
-                    rowIndex={3}
-                    selectedRuneId={primaryPicks[3]}
-                    on:change={onPrimaryRowChange}
-            />
-        </div>
-    </section>
-
-    <section class="save-panel">
-
-        <h2>{mode === "new" ? "Save Rune Page" : "Edit Rune Page"}</h2>
-
-        <input
-                class="build-name"
-                type="text"
-                placeholder="Rune page name"
-                bind:value={buildName}
-        />
-
-        <ChampionPicker bind:selectedChampions={selectedChampions} />
-
-        <RolePicker bind:role={role} />
-
-        <button
-                class="save-button"
-                on:click={saveAction}
-                disabled={!canSave}
-        >
-            {mode === "new" ? "Save" : "Save Changes"}
-        </button>
-
-        {#if mode === "edit"}
-            <button class="delete-button" on:click={deleteExisting}>
-                Delete
+        <div class="cluster">
+            <button
+                    class="btn btn-primary"
+                    on:click={saveAction}
+                    disabled={!canSave}
+            >
+                <Save size={16} strokeWidth={1.75} aria-hidden="true" />{mode === "new" ? "Save" : "Save Changes"}
             </button>
-        {/if}
 
+            {#if mode === "edit"}
+                <button class="btn btn-danger" on:click={deleteExisting}>
+                    <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />Delete
+                </button>
+            {/if}
+        </div>
     </section>
-
-</main>
+</div>
 
 <style>
-    .rune-page {
-        min-height: 100vh;
-        padding: 2rem;
-        display: grid;
-        gap: 2rem;
-    }
-
     .top-select {
         display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 2rem;
+        grid-template-columns: 1.3fr 1fr;
+        gap: var(--sp-4) var(--sp-8);
     }
 
-    .grid {
+    .rune-grid {
         display: grid;
         grid-template-columns: 1.3fr 1fr;
         grid-template-rows: auto auto auto auto;
@@ -253,7 +272,9 @@
             "primary1 secondary1"
             "primary2 shards"
             "primary3 shards";
-        gap: 1.2rem 2.2rem;
+        gap: var(--sp-3) var(--sp-8);
+        padding-top: var(--sp-4);
+        border-top: 1px solid var(--border);
     }
 
     .primary0 { grid-area: primary0; }
@@ -264,49 +285,12 @@
     .secondary1 { grid-area: secondary1; }
     .shards { grid-area: shards; }
 
+    .rune-card {
+        gap: var(--sp-4);
+    }
+
     .save-panel {
-        display: grid;
-        gap: 1.2rem;
-        padding: 1.4rem;
-        background: rgba(255,255,255,0.03);
-        border: 1px solid rgba(255,255,255,0.08);
-        border-radius: 12px;
-    }
-
-    .build-name {
-        padding: 12px 14px;
-        border-radius: var(--radius);
-        border: 1px solid var(--border);
-        background: var(--surface);
-        color: var(--text);
-    }
-
-    .save-button {
-        padding: 12px;
-        border-radius: var(--radius);
-        border: none;
-        background: var(--accent);
-        color: var(--surface);
-        cursor: pointer;
-        font-weight: bold;
-    }
-
-    .save-button:disabled {
-        opacity: 0.4;
-        cursor: default;
-    }
-
-    .delete-button {
-        padding: 12px;
-        border-radius: var(--radius);
-        border: 1px solid rgba(255,0,0,0.4);
-        background: rgba(255,0,0,0.1);
-        color: #ff6b6b;
-        cursor: pointer;
-        font-weight: bold;
-    }
-
-    .delete-button:hover {
-        background: rgba(255,0,0,0.2);
+        max-width: 720px;
+        gap: var(--sp-4);
     }
 </style>

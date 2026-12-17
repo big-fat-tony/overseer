@@ -22,6 +22,12 @@
         youtubeEditLocally,
         revealInExplorer,
     } from "$lib/commands.js"
+    import PageHead from "$lib/components/PageHead.svelte"
+    import {
+        Upload, LogIn, LogOut, ExternalLink, ChevronRight, ChevronDown, Play, FolderOpen, RotateCw,
+        X, Pencil, Trash2, Save, KeyRound, TriangleAlert, CircleX, CircleCheck, Clapperboard,
+        LoaderCircle, RefreshCw, ArrowRight,
+    } from "@lucide/svelte"
 
     const { settings, loaded, saveSetting } = useFeatureSettings("YouTube")
 
@@ -269,568 +275,512 @@
         if (s <= 0) return ""
         return `next try ${new Date(u.retryAfter * 1000).toLocaleTimeString(undefined, { timeStyle: "short" })}`
     }
+
+    // the colour of each upload state's badge and dot
+    /** @type {Record<string, string>} */
+    const stateTones = { queued: "info", processing: "info", uploading: "info", done: "ok", failed: "error", recording: "live" }
 </script>
 
-{#if $loaded && status}
-    <div class="page">
-        <div class="settings-card">
-            <h2>YouTube Uploads</h2>
-            <p class="muted">
-                Uploads the Game Recorder's games to your own YouTube channel as private, unlisted or public
-                videos, with the matchup, result and KDA in the title and the recorder's chapters as
-                timestamps. Uploads pause while a game is being recorded, unless you turn that off below.
-            </p>
+<div class="page">
+    <PageHead icon={Upload} title="YouTube Uploads" feature="YouTube"
+              sub="Uploads the Game Recorder's games to your channel, with matchup, result, KDA and chapters." />
 
-            {#if !status.running}
-                <div class="banner">Turn YouTube Uploads on in Features to start uploading. You can still queue recordings here.</div>
+    {#if $loaded && status}
+        {#if !status.running}
+            <div class="notice warn">
+                <TriangleAlert size={16} aria-hidden="true" />
+                <span>Turn YouTube Uploads on in Features to start uploading. You can still queue recordings here.</span>
+            </div>
+        {/if}
+        {#if error}<div class="notice error pre"><CircleX size={16} aria-hidden="true" /><span>{error}</span></div>{/if}
+        {#if notice}<div class="notice ok pre"><CircleCheck size={16} aria-hidden="true" /><span>{notice}</span></div>{/if}
+
+        <!-- account and what is uploading now -->
+        <section class="section">
+            <div class="section-head"><h3>Account</h3></div>
+            <ul class="rows">
+                <li class="list-row">
+                    {#if status.signedIn}
+                        <span class="row-lead"><span class="dot on"></span></span>
+                        <div class="row-main">
+                            <span class="row-title truncate">Signed in{status.channelTitle ? ` as ${status.channelTitle}` : ""}</span>
+                            {#if status.channelId}
+                                <button class="textlink" on:click={() => openUrl(`https://studio.youtube.com/channel/${status.channelId}/videos`)}>
+                                    YouTube Studio <ExternalLink size={14} aria-hidden="true" />
+                                </button>
+                            {/if}
+                        </div>
+                        <button class="btn btn-ghost btn-sm" on:click={signOut}><LogOut size={14} aria-hidden="true" />Sign out</button>
+                    {:else if status.signingIn}
+                        <span class="row-lead"><LoaderCircle size={16} class="spin" aria-hidden="true" /></span>
+                        <div class="row-main">
+                            <span class="row-title">Finish signing in in your browser…</span>
+                            {#if status.signInUrl}
+                                <button class="textlink" on:click={() => openUrl(status.signInUrl)}>
+                                    Open the page again <ExternalLink size={14} aria-hidden="true" />
+                                </button>
+                            {/if}
+                        </div>
+                        <span></span>
+                    {:else}
+                        <span class="row-lead"><span class="dot"></span></span>
+                        <div class="row-main">
+                            <span class="row-title">Not signed in</span>
+                            {#if !configured}<span class="row-meta">Enter your OAuth client below first.</span>{/if}
+                        </div>
+                        <button class="btn btn-primary btn-sm" disabled={!configured} on:click={signIn}>
+                            <LogIn size={14} aria-hidden="true" />Sign in with Google
+                        </button>
+                    {/if}
+                </li>
+            </ul>
+            {#if status.message}
+                <div class="notice error pre"><CircleX size={16} aria-hidden="true" /><span>{status.message}</span></div>
             {/if}
 
-            <!-- account -->
-            <div class="field">
-                <span class="label">Account</span>
-                {#if status.signedIn}
-                    <div class="row center">
-                        <span class="dot ok"></span>
-                        <span>Signed in{status.channelTitle ? ` as ${status.channelTitle}` : ""}</span>
-                        {#if status.channelId}
-                            <button class="link" on:click={() => openUrl(`https://studio.youtube.com/channel/${status.channelId}/videos`)}>YouTube Studio</button>
-                        {/if}
-                        <span class="spacer"></span>
-                        <button on:click={signOut}>Sign out</button>
+            {#if status.current?.stage}
+                <div class="inset progress">
+                    <strong class="truncate" title={status.current.title}>{status.current.title}</strong>
+                    <span class="muted small">{status.current.stage}</span>
+                </div>
+            {:else if status.current}
+                <div class="inset progress">
+                    <div class="progress-head">
+                        <strong class="truncate" title={status.current.title}>{status.current.title}</strong>
+                        <span class="num">{pct(status.current.sent, status.current.total)}%</span>
                     </div>
-                {:else if status.signingIn}
-                    <div class="row center">
-                        <span class="dot busy"></span>
-                        <span>Finish signing in in your browser…</span>
-                        {#if status.signInUrl}
-                            <button class="link" on:click={() => openUrl(status.signInUrl)}>Open the page again</button>
-                        {/if}
+                    <div class="bar"><div style="width: {pct(status.current.sent, status.current.total)}%"></div></div>
+                    <span class="muted small num">
+                        {mb(status.current.sent)} of {mb(status.current.total)}
+                        {#if status.current.bytesPerSec > 0}· {(status.current.bytesPerSec / 1024 ** 2).toFixed(1)} MB/s{/if}
+                    </span>
+                </div>
+            {/if}
+            {#if status.preparing}
+                <div class="inset progress">
+                    <div class="progress-head">
+                        <span class="muted small">Next:</span>
+                        <strong class="truncate" title={status.preparing.title}>{status.preparing.title}</strong>
                     </div>
-                {:else}
-                    <div class="row center">
-                        <span class="dot"></span>
-                        <span>Not signed in</span>
-                        <span class="spacer"></span>
-                        <button disabled={!configured} on:click={signIn}>Sign in with Google</button>
-                    </div>
-                    {#if !configured}
-                        <div class="muted small">Enter your OAuth client below first.</div>
+                    <span class="muted small">{status.preparing.stage ?? "Getting it ready"}</span>
+                </div>
+            {/if}
+            {#if status.current || status.preparing}<!-- progress shown above -->
+            {:else if status.pausedForGame && status.queued > 0}
+                <p class="muted small">Uploads paused while a game is recorded ({status.queued} waiting).</p>
+            {:else if status.queued > 0}
+                <p class="muted small">{status.queued} waiting to upload{status.signedIn ? "" : " (sign in to start)"}.</p>
+            {/if}
+        </section>
+
+        <!-- the upload queue -->
+        <section class="section">
+            <div class="section-head">
+                <h3>Recordings</h3>
+                <div class="cluster">
+                    {#if recordings.some((r) => r.upload?.state === "done")}
+                        <button class="btn btn-ghost btn-sm" disabled={checking || !status.signedIn}
+                                title="Ask YouTube whether every uploaded video is still there; deleted ones can be uploaded again"
+                                on:click={checkUploads}>
+                            {#if checking}<LoaderCircle size={14} class="spin" aria-hidden="true" />{:else}<RotateCw size={14} aria-hidden="true" />{/if}
+                            {checking ? "Checking…" : "Check YouTube"}
+                        </button>
                     {/if}
-                {/if}
-                {#if status.message}
-                    <div class="error small">{status.message}</div>
-                {/if}
+                    {#if recordings.some((r) => r.exists && r.upload?.state === "done")}
+                        <button class="btn btn-ghost btn-sm"
+                                disabled={cleaning || !status.signedIn}
+                                title="Delete recordings that are safely on YouTube from this computer"
+                                on:click={freeSpace}>
+                            {#if cleaning}<LoaderCircle size={14} class="spin" aria-hidden="true" />{:else}<Trash2 size={14} aria-hidden="true" />{/if}
+                            {cleaning ? "Checking YouTube…" : "Free up space…"}
+                        </button>
+                    {/if}
+                    {#if notUploaded.length > 0}
+                        <button class="btn btn-sm" disabled={!status.signedIn} title="Queue every recording not on this channel, failed ones included" on:click={uploadAll}>
+                            <Upload size={14} aria-hidden="true" />Upload all ({notUploaded.length})
+                        </button>
+                    {/if}
+                </div>
             </div>
+            {#if recordings.length === 0}
+                <div class="empty">
+                    <div class="empty-icon"><Clapperboard size={28} strokeWidth={1.5} /></div>
+                    <div class="empty-title">No recordings yet</div>
+                    <p>No recordings found in the Game Recorder's folder yet.</p>
+                    <a class="btn" href="/features/Recorder">Open Recorder<ArrowRight size={16} aria-hidden="true" /></a>
+                </div>
+            {:else}
+                <ul class="rows">
+                    {#each recordings as row (row.path)}
+                        {@const state = rowState(row)}
+                        <li class="list-row rec">
+                            <span class="row-lead">
+                                <span class="dot {stateTones[state] ?? ''}"
+                                      title={state === "none" ? "Not uploaded" : state === "recording" ? "Recording" : stateLabels[state]}></span>
+                            </span>
+                            <div class="rec-main">
+                                <span class="row-title truncate" title={row.title}>{row.title}</span>
+                                <span class="row-meta" title={row.path}>
+                                    {row.name} · {mb(row.size)} · {when(row.modified)}
+                                    {#if !row.exists}· {#if row.upload?.state === "done"}<span>deleted from this computer</span>{:else}<span class="error">file missing</span>{/if}{/if}
+                                </span>
+                                {#if row.upload?.state === "uploading" || (row.upload?.state === "queued" && row.upload.bytesSent > 0)}
+                                    <div class="bar thin"><div style="width: {pct(row.upload.bytesSent, row.upload.size)}%"></div></div>
+                                {/if}
+                                {#if row.upload?.message && row.upload.state !== "done"}
+                                    <span class="small pre {row.upload.state === 'failed' ? 'error' : 'muted'}">{row.upload.message}</span>
+                                {/if}
+                                {#if row.localEdit?.message}
+                                    <span class="small pre {row.localEdit.state === 'failed' ? 'error' : 'muted'}">{row.localEdit.message}</span>
+                                {/if}
+                            </div>
+                            <div class="rec-actions">
+                                {#if row.edited}
+                                    <span class="badge" title="The file on this computer is the edited video">Edited</span>
+                                {:else if row.localEdit}
+                                    <span class="badge {row.localEdit.state === 'failed' ? 'error' : 'info'}">{localLabels[row.localEdit.state]}</span>
+                                {/if}
+                                {#if state !== "none"}
+                                    <span class="badge {state === 'recording' ? 'error' : stateTones[state]}">
+                                        {state === "recording" ? "Recording" : stateLabels[state]}
+                                    </span>
+                                    {#if waitNote(row.upload)}<span class="muted small">{waitNote(row.upload)}</span>{/if}
+                                {/if}
+                                {#if row.url}
+                                    <button class="btn btn-sm" on:click={() => openUrl(row.url)}><ExternalLink size={14} aria-hidden="true" />Watch</button>
+                                {:else if state === "none" && row.exists}
+                                    <button class="btn btn-sm" on:click={() => upload(row)}><Upload size={14} aria-hidden="true" />Upload</button>
+                                {/if}
+                                {#if row.upload?.state === "failed"}
+                                    <button class="btn btn-sm" on:click={() => run(() => youtubeRetry(row.path))}><RotateCw size={14} aria-hidden="true" />Retry</button>
+                                {/if}
+                                <span class="icons">
+                                    {#if row.upload?.state === "done" && row.exists}
+                                        <button class="btn btn-ghost btn-icon btn-sm" aria-label="Re-upload" title="Upload this recording again as a new video" on:click={() => reupload(row)}>
+                                            <RefreshCw size={14} aria-hidden="true" />
+                                        </button>
+                                    {/if}
+                                    {#if canEdit(row)}
+                                        <button class="btn btn-ghost btn-icon btn-sm" disabled={!status.running} aria-label="Edit"
+                                                title="Cut the loading screen and draw the panels into this recording on disk, replacing the original, without uploading it"
+                                                on:click={() => editLocally(row)}>
+                                            <Pencil size={14} aria-hidden="true" />
+                                        </button>
+                                    {/if}
+                                    {#if row.exists}
+                                        <button class="btn btn-ghost btn-icon btn-sm" aria-label="Play" title="Play in your video player" on:click={() => run(() => youtubePlay(row.path))}>
+                                            <Play size={14} aria-hidden="true" />
+                                        </button>
+                                        <button class="btn btn-ghost btn-icon btn-sm" aria-label="Show in File Explorer" title="Show in File Explorer" on:click={() => revealInExplorer(row.path)}>
+                                            <FolderOpen size={14} aria-hidden="true" />
+                                        </button>
+                                    {/if}
+                                    {#if row.upload && row.upload.state !== "done"}
+                                        <button class="btn btn-ghost btn-icon btn-sm" aria-label="Take off the queue" title="Take off the queue" on:click={() => run(() => youtubeRemove(row.path))}>
+                                            <X size={14} aria-hidden="true" />
+                                        </button>
+                                    {/if}
+                                </span>
+                            </div>
+                        </li>
+                    {/each}
+                </ul>
+            {/if}
+        </section>
+
+        <!-- upload settings -->
+        <section class="section settings">
+            <div class="section-head"><h3>Upload settings</h3></div>
 
             <div class="field">
-                <span class="label">Visibility</span>
+                <span class="field-label">Visibility</span>
                 <div class="segmented">
-                    <button class:selected={privacy === "private"} on:click={() => saveSetting("privacy", "private")}>Private</button>
-                    <button class:selected={privacy === "unlisted"} on:click={() => saveSetting("privacy", "unlisted")}>Unlisted</button>
-                    <button class:selected={privacy === "public"} on:click={() => saveSetting("privacy", "public")}>Public</button>
+                    <button aria-pressed={privacy === "private"} on:click={() => saveSetting("privacy", "private")}>Private</button>
+                    <button aria-pressed={privacy === "unlisted"} on:click={() => saveSetting("privacy", "unlisted")}>Unlisted</button>
+                    <button aria-pressed={privacy === "public"} on:click={() => saveSetting("privacy", "public")}>Public</button>
                 </div>
-                <div class="muted small">
+                <span class="field-help">
                     Applies to recordings queued from now on. If YouTube keeps uploads private anyway, your Google Cloud
                     project needs YouTube's API audit first.
-                </div>
+                </span>
             </div>
 
             <div class="field">
                 <label class="check">
-                    <input type="checkbox" checked={autoUpload} on:change={(e) => saveSetting("autoUpload", e.currentTarget.checked)} />
+                    <input type="checkbox" class="switch" role="switch" checked={autoUpload} on:change={(e) => saveSetting("autoUpload", e.currentTarget.checked)} />
                     <span>Upload each game automatically after it is recorded</span>
                 </label>
-                <div class="muted small">YouTube's API allows about 6 uploads a day on a new project; extra games wait for the next day.</div>
+                <span class="field-help">YouTube's API allows about 6 uploads a day on a new project; extra games wait for the next day.</span>
             </div>
 
             <div class="field">
                 <label class="check">
-                    <input type="checkbox" checked={editVideo} on:change={(e) => saveSetting("editVideo", e.currentTarget.checked)} />
+                    <input type="checkbox" class="switch" role="switch" checked={editVideo} on:change={(e) => saveSetting("editVideo", e.currentTarget.checked)} />
                     <span>Edit the video before uploading</span>
                 </label>
-                <div class="muted small">
+                <span class="field-help">
                     Cuts off the loading screen, shows the lane's runes and lane gold for the first seconds, and item notices
                     during the game. Needs a Riot API key for the panels.
-                </div>
+                </span>
             </div>
 
             <div class="field">
                 <label class="check">
-                    <input type="checkbox" checked={replaceOriginal} disabled={!editVideo}
+                    <input type="checkbox" class="switch" role="switch" checked={replaceOriginal} disabled={!editVideo}
                            on:change={(e) => saveSetting("replaceOriginal", e.currentTarget.checked)} />
                     <span>Replace the recording on this computer with the edited video</span>
                 </label>
-                <div class="muted small">
+                <span class="field-help">
                     The edited video overwrites the original recording (same file name), so playing it here shows the cut and
                     the panels too. The loading screen and the unedited video are gone for good. Off: the edit is a temporary
                     copy, deleted after the upload, and your recording is not changed. A recording is only ever edited once;
                     use Edit on a recording to edit one without uploading it.
-                </div>
+                </span>
             </div>
 
             <div class="field">
                 <label class="check">
-                    <input type="checkbox" checked={whilePlaying} on:change={(e) => saveSetting("whilePlaying", e.currentTarget.checked)} />
+                    <input type="checkbox" class="switch" role="switch" checked={whilePlaying} on:change={(e) => saveSetting("whilePlaying", e.currentTarget.checked)} />
                     <span>Keep editing and uploading while I play</span>
                 </label>
-                <div class="muted small">Off: everything pauses while a game is recorded, so it does not use your bandwidth or graphics card mid-game.</div>
+                <span class="field-help">Off: everything pauses while a game is recorded, so it does not use your bandwidth or graphics card mid-game.</span>
             </div>
 
             <div class="field">
                 <label class="check">
-                    <input type="checkbox" checked={rankedOnly} on:change={(e) => saveSetting("rankedOnly", e.currentTarget.checked)} />
+                    <input type="checkbox" class="switch" role="switch" checked={rankedOnly} on:change={(e) => saveSetting("rankedOnly", e.currentTarget.checked)} />
                     <span>Upload ranked games only</span>
                 </label>
-                <div class="muted small">For automatic uploads and Upload all. The Upload button on a recording still uploads any game.</div>
+                <span class="field-help">For automatic uploads and Upload all. The Upload button on a recording still uploads any game.</span>
             </div>
 
             <div class="field">
-                <label class="label" for="main-account">Main account</label>
-                <input id="main-account" type="text" placeholder="Name#TAG" value={mainAccount}
+                <label for="main-account">Main account</label>
+                <input id="main-account" class="input account" type="text" placeholder="Name#TAG" value={mainAccount}
                        on:change={(e) => saveSetting("mainAccount", e.currentTarget.value.trim())} />
-                <div class="muted small">
+                <span class="field-help">
                     Games played on any other account get an "ALT" badge on the cover and a line in the description.
                     Leave empty to mark nothing. Recordings made before this version don't know their account.
-                </div>
+                </span>
             </div>
+        </section>
 
-            {#if status.current?.stage}
-                <div class="progress-box">
-                    <div class="row center">
-                        <strong class="grow ellipsis" title={status.current.title}>{status.current.title}</strong>
-                    </div>
-                    <div class="muted small">{status.current.stage}</div>
-                </div>
-            {:else if status.current}
-                <div class="progress-box">
-                    <div class="row center">
-                        <strong class="grow ellipsis" title={status.current.title}>{status.current.title}</strong>
-                        <span>{pct(status.current.sent, status.current.total)}%</span>
-                    </div>
-                    <div class="bar"><div style="width: {pct(status.current.sent, status.current.total)}%"></div></div>
-                    <div class="muted small">
-                        {mb(status.current.sent)} of {mb(status.current.total)}
-                        {#if status.current.bytesPerSec > 0}· {(status.current.bytesPerSec / 1024 ** 2).toFixed(1)} MB/s{/if}
-                    </div>
-                </div>
-            {/if}
-            {#if status.preparing}
-                <div class="progress-box">
-                    <div class="row center">
-                        <span class="muted small">Next:</span>
-                        <strong class="grow ellipsis" title={status.preparing.title}>{status.preparing.title}</strong>
-                    </div>
-                    <div class="muted small">{status.preparing.stage ?? "Getting it ready"}</div>
-                </div>
-            {/if}
-            {#if status.current || status.preparing}
-            {:else if status.pausedForGame && status.queued > 0}
-                <div class="muted">Uploads paused while a game is recorded ({status.queued} waiting).</div>
-            {:else if status.queued > 0}
-                <div class="muted">{status.queued} waiting to upload{status.signedIn ? "" : " (sign in to start)"}.</div>
-            {/if}
+        <!-- setup: OAuth client and Riot key -->
+        <section class="section settings">
+            <div class="section-head"><h3>Setup</h3></div>
 
-            {#if error}<div class="error small">{error}</div>{/if}
-            {#if notice}<div class="notice small">{notice}</div>{/if}
-
-            <!-- OAuth client -->
             <div class="setup">
-                <button class="link" on:click={() => (showSetup = !showSetup)}>
-                    {showSetup ? "▾" : "▸"} Google OAuth client {configured ? "(set)" : "(needed)"}
+                <button class="disclosure" aria-expanded={showSetup} on:click={() => (showSetup = !showSetup)}>
+                    {#if showSetup}<ChevronDown size={16} aria-hidden="true" />{:else}<ChevronRight size={16} aria-hidden="true" />{/if}
+                    <span>Google OAuth client</span>
+                    <span class="badge {configured ? 'ok' : 'warn'}">{configured ? "Set" : "Needed"}</span>
                 </button>
                 {#if showSetup}
-                    <ol class="small steps">
-                        <li>In <button class="link" on:click={() => openUrl("https://console.cloud.google.com/projectcreate")}>Google Cloud Console</button>, create a project (any name).</li>
-                        <li>Under APIs &amp; Services → Library, enable <b>YouTube Data API v3</b>.</li>
-                        <li>Under Google Auth Platform (OAuth consent screen): user type <b>External</b>, add yourself as a test user, then <b>Publish app</b> so the sign-in does not expire after 7 days.</li>
-                        <li>Under Clients, create an OAuth client of type <b>Desktop app</b> and paste its client ID and secret here.</li>
-                    </ol>
-                    <div class="field">
-                        <span class="label small-label">Client ID</span>
-                        <input class="text" bind:value={clientId} on:input={() => (clientEdited = true)} placeholder="1234-abc.apps.googleusercontent.com" />
-                    </div>
-                    <div class="field">
-                        <span class="label small-label">Client secret</span>
-                        <input
-                                class="text"
-                                type="password"
-                                bind:value={clientSecret}
-                                on:input={() => (clientEdited = true)}
-                                placeholder={status.hasClientSecret ? "saved (leave empty to keep)" : "GOCSPX-…"} />
-                    </div>
-                    <div class="row">
-                        <button on:click={saveClient} disabled={!clientId}>Save</button>
+                    <div class="setup-body">
+                        <ol class="steps">
+                            <li>In <button class="textlink" on:click={() => openUrl("https://console.cloud.google.com/projectcreate")}>Google Cloud Console</button>, create a project (any name).</li>
+                            <li>Under APIs &amp; Services → Library, enable <b>YouTube Data API v3</b>.</li>
+                            <li>Under Google Auth Platform (OAuth consent screen): user type <b>External</b>, add yourself as a test user, then <b>Publish app</b> so the sign-in does not expire after 7 days.</li>
+                            <li>Under Clients, create an OAuth client of type <b>Desktop app</b> and paste its client ID and secret here.</li>
+                        </ol>
+                        <div class="field">
+                            <label for="yt-client-id">Client ID</label>
+                            <input id="yt-client-id" class="input" bind:value={clientId} on:input={() => (clientEdited = true)} placeholder="1234-abc.apps.googleusercontent.com" />
+                        </div>
+                        <div class="field">
+                            <label for="yt-client-secret">Client secret</label>
+                            <input
+                                    id="yt-client-secret"
+                                    class="input"
+                                    type="password"
+                                    bind:value={clientSecret}
+                                    on:input={() => (clientEdited = true)}
+                                    placeholder={status.hasClientSecret ? "saved (leave empty to keep)" : "GOCSPX-…"} />
+                        </div>
+                        <div class="cluster">
+                            <button class="btn" on:click={saveClient} disabled={!clientId}><Save size={16} aria-hidden="true" />Save</button>
+                        </div>
                     </div>
                 {/if}
             </div>
-        </div>
 
-        <div class="settings-card">
             <div class="setup">
-                <button class="link" on:click={() => (showRiot = !showRiot)}>
-                    {showRiot ? "▾" : "▸"} Riot API key for video overlays
-                    {status.hasRiotKey ? (riotKeyLine ? `(${riotKeyLine})` : "(set)") : "(not set)"}
+                <button class="disclosure" aria-expanded={showRiot} on:click={() => (showRiot = !showRiot)}>
+                    {#if showRiot}<ChevronDown size={16} aria-hidden="true" />{:else}<ChevronRight size={16} aria-hidden="true" />{/if}
+                    <span>Riot API key for video overlays</span>
+                    <span class="badge {status.hasRiotKey ? 'ok' : ''}">{status.hasRiotKey ? (riotKeyLine || "Set") : "Not set"}</span>
                 </button>
                 {#if showRiot}
-                    <p class="small muted">
-                        The full match data (every player's rune shards, when items were bought) comes from Riot's API.
-                        Get a key at <button class="link" on:click={() => openUrl("https://developer.riotgames.com/")}>developer.riotgames.com</button>.
-                        A development key lasts 24 hours, so paste a fresh one when it runs out.
-                    </p>
-                    <div class="field">
-                        <span class="label small-label">API key</span>
-                        <input class="text" type="password" bind:value={riotKey}
-                               placeholder={status.hasRiotKey ? "saved (paste a new key to replace it)" : "RGAPI-…"} />
-                    </div>
-                    <div class="row">
-                        <button on:click={saveRiotKey} disabled={!riotKey.trim()}>Check and save</button>
-                        {#if status.hasRiotKey}<button on:click={() => { riotKey = ""; run(() => youtubeSaveRiotKey("")) }}>Remove</button>{/if}
-                    </div>
-                {/if}
-            </div>
-        </div>
-
-        <div class="settings-card">
-            <div class="row center">
-                <h3 class="grow">Recordings</h3>
-                {#if recordings.some((r) => r.upload?.state === "done")}
-                    <button disabled={checking || !status.signedIn}
-                            title="Ask YouTube whether every uploaded video is still there; deleted ones can be uploaded again"
-                            on:click={checkUploads}>{checking ? "Checking…" : "Check YouTube"}</button>
-                {/if}
-                {#if notUploaded.length > 0}
-                    <button disabled={!status.signedIn} title="Queue every recording not on this channel, failed ones included" on:click={uploadAll}
-                        >Upload all ({notUploaded.length})</button>
-                {/if}
-                {#if recordings.some((r) => r.exists && r.upload?.state === "done")}
-                    <button
-                            disabled={cleaning || !status.signedIn}
-                            title="Delete recordings that are safely on YouTube from this computer"
-                            on:click={freeSpace}>{cleaning ? "Checking YouTube…" : "Free up space…"}</button>
-                {/if}
-            </div>
-            {#if recordings.length === 0}
-                <p class="muted">No recordings found in the Game Recorder's folder yet.</p>
-            {/if}
-            <div class="list">
-                {#each recordings as row (row.path)}
-                    <div class="item">
-                        <div class="grow info">
-                            <div class="ellipsis" title={row.title}><strong>{row.title}</strong></div>
-                            <div class="muted small ellipsis" title={row.path}>
-                                {row.name} · {mb(row.size)} · {when(row.modified)}
-                                {#if !row.exists}· {#if row.upload?.state === "done"}<span>deleted from this computer</span>{:else}<span class="error">file missing</span>{/if}{/if}
-                            </div>
-                            {#if row.upload?.state === "uploading" || (row.upload?.state === "queued" && row.upload.bytesSent > 0)}
-                                <div class="bar thin"><div style="width: {pct(row.upload.bytesSent, row.upload.size)}%"></div></div>
-                            {/if}
-                            {#if row.upload?.message && row.upload.state !== "done"}
-                                <div class="small {row.upload.state === 'failed' ? 'error' : 'muted'}">{row.upload.message}</div>
-                            {/if}
-                            {#if row.localEdit?.message}
-                                <div class="small {row.localEdit.state === 'failed' ? 'error' : 'muted'}">{row.localEdit.message}</div>
-                            {/if}
+                    <div class="setup-body">
+                        <p class="small muted">
+                            The full match data (every player's rune shards, when items were bought) comes from Riot's API.
+                            Get a key at <button class="textlink" on:click={() => openUrl("https://developer.riotgames.com/")}>developer.riotgames.com</button>.
+                            A development key lasts 24 hours, so paste a fresh one when it runs out.
+                        </p>
+                        <div class="field">
+                            <label for="yt-riot-key">API key</label>
+                            <input id="yt-riot-key" class="input" type="password" bind:value={riotKey}
+                                   placeholder={status.hasRiotKey ? "saved (paste a new key to replace it)" : "RGAPI-…"} />
                         </div>
-                        <div class="actions">
-                            {#if row.edited}
-                                <span class="badge edited" title="The file on this computer is the edited video">Edited</span>
-                            {:else if row.localEdit}
-                                <span class="badge {row.localEdit.state === 'failed' ? 'failed' : 'processing'}">{localLabels[row.localEdit.state]}</span>
-                            {/if}
-                            {#if rowState(row) !== "none"}
-                                <span class="badge {rowState(row)}">
-                                    {rowState(row) === "recording" ? "Recording" : stateLabels[rowState(row)]}
-                                    {#if waitNote(row.upload)}<span class="muted"> · {waitNote(row.upload)}</span>{/if}
-                                </span>
-                            {/if}
-                            {#if row.url}
-                                <button on:click={() => openUrl(row.url)}>Watch</button>
-                            {:else if rowState(row) === "none" && row.exists}
-                                <button on:click={() => upload(row)}>Upload</button>
-                            {/if}
-                            {#if row.upload?.state === "failed"}
-                                <button on:click={() => run(() => youtubeRetry(row.path))}>Retry</button>
-                            {/if}
-                            {#if row.upload?.state === "done" && row.exists}
-                                <button class="link" title="Upload this recording again as a new video" on:click={() => reupload(row)}>Re-upload</button>
-                            {/if}
-                            {#if row.upload && row.upload.state !== "done"}
-                                <button title="Take off the queue" on:click={() => run(() => youtubeRemove(row.path))}>✕</button>
-                            {/if}
-                            {#if canEdit(row)}
-                                <button class="link" disabled={!status.running}
-                                        title="Cut the loading screen and draw the panels into this recording on disk, replacing the original, without uploading it"
-                                        on:click={() => editLocally(row)}>Edit</button>
-                            {/if}
-                            {#if row.exists}
-                                <button class="link" title="Play in your video player" on:click={() => run(() => youtubePlay(row.path))}>Play</button>
-                                <button class="link" title="Show in File Explorer" on:click={() => revealInExplorer(row.path)}>Folder</button>
+                        <div class="cluster">
+                            <button class="btn" on:click={saveRiotKey} disabled={!riotKey.trim()}><KeyRound size={16} aria-hidden="true" />Check and save</button>
+                            {#if status.hasRiotKey}
+                                <button class="btn btn-danger" on:click={() => { riotKey = ""; run(() => youtubeSaveRiotKey("")) }}>
+                                    <Trash2 size={16} aria-hidden="true" />Remove
+                                </button>
                             {/if}
                         </div>
                     </div>
-                {/each}
+                {/if}
             </div>
-        </div>
-    </div>
-{/if}
+        </section>
+    {:else}
+        <div class="skeleton" style="height: 64px"></div>
+        <div class="skeleton" style="height: 240px"></div>
+    {/if}
+</div>
 
 <style>
-    .page {
-        display: flex;
-        flex-direction: column;
-        gap: 18px;
-    }
-
-    .settings-card {
-        background: var(--surface);
-        border-radius: var(--radius);
-        box-shadow: var(--shadow);
-        border: 1px solid var(--border);
-        padding: 24px;
-        display: flex;
-        flex-direction: column;
-        gap: 18px;
+    .settings {
         max-width: 720px;
-        width: 100%;
-        box-sizing: border-box;
-        margin: 0 auto;
+        gap: var(--sp-5);
     }
 
-    h2, h3 {
-        margin: 0;
+    .pre {
+        white-space: pre-line;
     }
 
-    .field {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
+    .row-main {
+        flex-wrap: wrap;
     }
 
-    .label {
-        font-weight: 600;
-        color: var(--text);
-    }
-
-    .small-label {
-        font-weight: 500;
-        font-size: 0.9rem;
-    }
-
-    .row {
-        display: flex;
-        gap: 8px;
-    }
-
-    .center {
+    /* a link-styled button inside a sentence or row */
+    .textlink {
+        display: inline-flex;
         align-items: center;
-    }
-
-    .spacer, .grow {
-        flex: 1;
-        min-width: 0;
-    }
-
-    .text {
-        background: var(--bg);
-        color: var(--text);
-        border: 1px solid var(--border-strong);
-        border-radius: 6px;
-        padding: 6px 10px;
-    }
-
-    button {
-        background: var(--bg);
-        color: var(--text);
-        border: 1px solid var(--border-strong);
-        border-radius: 6px;
-        padding: 6px 12px;
-        cursor: pointer;
-    }
-
-    button:hover:not(:disabled) {
-        border-color: var(--accent);
-    }
-
-    button:disabled {
-        opacity: 0.5;
-        cursor: default;
-    }
-
-    .link {
-        border: none;
+        gap: var(--sp-1);
+        padding: 0;
+        border: 0;
         background: none;
+        font: inherit;
+        font-weight: 600;
+        line-height: inherit;
         color: var(--accent);
-        padding: 0 4px;
+        vertical-align: baseline;
+    }
+    .textlink:hover {
+        background: none;
+        color: var(--accent-hover);
+        text-decoration: underline;
+        text-underline-offset: 3px;
     }
 
-    .segmented {
-        display: flex;
-        gap: 6px;
-    }
-
-    .segmented .selected {
-        border-color: var(--accent);
-        color: var(--accent);
-    }
-
-    .check {
-        display: flex;
-        gap: 8px;
-        align-items: center;
-        cursor: pointer;
-    }
-
-    .banner {
-        border: 1px solid var(--accent);
-        border-radius: 6px;
-        padding: 8px 12px;
-    }
-
-    .dot {
-        width: 10px;
-        height: 10px;
-        border-radius: 50%;
-        background: var(--text-muted);
-        flex: none;
-    }
-
-    .dot.ok {
-        background: #3fb871;
-    }
-
-    .dot.busy {
-        background: #4f9be0;
-    }
-
-    .progress-box {
-        border-top: 1px solid var(--border);
-        padding-top: 14px;
+    .progress {
         display: flex;
         flex-direction: column;
-        gap: 6px;
+        gap: var(--sp-2);
+    }
+    .progress-head {
+        display: flex;
+        align-items: center;
+        gap: var(--sp-2);
+    }
+    .progress-head strong {
+        flex: 1;
     }
 
     .bar {
-        height: 8px;
-        border-radius: 4px;
-        background: var(--bg);
-        border: 1px solid var(--border);
+        height: 6px;
+        border-radius: var(--radius-full);
+        background: var(--surface);
         overflow: hidden;
     }
-
     .bar.thin {
-        height: 4px;
-        margin-top: 4px;
+        height: 3px;
+        margin-top: var(--sp-1);
+        background: var(--surface-3);
     }
-
     .bar > div {
         height: 100%;
         background: var(--accent);
-        transition: width 0.5s;
+        transition: width 0.5s var(--ease);
     }
 
-    .setup {
-        border-top: 1px solid var(--border);
-        padding-top: 14px;
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
+    /* upload queue rows */
+    .rec {
+        align-items: start;
     }
-
-    .setup > .link {
-        align-self: flex-start;
-        padding: 0;
-        font-weight: 600;
+    .rec .row-lead {
+        padding-top: 7px;
     }
-
-    .steps {
-        margin: 0;
-        padding-left: 20px;
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        color: var(--text-muted);
-    }
-
-    .list {
-        display: flex;
-        flex-direction: column;
-    }
-
-    .item {
-        display: flex;
-        gap: 12px;
-        align-items: center;
-        padding: 10px 0;
-        border-top: 1px solid var(--border);
-    }
-
-    .info {
+    .rec-main {
+        min-width: 0;
         display: flex;
         flex-direction: column;
         gap: 2px;
     }
-
-    .actions {
+    .rec-actions {
         display: flex;
-        gap: 6px;
         align-items: center;
-        flex: none;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: var(--sp-2);
+    }
+    .icons {
+        display: inline-flex;
+        gap: 2px;
     }
 
-    .badge {
-        font-size: 0.8rem;
-        padding: 2px 8px;
-        border-radius: 10px;
-        border: 1px solid var(--border-strong);
-        white-space: nowrap;
+    .dot.info {
+        background: var(--info);
+    }
+    .badge.ok {
+        background: var(--ok);
+        color: var(--on-accent);
+    }
+    .badge.info {
+        background: var(--info);
+        color: var(--on-accent);
+    }
+    .badge.error {
+        background: var(--danger);
+        color: var(--on-accent);
     }
 
-    .badge.done {
-        border-color: #3fb871;
-        color: #3fb871;
+    .account {
+        max-width: 280px;
     }
 
-    .badge.uploading, .badge.queued, .badge.processing {
-        border-color: #4f9be0;
-        color: #4f9be0;
+    .setup {
+        display: flex;
+        flex-direction: column;
+        gap: var(--sp-3);
     }
-
-    .badge.edited {
-        border-color: #a07be0;
-        color: #a07be0;
+    .disclosure {
+        align-self: flex-start;
+        background: transparent;
+        border-color: transparent;
+        padding-left: var(--sp-1);
+        font-size: var(--fs-base);
+        color: var(--text);
     }
-
-    .badge.failed, .badge.recording {
-        border-color: #e04646;
-        color: #e04646;
+    .disclosure:hover {
+        background: var(--surface-2);
+        border-color: transparent;
     }
-
-    .ellipsis {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+    .setup-body {
+        display: flex;
+        flex-direction: column;
+        gap: var(--sp-3);
+        padding-left: var(--sp-6);
     }
-
-    .muted {
-        color: var(--text-muted);
+    .steps {
         margin: 0;
-    }
-
-    .small {
-        font-size: 0.85rem;
-    }
-
-    .error {
-        color: #e04646;
-    }
-
-    .notice {
-        color: #3fb871;
-        white-space: pre-line;
-    }
-
-    .error {
-        white-space: pre-line;
+        padding-left: var(--sp-5);
+        display: flex;
+        flex-direction: column;
+        gap: var(--sp-1);
+        font-size: var(--fs-sm);
+        color: var(--text-muted);
     }
 </style>

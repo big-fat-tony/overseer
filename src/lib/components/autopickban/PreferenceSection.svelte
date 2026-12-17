@@ -31,10 +31,13 @@
     };
 </script>
 
-<div class="section">
-    <div class="label">{type}s</div>
+<section class="section pref">
+    <div class="section-head">
+        <h3>{type}s</h3>
+        <span class="muted small num">{data.length}</span>
+    </div>
 
-    <div class="input-wrap">
+    <div class="input-slot">
         <slot name="input" />
     </div>
 
@@ -53,37 +56,34 @@
             <PreferenceChip
                     name={item.name}
                     index={index}
+                    ban={type === "Ban"}
                     on:remove={() => remove(item.name)}
             />
         {/each}
     </div>
-</div>
+    {#if !items.length}
+        <p class="field-help empty-list">No {type.toLowerCase()}s yet. Search above to add one; drag to reorder.</p>
+    {/if}
+</section>
 
 <style>
-    .section {
-        display: grid;
-        gap: 12px;
+    .pref {
         min-width: 0;
     }
 
-    .label {
-        font-size: .8rem;
-        letter-spacing: .05em;
-        text-transform: uppercase;
-        opacity: .65;
-        min-width: 0;
-    }
-
-    .input-wrap {
-        display: block;
+    .input-slot {
         min-width: 0;
     }
 
     .list {
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: var(--sp-1);
         min-width: 0;
         overflow-x: hidden;
+    }
+
+    .empty-list {
+        margin: 0;
     }
 </style>

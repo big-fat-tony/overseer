@@ -65,7 +65,7 @@
             inset 0 0 24px var(--accent-soft);
         background: #0b0f14;
         color: #f5f1e8;
-        font-family: "Segoe UI", system-ui, sans-serif;
+        font-family: var(--font-ui);
         animation: arrive 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
         animation-delay: var(--delay);
     }
@@ -147,7 +147,9 @@
 
     h2 {
         margin: 0;
-        font-size: 22px;
+        font-family: var(--font-display);
+        color: #f5f1e8;
+        font-size: 24px;
         font-weight: 900;
         letter-spacing: 0.02em;
         text-transform: uppercase;
@@ -161,6 +163,7 @@
 
     .headline {
         margin: 0;
+        max-width: none;
         font-size: 15px;
         font-weight: 700;
         line-height: 1.3;
@@ -191,7 +194,10 @@
     }
 
     .chip {
-        font-size: 11.5px;
+        white-space: normal;
+        line-height: 1.25;
+        color: #f5f1e8;
+        font-size: 12px;
         font-weight: 600;
         padding: 3px 8px;
         border-radius: 999px;

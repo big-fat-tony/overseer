@@ -63,80 +63,101 @@
         position: relative;
         display: grid;
         grid-auto-flow: column;
+        justify-content: start;
         align-items: center;
-        gap: 0.6rem;
+        gap: var(--sp-3);
+        height: auto;
         padding: 0;
         margin: 0;
-        background: none;
-        border: none;
+        background: transparent;
+        border: 0;
+        border-radius: 0;
         cursor: pointer;
         color: var(--text);
+        text-align: left;
+        white-space: normal;
+        font-weight: 400;
+    }
+
+    .rune:hover {
+        background: transparent;
     }
 
     .icon {
         width: var(--size);
         height: var(--size);
-        border-radius: 999px;
+        border-radius: 50%;
         object-fit: contain;
         padding: 4px;
-        background: radial-gradient(circle at 40% 20%, #e9e4d8, #4d3a15 60%, #130d06);
+        background: var(--surface-3);
+        box-shadow: 0 0 0 1px var(--border);
+        transition: box-shadow var(--dur-fast) var(--ease);
+    }
+
+    .rune:hover .icon {
+        box-shadow: 0 0 0 1px var(--border-strong);
     }
 
     .rune.selected .icon {
-        box-shadow: 0 0 12px rgba(255, 213, 130, 0.75);
-        outline: 2px solid #f0e6d2;
+        background: var(--accent-soft);
+        box-shadow: 0 0 0 2px var(--accent);
+    }
+
+    .rune:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+        border-radius: var(--radius-sm);
     }
 
     .label-block {
         display: grid;
-        gap: 0.25rem;
+        gap: 2px;
+        min-width: 0;
     }
 
     .title {
-        font-size: 0.85rem;
+        font-family: var(--font-display);
+        font-size: var(--fs-md);
         font-weight: 700;
+        letter-spacing: 0.02em;
+        line-height: 1.1;
     }
 
     .short {
-        font-size: 0.75rem;
-        opacity: 0.9;
+        font-size: var(--fs-sm);
+        color: var(--text-muted);
         overflow: hidden;
         text-overflow: ellipsis;
-        line-height: 1rem;
+        line-height: 1.3;
     }
 
     .tooltip {
         position: fixed;
-        background: radial-gradient(circle at top, #1b1d2d, #06070b 70%);
-        border: 1px solid rgba(240, 230, 210, 0.7);
-        padding: 0.75rem;
-        border-radius: 8px;
+        background: var(--surface-3);
+        border: 1px solid var(--border-strong);
+        box-shadow: var(--shadow);
+        padding: var(--sp-3);
+        border-radius: var(--radius);
         max-width: 320px;
+        font-size: var(--fs-sm);
+        color: var(--text);
         pointer-events: none;
         z-index: 999999;
         opacity: 0;
-        animation: fade-in 90ms ease forwards;
-    }
-
-    @keyframes fade-in {
-        from {
-            opacity: 0;
-            transform: scale(0.98);
-        }
-        to {
-            opacity: 1;
-            transform: scale(1);
-        }
+        animation: fade-in var(--dur-fast) var(--ease) forwards;
     }
 
     .tooltip-title {
+        font-family: var(--font-display);
+        font-size: var(--fs-md);
         font-weight: 700;
-        margin-bottom: 0.35rem;
+        letter-spacing: 0.02em;
+        margin-bottom: var(--sp-1);
     }
 
     .tooltip-body {
-        opacity: 1;
-        line-height: 1.2rem;
+        line-height: 1.45;
+        color: var(--text-muted);
     }
 
     @keyframes fade-in {

@@ -4,6 +4,7 @@
     import { onMount, onDestroy, createEventDispatcher } from "svelte"
     import { convertFileSrc } from "@tauri-apps/api/core"
     import { getCurrentWindow } from "@tauri-apps/api/window"
+    import { Keyboard, Maximize2, Minimize2, X, CircleX } from "@lucide/svelte"
     import { allowVideo } from "$lib/commands.js"
     import { SKIP_S, KEY_HELP, stepSpeed, chapterAt, nextChapter, prevChapter, keyAction } from "$lib/videos/player.js"
 
@@ -145,16 +146,27 @@
 <div class="player" role="dialog" aria-label={title || "Video"}>
     <div class="bar">
         <b class="title">{title}</b>
-        {#if current >= 0}<span class="muted">{chapters[current].title}</span>{/if}
+        {#if current >= 0}<span class="chapter">{chapters[current].title}</span>{/if}
         <span class="speed" class:off={speed === 1} title="[ and ] change the speed">{speed}×</span>
-        <button class="icon" on:click={() => (showHelp = !showHelp)} title="Keys">⌨</button>
-        <button class="icon" on:click={() => setFullscreen(!fullscreen)} title="Full screen (F)">{fullscreen ? "⤡" : "⤢"}</button>
-        <button class="icon" on:click={close} title="Close (Esc)">✕</button>
+        <div class="tools">
+            <button class="btn btn-ghost btn-icon btn-sm" class:on={showHelp} aria-pressed={showHelp}
+                    on:click={() => (showHelp = !showHelp)} title="Keys" aria-label="Keys">
+                <Keyboard size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            <button class="btn btn-ghost btn-icon btn-sm" on:click={() => setFullscreen(!fullscreen)}
+                    title={fullscreen ? "Leave full screen (F)" : "Full screen (F)"}
+                    aria-label={fullscreen ? "Leave full screen" : "Full screen"}>
+                <svelte:component this={fullscreen ? Minimize2 : Maximize2} size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            <button class="btn btn-ghost btn-icon btn-sm" on:click={close} title="Close (Esc)" aria-label="Close">
+                <X size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+        </div>
     </div>
 
     <div class="stage">
         {#if error}
-            <p class="error">{error}</p>
+            <div class="notice error failed"><CircleX size={16} strokeWidth={1.75} aria-hidden="true" /><span>{error}</span></div>
         {:else if src}
             <!-- svelte-ignore a11y-media-has-caption -->
             <video bind:this={video} bind:currentTime={now} {src} controls autoplay preload="auto"
@@ -172,7 +184,7 @@
     {#if chapters.length}
         <div class="chapters">
             {#each chapters as ch, i}
-                <button class:on={i === current} on:click={() => seek(ch.start)}>
+                <button class="chip" aria-pressed={i === current} on:click={() => seek(ch.start)}>
                     <span class="t">{clock(ch.start)}</span> {ch.title}
                 </button>
             {/each}
@@ -181,6 +193,7 @@
 </div>
 
 <style>
+    /* An overlay over video: stays dark (black stage), controls use the global button classes. */
     .player {
         position: fixed;
         inset: 0;
@@ -188,44 +201,47 @@
         background: #000;
         display: flex;
         flex-direction: column;
-        color: #e6e6e6;
+        color: var(--text);
     }
     .bar {
         display: flex;
         align-items: center;
-        padding: 6px 12px;
-        gap: 12px;
-        background: #0b0d10;
-        border-bottom: 1px solid #1d222a;
+        padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-4);
+        gap: var(--sp-3);
+        min-height: 40px;
+        background: var(--bg);
+        border-bottom: 1px solid var(--border);
     }
     .title {
         flex: 1;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+        font-weight: 600;
     }
-    .muted {
-        opacity: 0.6;
-        font-size: 0.85rem;
+    .chapter {
+        color: var(--text-muted);
+        font-size: var(--fs-sm);
         white-space: nowrap;
     }
     .speed {
+        font-family: var(--font-display);
+        font-size: var(--fs-md);
         font-variant-numeric: tabular-nums;
         font-weight: 700;
-        color: #d29922;
+        color: var(--accent);
     }
     .speed.off {
-        opacity: 0.4;
-        color: inherit;
-        font-weight: 400;
+        color: var(--text-faint);
+        font-weight: 600;
     }
-    .icon {
-        background: none;
-        border: none;
-        color: inherit;
-        font-size: 1.1rem;
-        cursor: pointer;
-        padding: 2px 4px;
+    .tools {
+        display: flex;
+        gap: 2px;
+    }
+    .tools .on {
+        background: var(--surface-3);
+        color: var(--text);
     }
     .stage {
         flex: 1;
@@ -241,62 +257,61 @@
     }
     .flash {
         position: absolute;
-        top: 18px;
+        top: var(--sp-5);
         left: 50%;
         transform: translateX(-50%);
-        background: rgba(0, 0, 0, 0.7);
-        padding: 6px 14px;
-        border-radius: 8px;
+        background: var(--surface-translucent);
+        border: 1px solid var(--border-strong);
+        padding: 6px var(--sp-4);
+        border-radius: var(--radius);
+        font-family: var(--font-display);
+        font-size: var(--fs-h2);
         font-weight: 700;
         pointer-events: none;
     }
     .help {
         position: absolute;
-        top: 12px;
-        right: 12px;
-        background: rgba(11, 13, 16, 0.92);
-        border: 1px solid #1d222a;
-        border-radius: 8px;
-        padding: 12px 14px;
+        top: var(--sp-3);
+        right: var(--sp-3);
+        background: var(--surface-translucent);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-lg);
+        padding: var(--sp-3) var(--sp-4);
         display: grid;
         grid-template-columns: auto auto;
-        gap: 6px 14px;
-        font-size: 0.85rem;
+        gap: 6px var(--sp-4);
+        font-size: var(--fs-sm);
+        align-items: center;
     }
     kbd {
-        font-family: inherit;
+        justify-self: end;
+        font-family: var(--font-ui);
+        font-size: var(--fs-micro);
         font-weight: 700;
-        text-align: right;
+        letter-spacing: 0.06em;
+        padding: 1px 6px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-strong);
+        background: var(--surface-3);
+        white-space: nowrap;
     }
     .chapters {
         display: flex;
         gap: 6px;
-        padding: 6px 12px;
+        padding: var(--sp-2) var(--sp-3);
         overflow-x: auto;
-        background: #0b0d10;
-        border-top: 1px solid #1d222a;
+        background: var(--bg);
+        border-top: 1px solid var(--border);
     }
-    .chapters button {
-        font-size: 0.8rem;
-        border: 1px solid #1d222a;
-        background: #12161c;
-        color: inherit;
-        border-radius: 6px;
-        padding: 2px 8px;
-        cursor: pointer;
-        white-space: nowrap;
-    }
-    .chapters button.on {
-        border-color: #338ced;
-        background: rgba(51, 140, 237, 0.15);
+    .chapters .chip {
+        flex-shrink: 0;
     }
     .t {
         font-variant-numeric: tabular-nums;
-        font-weight: 600;
+        font-weight: 700;
     }
-    .error {
-        color: #d0505a;
-        padding: 12px;
+    .failed {
         margin: auto;
     }
 </style>

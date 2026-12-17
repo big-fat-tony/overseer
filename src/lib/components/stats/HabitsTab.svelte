@@ -1,6 +1,7 @@
 <script>
     // When and in what state you win: by game in a session, after wins or losses, by time of
     // day and session length. Each win rate shows its 95% range, so small samples look small.
+    import { CalendarClock, Lightbulb } from "@lucide/svelte"
     import { byGameInSession, afterResults, byTimeOfDay, bySessionLength, sessions, habitHint } from "$lib/stats/sessions.js"
 
     /** @type {any[]} games, oldest first */
@@ -19,23 +20,34 @@
 </script>
 
 {#if !games.length}
-    <div class="card"><p class="muted">No games with these filters.</p></div>
+    <div class="empty">
+        <div class="empty-icon"><CalendarClock size={28} strokeWidth={1.5} aria-hidden="true" /></div>
+        <div class="empty-title">No games with these filters</div>
+        <p>Widen the queue, position or game count above.</p>
+    </div>
 {:else}
-    <p class="muted small">
+    <p class="muted small lead">
         {games.length} games in {all.length} sessions, {(games.length / all.length).toFixed(1)} games per session.
         Bars show the win rate; the line through each is where the true rate likely is (95%). The dashed line is your
         overall {pct(overall)}. Rows whose line crosses it don't differ in a way the data can show yet.
     </p>
-    {#if hint}<div class="notice">{hint}</div>{/if}
+    {#if hint}
+        <div class="notice">
+            <Lightbulb size={16} strokeWidth={1.75} aria-hidden="true" />
+            <span>{hint}</span>
+        </div>
+    {/if}
 
     <div class="groups">
         {#each groups as g}
             <section class="card">
-                <h3>{g.title}</h3>
-                <p class="muted small">{g.note}</p>
+                <div>
+                    <h3>{g.title}</h3>
+                    <p class="muted small note">{g.note}</p>
+                </div>
                 <ul>
                     {#each g.rows as r}
-                        <li class:empty={!r.n}>
+                        <li class:none={!r.n}>
                             <span class="label">{r.label}</span>
                             <span class="track">
                                 {#if r.n}
@@ -57,67 +69,71 @@
 {/if}
 
 <style>
+    .lead {
+        margin: 0;
+    }
     .groups {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-        gap: 14px;
+        gap: var(--sp-4);
     }
-    h3 {
-        margin: 0;
+    .note {
+        margin: var(--sp-1) 0 0;
     }
     ul {
         list-style: none;
-        margin: 8px 0 0;
+        margin: 0;
         padding: 0;
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: var(--sp-2);
     }
     li {
         display: grid;
         grid-template-columns: 130px 1fr 80px;
-        gap: 10px;
+        gap: var(--sp-3);
         align-items: center;
-        font-size: 0.9rem;
+        font-size: var(--fs-sm);
     }
-    li.empty {
+    li.none {
         opacity: 0.5;
     }
     .track {
         position: relative;
         height: 14px;
-        background: var(--border);
-        border-radius: 4px;
+        background: var(--surface-3);
+        border-radius: 2px;
     }
     .fill {
         position: absolute;
         left: 0;
         top: 0;
         bottom: 0;
-        border-radius: 4px;
-        background: #8aa4c8;
+        border-radius: 2px;
+        background: var(--text-faint);
     }
     .fill.good {
-        background: #2f9e6e;
+        background: var(--win);
     }
     .fill.bad {
-        background: #d0505a;
+        background: var(--loss);
     }
     .range {
         position: absolute;
         top: 6px;
         height: 2px;
-        background: rgba(0, 0, 0, 0.55);
+        background: var(--bg);
+        opacity: 0.7;
     }
     .mean {
         position: absolute;
         top: -3px;
         bottom: -3px;
-        border-left: 1px dashed currentColor;
-        opacity: 0.6;
+        border-left: 1px dashed var(--text-muted);
     }
     .value {
         text-align: right;
         white-space: nowrap;
+        font-variant-numeric: tabular-nums;
     }
 </style>

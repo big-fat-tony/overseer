@@ -19,6 +19,7 @@ export default defineConfig(async () => ({
       "@tauri-apps/plugin-opener",
       "@tauri-apps/plugin-dialog",
       "svelte-dnd-action",
+      "@lucide/svelte",
     ],
   },
 

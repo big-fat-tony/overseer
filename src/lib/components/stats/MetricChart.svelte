@@ -40,14 +40,15 @@
     $: average = mean(values)
 </script>
 
-<div class="segmented">
+<div class="segmented metrics">
     {#each keys as key}
-        <button class:selected={selected === key} on:click={() => (selected = key)}>{metrics[key].label}</button>
+        <button class:active={selected === key} aria-pressed={selected === key}
+                on:click={() => (selected = key)}>{metrics[key].label}</button>
     {/each}
 </div>
 
 {#if !known}
-    <p class="muted">No games with this number yet.</p>
+    <p class="muted empty-note">No games with this number yet.</p>
 {:else}
     <p class="muted small summary">
         Average {format(average)} over {known} game{known === 1 ? "" : "s"}{#if fit}, {trendText(fit, delta)}{/if}
@@ -56,7 +57,13 @@
 {/if}
 
 <style>
-    .summary {
-        margin: 0 0 6px;
+    /* many metrics: wrap instead of overflowing */
+    .metrics {
+        flex-wrap: wrap;
+        align-self: flex-start;
+    }
+    .summary,
+    .empty-note {
+        margin: 0;
     }
 </style>

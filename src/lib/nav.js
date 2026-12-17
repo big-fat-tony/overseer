@@ -3,49 +3,50 @@
 
 /**
  * @typedef {{ href: string, label: string, icon: string, feature?: string }} NavItem
+ * `icon` names a Lucide icon (see NAV_ICONS in +layout.svelte).
  * @type {{ title: string | null, items: NavItem[] }[]}
  */
 export const NAV = [
     {
         title: null,
-        items: [{ href: "/", label: "Home", icon: "⌂" }],
+        items: [{ href: "/", label: "Home", icon: "House" }],
     },
     {
         title: "Review",
         items: [
-            { href: "/videos", label: "Videos", icon: "▶" },
-            { href: "/features/MatchStats", label: "Match Stats", icon: "◔", feature: "MatchStats" },
+            { href: "/videos", label: "Videos", icon: "Clapperboard" },
+            { href: "/features/MatchStats", label: "Match Stats", icon: "ChartColumn", feature: "MatchStats" },
         ],
     },
     {
         title: "Champ select",
         items: [
-            { href: "/features/MatchReady", label: "Accept match", icon: "✓", feature: "MatchReady" },
-            { href: "/features/DodgeTimer", label: "Dodge timer", icon: "⏱", feature: "DodgeTimer" },
-            { href: "/features/AutoPickBan", label: "Pick & ban", icon: "⚔", feature: "AutoPickBan" },
-            { href: "/features/RunePicker", label: "Runes", icon: "✦", feature: "RunePicker" },
-            { href: "/features/ItemSets", label: "Item sets", icon: "▣", feature: "ItemSets" },
+            { href: "/features/MatchReady", label: "Accept match", icon: "CircleCheckBig", feature: "MatchReady" },
+            { href: "/features/DodgeTimer", label: "Dodge timer", icon: "Timer", feature: "DodgeTimer" },
+            { href: "/features/AutoPickBan", label: "Pick & ban", icon: "Swords", feature: "AutoPickBan" },
+            { href: "/features/RunePicker", label: "Runes", icon: "Hexagon", feature: "RunePicker" },
+            { href: "/features/ItemSets", label: "Item sets", icon: "Backpack", feature: "ItemSets" },
         ],
     },
     {
         title: "In game",
         items: [
-            { href: "/features/Hud", label: "HUD notes", icon: "◧", feature: "Hud" },
+            { href: "/features/Hud", label: "HUD notes", icon: "ScanEye", feature: "Hud" },
         ],
     },
     {
         title: "Recording",
         items: [
-            { href: "/features/Recorder", label: "Recorder", icon: "●", feature: "Recorder" },
-            { href: "/features/YouTube", label: "YouTube", icon: "⇪", feature: "YouTube" },
+            { href: "/features/Recorder", label: "Recorder", icon: "CircleDot", feature: "Recorder" },
+            { href: "/features/YouTube", label: "YouTube", icon: "Upload", feature: "YouTube" },
         ],
     },
     {
         title: "More",
         items: [
-            { href: "/features", label: "All features", icon: "☰" },
-            { href: "/features/LeagueLog", label: "Client log", icon: "≡", feature: "LeagueLog" },
-            { href: "/features/IngameLog", label: "In-game log", icon: "≡", feature: "IngameLog" },
+            { href: "/features", label: "All features", icon: "LayoutGrid" },
+            { href: "/features/LeagueLog", label: "Client log", icon: "ScrollText", feature: "LeagueLog" },
+            { href: "/features/IngameLog", label: "In-game log", icon: "SquareTerminal", feature: "IngameLog" },
         ],
     },
 ]

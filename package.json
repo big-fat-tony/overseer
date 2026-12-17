@@ -15,6 +15,10 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@lucide/svelte": "^1.93.0",
     "@neodrag/svelte": "^2.3.3",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",

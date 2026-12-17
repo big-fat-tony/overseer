@@ -4,6 +4,8 @@
     import { features } from "$lib/stores/features.js"
     import { dodgeStatus, replay, minutesText } from "$lib/dodge/penalty.js"
     import DodgeCard from "$lib/components/dodge/DodgeCard.svelte"
+    import PageHead from "$lib/components/PageHead.svelte"
+    import { Timer, TriangleAlert, CircleX, Power, Plus, Trash2, UserRound, History, Info } from "@lucide/svelte"
 
     /** @type {{ accounts: Record<string, { name: string, dodges: any[] }>, current: { puuid: string, name: string } | null } | null} */
     let status = null
@@ -54,57 +56,97 @@
 </script>
 
 <div class="page">
+    <PageHead icon={Timer} title="Dodge timer" feature="DodgeTimer"
+              sub="Your queue lockout, dodge level and what the next dodge costs." />
+
     {#if on === false}
-        <div class="notice">
-            Dodge timer is off, so dodges aren't noticed.
-            <button on:click={() => act(async () => { await enableFeature("DodgeTimer"); await features.refresh() })}>Turn on</button>
+        <div class="notice warn">
+            <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
+            <span class="notice-text">Dodge timer is off, so dodges aren't noticed.</span>
+            <button class="btn btn-sm" on:click={() => act(async () => { await enableFeature("DodgeTimer"); await features.refresh() })}>
+                <Power size={14} strokeWidth={2} aria-hidden="true" />Turn on
+            </button>
         </div>
     {/if}
-    {#if error}<p class="error">{error}</p>{/if}
+    {#if error}
+        <div class="notice error" role="alert">
+            <CircleX size={16} strokeWidth={1.75} aria-hidden="true" />
+            <span>{error}</span>
+        </div>
+    {/if}
 
-    <section class="card">
-        <h3>{current ? current.name : "Current account"}</h3>
+    <section class="card account">
+        <div class="card-head">
+            <h2>{current ? current.name : "Current account"}</h2>
+            {#if current}
+                <button class="btn btn-sm" on:click={() => act(() => dodgeTimerAdd())} title="For a dodge overseer missed, e.g. when the client was closed during champ select">
+                    <Plus size={14} strokeWidth={2} aria-hidden="true" />I dodged just now
+                </button>
+            {/if}
+        </div>
         {#if !status}
-            <p class="muted">Loading…</p>
+            <div class="skeleton" style="height: 64px"></div>
         {:else if !current}
-            <p class="muted">Open the League client to see the account signed in.</p>
+            <div class="empty inline">
+                <div class="empty-icon"><UserRound size={16} strokeWidth={1.75} aria-hidden="true" /></div>
+                <span>Open the League client to see the account signed in.</span>
+            </div>
         {:else}
             <DodgeCard dodges={mine?.dodges ?? []} {now} />
-            <div class="actions">
-                <button on:click={() => act(() => dodgeTimerAdd())} title="For a dodge overseer missed, e.g. when the client was closed during champ select">I dodged just now</button>
-            </div>
         {/if}
     </section>
 
     {#if others.length}
-        <section class="card">
-            <h3>Other accounts</h3>
-            {#each others as a (a.puuid)}
-                <div class="other">
-                    <div class="name">{a.name || "Unknown account"}</div>
-                    <DodgeCard dodges={a.dodges} {now} compact />
-                </div>
-            {/each}
+        <section class="section">
+            <div class="section-head"><h3>Other accounts</h3></div>
+            <ul class="rows">
+                {#each others as a (a.puuid)}
+                    <li class="list-row other">
+                        <span class="row-title">{a.name || "Unknown account"}</span>
+                        <DodgeCard dodges={a.dodges} {now} compact />
+                    </li>
+                {/each}
+            </ul>
         </section>
     {/if}
 
-    <section class="card">
-        <h3>Recent dodges</h3>
+    <section class="section">
+        <div class="section-head"><h3>Recent dodges</h3></div>
         {#if !history.length}
-            <p class="muted">None in the last week.</p>
+            <div class="empty inline">
+                <div class="empty-icon"><History size={16} strokeWidth={1.75} aria-hidden="true" /></div>
+                <span>None in the last week.</span>
+            </div>
         {:else}
-            <table>
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>When</th>
+                        <th>Account</th>
+                        <th>Queue</th>
+                        <th>Level</th>
+                        <th>Lockout</th>
+                        <th class="num">LP</th>
+                        <th></th>
+                        <th><span class="sr-only">Remove</span></th>
+                    </tr>
+                </thead>
                 <tbody>
                     {#each history as d (d.puuid + d.at)}
                         <tr>
-                            <td>{when(d.at)}</td>
+                            <td class="nowrap">{when(d.at)}</td>
                             <td>{d.name}</td>
                             <td class="muted">{QUEUES[d.queueId ?? 0] ?? `Queue ${d.queueId}`}</td>
-                            <td>Level {Math.min(d.level, 3)}</td>
+                            <td class="nowrap num">Level {Math.min(d.level, 3)}</td>
                             <td>{d.lockoutS ? minutesText(Math.round(d.lockoutS / 60)) : minutesText(Math.round((d.lockoutEnd - d.at) / 60000))} lockout{d.lockoutS ? " (from client)" : ""}</td>
-                            <td>{d.lp ? `−${d.lp} LP` : ""}</td>
+                            <td class="num nowrap" class:neg={d.lp}>{d.lp ? `−${d.lp} LP` : ""}</td>
                             <td class="muted">{d.manual ? "added by hand" : ""}</td>
-                            <td><button class="x" title="Remove this dodge" on:click={() => act(() => dodgeTimerRemove(d.puuid, d.at))}>×</button></td>
+                            <td class="act">
+                                <button class="btn btn-ghost btn-icon btn-sm" title="Remove this dodge" aria-label="Remove this dodge"
+                                        on:click={() => act(() => dodgeTimerRemove(d.puuid, d.at))}>
+                                    <Trash2 size={14} strokeWidth={2} aria-hidden="true" />
+                                </button>
+                            </td>
                         </tr>
                     {/each}
                 </tbody>
@@ -112,35 +154,32 @@
         {/if}
     </section>
 
-    <p class="muted small">
-        Riot's rules: 1st dodge 6 min and −5 LP, 2nd 30 min and −15 LP, 3rd and later 12 h and −15 LP.
+    <p class="hint">
+        <Info size={14} strokeWidth={2} aria-hidden="true" />
+        <span>Riot's rules: 1st dodge 6 min and −5 LP, 2nd 30 min and −15 LP, 3rd and later 12 h and −15 LP.
         Each dodge adds 24 h and a level; a level comes off for every 24 h without one. LP only goes in
         ranked. In Master and above a dodge costs more and counts as a loss. Dodges are noticed when the
-        client reports your party dodged; closing the client in champ select isn't seen, so add those by hand.
+        client reports your party dodged; closing the client in champ select isn't seen, so add those by hand.</span>
     </p>
 </div>
 
 <style>
-    .page { display: flex; flex-direction: column; gap: 14px; max-width: 820px; }
-    .card {
-        background: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 16px 18px;
+    .page { max-width: 880px; }
+    .notice { align-items: center; }
+    .notice-text { flex: 1; }
+    .card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--sp-3);
+        flex-wrap: wrap;
     }
-    h3 { margin: 0 0 10px; }
-    .actions { margin-top: 12px; }
-    .other { padding: 8px 0; border-top: 1px solid var(--border); }
-    .other:first-of-type { border-top: none; }
-    .name { font-weight: 600; margin-bottom: 4px; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-    td { padding: 5px 10px 5px 0; border-top: 1px solid var(--border); }
-    td:first-child, td:nth-child(4), td:nth-child(6) { white-space: nowrap; }
-    tr:first-child td { border-top: none; }
-    .x { background: none; border: none; color: var(--text-muted, #8b949e); cursor: pointer; font-size: 1rem; }
-    .x:hover { color: #f85149; }
-    .notice { padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); display: flex; gap: 12px; align-items: center; }
-    .muted { color: var(--text-muted, #8b949e); }
-    .small { font-size: 0.85rem; }
-    .error { color: #f85149; }
+    .other {
+        grid-template-columns: minmax(120px, 200px) 1fr;
+        align-items: start;
+    }
+    .other .row-title { padding-top: 4px; }
+    .nowrap { white-space: nowrap; }
+    .act { width: 1%; text-align: right; }
+    .hint { margin: 0; max-width: 72ch; }
 </style>

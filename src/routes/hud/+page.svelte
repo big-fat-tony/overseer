@@ -95,14 +95,14 @@
         border-radius: 4px;
         background: #f0b232;
         color: #111;
-        font: 800 10px "Segoe UI", system-ui, sans-serif;
+        font: 800 10px var(--font-ui);
         letter-spacing: 0.1em;
         text-transform: uppercase;
     }
 
     .error {
         color: #ff8a8a;
-        font: 13px system-ui, sans-serif;
+        font: 13px var(--font-ui);
         padding: 10px;
         margin: 0;
     }

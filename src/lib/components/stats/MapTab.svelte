@@ -40,22 +40,22 @@
     <div class="controls">
         <div class="segmented">
             {#each Object.entries(KINDS) as [k, label]}
-                <button class:selected={kind === k} on:click={() => (kind = k)}>{label}</button>
+                <button class:active={kind === k} aria-pressed={kind === k} on:click={() => (kind = k)}>{label}</button>
             {/each}
         </div>
         <div class="segmented">
             {#each Object.entries(PHASES) as [k, label]}
-                <button class:selected={phase === k} on:click={() => (phase = k)}>{label}</button>
+                <button class:active={phase === k} aria-pressed={phase === k} on:click={() => (phase = k)}>{label}</button>
             {/each}
         </div>
         {#if kind === "death"}
             <div class="segmented">
                 {#each Object.entries(FIGHTS) as [k, label]}
-                    <button class:selected={fight === k} on:click={() => (fight = k)}>{label}</button>
+                    <button class:active={fight === k} aria-pressed={fight === k} on:click={() => (fight = k)}>{label}</button>
                 {/each}
             </div>
         {/if}
-        <label class="check"><input type="checkbox" bind:checked={showDots} /> Dots</label>
+        <label class="check small"><input type="checkbox" bind:checked={showDots} /> Dots</label>
     </div>
 
     <div class="layout">
@@ -80,7 +80,7 @@
                 {#if showDots}
                     {#each points as p}
                         {@const [u, v] = toImage(p.x, p.y)}
-                        <circle class="dot" cx={u * SIZE} cy={v * SIZE} r="4"
+                        <circle class="pt" cx={u * SIZE} cy={v * SIZE} r="4"
                                 fill={PHASE_COLOURS[p.phase]}
                                 on:mouseenter={() => (hover = { p, u, v })}
                                 on:mouseleave={() => (hover = null)} />
@@ -99,17 +99,17 @@
                 <span class="tile-sub">{perGame.toFixed(1)} per game over {games.length} games</span>
             </div>
             {#if points.length}
-                <h4>Where</h4>
+                <h3>Where</h3>
                 <ul class="zones">
                     {#each zones as [z, n]}
                         <li>
                             <span>{ZONES[z]}</span>
                             <span class="bar"><span style="width:{(n / zones[0][1]) * 100}%; background: rgb({heatColour})"></span></span>
-                            <span class="n">{Math.round((n / points.length) * 100)}%</span>
+                            <span class="share">{Math.round((n / points.length) * 100)}%</span>
                         </li>
                     {/each}
                 </ul>
-                <p class="muted small">Areas are rough and the same for both sides: the timeline does not say which team you were on.</p>
+                <p class="muted small note">Areas are rough and the same for both sides: the timeline does not say which team you were on.</p>
             {/if}
             {#if showDots}
                 <div class="legend muted small">
@@ -126,21 +126,22 @@
     .controls {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px 16px;
+        gap: var(--sp-2) var(--sp-4);
         align-items: center;
-        margin-bottom: 12px;
+        margin-bottom: var(--sp-4);
     }
     .layout {
         display: flex;
         flex-wrap: wrap;
-        gap: 20px;
+        gap: var(--sp-5);
         align-items: flex-start;
     }
     .map {
         position: relative;
         border-radius: var(--radius);
+        border: 1px solid var(--border);
         overflow: hidden;
-        background: #1b2a24;
+        background: var(--surface-2);
         flex: none;
     }
     .map img,
@@ -152,21 +153,24 @@
     .map img {
         filter: saturate(0.6) brightness(0.75);
     }
-    .dot {
+    .pt {
         stroke: rgba(0, 0, 0, 0.6);
         stroke-width: 1;
         cursor: default;
     }
-    .dot:hover {
+    .pt:hover {
         r: 6;
     }
+    /* over the map picture: translucent is allowed over art */
     .tip {
         position: absolute;
-        background: rgba(15, 18, 24, 0.92);
-        color: #fff;
-        font-size: 0.8rem;
-        padding: 4px 8px;
-        border-radius: 6px;
+        background: var(--surface-translucent);
+        border: 1px solid var(--border-strong);
+        color: var(--text);
+        font-size: var(--fs-sm);
+        padding: var(--sp-1) var(--sp-2);
+        border-radius: var(--radius-sm);
+        box-shadow: var(--shadow);
         white-space: nowrap;
         pointer-events: none;
     }
@@ -175,10 +179,10 @@
         min-width: 220px;
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: var(--sp-3);
     }
-    h4 {
-        margin: 6px 0 0;
+    h3 {
+        margin-top: var(--sp-2);
     }
     .zones {
         list-style: none;
@@ -186,37 +190,41 @@
         padding: 0;
         display: flex;
         flex-direction: column;
-        gap: 6px;
+        gap: var(--sp-2);
     }
     .zones li {
         display: grid;
         grid-template-columns: 80px 1fr 40px;
-        gap: 8px;
+        gap: var(--sp-2);
         align-items: center;
-        font-size: 0.9rem;
+        font-size: var(--fs-sm);
     }
     .zones .bar {
         height: 8px;
-        background: var(--border);
-        border-radius: 4px;
+        background: var(--surface-3);
+        border-radius: 2px;
         overflow: hidden;
     }
     .zones .bar span {
         display: block;
         height: 100%;
     }
-    .n {
+    .share {
         text-align: right;
+        font-variant-numeric: tabular-nums;
+    }
+    .note {
+        margin: 0;
     }
     .legend {
         display: flex;
-        gap: 12px;
+        gap: var(--sp-3);
     }
     .legend i {
         display: inline-block;
-        width: 9px;
-        height: 9px;
+        width: 8px;
+        height: 8px;
         border-radius: 50%;
-        margin-right: 4px;
+        margin-right: var(--sp-1);
     }
 </style>

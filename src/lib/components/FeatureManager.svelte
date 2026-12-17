@@ -11,10 +11,12 @@
     load();
 </script>
 
-<section>
-    <h2>Features</h2>
+<section class="section">
+    <div class="section-head"><h3>Features</h3></div>
 
-    {#each features as feature}
-        <FeatureListItem {feature} />
-    {/each}
+    <ul class="rows">
+        {#each features as feature}
+            <FeatureListItem {feature} />
+        {/each}
+    </ul>
 </section>

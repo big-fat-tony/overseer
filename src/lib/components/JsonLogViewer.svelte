@@ -1,5 +1,6 @@
 <script>
     import { openLogFolder } from "$lib/commands.js"
+    import { Search, Pause, Play, FolderOpen, ChevronDown, ScrollText } from "@lucide/svelte"
 
     /** Newest first, each with its JSON already as `text` and lowercased as `lower`. */
     export let entries = []
@@ -33,42 +34,65 @@
     $: source = paused ? frozen : entries
     $: filtered = query ? source.filter(e => e.lower.includes(query)) : source
     $: visible = filtered.slice(0, shown)
+
+    /** The entry's level, when its payload carries one: error, warn, info or debug. */
+    /** @param {any} entry */
+    function levelOf(entry) {
+        const raw = entry.payload && typeof entry.payload === "object" ? (entry.payload.level ?? entry.payload.severity) : null
+        const l = typeof raw === "string" ? raw.toLowerCase() : ""
+        if (l.startsWith("err") || l === "fatal") return "error"
+        if (l.startsWith("warn")) return "warn"
+        if (l === "info") return "info"
+        if (l === "debug" || l === "trace") return "debug"
+        return ""
+    }
 </script>
 
 <section class="log-view">
     <div class="controls">
-        <input
-                type="text"
-                bind:value={input}
-                placeholder="Search logs…"
-                class="search"
-        />
-
-        <div class="count">
-            {filtered.length} / {source.length}
+        <div class="input-wrap search">
+            <Search size={16} aria-hidden="true" />
+            <input
+                    type="text"
+                    class="input"
+                    bind:value={input}
+                    placeholder="Search logs…"
+                    aria-label="Search logs"
+            />
         </div>
 
-        <button class="btn" on:click={togglePause}>{paused ? "Resume" : "Pause"}</button>
-        <button class="btn" on:click={() => openLogFolder()}>Open log folder</button>
+        <span class="count muted small num">
+            {filtered.length} / {source.length}
+        </span>
+
+        <button class="btn" on:click={togglePause} aria-pressed={paused}>
+            {#if paused}<Play size={16} aria-hidden="true" />Resume{:else}<Pause size={16} aria-hidden="true" />Pause{/if}
+        </button>
+        <button class="btn btn-ghost" on:click={() => openLogFolder()}>
+            <FolderOpen size={16} aria-hidden="true" />Open log folder
+        </button>
     </div>
 
     <div class="log-container">
         {#if filtered.length === 0}
-            <div class="empty">No matching entries.</div>
+            <div class="empty">
+                <div class="empty-icon"><ScrollText size={28} strokeWidth={1.5} /></div>
+                <div class="empty-title">No matching entries.</div>
+            </div>
         {:else}
-            {#each visible as entry (entry.id)}
-                <div class="log-line">
-                    <div class="line-meta">
+            <ol class="lines">
+                {#each visible as entry (entry.id)}
+                    {@const level = levelOf(entry)}
+                    <li class="line {level}">
                         <span class="ts">{new Date(entry.ts).toLocaleTimeString()}</span>
                         <span class="src">{entry.source}</span>
-                    </div>
-
-                    <pre class="json">{entry.text}</pre>
-                </div>
-            {/each}
+                        <pre class="json">{entry.text}</pre>
+                    </li>
+                {/each}
+            </ol>
             {#if filtered.length > shown}
-                <button class="btn more" on:click={() => (shown += PAGE)}>
-                    Show {Math.min(PAGE, filtered.length - shown)} more
+                <button class="btn btn-ghost btn-sm more" on:click={() => (shown += PAGE)}>
+                    <ChevronDown size={14} aria-hidden="true" />Show {Math.min(PAGE, filtered.length - shown)} more
                 </button>
             {/if}
         {/if}
@@ -78,112 +102,87 @@
 <style>
     .log-view {
         display: grid;
-        grid-template-columns: 1fr;
         grid-template-rows: auto 1fr;
-        grid-gap: 14px;
-        height: 79vh;
+        gap: var(--sp-3);
+        height: 72vh;
+        min-height: 0;
     }
 
     .controls {
         display: flex;
         align-items: center;
-        gap: 12px;
-        background: var(--surface);
-        border-radius: var(--radius);
-        box-shadow: var(--shadow);
-        border: 1px solid var(--border);
-        padding: 12px 16px;
+        gap: var(--sp-2);
     }
 
     .search {
         flex: 1;
-        padding: 10px 12px;
-        font-size: 1rem;
-        border-radius: var(--radius);
-        border: 1px solid var(--border);
-        background: var(--bg);
-        color: var(--text);
-        transition: border-color 0.2s;
-    }
-
-    .search:focus {
-        border-color: var(--accent);
-        outline: none;
     }
 
     .count {
-        font-size: 0.9rem;
-        font-weight: 600;
-        color: var(--text);
-        opacity: 0.7;
-        min-width: 70px;
+        min-width: 80px;
         text-align: right;
+        padding-right: var(--sp-2);
     }
 
     .log-container {
         overflow-y: auto;
+        min-height: 0;
         background: var(--surface);
-        border-radius: var(--radius);
-        box-shadow: var(--shadow);
         border: 1px solid var(--border);
-        padding: 12px 16px;
+        border-radius: var(--radius);
     }
 
-    .log-line {
+    .lines {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        font-family: var(--font-mono);
+        font-size: var(--fs-sm);
+        line-height: 1.5;
+    }
+
+    .line {
+        display: grid;
+        grid-template-columns: auto auto 1fr;
+        gap: var(--sp-3);
+        align-items: start;
+        padding: var(--sp-1) var(--sp-3);
+        border-left: 3px solid transparent;
         border-bottom: 1px solid var(--border);
-        padding: 10px 0;
     }
 
-    .log-line:last-child {
-        border-bottom: none;
+    .line:hover {
+        background: var(--surface-2);
     }
 
-    .line-meta {
-        font-size: 0.75rem;
-        color: var(--text);
-        opacity: 0.6;
-        display: flex;
-        gap: 12px;
-        margin-bottom: 6px;
-        font-weight: 500;
-    }
+    .line.error { border-left-color: var(--danger); }
+    .line.warn { border-left-color: var(--warn); }
+    .line.info { border-left-color: var(--info); }
+    .line.error .json { color: var(--danger); }
+    .line.warn .json { color: var(--warn); }
+    .line.debug .json { color: var(--text-muted); }
 
-    .btn {
-        padding: 8px 12px;
-        border-radius: var(--radius);
-        border: 1px solid var(--border);
-        background: var(--bg);
-        color: var(--text);
-        cursor: pointer;
+    .ts {
+        color: var(--text-muted);
         white-space: nowrap;
     }
 
-    .btn:hover {
-        border-color: var(--accent);
-    }
-
-    .more {
-        display: block;
-        margin: 12px auto 0;
+    .src {
+        color: var(--info);
+        white-space: nowrap;
     }
 
     .json {
         margin: 0;
-        font-family: monospace;
-        font-size: 0.85rem;
-        background: var(--bg);
-        padding: 12px;
-        border-radius: var(--radius);
-        border: 1px solid var(--border);
+        font: inherit;
+        color: var(--text);
         white-space: pre-wrap;
-        overflow-x: auto;
+        word-break: break-word;
+        min-width: 0;
     }
 
-    .empty {
-        color: var(--text);
-        opacity: 0.6;
-        font-style: italic;
-        padding: 20px;
-        text-align: center;
+    .more {
+        display: flex;
+        margin: var(--sp-3) auto;
     }
 </style>

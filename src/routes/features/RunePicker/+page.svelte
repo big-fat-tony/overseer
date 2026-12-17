@@ -4,16 +4,16 @@
     import { goto } from "$app/navigation";
     import { runesData } from "$lib/runes/data.js";
     import { iconUrl } from "$lib/iconUrl.js";
+    import PageHead from "$lib/components/PageHead.svelte";
+    import { Hexagon, Plus, ChevronRight } from "@lucide/svelte";
 
     let pages = [];
+    let loaded = false;
 
     onMount(async () => {
         pages = await listRunePages();
+        loaded = true;
     });
-
-    function openPage(id) {
-        goto(`/features/RunePicker/${id}`);
-    }
 
     function createNew() {
         goto("/features/RunePicker/new");
@@ -24,122 +24,86 @@
     }
 </script>
 
-<main class="rune-list">
-    <section class="header">
-        <h1>Rune Pages</h1>
-        <button class="new-button" on:click={createNew}>
-            New Rune Page
+<div class="page">
+    <PageHead icon={Hexagon} title="Runes" sub="Rune pages set for you when you pick a champion." feature="RunePicker">
+        <button slot="actions" class="btn btn-primary" on:click={createNew}>
+            <Plus size={16} strokeWidth={1.75} aria-hidden="true" />New Rune Page
         </button>
+    </PageHead>
+
+    <section class="section">
+        <div class="section-head"><h3>Your pages</h3></div>
+
+        {#if pages.length}
+            <div class="rows">
+                {#each pages as page}
+                    {@const primaryTree = findTree(page.primary_tree_id)}
+                    {@const secondaryTree = findTree(page.secondary_tree_id)}
+
+                    <a class="list-row" href={`/features/RunePicker/${page.id}`}>
+                        <div class="row-lead trees">
+                            {#if primaryTree}
+                                <img class="tree primary" src={iconUrl(primaryTree.icon)} alt="primary tree" />
+                            {/if}
+                            {#if secondaryTree}
+                                <img class="tree secondary" src={iconUrl(secondaryTree.icon)} alt="secondary tree" />
+                            {/if}
+                        </div>
+
+                        <div class="row-main">
+                            <span class="row-title">{page.name}</span>
+                            {#if page.champions?.length || page.role}
+                                <span class="row-meta">
+                                    {[page.champions?.length ? page.champions.join(", ") : null, page.role].filter(Boolean).join(" · ")}
+                                </span>
+                            {/if}
+                        </div>
+
+                        <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" class="go" />
+                    </a>
+                {/each}
+            </div>
+        {:else if loaded}
+            <div class="empty">
+                <div class="empty-icon"><Hexagon size={28} strokeWidth={1.5} aria-hidden="true" /></div>
+                <div class="empty-title">No rune pages yet</div>
+                <p>Make a page and assign it to champions; it's set when you pick one.</p>
+                <button class="btn" on:click={createNew}><Plus size={16} strokeWidth={1.75} aria-hidden="true" />New Rune Page</button>
+            </div>
+        {/if}
     </section>
-
-    <section class="items">
-        {#each pages as page}
-            {@const primaryTree = findTree(page.primary_tree_id)}
-            {@const secondaryTree = findTree(page.secondary_tree_id)}
-
-            <article class="item" on:click={() => openPage(page.id)}>
-
-                <div class="icons">
-                    {#if primaryTree}
-                        <img
-                                class="tree-icon primary"
-                                src={iconUrl(primaryTree.icon)}
-                                alt="primary tree"
-                        />
-                    {/if}
-
-                    {#if secondaryTree}
-                        <img
-                                class="tree-icon secondary"
-                                src={iconUrl(secondaryTree.icon)}
-                                alt="secondary tree"
-                        />
-                    {/if}
-                </div>
-
-                <div class="info">
-                    <h3>{page.name}</h3>
-
-                    {#if page.champions?.length}
-                        <p>{page.champions.join(", ")}</p>
-                    {/if}
-
-                    {#if page.role}
-                        <p>{page.role}</p>
-                    {/if}
-                </div>
-            </article>
-        {/each}
-    </section>
-</main>
+</div>
 
 <style>
-    .rune-list {
-        padding: 2rem;
-        display: grid;
-        gap: 1.5rem;
+    a.list-row {
+        color: inherit;
+        text-decoration: none;
     }
 
-    .header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
+    .trees {
+        width: 64px;
     }
 
-    .items {
-        display: grid;
-        gap: 1rem;
+    .tree {
+        border-radius: 50%;
+        background: var(--surface-3);
+        object-fit: contain;
     }
 
-    .item {
-        padding: 1rem;
-        border-radius: 12px;
-        border: 1px solid rgba(255,255,255,0.08);
-        background: rgba(255,255,255,0.03);
-        cursor: pointer;
-        display: flex;
-        gap: 1rem;
-        align-items: center;
+    .tree.primary {
+        width: 32px;
+        height: 32px;
+        padding: 3px;
+        box-shadow: 0 0 0 1px var(--accent-line);
     }
 
-    .icons {
-        display: flex;
-        gap: 0.4rem;
-        align-items: center;
+    .tree.secondary {
+        width: 22px;
+        height: 22px;
+        padding: 2px;
     }
 
-    .tree-icon {
-        width: 36px;
-        height: 36px;
-        border-radius: 999px;
-        background: radial-gradient(circle at 40% 20%, #e9e4d8, #4d3a15 60%, #130d06);
-        padding: 4px;
-    }
-
-    .primary {
-        box-shadow: 0 0 10px rgba(255, 215, 130, 0.6);
-    }
-
-    .secondary {
-        opacity: 0.75;
-    }
-
-    .info {
-        display: grid;
-        gap: 0.1rem;
-    }
-
-    h3 {
-        margin: 0;
-    }
-
-    .new-button {
-        padding: 0.6rem 1.2rem;
-        border-radius: 999px;
-        border: none;
-        background: var(--accent);
-        color: var(--surface);
-        font-weight: 600;
-        cursor: pointer;
+    .list-row :global(.go) {
+        color: var(--text-muted);
     }
 </style>

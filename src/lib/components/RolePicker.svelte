@@ -16,11 +16,12 @@
     }
 </script>
 
-<div class="role-picker">
+<div class="segmented role-picker" role="group" aria-label="Role">
     {#if allowAny}
         <button
                 type="button"
                 class:selected={role === null}
+                aria-pressed={role === null}
                 on:click={() => choose(null)}
         >
             any
@@ -30,6 +31,7 @@
         <button
                 type="button"
                 class:selected={role === r}
+                aria-pressed={role === r}
                 on:click={() => choose(r)}
         >
             {r}
@@ -39,30 +41,11 @@
 
 <style>
     .role-picker {
-        display: flex;
-        gap: 0.5rem;
         flex-wrap: wrap;
+        align-self: start;
     }
 
     .role-picker button {
-        padding: 8px 14px;
-        border-radius: 8px;
-        background: var(--surface);
-        border: 1px solid var(--border);
-        cursor: pointer;
-        color: var(--text);
-        font-size: 0.9rem;
-        transition: background 0.15s ease;
-    }
-
-    .role-picker button.selected {
-        background: var(--accent);
-        color: var(--surface);
-        border-color: var(--accent);
-        font-weight: bold;
-    }
-
-    .role-picker button:hover:not(.selected) {
-        background: rgba(255,255,255,0.08);
+        text-transform: capitalize;
     }
 </style>

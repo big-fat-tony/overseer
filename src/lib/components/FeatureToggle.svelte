@@ -3,6 +3,8 @@
 
     export let id;
     export let enabled;
+    /** Visible label next to the switch; empty shows "On"/"Off". */
+    export let label = "";
 
     let checked = enabled;
 
@@ -17,9 +19,13 @@
     }
 </script>
 
-<label>
+<label class="check" title={checked ? "Turn off" : "Turn on"}>
+    <span class="muted small">{label || (checked ? "On" : "Off")}</span>
     <input
             type="checkbox"
+            class="switch"
+            role="switch"
+            aria-label="{id} on or off"
             bind:checked={checked}
             on:change={toggle}
     />

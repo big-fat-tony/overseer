@@ -1,5 +1,6 @@
 <script>
     // Mid or late game: what changed between two minutes, for games that got there.
+    import { Clock } from "@lucide/svelte"
     import MetricChart from "./MetricChart.svelte"
     import { mean } from "$lib/stats/compute.js"
     import { phaseStats, phaseMetrics, objectiveAverages } from "$lib/stats/phases.js"
@@ -24,9 +25,13 @@
 </script>
 
 {#if !reached.length}
-    <div class="card"><p class="muted">No games with a timeline lasted past {from}:00 with these filters.</p></div>
+    <div class="empty">
+        <div class="empty-icon"><Clock size={28} strokeWidth={1.5} aria-hidden="true" /></div>
+        <div class="empty-title">No games got this far</div>
+        <p>No games with a timeline lasted past {from}:00 with these filters.</p>
+    </div>
 {:else}
-    <p class="muted small">
+    <p class="muted small lead">
         {span}, in the {reached.length} of {games.length} games that got there.
         {#if to != null}Games that ended inside it count up to their end.{/if}
     </p>
@@ -34,7 +39,7 @@
         <div class="tile">
             <span class="tile-label">Win rate</span>
             <span class="tile-value">{pct((wins / reached.length) * 100)}</span>
-            <span class="tile-sub">{wins}W {reached.length - wins}L in games that got here</span>
+            <span class="tile-sub"><span class="win-text">{wins}W</span> <span class="loss-text">{reached.length - wins}L</span> in games that got here</span>
         </div>
         <div class="tile">
             <span class="tile-label">CS per minute</span>
@@ -54,16 +59,16 @@
     </div>
 
     {#if objectives.length}
-        <section class="card">
-            <h3>Objectives per game</h3>
-            <table class="objectives">
-                <thead><tr><th></th><th class="n">Your team</th><th class="n">Enemy team</th></tr></thead>
+        <section class="section">
+            <div class="section-head"><h3>Objectives per game</h3></div>
+            <table class="table objectives">
+                <thead><tr><th></th><th class="num">Your team</th><th class="num">Enemy team</th></tr></thead>
                 <tbody>
                 {#each objectives as o}
                     <tr>
                         <td>{o.label}</td>
-                        <td class="n">{o.ally.toFixed(1)}</td>
-                        <td class="n">{o.enemy.toFixed(1)}</td>
+                        <td class="num">{o.ally.toFixed(1)}</td>
+                        <td class="num">{o.enemy.toFixed(1)}</td>
                     </tr>
                 {/each}
                 </tbody>
@@ -71,13 +76,19 @@
         </section>
     {/if}
 
-    <section class="card">
-        <h3>Per game</h3>
+    <section class="section">
+        <div class="section-head"><h3>Per game</h3></div>
         <MetricChart games={reached} {metrics} {champ} statsFor={(g) => all.get(g)} />
     </section>
 {/if}
 
 <style>
+    .lead {
+        margin: 0;
+    }
+    .tiles {
+        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    }
     .objectives {
         max-width: 420px;
     }

@@ -2,6 +2,7 @@
     import {createEventDispatcher} from "svelte"
     import {runesData} from "$lib/runes/data.js"
     import Rune from "$lib/components/runes/Rune.svelte"
+    import { ChevronDown } from "@lucide/svelte"
 
     export let secondaryTreeId = null
     export let pickedRuneId = null
@@ -72,6 +73,7 @@
                     <div class="label">{label}</div>
                 </div>
             {/if}
+            <ChevronDown size={16} strokeWidth={1.75} aria-hidden="true" class="chev" />
         </button>
     {/if}
 
@@ -104,26 +106,38 @@
 
     .collapsed {
         display: grid;
-        grid-template-columns: auto 1fr;
-        gap: 0.8rem;
-        padding: 0.6rem 1rem;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 12px;
-        cursor: pointer;
+        grid-template-columns: auto 1fr auto;
+        align-items: center;
+        gap: var(--sp-3);
+        height: auto;
+        min-height: 64px;
+        padding: var(--sp-2) var(--sp-4);
+        background: var(--surface-2);
+        border: 0;
+        border-radius: var(--radius-sm);
         text-align: left;
+        white-space: normal;
+        color: var(--text);
     }
 
-    .collapsed:disabled {
-        cursor: default;
-        opacity: 0.4;
+    .collapsed:hover {
+        background: var(--surface-3);
+    }
+
+    .collapsed:disabled:hover {
+        background: var(--surface-2);
+    }
+
+    .collapsed :global(.chev) {
+        grid-column: 3;
+        color: var(--text-muted);
     }
 
     .empty-icon {
         width: 38px;
         height: 38px;
         border-radius: 50%;
-        background: radial-gradient(circle at top, #2a2d3e, #0b0c12);
+        border: 1px dashed var(--border-strong);
     }
 
     .text {
@@ -132,33 +146,41 @@
     }
 
     .label {
-        font-size: 0.9rem;
-        opacity: 0.8;
-        color: var(--text);
+        font-size: var(--fs-base);
+        color: var(--text-muted);
     }
 
     .expanded {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-        gap: 1rem;
-        padding: 1rem;
-        background: rgba(20, 20, 32, 0.95);
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 12px;
-        animation: open 120ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        gap: var(--sp-3);
+        padding: var(--sp-3);
+        background: var(--surface-3);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        box-shadow: var(--shadow);
+        animation: open var(--dur-fast) var(--ease) forwards;
     }
 
     .choice {
+        height: auto;
+        padding: var(--sp-1);
         background: transparent;
-        border: none;
-        cursor: pointer;
+        border: 1px solid transparent;
+        border-radius: var(--radius-sm);
         text-align: left;
+        justify-content: flex-start;
+    }
+
+    .choice:hover {
+        background: var(--surface-2);
+        border-color: var(--border-strong);
     }
 
     @keyframes open {
         from {
             opacity: 0;
-            transform: scale(0.92);
+            transform: scale(0.98);
         }
         to {
             opacity: 1;

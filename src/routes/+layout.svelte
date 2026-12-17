@@ -10,6 +10,24 @@
     import Breadcrumbs from '$lib/components/BreadCrumbs.svelte'
     import UpdateNotification from '$lib/components/UpdateNotification.svelte'
     import UpdateProgress from '$lib/components/UpdateProgress.svelte'
+    import {
+        House, Clapperboard, ChartColumn, CircleCheckBig, Timer, Swords, Hexagon, Backpack,
+        ScanEye, CircleDot, Upload, LayoutGrid, ScrollText, SquareTerminal, Circle,
+    } from '@lucide/svelte'
+    import '@fontsource/barlow/latin-400.css'
+    import '@fontsource/barlow/latin-500.css'
+    import '@fontsource/barlow/latin-600.css'
+    import '@fontsource/barlow/latin-700.css'
+    import '@fontsource/barlow-condensed/latin-600.css'
+    import '@fontsource/barlow-condensed/latin-700.css'
+    import '@fontsource/barlow-condensed/latin-800.css'
+    import '@fontsource/jetbrains-mono/latin-400.css'
+
+    /** nav.js names its icons; these are the Lucide components. */
+    const NAV_ICONS = {
+        House, Clapperboard, ChartColumn, CircleCheckBig, Timer, Swords, Hexagon, Backpack,
+        ScanEye, CircleDot, Upload, LayoutGrid, ScrollText, SquareTerminal,
+    }
 
     let v = null
     version.value.subscribe(x => v = x)
@@ -43,13 +61,13 @@
         <a class="brand" href="/">Overseer</a>
         <nav>
             {#each NAV as section}
-                {#if section.title}<div class="section">{section.title}</div>{/if}
+                {#if section.title}<div class="nav-label">{section.title}</div>{/if}
                 {#each section.items as item}
                     <a class="item" class:active={isActive(item.href, path)} href={item.href}>
-                        <span class="icon" aria-hidden="true">{item.icon}</span>
+                        <svelte:component this={NAV_ICONS[item.icon] ?? Circle} size={18} strokeWidth={1.75} aria-hidden="true" />
                         <span class="label">{item.label}</span>
                         {#if item.feature}
-                            <span class="dot" class:enabled={on(item.feature)}
+                            <span class="dot" class:on={on(item.feature)}
                                   title={on(item.feature) ? 'On' : 'Off'}></span>
                         {/if}
                     </a>
@@ -59,7 +77,7 @@
         <div class="ver">
             {#if v}<span>v{v}</span>{/if}
             {#if channel}
-                <select title="Which builds to update to. Nightly: a build of every change, for testing."
+                <select class="input input-sm" title="Which builds to update to. Nightly: a build of every change, for testing."
                         value={channel} on:change={(e) => update.setChannel(e.currentTarget.value)}>
                     <option value="stable">Stable</option>
                     <option value="nightly">Nightly</option>
@@ -84,8 +102,9 @@
 <style>
     .shell {
         display: grid;
-        grid-template-columns: 200px 1fr;
+        grid-template-columns: var(--sidebar-w) 1fr;
         height: 100vh;
+        background: var(--bg);
     }
 
     .sidebar {
@@ -93,22 +112,19 @@
         flex-direction: column;
         background: var(--surface);
         border-right: 1px solid var(--border);
-        padding: 14px 10px;
+        padding: var(--sp-4) var(--sp-2);
         overflow-y: auto;
     }
 
     .brand {
+        font-family: var(--font-display);
         font-weight: 800;
-        letter-spacing: 1.5px;
+        font-size: 1.5rem;
+        letter-spacing: 0.06em;
         text-transform: uppercase;
         color: var(--accent);
-        padding: 4px 10px 14px;
-        font-size: 1.05rem;
-    }
-
-    .brand:hover {
-        text-shadow: none;
-        opacity: 1;
+        padding: 0 var(--sp-3) var(--sp-4);
+        line-height: 1;
     }
 
     nav {
@@ -118,72 +134,58 @@
         flex: 1;
     }
 
-    .section {
-        font-size: 0.7rem;
+    .nav-label {
+        font-size: var(--fs-micro);
+        font-weight: 700;
+        letter-spacing: 0.12em;
         text-transform: uppercase;
-        letter-spacing: 1px;
-        color: var(--text-muted);
-        padding: 14px 10px 4px;
+        color: var(--text-faint);
+        padding: var(--sp-5) var(--sp-3) var(--sp-2);
     }
 
     .item {
         display: grid;
-        grid-template-columns: 20px 1fr auto;
+        grid-template-columns: 18px 1fr auto;
         align-items: center;
-        gap: 8px;
-        padding: 7px 10px;
-        border-radius: 7px;
-        color: var(--text);
-        font-size: 0.92rem;
+        gap: var(--sp-3);
+        height: 36px;
+        padding: 0 var(--sp-3);
+        border-radius: var(--radius-sm);
+        color: var(--text-muted);
+        font-size: var(--fs-base);
+        font-weight: 500;
+        transition: background 120ms var(--ease), color 120ms var(--ease);
     }
 
     .item:hover {
-        background: rgba(255, 255, 255, 0.04);
-        text-shadow: none;
-        opacity: 1;
+        background: var(--surface-2);
         color: var(--text);
     }
 
+    .item:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: -2px;
+    }
+
     .item.active {
-        background: rgba(200, 170, 110, 0.12);
-        color: var(--accent-glow);
+        background: var(--surface-2);
+        color: var(--text);
+        box-shadow: inset 3px 0 0 var(--accent);
     }
 
-    .icon {
-        text-align: center;
-        opacity: 0.8;
-    }
-
-    .dot {
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: var(--border-strong);
-    }
-
-    .dot.enabled {
-        background: #2f9e6e;
-        box-shadow: 0 0 6px rgba(47, 158, 110, 0.7);
+    .item.active :global(svg) {
+        color: var(--accent);
     }
 
     .ver {
         display: flex;
         align-items: center;
-        gap: 8px;
-        padding: 10px 10px 0;
-        font-size: 0.8rem;
-        color: var(--text-muted);
+        gap: var(--sp-2);
+        padding: var(--sp-3) var(--sp-3) 0;
+        font-size: var(--fs-sm);
+        color: var(--text-faint);
         border-top: 1px solid var(--border);
-        margin-top: 10px;
-    }
-
-    .ver select {
-        font: inherit;
-        color: inherit;
-        background: transparent;
-        border: 1px solid var(--border);
-        border-radius: 4px;
-        padding: 1px 4px;
+        margin-top: var(--sp-3);
     }
 
     main {
@@ -191,15 +193,9 @@
         flex-direction: column;
         min-width: 0;
         min-height: 0;
-        padding-top: 16px;
     }
 
     .crumbs {
-        margin: 0 16px 10px;
-    }
-
-    .surface {
-        flex: 1;
-        min-height: 0;
+        padding: var(--sp-4) var(--page-pad-x) 0;
     }
 </style>

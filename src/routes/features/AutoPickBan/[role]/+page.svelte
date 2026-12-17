@@ -5,6 +5,8 @@
     import RoleCard from "$lib/components/autopickban/RoleCard.svelte";
     import DraftConditions from "$lib/components/autopickban/DraftConditions.svelte";
     import { defaultPickConditions } from "$lib/commands.js";
+    import PageHead from "$lib/components/PageHead.svelte";
+    import { Swords, ArrowLeft } from "@lucide/svelte";
 
     const { settings, loaded, saveSetting } = useFeatureSettings("AutoPickBan");
 
@@ -50,26 +52,24 @@
     const goBack = () => goto("/features/AutoPickBan");
 </script>
 
-{#if $loaded}
-    <div class="page">
+<div class="page">
+    <PageHead icon={Swords} title={role ?? ""} sub="Pick order, bans and draft conditions for this role.">
+        <button slot="actions" type="button" class="btn btn-ghost" on:click={goBack}>
+            <ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />Back
+        </button>
+    </PageHead>
 
-        <div class="topbar">
-            <button class="back" on:click={goBack}>← Back</button>
-            <h2>{role}</h2>
-        </div>
-
-        <div class="editor-wrapper">
-            <RoleCard
-                    role={role}
-                    open={true}
-                    picks={pick[role] ?? []}
-                    bans={ban[role] ?? []}
-                    banByPick={banByPick[role] ?? {}}
-                    on:updatePick={(e) => updatePick(role, e.detail)}
-                    on:updateBan={(e) => updateBan(role, e.detail)}
-                    on:updateBanByPick={(e) => updateBanByPick(role, e.detail)}
-            />
-        </div>
+    {#if $loaded}
+        <RoleCard
+                role={role}
+                open={true}
+                picks={pick[role] ?? []}
+                bans={ban[role] ?? []}
+                banByPick={banByPick[role] ?? {}}
+                on:updatePick={(e) => updatePick(role, e.detail)}
+                on:updateBan={(e) => updateBan(role, e.detail)}
+                on:updateBanByPick={(e) => updateBanByPick(role, e.detail)}
+        />
 
         <DraftConditions
                 picks={pick[role] ?? []}
@@ -77,41 +77,6 @@
                 ignored={$settings.ignorePickConditions ?? false}
                 on:update={(e) => updateConditions(role, e.detail)}
         />
+    {/if}
+</div>
 
-    </div>
-{/if}
-
-<style>
-    .page {
-        height: 100%;
-        display: flex;
-        flex-direction: column;
-    }
-
-    .topbar {
-        display: flex;
-        align-items: center;
-        gap: 14px;
-    }
-
-    .back {
-        color: var(--text);
-        background: var(--surface);
-        padding: 8px 14px;
-        border-radius: 10px;
-        font-size: .9rem;
-        cursor: pointer;
-        border: 1px solid var(--border);
-    }
-
-    .editor-wrapper {
-        flex: 1;
-        display: grid;
-    }
-
-    .editor-wrapper > :global(article) {
-        height: 100%;
-        display: flex;
-        flex-direction: column;
-    }
-</style>

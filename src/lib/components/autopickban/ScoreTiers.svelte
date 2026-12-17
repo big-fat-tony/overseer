@@ -1,6 +1,7 @@
 <script>
     import { createEventDispatcher } from "svelte";
     import ChampionPicker from "$lib/components/ChampionPicker.svelte";
+    import { Plus, X } from "@lucide/svelte";
 
     /** { championName: score } */
     export let scores = {};
@@ -64,61 +65,54 @@
 <div class="tiers">
     {#each tiers as tier, i}
         <div class="tier" class:pos={tier.score > 0} class:neg={tier.score < 0}>
-            <input type="number" step="0.5" min="-10" max="10" bind:value={tier.score} aria-label="Score" />
+            <input class="input input-num input-sm" type="number" step="0.5" min="-10" max="10"
+                   bind:value={tier.score} aria-label="Score" />
             <div class="names">
                 <ChampionPicker bind:selectedChampions={tier.names} {placeholder} />
             </div>
-            <button type="button" title="Remove this tier" on:click={() => removeTier(i)}>✕</button>
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" aria-label="Remove this tier"
+                    title="Remove this tier" on:click={() => removeTier(i)}>
+                <X size={14} strokeWidth={2} aria-hidden="true" />
+            </button>
         </div>
     {/each}
-    <button type="button" class="add" on:click={addTier}>+ Add tier</button>
+    <button type="button" class="btn btn-sm add" on:click={addTier}>
+        <Plus size={14} strokeWidth={2} aria-hidden="true" />Add tier
+    </button>
 </div>
 
 <style>
     .tiers {
         display: flex;
         flex-direction: column;
-        gap: 6px;
+        gap: var(--sp-2);
     }
 
     .tier {
         display: grid;
-        grid-template-columns: 70px 1fr auto;
-        gap: 8px;
+        grid-template-columns: 72px minmax(0, 1fr) auto;
+        gap: var(--sp-2);
         align-items: start;
     }
 
-    .tier input {
+    .tier .input {
         width: 100%;
-        box-sizing: border-box;
-        padding: 6px 8px;
-        border-radius: var(--radius);
-        border: 1px solid var(--border);
-        background: var(--bg);
-        color: var(--text);
         font-weight: 600;
     }
 
-    .pos input {
-        color: #4caf7a;
+    .names {
+        min-width: 0;
     }
 
-    .neg input {
-        color: #e06c6c;
+    .pos .input {
+        color: var(--pos);
     }
 
-    button {
-        background: none;
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        color: var(--text);
-        cursor: pointer;
-        padding: 5px 9px;
+    .neg .input {
+        color: var(--neg);
     }
 
     .add {
         align-self: flex-start;
-        font-size: .8rem;
-        opacity: .8;
     }
 </style>

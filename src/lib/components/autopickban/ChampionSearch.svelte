@@ -2,6 +2,8 @@
     import { onMount } from "svelte";
     import { createEventDispatcher } from "svelte";
     import { listChampions } from "$lib/commands.js";
+    import { tileUrl } from "$lib/championArt.js";
+    import { Search } from "@lucide/svelte";
 
     const dispatch = createEventDispatcher();
 
@@ -27,22 +29,30 @@
         open = false;
         dispatch("select", champ);
     };
+
+    const tile = (name) => tileUrl(name);
 </script>
 
 <div class="autocomplete">
-    <input
-            type="text"
-            bind:value={query}
-            on:input={search}
-            on:focus={() => (open = true)}
-    />
+    <div class="input-wrap">
+        <Search size={16} strokeWidth={1.75} aria-hidden="true" />
+        <input
+                class="input"
+                type="text"
+                placeholder="Add a champion…"
+                aria-label="Add a champion"
+                bind:value={query}
+                on:input={search}
+                on:focus={() => (open = true)}
+        />
+    </div>
 
     {#if open}
         <ul class="dropdown">
             {#each filtered as champ}
                 <li>
                     <button type="button" class="option" on:click={() => pick(champ)}>
-                        {champ[0]}
+                        <img src={tile(champ[0])} alt="" loading="lazy" />{champ[0]}
                     </button>
                 </li>
             {/each}
@@ -55,52 +65,48 @@
         position: relative;
     }
 
-    .autocomplete input {
-        caret-color: var(--text);
-        color: var(--text);
-        padding: 12px 14px;
-        border-radius: var(--radius);
-        border: 1px solid var(--border);
-        background: var(--surface);
-        transition: box-shadow .15s ease;
-    }
-
-    .autocomplete input:focus {
-        outline: none;
-        box-shadow: 0 0 0 3px rgba(58, 109, 240, 0.25);
-    }
-
     .dropdown {
         position: absolute;
-        top: calc(100%);
+        top: calc(100% + var(--sp-1));
         left: 0;
         right: 0;
-
-        background: var(--surface);
-        border: 1px solid var(--border);
+        margin: 0;
+        list-style: none;
+        background: var(--surface-3);
+        border: 1px solid var(--border-strong);
         border-radius: var(--radius);
-        padding: 6px 0;
-        max-height: 220px;
+        padding: var(--sp-1);
+        max-height: 240px;
         overflow-y: auto;
         box-shadow: var(--shadow);
-        animation: fadeSlide .18s ease;
+        animation: fadeSlide var(--dur, 200ms) var(--ease);
         z-index: 30;
     }
 
+    /* menu items: flat, left-aligned, not the default button look */
     .option {
         width: 100%;
-        padding: 10px 14px;
-        text-align: left;
-        background: none;
-        border: none;
-        font-size: .95rem;
-        cursor: pointer;
+        height: auto;
+        justify-content: flex-start;
+        gap: var(--sp-2);
+        padding: var(--sp-1) var(--sp-2);
+        background: transparent;
+        border: 0;
+        border-radius: var(--radius-sm);
+        font-size: var(--fs-base);
+        font-weight: 500;
         color: var(--text);
     }
 
-    .option:hover {
-        background: var(--accent);
-        color: var(--surface);
+    .option:hover, .option:focus-visible {
+        background: var(--accent-soft);
+        color: var(--text);
+    }
+
+    .option img {
+        width: 22px;
+        height: 22px;
+        border-radius: 2px;
     }
 
     @keyframes fadeSlide {

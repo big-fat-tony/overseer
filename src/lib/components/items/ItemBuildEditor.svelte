@@ -7,6 +7,11 @@
     import ChampionPicker from "$lib/components/ChampionPicker.svelte"
     import RolePicker from "$lib/components/RolePicker.svelte"
     import SpellPair from "$lib/components/items/SpellPair.svelte"
+    import PageHead from "$lib/components/PageHead.svelte"
+    import {
+        Backpack, ArrowLeft, Plus, X, ChevronUp, ChevronDown, ChevronRight, Search, Save, Trash2,
+        Info, CircleX, LoaderCircle,
+    } from "@lucide/svelte"
 
     export let mode = "new"
     export let existingBuild = null
@@ -156,20 +161,32 @@
     }
 </script>
 
-<main class="item-build">
-    <section class="skills">
-        <label class="toggle">
-            <input type="checkbox" bind:checked={skillsOn} />
-            <span>Skill order</span>
-        </label>
+<div class="page">
+    <PageHead
+            icon={Backpack}
+            title={mode === "new" ? "New build" : name || "Edit build"}
+            sub="Items, skill order and summoner spells for the champions you pick."
+    >
+        <a slot="actions" class="btn btn-ghost" href="/features/ItemSets">
+            <ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />Back
+        </a>
+    </PageHead>
+
+    <section class="section">
+        <div class="section-head">
+            <label class="check">
+                <input type="checkbox" bind:checked={skillsOn} />
+                <span class="eyebrow tick">Skill order</span>
+            </label>
+        </div>
 
         {#if skillsOn}
             <div class="skill-rows">
                 <div class="skill-row">
                     <span class="label">Max</span>
                     {#each maxOrder as ability, i}
-                        {#if i > 0}<span class="sep">&gt;</span>{/if}
-                        <select value={ability} on:change={(e) => setMax(i, e.currentTarget.value)}>
+                        {#if i > 0}<ChevronRight size={14} strokeWidth={2} aria-label="then" class="sep" />{/if}
+                        <select class="input pick" value={ability} on:change={(e) => setMax(i, e.currentTarget.value)}>
                             {#each ABILITIES as a}<option value={a}>{a}</option>{/each}
                         </select>
                     {/each}
@@ -178,7 +195,7 @@
                 <div class="skill-row">
                     <span class="label">Levels 1–3</span>
                     {#each startLevels as _, i}
-                        <select bind:value={startLevels[i]} title={`Level ${i + 1}`}>
+                        <select class="input pick" bind:value={startLevels[i]} title={`Level ${i + 1}`}>
                             <option value="">–</option>
                             {#each ABILITIES as a}<option value={a}>{a}</option>{/each}
                         </select>
@@ -186,15 +203,20 @@
                 </div>
             </div>
 
-            <p class="hint">Shown in the shop as: <strong>{skillTitle}</strong> (on a free Stealth Ward, since the client hides empty groups).</p>
+            <p class="hint">
+                <Info size={14} strokeWidth={2} aria-hidden="true" />
+                <span>Shown in the shop as: <strong>{skillTitle}</strong> (on a free Stealth Ward, since the client hides empty groups).</span>
+            </p>
         {/if}
     </section>
 
-    <section class="skills spells">
-        <label class="toggle">
-            <input type="checkbox" bind:checked={spellsOn} />
-            <span>Summoner spells</span>
-        </label>
+    <section class="section spells">
+        <div class="section-head">
+            <label class="check">
+                <input type="checkbox" bind:checked={spellsOn} />
+                <span class="eyebrow tick">Summoner spells</span>
+            </label>
+        </div>
 
         {#if spellsOn}
             <div class="skill-row">
@@ -203,18 +225,21 @@
             </div>
 
             {#each spellRules as rule, index (rule.key)}
-                <div class="rule">
+                <div class="card compact rule">
                     <header>
                         <span class="label">Instead take</span>
                         <SpellPair bind:value={rule.spells} version={catalog?.version} />
                         <input class="title" bind:value={rule.note} placeholder="Note, e.g. vs high CC" />
-                        <button type="button" title="Check this rule earlier" disabled={index === 0} on:click={() => moveRule(index, -1)}>▲</button>
-                        <button type="button" title="Check this rule later" disabled={index === spellRules.length - 1} on:click={() => moveRule(index, 1)}>▼</button>
-                        <button type="button" title="Remove rule" on:click={() => removeRule(rule.key)}>✕</button>
+                        <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Check this rule earlier" aria-label="Check this rule earlier"
+                                disabled={index === 0} on:click={() => moveRule(index, -1)}><ChevronUp size={14} strokeWidth={2} aria-hidden="true" /></button>
+                        <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Check this rule later" aria-label="Check this rule later"
+                                disabled={index === spellRules.length - 1} on:click={() => moveRule(index, 1)}><ChevronDown size={14} strokeWidth={2} aria-hidden="true" /></button>
+                        <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Remove rule" aria-label="Remove rule"
+                                on:click={() => removeRule(rule.key)}><X size={14} strokeWidth={2} aria-hidden="true" /></button>
                     </header>
                     <span class="label">
                         when the enemy team has at least
-                        <input class="count" type="number" min="1" max="5" bind:value={rule.minCount} aria-label="How many" />
+                        <input class="input input-sm count" type="number" min="1" max="5" bind:value={rule.minCount} aria-label="How many" />
                         of:
                     </span>
                     <ChampionPicker bind:selectedChampions={rule.vs} placeholder="Add enemies... (empty: any team)" />
@@ -223,243 +248,242 @@
                 </div>
             {/each}
 
-            <button type="button" class="add-block" on:click={addRule}>+ Add rule</button>
+            <button type="button" class="btn btn-sm add" on:click={addRule}>
+                <Plus size={14} strokeWidth={2} aria-hidden="true" />Add rule
+            </button>
 
             <p class="hint">
-                Set in champ select and changed as champions lock in. Rules are checked top to bottom; the first match wins.
-                Use a count for team-wide threats: Cleanse against 2+ hard CC, Exhaust against 2+ divers.
-                The spell already on your D or F key stays there, and a change you make by hand isn't undone.
+                <Info size={14} strokeWidth={2} aria-hidden="true" />
+                <span>
+                    Set in champ select and changed as champions lock in. Rules are checked top to bottom; the first match wins.
+                    Use a count for team-wide threats: Cleanse against 2+ hard CC, Exhaust against 2+ divers.
+                    The spell already on your D or F key stays there, and a change you make by hand isn't undone.
+                </span>
             </p>
         {/if}
     </section>
 
-    <section class="blocks">
-        {#each blocks as block, index (block.key)}
-            <div
-                    class="block"
-                    class:active={block.key === activeKey}
-                    on:click={() => (activeKey = block.key)}
-                    on:keydown={(e) => e.key === "Enter" && (activeKey = block.key)}
-                    role="button"
-                    tabindex="0"
-            >
-                <header>
-                    <input class="title" bind:value={block.title} placeholder="Group name" on:click|stopPropagation />
-                    <button type="button" title="Move up" disabled={index === 0} on:click|stopPropagation={() => moveBlock(index, -1)}>▲</button>
-                    <button type="button" title="Move down" disabled={index === blocks.length - 1} on:click|stopPropagation={() => moveBlock(index, 1)}>▼</button>
-                    <button type="button" title="Remove group" on:click|stopPropagation={() => removeBlock(block.key)}>✕</button>
-                </header>
+    <section class="section">
+        <div class="section-head"><h3>Item groups</h3></div>
 
+        <div class="blocks">
+            {#each blocks as block, index (block.key)}
                 <div
-                        class="items"
-                        use:dndzone={{ items: block.items, type: "items", flipDurationMs: 150 }}
-                        on:consider={(e) => onDrag(block.key, e)}
-                        on:finalize={(e) => onDrag(block.key, e)}
+                        class="card compact block"
+                        class:active={block.key === activeKey}
+                        on:click={() => (activeKey = block.key)}
+                        on:keydown={(e) => e.key === "Enter" && (activeKey = block.key)}
+                        role="button"
+                        tabindex="0"
                 >
-                    {#each block.items as entry (entry.id)}
-                        <figure class="item" title={itemName(catalog, entry.itemId)}>
-                            <button
-                                    type="button"
-                                    class="remove"
-                                    title="Remove"
-                                    on:click|stopPropagation={() => removeItem(block.key, entry.id)}
-                            >✕</button>
-                            {#if catalog}
-                                <img src={itemIconUrl(catalog.version, entry.itemId)} alt={itemName(catalog, entry.itemId)} />
-                            {/if}
-                            <figcaption>{itemGold(catalog, entry.itemId) ?? ""}</figcaption>
-                        </figure>
-                    {/each}
+                    <header>
+                        <input class="title" bind:value={block.title} placeholder="Group name" on:click|stopPropagation />
+                        <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Move up" aria-label="Move up"
+                                disabled={index === 0} on:click|stopPropagation={() => moveBlock(index, -1)}><ChevronUp size={14} strokeWidth={2} aria-hidden="true" /></button>
+                        <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Move down" aria-label="Move down"
+                                disabled={index === blocks.length - 1} on:click|stopPropagation={() => moveBlock(index, 1)}><ChevronDown size={14} strokeWidth={2} aria-hidden="true" /></button>
+                        <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Remove group" aria-label="Remove group"
+                                on:click|stopPropagation={() => removeBlock(block.key)}><X size={14} strokeWidth={2} aria-hidden="true" /></button>
+                    </header>
+
+                    <div
+                            class="items"
+                            use:dndzone={{ items: block.items, type: "items", flipDurationMs: 150 }}
+                            on:consider={(e) => onDrag(block.key, e)}
+                            on:finalize={(e) => onDrag(block.key, e)}
+                    >
+                        {#each block.items as entry (entry.id)}
+                            <figure class="item" title={itemName(catalog, entry.itemId)}>
+                                <button
+                                        type="button"
+                                        class="remove"
+                                        title="Remove"
+                                        aria-label={`Remove ${itemName(catalog, entry.itemId)}`}
+                                        on:click|stopPropagation={() => removeItem(block.key, entry.id)}
+                                ><X size={12} strokeWidth={2.25} aria-hidden="true" /></button>
+                                {#if catalog}
+                                    <img src={itemIconUrl(catalog.version, entry.itemId)} alt={itemName(catalog, entry.itemId)} />
+                                {/if}
+                                <figcaption>{itemGold(catalog, entry.itemId) ?? ""}</figcaption>
+                            </figure>
+                        {/each}
+                    </div>
+
+                    {#if block.items.length === 0}
+                        <p class="field-help">{block.key === activeKey ? "Pick items below to add them here." : "Empty: click to select, then pick items."}</p>
+                    {/if}
                 </div>
+            {/each}
+        </div>
 
-                {#if block.items.length === 0}
-                    <p class="hint">{block.key === activeKey ? "Pick items below to add them here." : "Empty: click to select, then pick items."}</p>
-                {/if}
-            </div>
-        {/each}
-
-        <button type="button" class="add-block" on:click={addBlock}>+ Add group</button>
+        <button type="button" class="btn btn-sm add" on:click={addBlock}>
+            <Plus size={14} strokeWidth={2} aria-hidden="true" />Add group
+        </button>
     </section>
 
-    <section class="picker">
-        <h2>Add items</h2>
+    <section class="section picker">
+        <div class="section-head"><h3>Add items</h3></div>
         {#if loadError}
-            <p class="error">Could not load the item list: {loadError}</p>
+            <div class="notice error" role="alert">
+                <CircleX size={16} strokeWidth={1.75} aria-hidden="true" />
+                <span>Could not load the item list: {loadError}</span>
+            </div>
         {:else if !catalog}
-            <p class="hint">Loading items…</p>
+            <p class="loading muted"><LoaderCircle size={16} strokeWidth={1.75} class="spin" aria-hidden="true" />Loading items…</p>
         {:else}
-            <input class="search" type="search" placeholder="Search items" bind:value={query} />
-            <div class="results">
+            <div class="input-wrap search">
+                <Search size={16} strokeWidth={1.75} aria-hidden="true" />
+                <input class="input" type="search" placeholder="Search items" bind:value={query} />
+            </div>
+            <div class="results inset">
                 {#each results as item (item.id)}
                     <button type="button" class="result" title={`${item.name} (${item.gold}g)`} on:click={() => addItem(item.id)}>
                         <img src={itemIconUrl(catalog.version, item.id)} alt={item.name} loading="lazy" />
                     </button>
                 {/each}
             </div>
-            <p class="hint">Patch {catalog.version}. Items are added to the highlighted group. Drag items to reorder or move them between groups.</p>
+            <p class="hint">
+                <Info size={14} strokeWidth={2} aria-hidden="true" />
+                <span>Patch {catalog.version}. Items are added to the highlighted group. Drag items to reorder or move them between groups.</span>
+            </p>
         {/if}
     </section>
 
-    <section class="save-panel">
-        <h2>{mode === "new" ? "Save Item Build" : "Edit Item Build"}</h2>
+    <section class="section save-panel">
+        <div class="section-head"><h3>{mode === "new" ? "Save Item Build" : "Edit Item Build"}</h3></div>
 
-        <input class="build-name" type="text" placeholder="Build name" bind:value={name} />
+        <div class="field">
+            <label for="item-build-name">Name</label>
+            <input id="item-build-name" class="input" type="text" placeholder="Build name" bind:value={name} />
+        </div>
 
-        <ChampionPicker bind:selectedChampions={selectedChampions} />
+        <div class="field">
+            <span class="field-label">Champions</span>
+            <ChampionPicker bind:selectedChampions={selectedChampions} />
+        </div>
 
-        <RolePicker bind:role={role} allowAny />
+        <div class="field">
+            <span class="field-label">Role</span>
+            <RolePicker bind:role={role} allowAny />
+        </div>
 
-        <button class="save-button" on:click={save} disabled={!canSave}>
-            {mode === "new" ? "Save" : "Save Changes"}
-        </button>
+        <div class="cluster">
+            <button class="btn btn-primary" on:click={save} disabled={!canSave}>
+                <Save size={16} strokeWidth={1.75} aria-hidden="true" />{mode === "new" ? "Save" : "Save Changes"}
+            </button>
 
-        {#if mode === "edit"}
-            <button class="delete-button" on:click={remove}>Delete</button>
-        {/if}
+            {#if mode === "edit"}
+                <button class="btn btn-danger" on:click={remove}>
+                    <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />Delete
+                </button>
+            {/if}
+        </div>
     </section>
-</main>
+</div>
 
 <style>
-    .item-build {
-        padding: 2rem;
-        display: grid;
-        gap: 2rem;
-    }
-
-    .blocks {
-        display: grid;
-        gap: 1rem;
-    }
-
-    .skills {
-        display: grid;
-        gap: 0.8rem;
-        padding: 1rem;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-    }
-
-    .toggle {
+    .section-head .check .eyebrow {
         display: flex;
         align-items: center;
-        gap: 0.5rem;
-        font-weight: 600;
-        cursor: pointer;
+        gap: var(--sp-2);
     }
 
     .skill-rows {
         display: grid;
-        gap: 0.6rem;
+        gap: var(--sp-2);
     }
 
     .skill-row {
         display: flex;
         align-items: center;
-        gap: 0.5rem;
+        gap: var(--sp-2);
+        flex-wrap: wrap;
     }
 
-    .skill-row .label {
-        width: 6.5rem;
+    .label {
         color: var(--text-muted);
-        font-size: 0.9rem;
-    }
-
-    .skill-row select {
-        padding: 6px 10px;
-        border-radius: 6px;
-        border: 1px solid var(--border-strong);
-        background: var(--surface);
-        color: var(--text);
+        font-size: var(--fs-sm);
         font-weight: 600;
     }
 
-    .sep {
+    .skill-row > .label {
+        width: 104px;
+    }
+
+    .pick {
+        width: 64px;
+    }
+
+    .skill-row :global(.sep) {
         color: var(--text-muted);
     }
 
     .rule {
-        display: grid;
-        gap: 0.5rem;
-        padding: 0.8rem;
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-    }
-
-    .rule header {
-        flex-wrap: wrap;
-        margin-bottom: 0;
+        gap: var(--sp-2);
+        max-width: 860px;
     }
 
     .rule .count {
-        width: 3.2em;
-        margin: 0 0.3em;
-        padding: 2px 4px;
-        border-radius: var(--radius);
-        border: 1px solid var(--border);
-        background: var(--bg);
-        color: var(--text);
+        display: inline-block;
+        width: 56px;
+        margin: 0 var(--sp-1);
     }
 
-    .rule .label,
-    .spells .label {
-        color: var(--text-muted);
-        font-size: 0.9rem;
+    .blocks {
+        display: grid;
+        gap: var(--sp-3);
     }
 
     .block {
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 0.8rem 1rem 1rem;
         cursor: pointer;
+        transition: border-color var(--dur-fast) var(--ease);
+    }
+
+    .block:hover {
+        border-color: var(--border-strong);
     }
 
     .block.active {
-        border-color: var(--accent);
-        box-shadow: 0 0 0 1px var(--accent) inset;
+        border-color: var(--accent-line);
+        box-shadow: inset 3px 0 0 var(--accent);
+    }
+
+    .block:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
     }
 
     header {
         display: flex;
-        gap: 0.4rem;
+        flex-wrap: wrap;
+        gap: var(--sp-1) var(--sp-2);
         align-items: center;
-        margin-bottom: 0.8rem;
-    }
-
-    header button {
-        background: none;
-        border: none;
-        color: var(--text-muted);
-        cursor: pointer;
-        padding: 4px 6px;
-    }
-
-    header button:disabled {
-        opacity: 0.3;
-        cursor: default;
     }
 
     .title {
         flex: 1;
+        min-width: 160px;
+        height: var(--h-sm);
         background: transparent;
         border: 1px solid transparent;
-        border-radius: 6px;
+        border-radius: var(--radius-sm);
         color: var(--text);
         font-weight: 600;
-        padding: 4px 6px;
+        padding: 0 var(--sp-2);
     }
 
-    .title:hover,
-    .title:focus {
+    .title:hover {
         border-color: var(--border-strong);
-        outline: none;
+    }
+
+    .title:focus-visible {
+        background: var(--surface-2);
     }
 
     .items {
         display: flex;
         flex-wrap: wrap;
-        gap: 0.8rem;
+        gap: var(--sp-3);
         min-height: 56px;
     }
 
@@ -469,18 +493,20 @@
         display: grid;
         justify-items: center;
         gap: 2px;
+        cursor: grab;
     }
 
     .item img {
         width: 44px;
         height: 44px;
         border: 1px solid var(--border-strong);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
     }
 
     figcaption {
-        font-size: 0.75rem;
+        font-size: var(--fs-micro);
         color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
     }
 
     .item .remove {
@@ -489,56 +515,47 @@
         right: -6px;
         width: 18px;
         height: 18px;
-        border-radius: 50%;
-        border: none;
-        background: #2a0f12;
-        color: #ff6b6b;
-        font-size: 10px;
-        cursor: pointer;
+        padding: 0;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-strong);
+        background: var(--surface-3);
+        color: var(--text-muted);
         display: none;
+        place-items: center;
     }
 
-    .item:hover .remove {
-        display: block;
+    .item .remove:hover {
+        background: var(--danger-fill);
+        border-color: var(--danger-fill);
+        color: var(--text);
     }
 
-    .hint {
-        color: var(--text-muted);
-        font-size: 0.85rem;
-        margin: 0.4rem 0 0;
-    }
-
-    .error {
-        color: #ff6b6b;
-    }
-
-    .add-block {
-        justify-self: start;
-        padding: 8px 14px;
-        border-radius: 8px;
-        border: 1px dashed var(--border-strong);
-        background: none;
-        color: var(--text-muted);
-        cursor: pointer;
-    }
-
-    .picker {
+    .item:hover .remove,
+    .item .remove:focus-visible {
         display: grid;
-        gap: 0.8rem;
     }
 
-    .picker h2,
-    .save-panel h2 {
+    .field-help {
         margin: 0;
     }
 
-    .search,
-    .build-name {
-        padding: 12px 14px;
-        border-radius: var(--radius);
-        border: 1px solid var(--border);
-        background: var(--surface);
-        color: var(--text);
+    .hint {
+        margin: 0;
+    }
+
+    .add {
+        align-self: flex-start;
+    }
+
+    .loading {
+        display: flex;
+        align-items: center;
+        gap: var(--sp-2);
+        margin: 0;
+    }
+
+    .search {
+        max-width: 360px;
     }
 
     .results {
@@ -552,15 +569,16 @@
     .result {
         padding: 0;
         border: 1px solid var(--border);
-        border-radius: 4px;
-        background: none;
-        cursor: pointer;
+        border-radius: var(--radius-sm);
+        background: transparent;
         width: 44px;
         height: 44px;
+        overflow: hidden;
     }
 
     .result:hover {
         border-color: var(--accent);
+        background: transparent;
     }
 
     .result img {
@@ -570,36 +588,7 @@
     }
 
     .save-panel {
-        display: grid;
-        gap: 1.2rem;
-        padding: 1.4rem;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 12px;
-    }
-
-    .save-button {
-        padding: 12px;
-        border-radius: var(--radius);
-        border: none;
-        background: var(--accent);
-        color: var(--surface);
-        cursor: pointer;
-        font-weight: bold;
-    }
-
-    .save-button:disabled {
-        opacity: 0.4;
-        cursor: default;
-    }
-
-    .delete-button {
-        padding: 12px;
-        border-radius: var(--radius);
-        border: 1px solid rgba(255, 0, 0, 0.4);
-        background: rgba(255, 0, 0, 0.1);
-        color: #ff6b6b;
-        cursor: pointer;
-        font-weight: bold;
+        max-width: 720px;
+        gap: var(--sp-4);
     }
 </style>

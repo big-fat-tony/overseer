@@ -36,11 +36,11 @@
 </script>
 
 <div class="shards">
-    <div class="label">Bonus Stats</div>
+    <div class="eyebrow">Bonus Stats</div>
 
-    <div class="rows">
+    <div class="shard-rows">
         {#each rows as row, rowIndex}
-            <div class="row">
+            <div class="shard-row">
                 {#each row as shard}
                     <Rune
                             rune={shard}
@@ -58,21 +58,22 @@
 <style>
     .shards {
         display: grid;
-        gap: 0.6rem;
+        gap: var(--sp-3);
+        padding: var(--sp-3) var(--sp-4);
+        background: var(--surface-2);
+        border-radius: var(--radius-sm);
         color: var(--text);
     }
-    .label {
-        font-size: 0.75rem;
-        text-transform: uppercase;
-        opacity: 0.7;
-    }
-    .rows {
+
+    .shard-rows {
         display: grid;
-        gap: 0.6rem;
+        gap: var(--sp-3);
     }
-    .row {
+
+    .shard-row {
         display: grid;
         grid-auto-flow: column;
-        gap: 0.6rem;
+        justify-content: start;
+        gap: var(--sp-4);
     }
 </style>

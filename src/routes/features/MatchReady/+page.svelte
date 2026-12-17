@@ -1,5 +1,7 @@
 <script>
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
+    import PageHead from "$lib/components/PageHead.svelte"
+    import { CircleCheckBig } from "@lucide/svelte"
 
     let delay = 0
     const { settings, loaded, saveSetting } = useFeatureSettings("MatchReady")
@@ -9,91 +11,52 @@
     }
 </script>
 
-{#if $loaded}
-    <div class="settings-card">
-        <label for="delay-slider" class="label">
-            Auto-Accept Delay
-        </label>
+<div class="page">
+    <PageHead icon={CircleCheckBig} title="Accept match" feature="MatchReady"
+              sub="Accepts the ready check for you when a match is found." />
 
-        <input
-                id="delay-slider"
-                type="range"
-                min="0"
-                max="11000"
-                bind:value={delay}
-                on:input={() => saveSetting("delayMs", delay)}
-                class="slider"
-        />
-
-        <div class="value">
-            {delay} ms
-        </div>
-    </div>
-{/if}
+    {#if $loaded}
+        <section class="section">
+            <div class="section-head"><h3>Timing</h3></div>
+            <div class="field slider">
+                <label for="delay-slider">Auto-accept delay</label>
+                <input
+                        id="delay-slider"
+                        type="range"
+                        min="0"
+                        max="11000"
+                        bind:value={delay}
+                        on:input={() => saveSetting("delayMs", delay)}
+                />
+                <span class="value num">{delay} ms</span>
+                <span class="field-help">How long to wait after the ready check pops before accepting.</span>
+            </div>
+        </section>
+    {/if}
+</div>
 
 <style>
-    .settings-card {
-        background: var(--surface);
-        border-radius: var(--radius);
-        box-shadow: var(--shadow);
-        border: 1px solid var(--border);
-        padding: 24px;
-        display: flex;
-        flex-direction: column;
-        gap: 20px;
-        width: 320px;
-        margin: 0 auto;
+    .slider {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 6px var(--sp-3);
+        align-items: center;
+        max-width: 420px;
     }
 
-    .label {
-        font-weight: 600;
-        font-size: 1.1rem;
-        color: var(--text);
+    .slider label, .slider .field-help {
+        grid-column: 1 / -1;
+    }
+
+    .slider input {
+        width: 100%;
+        margin: 0;
     }
 
     .value {
-        font-size: 1.3rem;
+        min-width: 8ch;
+        text-align: right;
         font-weight: 600;
-        color: var(--text);
-        text-align: center;
-    }
-
-    .slider {
-        appearance: none;
-        width: 100%;
-        height: 6px;
-        background: #ccd0d4;
-        border-radius: 4px;
-        outline: none;
-        transition: background 0.2s;
-    }
-
-    .slider::-webkit-slider-thumb {
-        appearance: none;
-        width: 18px;
-        height: 18px;
-        border-radius: 50%;
-        background: var(--accent);
-        cursor: pointer;
-        transition: transform 0.2s;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.15);
-    }
-
-    .slider::-webkit-slider-thumb:hover {
-        transform: scale(1.1);
-    }
-
-    .slider::-moz-range-thumb {
-        width: 18px;
-        height: 18px;
-        border-radius: 50%;
-        background: var(--accent);
-        cursor: pointer;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.15);
-        transition: transform 0.2s;
-    }
-
-    .slider::-moz-range-thumb:hover {
-        transform: scale(1.1);
+        font-size: var(--fs-base);
     }
 </style>

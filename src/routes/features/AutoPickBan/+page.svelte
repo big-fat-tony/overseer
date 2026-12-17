@@ -2,6 +2,9 @@
     import {ROLES} from "$lib/constants/roles.js";
     import {useFeatureSettings} from "$lib/features/useFeatureSettings.js";
     import {goto} from "$app/navigation";
+    import {championKey} from "$lib/championArt.js";
+    import PageHead from "$lib/components/PageHead.svelte";
+    import {Swords, ChevronRight, Info} from "@lucide/svelte";
 
     const {settings, loaded, saveSetting} = useFeatureSettings("AutoPickBan");
 
@@ -26,234 +29,214 @@
     }
 
     const openRole = (role) => goto(`/features/AutoPickBan/${role}`);
+
+    /** Data Dragon's square tile for a champion name. */
+    const tile = (name) => {
+        const key = championKey(name);
+        return key ? `https://ddragon.leagueoflegends.com/cdn/img/champion/tiles/${key}_0.jpg` : "";
+    };
 </script>
 
-{#if $loaded}
-    <div class="page">
+<div class="page">
+    <PageHead icon={Swords} title="Pick & ban" feature="AutoPickBan"
+              sub="Picks and bans for your assigned role in champ select; a role with no list is left alone." />
 
-        <header class="header">
-            <h2>Auto Pick / Ban</h2>
-            <p>Select bans and picks for each role, the program will then pick and ban according to the assigned role in
-                Champion Select, if there's no picks or bans available for the role the program will simply do
-                nothing.</p>
-        </header>
+    {#if $loaded}
+        <section class="section">
+            <div class="section-head"><h3>Timing</h3></div>
 
-        <section class="timing">
-            <label>
-                <span class="t-label">Wait before hovering</span>
-                <input type="range" min="0" max="25" step="0.5" bind:value={hoverDelay}
-                       on:change={() => saveSetting("hoverDelayMs", Math.round(hoverDelay * 1000))} />
-                <span class="t-value">{hoverDelay ? `${hoverDelay} s` : "none"}</span>
-            </label>
-            <label>
-                <span class="t-label">Wait before picking</span>
-                <input type="range" min="0" max="25" step="0.5" bind:value={pickDelay}
-                       on:change={() => saveSetting("pickDelayMs", Math.round(pickDelay * 1000))} />
-                <span class="t-value">{pickDelay ? `${pickDelay} s` : "none"}</span>
-            </label>
-            <label>
-                <span class="t-label">Wait before banning</span>
-                <input type="range" min="0" max="25" step="0.5" bind:value={banDelay}
-                       on:change={() => saveSetting("banDelayMs", Math.round(banDelay * 1000))} />
-                <span class="t-value">{banDelay ? `${banDelay} s` : "none"}</span>
-            </label>
-            <label class="force">
-                <input type="checkbox" checked={$settings.ignorePickConditions ?? false}
+            <div class="timing">
+                <div class="field slider">
+                    <label for="hover-delay">Wait before hovering</label>
+                    <input id="hover-delay" type="range" min="0" max="25" step="0.5" bind:value={hoverDelay}
+                           on:change={() => saveSetting("hoverDelayMs", Math.round(hoverDelay * 1000))} />
+                    <span class="value num" class:muted={!hoverDelay}>{hoverDelay ? `${hoverDelay} s` : "none"}</span>
+                </div>
+                <div class="field slider">
+                    <label for="pick-delay">Wait before picking</label>
+                    <input id="pick-delay" type="range" min="0" max="25" step="0.5" bind:value={pickDelay}
+                           on:change={() => saveSetting("pickDelayMs", Math.round(pickDelay * 1000))} />
+                    <span class="value num" class:muted={!pickDelay}>{pickDelay ? `${pickDelay} s` : "none"}</span>
+                </div>
+                <div class="field slider">
+                    <label for="ban-delay">Wait before banning</label>
+                    <input id="ban-delay" type="range" min="0" max="25" step="0.5" bind:value={banDelay}
+                           on:change={() => saveSetting("banDelayMs", Math.round(banDelay * 1000))} />
+                    <span class="value num" class:muted={!banDelay}>{banDelay ? `${banDelay} s` : "none"}</span>
+                </div>
+            </div>
+
+            <label class="check force">
+                <input type="checkbox" class="switch" role="switch" checked={$settings.ignorePickConditions ?? false}
                        on:change={(e) => saveSetting("ignorePickConditions", e.currentTarget.checked)} />
-                <span>
-                    <strong>Force list order</strong>
-                    <small>Pick the first free champion in your list and ignore the draft conditions.</small>
+                <span class="force-text">
+                    <span class="force-title">Force list order</span>
+                    <span class="field-help">Pick the first free champion in your list and ignore the draft conditions.</span>
                 </span>
             </label>
-            <p class="t-note">Hovering waits from the start of the planning phase, picks and bans from the start of
-                your turn. It always locks in at least 3 seconds before the
-                timer runs out, and picks what fits the champ select as it is by then.</p>
+
+            <p class="hint">
+                <Info size={14} strokeWidth={2} aria-hidden="true" />
+                <span>Hovering waits from the start of the planning phase, picks and bans from the start of
+                your turn. It always locks in at least 3 seconds before the timer runs out, and picks what fits
+                the champ select as it is by then.</span>
+            </p>
         </section>
 
-        <section class="roles-grid">
-            {#each ROLES as role}
-                <button class="role-tile" on:click={() => openRole(role)}>
-                    <div class="role-name">{role}</div>
+        <section class="section">
+            <div class="section-head"><h3>Roles</h3></div>
 
-                    <div class="line">
-                        <span class="label">Picks</span>
-                        <div class="chips">
-                            {#each (pick[role] ?? []).slice(0, 3) as p}
-                                <span class="chip picks">{p}</span>
-                            {/each}
-                            {#if (pick[role]?.length ?? 0) > 3}
-                                <span class="more">+{pick[role].length - 3}</span>
-                            {/if}
+            <div class="roles-grid">
+                {#each ROLES as role}
+                    <button type="button" class="card interactive role-card" on:click={() => openRole(role)}>
+                        <div class="role-top">
+                            <span class="role-name">{role}</span>
+                            <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
                         </div>
-                    </div>
 
-                    <div class="line">
-                        <span class="label">Bans</span>
-                        <div class="chips">
-                            {#each (ban[role] ?? []).slice(0, 3) as b}
-                                <span class="chip bans">{b}</span>
-                            {/each}
-                            {#if (ban[role]?.length ?? 0) > 3}
-                                <span class="more">+{ban[role].length - 3}</span>
-                            {/if}
+                        <div class="line">
+                            <span class="label">Picks</span>
+                            <div class="cluster">
+                                {#each (pick[role] ?? []).slice(0, 3) as p}
+                                    <span class="chip"><img src={tile(p)} alt="" loading="lazy" />{p}</span>
+                                {/each}
+                                {#if (pick[role]?.length ?? 0) > 3}
+                                    <span class="more muted">+{pick[role].length - 3}</span>
+                                {/if}
+                                {#if !(pick[role]?.length)}<span class="none">None</span>{/if}
+                            </div>
                         </div>
-                    </div>
-                </button>
-            {/each}
+
+                        <div class="line">
+                            <span class="label">Bans</span>
+                            <div class="cluster">
+                                {#each (ban[role] ?? []).slice(0, 3) as b}
+                                    <span class="chip ban"><img src={tile(b)} alt="" loading="lazy" />{b}</span>
+                                {/each}
+                                {#if (ban[role]?.length ?? 0) > 3}
+                                    <span class="more muted">+{ban[role].length - 3}</span>
+                                {/if}
+                                {#if !(ban[role]?.length)}<span class="none">None</span>{/if}
+                            </div>
+                        </div>
+                    </button>
+                {/each}
+            </div>
         </section>
-
-    </div>
-{/if}
+    {/if}
+</div>
 
 <style>
-    .page {
-        max-width: 1100px;
-        margin: 0 auto;
-        padding: 30px 20px;
-        display: flex;
-        flex-direction: column;
-        gap: 30px;
-    }
-
-    .header h2 {
-        margin: 0;
-        font-size: 1.6rem;
-    }
-
     .timing {
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-        padding: 16px 18px;
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        background: var(--surface);
-    }
-
-    .timing label {
         display: grid;
-        grid-template-columns: 170px 1fr 60px;
+        grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+        gap: var(--sp-4) var(--sp-6);
+    }
+
+    .slider {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 6px var(--sp-3);
         align-items: center;
-        gap: 12px;
     }
 
-    .timing label.force {
-        display: flex;
+    .slider label {
+        grid-column: 1 / -1;
+    }
+
+    .slider input {
+        width: 100%;
+        margin: 0;
+    }
+
+    .value {
+        min-width: 4ch;
+        text-align: right;
+        font-weight: 600;
+        font-size: var(--fs-sm);
+    }
+
+    .force {
         align-items: flex-start;
-        gap: 10px;
-        cursor: pointer;
+        align-self: flex-start;
     }
 
-    .force span {
+    .force .switch {
+        margin-top: 2px;
+    }
+
+    .force-text {
         display: flex;
         flex-direction: column;
+        gap: 2px;
     }
 
-    .force small {
-        opacity: .7;
-        font-size: .8rem;
-    }
-
-    .t-value {
-        text-align: right;
+    .force-title {
         font-weight: 600;
     }
 
-    .t-note {
+    .hint {
         margin: 0;
-        font-size: .8rem;
-        opacity: .7;
     }
 
     .roles-grid {
         display: grid;
-        gap: 20px;
-        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: var(--sp-4);
+        grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
     }
 
-    .role-tile {
-        color: var(--text); /* ensure all text inside is light */
-        background: linear-gradient(
-                to bottom right,
-                #1a2433,
-                #11161e
-        );
-        border: 1px solid rgba(200, 170, 110, 0.25); /* subtle gold edge */
-        border-radius: 16px;
-        padding: 20px;
+    /* the card is a <button>: undo the button's own height/centring */
+    .role-card {
+        height: auto;
+        align-items: stretch;
+        justify-content: flex-start;
         text-align: left;
-        cursor: pointer;
-        display: flex;
-        flex-direction: column;
-        gap: 16px;
-        box-shadow:
-                0 4px 14px rgba(0,0,0,0.35),
-                inset 0 0 14px rgba(0,0,0,0.35); /* inner vignette */
-        transition:
-                transform .18s ease,
-                box-shadow .18s ease,
-                border-color .18s ease,
-                background .18s ease;
+        font: inherit;
+        color: var(--text);
+        padding: var(--sp-4);
     }
 
-    .role-tile:hover {
-        transform: translateY(-3px);
-        border-color: var(--accent); /* gold pop */
-        background: linear-gradient(
-                to bottom right,
-                #223457,
-                #161c25
-        );
-        box-shadow:
-                0 10px 26px rgba(0,0,0,0.45),
-                inset 0 0 18px rgba(0,0,0,0.25);
+    .role-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        color: var(--text-muted);
     }
 
     .role-name {
-        font-size: 1.2rem;
-        text-transform: capitalize;
+        font-family: var(--font-display);
+        font-size: var(--fs-h2);
         font-weight: 700;
-        color: var(--accent);
-        letter-spacing: .5px;
+        text-transform: uppercase;
+        letter-spacing: 0.02em;
+        color: var(--text);
     }
 
     .line {
-        display: flex;
-        gap: 6px;
+        display: grid;
+        grid-template-columns: 40px 1fr;
+        gap: var(--sp-2);
         align-items: center;
     }
 
     .label {
-        font-size: .75rem;
-        opacity: .7;
-        width: 38px;
+        font-size: var(--fs-micro);
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--text-muted);
     }
 
-    .chips {
-        display: flex;
-        gap: 6px;
-        flex-wrap: wrap;
-    }
-
-    .chip {
-        padding: 3px 8px;
-        border-radius: 8px;
-        border: 1px solid var(--border);
-        background: var(--surface-translucent);
-        font-size: .75rem;
-    }
-
-
-    .chip.picks {
-        background: #1f4a1f;
-    }
-
-    .chip.bans {
-        background: #512323;
+    .chip.ban {
+        border-left: 2px solid var(--loss);
     }
 
     .more {
-        font-size: .75rem;
-        opacity: .7;
+        font-size: var(--fs-sm);
+    }
+
+    .none {
+        font-size: var(--fs-sm);
+        color: var(--text-muted);
     }
 </style>

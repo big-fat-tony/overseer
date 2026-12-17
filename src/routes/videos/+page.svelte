@@ -4,6 +4,10 @@
     import { openUrl } from "@tauri-apps/plugin-opener"
     import { youtubeRecordings, youtubePlay, revealInExplorer } from "$lib/commands.js"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
+    import PageHead from "$lib/components/PageHead.svelte"
+    import {
+        Clapperboard, Search, X, Play, ExternalLink, FolderOpen, CircleX, CircleDot, Clock,
+    } from "@lucide/svelte"
     import {
         filterVideos, DEFAULT_FILTERS, DATE_RANGES, SORTS, POSITION_LABELS,
         playedAt, resultOf, opponentOf, kda, queueOf, uploadState, topChampions,
@@ -69,133 +73,165 @@
     }
 </script>
 
-<div class="page videos">
-    <div class="search">
-        <input bind:this={search} bind:value={filters.q} type="search" spellcheck="false"
-               placeholder={'Search champions, accounts… e.g. "vs kaisa", "with nami", "as ashe"'} />
-        {#if active}
-            <button class="link" on:click={clear}>Clear filters</button>
-        {/if}
-    </div>
+<div class="page">
+    <PageHead icon={Clapperboard} title="Videos" sub="Your recorded games: find one and watch it here, open it or see it on YouTube." />
 
-    <div class="chips">
-        <div class="group">
-            {#each [["win", "Wins"], ["loss", "Losses"]] as [v, label]}
-                <button class="chip" class:on={filters.result === v} on:click={() => set("result", v)}>{label}</button>
-            {/each}
-        </div>
-        <div class="group">
-            {#each Object.entries(DATE_RANGES).filter(([k]) => k !== "all") as [k, d]}
-                <button class="chip" class:on={filters.when === k} on:click={() => set("when", k)}>{d.label}</button>
-            {/each}
-        </div>
-        <div class="group">
-            <button class="chip" class:on={filters.queue === "ranked"} on:click={() => set("queue", "ranked")}>Ranked</button>
-            {#if queues.length > 1}
-                <select value={filters.queue === "ranked" ? "all" : filters.queue}
-                        on:change={(e) => set("queue", e.currentTarget.value)}>
-                    <option value="all">Any queue</option>
-                    {#each queues as q}<option value={q}>{q}</option>{/each}
-                </select>
+    <div class="filters">
+        <div class="search">
+            <div class="input-wrap">
+                <Search size={16} strokeWidth={1.75} aria-hidden="true" />
+                <input class="input" bind:this={search} bind:value={filters.q} type="search" spellcheck="false"
+                       aria-label="Search videos"
+                       placeholder={'Search champions, accounts… e.g. "vs kaisa", "with nami", "as ashe"'} />
+            </div>
+            {#if active}
+                <button class="btn btn-ghost" on:click={clear}><X size={16} strokeWidth={1.75} aria-hidden="true" />Clear filters</button>
             {/if}
         </div>
-        {#if positions.length > 1}
+
+        <div class="chips">
             <div class="group">
-                {#each positions as p}
-                    <button class="chip" class:on={filters.position === p} on:click={() => set("position", p)}>{POSITION_LABELS[p]}</button>
+                {#each [["win", "Wins"], ["loss", "Losses"]] as [v, label]}
+                    <button class="chip" aria-pressed={filters.result === v} on:click={() => set("result", v)}>{label}</button>
+                {/each}
+            </div>
+            <div class="group">
+                {#each Object.entries(DATE_RANGES).filter(([k]) => k !== "all") as [k, d]}
+                    <button class="chip" aria-pressed={filters.when === k} on:click={() => set("when", k)}>{d.label}</button>
+                {/each}
+            </div>
+            <div class="group">
+                <button class="chip" aria-pressed={filters.queue === "ranked"} on:click={() => set("queue", "ranked")}>Ranked</button>
+                {#if queues.length > 1}
+                    <select class="input-sm" aria-label="Queue" value={filters.queue === "ranked" ? "all" : filters.queue}
+                            on:change={(e) => set("queue", e.currentTarget.value)}>
+                        <option value="all">Any queue</option>
+                        {#each queues as q}<option value={q}>{q}</option>{/each}
+                    </select>
+                {/if}
+            </div>
+            {#if positions.length > 1}
+                <div class="group">
+                    {#each positions as p}
+                        <button class="chip" aria-pressed={filters.position === p} on:click={() => set("position", p)}>{POSITION_LABELS[p]}</button>
+                    {/each}
+                </div>
+            {/if}
+            <div class="group">
+                {#each [["uploaded", "On YouTube"], ["local", "Not uploaded"], ["failed", "Failed"]] as [v, label]}
+                    <button class="chip" aria-pressed={filters.upload === v} on:click={() => set("upload", v)}>{label}</button>
+                {/each}
+            </div>
+            <label class="sort">
+                Sort
+                <select class="input-sm" bind:value={filters.sort}>
+                    {#each Object.entries(SORTS) as [k, s]}<option value={k}>{s.label}</option>{/each}
+                </select>
+            </label>
+        </div>
+
+        {#if champs.length > 1}
+            <div class="chips">
+                <span class="eyebrow">Played as</span>
+                {#each champs as [c, n]}
+                    <button class="chip"
+                            aria-pressed={filters.q.toLowerCase().split(/\s+/).includes(champWord(c).toLowerCase())}
+                            on:click={() => toggleWord(champWord(c))}>{c} <span class="count">{n}</span></button>
                 {/each}
             </div>
         {/if}
-        <div class="group">
-            {#each [["uploaded", "On YouTube"], ["local", "Not uploaded"], ["failed", "Failed"]] as [v, label]}
-                <button class="chip" class:on={filters.upload === v} on:click={() => set("upload", v)}>{label}</button>
-            {/each}
-        </div>
-        <label class="sort">
-            Sort
-            <select bind:value={filters.sort}>
-                {#each Object.entries(SORTS) as [k, s]}<option value={k}>{s.label}</option>{/each}
-            </select>
-        </label>
     </div>
 
-    {#if champs.length > 1}
-        <div class="chips champs">
-            <span class="muted small">Played as</span>
-            {#each champs as [c, n]}
-                <button class="chip"
-                        class:on={filters.q.toLowerCase().split(/\s+/).includes(champWord(c).toLowerCase())}
-                        on:click={() => toggleWord(champWord(c))}>{c} <span class="count">{n}</span></button>
-            {/each}
-        </div>
+    {#if error}
+        <div class="notice error"><CircleX size={16} strokeWidth={1.75} aria-hidden="true" /><span>{error}</span></div>
     {/if}
 
-    {#if error}<div class="notice error">{error}</div>{/if}
-
     {#if !loaded}
-        <p class="muted">Loading recordings…</p>
+        <div class="stack" aria-busy="true">
+            {#each Array(5) as _}<div class="skeleton row-skeleton"></div>{/each}
+        </div>
     {:else if !rows.length}
-        <p class="muted">No recordings yet. Turn on the Recorder and play a game.</p>
+        <div class="empty">
+            <div class="empty-icon"><Clapperboard size={28} strokeWidth={1.5} aria-hidden="true" /></div>
+            <div class="empty-title">No recordings yet</div>
+            <p>Turn on the Recorder and play a game.</p>
+            <a class="btn btn-primary" href="/features/Recorder"><CircleDot size={16} strokeWidth={1.75} aria-hidden="true" />Open Recorder</a>
+        </div>
     {:else}
-        <p class="muted small summary">
-            {shown.length} of {rows.length} video{rows.length === 1 ? "" : "s"}
-            {#if wins + losses}· {wins}W {losses}L ({Math.round((wins / (wins + losses)) * 100)}%){/if}
-        </p>
+        <section class="section">
+            <div class="section-head">
+                <h3>
+                    {shown.length} of {rows.length} video{rows.length === 1 ? "" : "s"}
+                </h3>
+                {#if wins + losses}
+                    <span class="small muted">
+                        <span class="win-text">{wins}W</span> <span class="loss-text">{losses}L</span>
+                        ({Math.round((wins / (wins + losses)) * 100)}%)
+                    </span>
+                {/if}
+            </div>
 
-        {#if !shown.length}
-            <p class="muted">Nothing matches. <button class="link" on:click={clear}>Clear filters</button></p>
-        {/if}
+            {#if !shown.length}
+                <div class="empty inline">
+                    <div class="empty-icon"><Search size={16} aria-hidden="true" /></div>
+                    <p>Nothing matches.</p>
+                    <button class="btn btn-sm btn-ghost" on:click={clear}><X size={14} aria-hidden="true" />Clear filters</button>
+                </div>
+            {/if}
 
-        <ul class="list">
-            {#each shown as r (r.path)}
-                {@const res = resultOf(r)}
-                {@const info = r.info ?? {}}
-                {@const opp = opponentOf(r)}
-                {@const k = kda(r)}
-                <li class="item" class:win={res === "win"} class:loss={res === "loss"}>
-                    <div class="bar"></div>
-                    <div class="main">
-                        <div class="title">
-                            {#if info.champion}
-                                <b>{info.champion}</b>{#if opp}<span class="muted"> vs </span><b>{opp}</b>{/if}
-                            {:else}
-                                <b>{r.title || r.name}</b>
+            <ul class="rows">
+                {#each shown as r (r.path)}
+                    {@const res = resultOf(r)}
+                    {@const info = r.info ?? {}}
+                    {@const opp = opponentOf(r)}
+                    {@const k = kda(r)}
+                    <li class="list-row video" class:win={res === "win"} class:loss={res === "loss"}>
+                        <span class="row-lead"><Clapperboard size={16} strokeWidth={1.75} aria-hidden="true" /></span>
+                        <div class="main">
+                            <div class="title">
+                                {#if info.champion}
+                                    <span class="row-title">{info.champion}{#if opp}<span class="muted vs"> vs </span>{opp}{/if}</span>
+                                {:else}
+                                    <span class="row-title">{r.title || r.name}</span>
+                                {/if}
+                                {#if res}<span class="badge" class:win={res === "win"} class:loss={res === "loss"}>{res === "win" ? "Victory" : "Defeat"}</span>{/if}
+                                {#if info.lpDelta != null}<span class="lp" class:pos={info.lpDelta > 0} class:neg={info.lpDelta < 0}>{info.lpDelta > 0 ? "+" : ""}{info.lpDelta} LP</span>{/if}
+                                {#if info.placement}<span class="badge">{info.placement}</span>{/if}
+                                {#if r.recording}<span class="badge"><span class="dot live"></span>Recording</span>{/if}
+                            </div>
+                            <div class="meta">
+                                <span>{dateText(r)}</span>
+                                <span>{queueOf(r)}</span>
+                                {#if info.position}<span>{POSITION_LABELS[info.position] ?? info.position}</span>{/if}
+                                {#if info.kills != null}<span>{info.kills}/{info.deaths}/{info.assists}{#if k != null}&nbsp;· {k.toFixed(1)} KDA{/if}</span>{/if}
+                                {#if info.cs != null}<span>{info.cs} CS</span>{/if}
+                                {#if info.durationS}<span>{duration(info.durationS)}</span>{/if}
+                                {#if info.account}<span title="Account">{info.account}</span>{/if}
+                                <span>{gb(r.size)}</span>
+                            </div>
+                        </div>
+                        <div class="actions">
+                            {#if r.exists}
+                                <button class="btn btn-sm row-action" disabled={r.recording} on:click={() => (playing = r)}
+                                        title="Watch here, with chapters"><Play size={14} aria-hidden="true" />Play</button>
+                                <button class="btn btn-sm btn-ghost" disabled={r.recording} on:click={() => act(() => youtubePlay(r.path))}
+                                        title="Open in your usual video player"><ExternalLink size={14} aria-hidden="true" />Open</button>
+                                <button class="btn btn-sm btn-ghost" on:click={() => act(() => revealInExplorer(r.path))}
+                                        title="Show in the folder"><FolderOpen size={14} aria-hidden="true" />Folder</button>
                             {/if}
-                            {#if res}<span class="result">{res === "win" ? "Victory" : "Defeat"}</span>{/if}
-                            {#if info.lpDelta != null}<span class="lp" class:neg={info.lpDelta < 0}>{info.lpDelta > 0 ? "+" : ""}{info.lpDelta} LP</span>{/if}
-                            {#if info.placement}<span class="tag">{info.placement}</span>{/if}
-                            {#if r.recording}<span class="tag live">Recording</span>{/if}
+                            {#if r.url}
+                                <button class="btn btn-sm btn-ghost" on:click={() => act(() => openUrl(r.url))}
+                                        title="Open on YouTube"><ExternalLink size={14} aria-hidden="true" />YouTube</button>
+                            {:else if uploadState(r) === "failed"}
+                                <span class="chip upload-failed" title={r.upload?.message ?? ""}><CircleX size={14} aria-hidden="true" />Upload failed</span>
+                            {:else if uploadState(r) === "queued"}
+                                <span class="chip"><Clock size={14} aria-hidden="true" />Queued</span>
+                            {/if}
                         </div>
-                        <div class="meta muted small">
-                            <span>{dateText(r)}</span>
-                            <span>{queueOf(r)}</span>
-                            {#if info.position}<span>{POSITION_LABELS[info.position] ?? info.position}</span>{/if}
-                            {#if info.kills != null}<span>{info.kills}/{info.deaths}/{info.assists}{#if k != null}&nbsp;· {k.toFixed(1)} KDA{/if}</span>{/if}
-                            {#if info.cs != null}<span>{info.cs} CS</span>{/if}
-                            {#if info.durationS}<span>{duration(info.durationS)}</span>{/if}
-                            {#if info.account}<span title="Account">{info.account}</span>{/if}
-                            <span>{gb(r.size)}</span>
-                        </div>
-                    </div>
-                    <div class="actions">
-                        {#if r.exists}
-                            <button disabled={r.recording} on:click={() => (playing = r)}
-                                    title="Watch here, with chapters">Play</button>
-                            <button class="ghost" disabled={r.recording} on:click={() => act(() => youtubePlay(r.path))}
-                                    title="Open in your usual video player">Open</button>
-                            <button class="ghost" on:click={() => act(() => revealInExplorer(r.path))}>Folder</button>
-                        {/if}
-                        {#if r.url}
-                            <button class="ghost" on:click={() => act(() => openUrl(r.url))}>YouTube</button>
-                        {:else if uploadState(r) === "failed"}
-                            <span class="tag bad" title={r.upload?.message ?? ""}>Upload failed</span>
-                        {:else if uploadState(r) === "queued"}
-                            <span class="tag">Queued</span>
-                        {/if}
-                    </div>
-                </li>
-            {/each}
-        </ul>
+                    </li>
+                {/each}
+            </ul>
+        </section>
     {/if}
 </div>
 
@@ -205,172 +241,91 @@
 {/if}
 
 <style>
-    .videos {
+    .filters {
         display: flex;
         flex-direction: column;
-        gap: 12px;
-        padding: 0 4px 24px;
+        gap: var(--sp-3);
     }
     .search {
         display: flex;
-        gap: 10px;
+        gap: var(--sp-3);
         align-items: center;
     }
-    .search input {
+    .search .input-wrap {
         flex: 1;
-        font-size: 1.05rem;
-        padding: 10px 14px;
-        border-radius: var(--radius);
-        border: 1px solid var(--border);
-        background: var(--surface);
-        color: var(--text);
+    }
+    .search input {
+        height: var(--h-lg);
+        font-size: var(--fs-md);
     }
     .chips {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px 16px;
+        gap: var(--sp-2) var(--sp-4);
         align-items: center;
     }
     .group {
         display: flex;
-        gap: 4px;
+        gap: var(--sp-1);
         align-items: center;
     }
-    .chip {
-        border: 1px solid var(--border-strong);
-        background: rgba(255, 255, 255, 0.03);
-        color: var(--text);
-        border-radius: 999px;
-        padding: 3px 11px;
-        font-size: 0.85rem;
-        cursor: pointer;
-    }
-    .chip.on {
-        background: var(--accent, #338ced);
-        border-color: var(--accent, #338ced);
-        color: #fff;
-    }
     .count {
-        opacity: 0.6;
-        margin-left: 2px;
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
+    }
+    .chip[aria-pressed=true] .count {
+        color: inherit;
     }
     .sort {
         margin-left: auto;
         display: flex;
-        gap: 6px;
+        gap: var(--sp-2);
         align-items: center;
-        font-size: 0.85rem;
+        font-size: var(--fs-sm);
+        color: var(--text-muted);
     }
-    select {
-        font: inherit;
-        font-size: 0.85rem;
-        color: var(--text);
-        background: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: 6px;
-        padding: 2px 6px;
+    .row-skeleton {
+        height: 56px;
     }
-    .summary {
-        margin: 0;
+    /* lead icon | title + meta | actions */
+    .video {
+        min-height: 60px;
+        padding-left: var(--sp-4);
     }
-    .list {
-        list-style: none;
-        margin: 0;
-        padding: 0;
+    .main {
+        min-width: 0;
         display: flex;
         flex-direction: column;
-        gap: 6px;
-    }
-    .item {
-        display: grid;
-        grid-template-columns: 4px 1fr auto;
-        gap: 12px;
-        align-items: center;
-        background: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 8px 12px 8px 0;
-        overflow: hidden;
-    }
-    .bar {
-        align-self: stretch;
-        background: var(--border);
-    }
-    .win .bar {
-        background: #2f9e6e;
-    }
-    .loss .bar {
-        background: #d0505a;
+        gap: 2px;
     }
     .title {
         display: flex;
-        gap: 8px;
-        align-items: baseline;
+        gap: var(--sp-2);
+        align-items: center;
         flex-wrap: wrap;
     }
-    .result {
-        font-size: 0.8rem;
-        font-weight: 600;
-    }
-    .win .result {
-        color: #2f9e6e;
-    }
-    .loss .result {
-        color: #d0505a;
+    .vs {
+        font-weight: 500;
+        margin: 0 5px;
     }
     .lp {
-        font-size: 0.8rem;
-        color: #2f9e6e;
-    }
-    .lp.neg {
-        color: #d0505a;
+        font-size: var(--fs-sm);
+        font-weight: 600;
     }
     .meta {
         display: flex;
         flex-wrap: wrap;
-        gap: 4px 12px;
-        margin-top: 2px;
-    }
-    .tag {
-        font-size: 0.75rem;
-        border: 1px solid var(--border);
-        border-radius: 4px;
-        padding: 0 5px;
-    }
-    .tag.live {
-        color: #d0505a;
-        border-color: #d0505a;
-    }
-    .tag.bad {
-        color: #d0505a;
+        gap: 2px var(--sp-3);
+        color: var(--text-muted);
+        font-size: var(--fs-sm);
     }
     .actions {
         display: flex;
-        gap: 6px;
+        gap: var(--sp-1);
         align-items: center;
     }
-    .ghost {
-        background: transparent;
-        color: var(--text);
-        border: 1px solid var(--border-strong);
-    }
-    .ghost:hover:not(:disabled) {
-        border-color: var(--accent);
-    }
-    .actions button {
-        font-size: 0.85rem;
-        padding: 3px 10px;
-        border-radius: 6px;
-        cursor: pointer;
-    }
-    .link {
-        background: none;
-        border: none;
-        padding: 0;
-        color: var(--accent, #338ced);
-        cursor: pointer;
-    }
-    .notice.error {
-        color: #d0505a;
+    .upload-failed {
+        color: var(--danger);
+        border-color: var(--loss-soft);
     }
 </style>

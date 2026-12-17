@@ -3,127 +3,99 @@
     import { goto } from "$app/navigation"
     import { listItemBuilds } from "$lib/commands.js"
     import { loadItemCatalog, itemIconUrl } from "$lib/items/catalog.js"
+    import PageHead from "$lib/components/PageHead.svelte"
+    import { Backpack, Plus, ChevronRight } from "@lucide/svelte"
 
     let builds = []
     let catalog = null
+    let loaded = false
 
     onMount(async () => {
         builds = await listItemBuilds()
+        loaded = true
         catalog = await loadItemCatalog().catch(() => null)
     })
 
     const firstItems = (build) => (build.blocks.find(b => b.items.length)?.items ?? []).slice(0, 6)
+    const newBuild = () => goto("/features/ItemSets/new")
 </script>
 
-<main class="build-list">
-    <section class="header">
-        <div>
-            <h1>Champion Builds</h1>
-            <p class="sub">When you pick a champion, its items and skill order go into the shop's Recommended tab, and its summoner spells are set.</p>
-        </div>
-        <button class="new-button" on:click={() => goto("/features/ItemSets/new")}>
-            New Build
+<div class="page">
+    <PageHead
+            icon={Backpack}
+            title="Item sets"
+            sub="When you pick a champion, its items and skill order go into the shop's Recommended tab, and its summoner spells are set."
+            feature="ItemSets"
+    >
+        <button slot="actions" class="btn btn-primary" on:click={newBuild}>
+            <Plus size={16} strokeWidth={1.75} aria-hidden="true" />New Build
         </button>
-    </section>
+    </PageHead>
 
-    <section class="items">
-        {#each builds as build (build.id)}
-            <div
-                    class="item"
-                    role="button"
-                    tabindex="0"
-                    on:click={() => goto(`/features/ItemSets/${build.id}`)}
-                    on:keydown={(e) => e.key === "Enter" && goto(`/features/ItemSets/${build.id}`)}
-            >
-                <div class="info">
-                    <h3>{build.name}</h3>
-                    <p>{build.champions.join(", ")} · {build.role ?? "any role"}</p>
-                </div>
+    <section class="section">
+        <div class="section-head"><h3>Champion builds</h3></div>
 
-                {#if catalog}
-                    <div class="icons">
-                        {#each firstItems(build) as id}
-                            <img src={itemIconUrl(catalog.version, id)} alt={catalog.byId.get(id)?.name ?? id} />
-                        {/each}
-                    </div>
-                {/if}
+        {#if builds.length}
+            <div class="rows">
+                {#each builds as build (build.id)}
+                    <a class="list-row" href={`/features/ItemSets/${build.id}`}>
+                        <Backpack size={16} strokeWidth={1.75} aria-hidden="true" class="lead" />
+
+                        <div class="row-main">
+                            <span class="row-title">{build.name}</span>
+                            <span class="row-meta">{build.champions.join(", ")} · {build.role ?? "any role"}</span>
+                        </div>
+
+                        <div class="trail">
+                            {#if catalog}
+                                <div class="icons">
+                                    {#each firstItems(build) as id}
+                                        <img src={itemIconUrl(catalog.version, id)} alt={catalog.byId.get(id)?.name ?? id} />
+                                    {/each}
+                                </div>
+                            {/if}
+                            <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" class="go" />
+                        </div>
+                    </a>
+                {/each}
             </div>
-        {:else}
-            <p class="sub">No item builds yet.</p>
-        {/each}
+        {:else if loaded}
+            <div class="empty">
+                <div class="empty-icon"><Backpack size={28} strokeWidth={1.5} aria-hidden="true" /></div>
+                <div class="empty-title">No item builds yet</div>
+                <p>Make a build and assign it to champions; it goes into the shop when you pick one.</p>
+                <button class="btn" on:click={newBuild}><Plus size={16} strokeWidth={1.75} aria-hidden="true" />New Build</button>
+            </div>
+        {/if}
     </section>
-</main>
+</div>
 
 <style>
-    .build-list {
-        padding: 2rem;
-        display: grid;
-        gap: 1.5rem;
+    a.list-row {
+        color: inherit;
+        text-decoration: none;
     }
 
-    .header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 1rem;
-    }
-
-    .sub {
-        color: var(--text-muted);
-        margin: 0.2rem 0 0;
-    }
-
-    .items {
-        display: grid;
-        gap: 1rem;
-    }
-
-    .item {
-        padding: 1rem;
-        border-radius: 12px;
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        background: rgba(255, 255, 255, 0.03);
-        cursor: pointer;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 1rem;
-    }
-
-    .info {
-        display: grid;
-        gap: 0.1rem;
-    }
-
-    .info p {
-        margin: 0;
+    .list-row :global(.lead),
+    .list-row :global(.go) {
         color: var(--text-muted);
     }
 
-    h3 {
-        margin: 0;
+    .trail {
+        display: flex;
+        align-items: center;
+        gap: var(--sp-3);
     }
 
     .icons {
         display: flex;
-        gap: 4px;
+        gap: var(--sp-1);
     }
 
     .icons img {
-        width: 32px;
-        height: 32px;
-        border-radius: 4px;
-        border: 1px solid var(--border-strong);
-    }
-
-    .new-button {
-        padding: 0.6rem 1.2rem;
-        border-radius: 999px;
-        border: none;
-        background: var(--accent);
-        color: var(--surface);
-        font-weight: 600;
-        cursor: pointer;
-        white-space: nowrap;
+        width: 28px;
+        height: 28px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
     }
 </style>

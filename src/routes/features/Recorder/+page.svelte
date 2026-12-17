@@ -3,6 +3,8 @@
     import { open } from "@tauri-apps/plugin-dialog"
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
     import { recorderStatus, recorderDefaultFolder, revealInExplorer } from "$lib/commands.js"
+    import PageHead from "$lib/components/PageHead.svelte"
+    import { CircleDot, FolderOpen, Pencil, Clapperboard } from "@lucide/svelte"
 
     const qualities = [
         { id: "low", label: "Low", hint: "small files" },
@@ -17,6 +19,9 @@
         recording: "Recording",
         saving: "Saving and writing chapters",
     }
+    /** The status dot of each recorder state. */
+    /** @type {Record<string, string>} */
+    const stateDots = { waiting: "on", recording: "live", saving: "saving" }
 
     const { settings, loaded, saveSetting } = useFeatureSettings("Recorder")
 
@@ -48,199 +53,123 @@
     }
 </script>
 
-{#if $loaded}
-    <div class="settings-card">
-        <h2>Game Recorder</h2>
-        <p class="muted">
-            Records each game you play to MP4, with your kills, deaths, assists, objectives and
-            towers as chapters. Changes apply from the next game.
-        </p>
+<div class="page">
+    <PageHead icon={CircleDot} title="Game Recorder" feature="Recorder"
+              sub="Records each game to MP4, with kills, deaths, assists, objectives and towers as chapters." />
 
-        <div class="field">
-            <span class="label">Folder</span>
-            <div class="row">
-                <input class="path" readonly value={folder} title={folder} />
-                <button on:click={chooseFolder}>Change…</button>
-                <button on:click={() => revealInExplorer(folder)}>Open</button>
-            </div>
-        </div>
-
-        <div class="field">
-            <span class="label">Quality</span>
-            <div class="segmented">
-                {#each qualities as q}
-                    <button
-                            class:selected={quality === q.id}
-                            title={q.hint}
-                            on:click={() => saveSetting("quality", q.id)}>{q.label}</button>
-                {/each}
-            </div>
-        </div>
-
-        <div class="field">
-            <span class="label">Resolution</span>
-            <div class="segmented">
-                {#each resolutions as r}
-                    <button class:selected={resolution === r} on:click={() => saveSetting("resolution", r)}>
-                        {r === "native" ? "Native" : r}
-                    </button>
-                {/each}
-            </div>
-        </div>
-
-        <div class="field">
-            <span class="label">Frame rate</span>
-            <div class="segmented">
-                {#each [30, 60] as f}
-                    <button class:selected={fps === f} on:click={() => saveSetting("fps", f)}>{f} fps</button>
-                {/each}
-            </div>
-        </div>
-
-        <div class="field">
-            <label class="check">
-                <input type="checkbox" checked={rankedOnly} on:change={(e) => saveSetting("rankedOnly", e.currentTarget.checked)} />
-                <span>Record ranked games only</span>
-            </label>
-            <div class="muted small">Solo/duo and flex. Takes effect from the next game.</div>
-        </div>
-
+    {#if $loaded}
         {#if status}
-            <div class="status">
-                <span class="dot {status.state}"></span>
-                <span>{stateLabels[status.state] ?? status.state}</span>
-            </div>
-            {#if status.currentFile}
-                <div class="muted small">{status.currentFile}</div>
-            {/if}
-            {#if status.lastMessage}
-                <div class="muted small">
-                    Last game: {status.lastMessage}
-                    {#if status.lastFile}
-                        <button class="link" on:click={() => revealInExplorer(status.lastFile)}>Show</button>
+            <section class="section">
+                <div class="section-head"><h3>Status</h3></div>
+                <ul class="rows">
+                    <li class="list-row">
+                        <span class="row-lead"><span class="dot {stateDots[status.state] ?? ''}"></span></span>
+                        <div class="row-main">
+                            <span class="row-title">{stateLabels[status.state] ?? status.state}</span>
+                            {#if status.currentFile}<span class="row-meta" title={status.currentFile}>{status.currentFile}</span>{/if}
+                        </div>
+                        <span></span>
+                    </li>
+                    {#if status.lastMessage}
+                        <li class="list-row">
+                            <span class="row-lead"><Clapperboard size={16} strokeWidth={1.75} aria-hidden="true" /></span>
+                            <div class="row-main">
+                                <span class="row-meta">Last game: {status.lastMessage}</span>
+                            </div>
+                            {#if status.lastFile}
+                                <button class="btn btn-sm row-action" on:click={() => revealInExplorer(status.lastFile)}>
+                                    <FolderOpen size={14} aria-hidden="true" />Show
+                                </button>
+                            {:else}<span></span>{/if}
+                        </li>
                     {/if}
-                </div>
-            {/if}
+                </ul>
+            </section>
         {/if}
-    </div>
-{/if}
+
+        <section class="section settings">
+            <div class="section-head"><h3>Settings</h3><span class="muted small">Changes apply from the next game.</span></div>
+
+            <div class="field">
+                <span class="field-label">Folder</span>
+                <div class="field-row">
+                    <input class="input path" readonly value={folder} title={folder} aria-label="Recording folder" />
+                    <button class="btn" on:click={chooseFolder}><Pencil size={16} aria-hidden="true" />Change…</button>
+                    <button class="btn btn-ghost" on:click={() => revealInExplorer(folder)}><FolderOpen size={16} aria-hidden="true" />Open</button>
+                </div>
+            </div>
+
+            <div class="field">
+                <span class="field-label">Quality</span>
+                <div class="segmented">
+                    {#each qualities as q}
+                        <button
+                                aria-pressed={quality === q.id}
+                                title={q.hint}
+                                on:click={() => saveSetting("quality", q.id)}>{q.label}</button>
+                    {/each}
+                </div>
+            </div>
+
+            <div class="field">
+                <span class="field-label">Resolution</span>
+                <div class="segmented">
+                    {#each resolutions as r}
+                        <button aria-pressed={resolution === r} on:click={() => saveSetting("resolution", r)}>
+                            {r === "native" ? "Native" : r}
+                        </button>
+                    {/each}
+                </div>
+            </div>
+
+            <div class="field">
+                <span class="field-label">Frame rate</span>
+                <div class="segmented">
+                    {#each [30, 60] as f}
+                        <button aria-pressed={fps === f} on:click={() => saveSetting("fps", f)}>{f} fps</button>
+                    {/each}
+                </div>
+            </div>
+
+            <div class="field">
+                <label class="check">
+                    <input type="checkbox" class="switch" role="switch" checked={rankedOnly}
+                           on:change={(e) => saveSetting("rankedOnly", e.currentTarget.checked)} />
+                    <span>Record ranked games only</span>
+                </label>
+                <span class="field-help">Solo/duo and flex. Takes effect from the next game.</span>
+            </div>
+        </section>
+    {:else}
+        <div class="skeleton" style="height: 220px; max-width: 640px"></div>
+    {/if}
+</div>
 
 <style>
-    .check {
-        display: flex;
-        gap: 8px;
+    .settings {
+        max-width: 640px;
+        gap: var(--sp-5);
+    }
+    .segmented {
+        align-self: flex-start;
+    }
+    .field-row {
+        flex-wrap: nowrap;
         align-items: center;
-        cursor: pointer;
     }
-
-    .settings-card {
-        background: var(--surface);
-        border-radius: var(--radius);
-        box-shadow: var(--shadow);
-        border: 1px solid var(--border);
-        padding: 24px;
-        display: flex;
-        flex-direction: column;
-        gap: 18px;
-        max-width: 560px;
-        margin: 0 auto;
-    }
-
-    h2 {
-        margin: 0;
-    }
-
-    .field {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-    }
-
-    .label {
-        font-weight: 600;
-        color: var(--text);
-    }
-
-    .row {
-        display: flex;
-        gap: 8px;
-    }
-
     .path {
         flex: 1;
         min-width: 0;
-        background: var(--bg);
-        color: var(--text);
-        border: 1px solid var(--border-strong);
-        border-radius: 6px;
-        padding: 6px 10px;
     }
-
-    button {
-        background: var(--bg);
-        color: var(--text);
-        border: 1px solid var(--border-strong);
-        border-radius: 6px;
-        padding: 6px 12px;
-        cursor: pointer;
-    }
-
-    button:hover {
-        border-color: var(--accent);
-    }
-
-    .segmented {
-        display: flex;
-        gap: 6px;
-        flex-wrap: wrap;
-    }
-
-    .segmented .selected {
-        border-color: var(--accent);
-        color: var(--accent);
-    }
-
-    .status {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        border-top: 1px solid var(--border);
-        padding-top: 14px;
-    }
-
-    .dot {
-        width: 10px;
-        height: 10px;
-        border-radius: 50%;
-        background: var(--text-muted);
-    }
-
-    .dot.waiting {
-        background: var(--accent);
-    }
-
-    .dot.recording {
-        background: #e04646;
-    }
-
     .dot.saving {
-        background: #4f9be0;
+        background: var(--info);
     }
-
-    .muted {
-        color: var(--text-muted);
-        margin: 0;
+    .row-main :global(.row-meta) {
+        max-width: 100%;
     }
-
-    .small {
-        font-size: 0.85rem;
-        word-break: break-all;
-    }
-
-    .link {
-        border: none;
-        background: none;
-        color: var(--accent);
-        padding: 0 4px;
+    .row-main {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0;
     }
 </style>

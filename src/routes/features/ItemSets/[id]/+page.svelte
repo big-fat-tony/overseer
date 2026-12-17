@@ -3,6 +3,7 @@
     import { page } from "$app/stores"
     import { goto } from "$app/navigation"
     import ItemBuildEditor from "$lib/components/items/ItemBuildEditor.svelte"
+    import { LoaderCircle } from "@lucide/svelte"
     import { listItemBuilds } from "$lib/commands.js"
 
     let existing = null
@@ -18,5 +19,14 @@
 {#if existing}
     <ItemBuildEditor mode="edit" existingBuild={existing} />
 {:else}
-    <p>Loading...</p>
+    <p class="loading muted"><LoaderCircle size={16} strokeWidth={1.75} class="spin" aria-hidden="true" />Loading...</p>
 {/if}
+
+<style>
+    .loading {
+        display: flex;
+        align-items: center;
+        gap: var(--sp-2);
+        margin: 0;
+    }
+</style>

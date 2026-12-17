@@ -1,4 +1,5 @@
 <script>
+    import { ChartColumn } from "@lucide/svelte"
     import LineChart from "./LineChart.svelte"
     import MetricChart from "./MetricChart.svelte"
     import { mean } from "$lib/stats/compute.js"
@@ -54,10 +55,12 @@
 </script>
 
 {#if !games.length}
-    <div class="card"><p class="muted">
-        No games with a timeline match these filters. Press <b>Import recent games</b> to read timelines
-        from the client's match history.
-    </p></div>
+    <div class="empty">
+        <div class="empty-icon"><ChartColumn size={28} strokeWidth={1.5} aria-hidden="true" /></div>
+        <div class="empty-title">No games with a timeline</div>
+        <p>None match these filters. Press <b>Import recent games</b> to read timelines
+            from the client's match history.</p>
+    </div>
 {:else}
     <div class="tiles">
         <div class="tile">
@@ -94,12 +97,13 @@
         </div>
     </div>
 
-    <section class="card">
-        <div class="card-head">
+    <section class="section">
+        <div class="section-head">
             <h3>{CURVES[curveField]} lead by minute</h3>
             <div class="segmented">
                 {#each Object.entries(CURVES) as [key, label]}
-                    <button class:selected={curveField === key} on:click={() => (curveField = key)}>{label}</button>
+                    <button class:active={curveField === key} aria-pressed={curveField === key}
+                            on:click={() => (curveField = key)}>{label}</button>
                 {/each}
             </div>
         </div>
@@ -111,26 +115,26 @@
                    xLabel={(i) => `${i}`} tooltipTitle={(i) => `Minute ${i}`} />
     </section>
 
-    <section class="card">
-        <h3>Early game per game</h3>
+    <section class="section">
+        <div class="section-head"><h3>Early game per game</h3></div>
         <MetricChart {games} {metrics} {champ} statsFor={(g) => stats.get(g)} showBotOnly={bot} />
     </section>
 
-    <section class="card">
-        <h3>Review: until the first death</h3>
+    <section class="section">
+        <div class="section-head"><h3>Review: until the first death</h3></div>
         <p class="muted small">
             The lane up to your first death, newest game first. "Then" is the start of the minute
             you died in. How: Solo is one enemy, 2v1 two, Executed is a tower, minions or a monster.
         </p>
         <div class="table-wrap">
-            <table>
+            <table class="table">
                 <thead>
                 <tr>
                     <th>Date</th><th>Matchup</th><th>Result</th>
-                    <th class="n">First death</th><th>How</th>
-                    <th class="n">CS diff then</th><th class="n">Gold diff then</th>
-                    <th class="n">CS diff 10</th><th class="n">Gold diff {earlyEnd}</th>
-                    <th class="n">Deaths &lt; {earlyEnd}</th>
+                    <th class="num">First death</th><th>How</th>
+                    <th class="num">CS diff then</th><th class="num">Gold diff then</th>
+                    <th class="num">CS diff 10</th><th class="num">Gold diff {earlyEnd}</th>
+                    <th class="num">Deaths &lt; {earlyEnd}</th>
                 </tr>
                 </thead>
                 <tbody>
@@ -138,19 +142,19 @@
                     {@const f = firstDeath(g)}
                     {@const early = f && f.minutes < earlyEnd}
                     <tr>
-                        <td>{date(g.playedAt)}</td>
+                        <td class="muted">{date(g.playedAt)}</td>
                         <td>
                             {champ(g.me.championId)}
                             {#if g.opponent}<span class="muted"> vs {champ(g.opponent.championId)}</span>{/if}
                         </td>
-                        <td><span class="result" class:win={g.win}>{g.win ? "Win" : "Loss"}</span></td>
-                        <td class="n" class:strong={early}>{f ? clock(f.tMs) : "none"}</td>
+                        <td><span class="result" class:win-text={g.win} class:loss-text={!g.win}>{g.win ? "Win" : "Loss"}</span></td>
+                        <td class="num" class:early>{f ? clock(f.tMs) : "none"}</td>
                         <td>{f ? f.kind : "–"}</td>
-                        <td class="n">{f ? signed(f.csDiff) : "–"}</td>
-                        <td class="n">{f ? signed(f.goldDiff) : "–"}</td>
-                        <td class="n">{signed(diffAt(g, "cs", 10))}</td>
-                        <td class="n">{signed(diffAt(g, "gold", earlyEnd))}</td>
-                        <td class="n">{stats.get(g)?.deaths ?? "–"}</td>
+                        <td class="num">{f ? signed(f.csDiff) : "–"}</td>
+                        <td class="num">{f ? signed(f.goldDiff) : "–"}</td>
+                        <td class="num">{signed(diffAt(g, "cs", 10))}</td>
+                        <td class="num">{signed(diffAt(g, "gold", earlyEnd))}</td>
+                        <td class="num">{stats.get(g)?.deaths ?? "–"}</td>
                     </tr>
                 {/each}
                 </tbody>
@@ -160,8 +164,24 @@
 {/if}
 
 <style>
-    .strong {
-        color: var(--accent);
+    .tiles {
+        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    }
+    .section > p {
+        margin: 0;
+    }
+    .table-wrap {
+        overflow-x: auto;
+    }
+    .table td {
+        white-space: nowrap;
+    }
+    .result {
+        font-weight: 600;
+    }
+    /* died before the early game ended */
+    .early {
+        color: var(--neg);
         font-weight: 600;
     }
 </style>

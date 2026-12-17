@@ -127,11 +127,24 @@ function killTree(child) {
     } catch {}
 }
 
-function copyBuild() {
+/** Copies, retrying while Windows still holds the file of the app that was just stopped. */
+async function copyWhenFree(from, to) {
+    for (let i = 0; ; i++) {
+        try {
+            fs.copyFileSync(from, to);
+            return;
+        } catch (e) {
+            if (!["EBUSY", "EPERM"].includes(e.code) || i >= 40) throw e;
+            await sleep(250);
+        }
+    }
+}
+
+async function copyBuild() {
     fs.mkdirSync(RUN, { recursive: true });
     for (const f of ["overseer.exe", "overseer_lib.dll"]) {
         const from = path.join(BUILD, f);
-        if (fs.existsSync(from)) fs.copyFileSync(from, path.join(RUN, f));
+        if (fs.existsSync(from)) await copyWhenFree(from, path.join(RUN, f));
     }
     const libobs = path.join(RUN, "libobs");
     if (!fs.existsSync(libobs) && fs.existsSync(path.join(BUILD, "libobs"))) {
@@ -172,7 +185,11 @@ async function restartApp() {
         killTree(old);
         await sleep(500);
     }
-    copyBuild();
+    try {
+        await copyBuild();
+    } catch (e) {
+        log(`Couldn't copy the new build (${e.code ?? e.message}): starting the previous one.`);
+    }
     startApp();
 }
 

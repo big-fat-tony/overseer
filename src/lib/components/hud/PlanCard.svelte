@@ -54,7 +54,7 @@
         grid-template-columns: 1.05fr 1.35fr 1fr;
         gap: 0;
         color: #f5f1e8;
-        font-family: "Segoe UI", system-ui, sans-serif;
+        font-family: var(--font-ui);
         background:
             radial-gradient(120% 140% at 0% 0%, rgba(240, 178, 50, 0.16), transparent 55%),
             linear-gradient(180deg, #121821, #0b0f14);
@@ -102,7 +102,8 @@
 
     h2 {
         margin: 0;
-        font-size: 26px;
+        font-family: var(--font-display);
+        font-size: 30px;
         font-weight: 900;
         text-transform: uppercase;
         line-height: 1.05;
@@ -111,6 +112,7 @@
 
     .goal {
         margin: 0;
+        max-width: none;
         font-size: 14.5px;
         font-weight: 700;
         line-height: 1.3;
@@ -190,7 +192,8 @@
     }
 
     .who strong {
-        font-size: 14px;
+        font-family: var(--font-display);
+        font-size: 16px;
         font-weight: 900;
         text-transform: uppercase;
     }
@@ -216,6 +219,7 @@
 
     .wincon p {
         margin: 0;
+        max-width: none;
         font-size: 12.5px;
         font-weight: 600;
         line-height: 1.25;
@@ -223,6 +227,7 @@
 
     .line {
         margin: 0;
+        max-width: none;
         display: flex;
         gap: 7px;
         font-size: 14px;

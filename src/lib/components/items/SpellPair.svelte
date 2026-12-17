@@ -20,7 +20,7 @@
             {#if version}
                 <img src={spellIconUrl(version, id)} alt="" />
             {/if}
-            <select value={id} on:change={(e) => set(i, Number(e.currentTarget.value))} aria-label={`Spell ${i + 1}`}>
+            <select class="input" value={id} on:change={(e) => set(i, Number(e.currentTarget.value))} aria-label={`Spell ${i + 1}`}>
                 {#each SPELLS as s}<option value={s.id}>{s.name}</option>{/each}
             </select>
         </label>
@@ -30,28 +30,25 @@
 <style>
     .pair {
         display: flex;
-        gap: 0.6rem;
+        flex-wrap: wrap;
+        gap: var(--sp-3);
     }
 
     .slot {
         display: flex;
         align-items: center;
-        gap: 0.35rem;
+        gap: var(--sp-2);
     }
 
     img {
         width: 28px;
         height: 28px;
-        border-radius: 4px;
-        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
     }
 
     select {
-        padding: 6px 8px;
-        border-radius: 6px;
-        border: 1px solid var(--border-strong);
-        background: var(--surface);
-        color: var(--text);
-        font-weight: 600;
+        width: auto;
+        min-width: 120px;
     }
 </style>

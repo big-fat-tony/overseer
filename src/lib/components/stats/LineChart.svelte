@@ -121,7 +121,7 @@
     <svg {width} {height} role="img" aria-label={series.map((s) => s.name).join(", ")}
          on:mousemove={onMove} on:mouseleave={() => (hover = null)}>
         {#each ticks as t}
-            <line class="grid" x1={left} x2={left + plotW} y1={y(t)} y2={y(t)} />
+            <line class="gridline" x1={left} x2={left + plotW} y1={y(t)} y2={y(t)} />
             <text class="tick" x={left - 8} y={y(t)} text-anchor="end" dominant-baseline="middle">{yFormat(t)}</text>
         {/each}
         {#if zeroLine && domain[0] < 0 && domain[1] > 0}
@@ -135,7 +135,7 @@
             {#if s.kind === "dots"}
                 {#each s.values as v, i}
                     {#if v != null && Number.isFinite(v)}
-                        <circle cx={x(i)} cy={y(v)} r="4" fill={s.color} class="dot" opacity={n > 60 ? 0.55 : 0.8} />
+                        <circle cx={x(i)} cy={y(v)} r="4" fill={s.color} class="pt" opacity={n > 60 ? 0.55 : 0.8} />
                     {/if}
                 {/each}
             {:else}
@@ -149,7 +149,7 @@
             <line class="cross" x1={x(hover)} x2={x(hover)} y1={top} y2={top + plotH} />
             {#each series as s}
                 {#if s.values[hover] != null && Number.isFinite(s.values[hover])}
-                    <circle cx={x(hover)} cy={y(s.values[hover])} r="5" fill={s.color} class="dot" />
+                    <circle cx={x(hover)} cy={y(s.values[hover])} r="5" fill={s.color} class="pt" />
                 {/if}
             {/each}
         {/if}
@@ -185,10 +185,10 @@
     .legend {
         display: flex;
         flex-wrap: wrap;
-        gap: 14px;
-        font-size: 0.82rem;
+        gap: var(--sp-1) var(--sp-4);
+        font-size: var(--fs-sm);
         color: var(--text-muted);
-        margin-bottom: 6px;
+        margin-bottom: var(--sp-2);
     }
 
     .key {
@@ -197,7 +197,7 @@
         gap: 6px;
     }
 
-    .grid {
+    .gridline {
         stroke: var(--border);
         stroke-width: 1;
     }
@@ -209,12 +209,13 @@
 
     .tick {
         fill: var(--text-muted);
-        font-size: 11px;
+        font-family: var(--font-ui);
+        font-size: var(--fs-micro);
         font-variant-numeric: tabular-nums;
     }
 
-    .dot {
-        stroke: var(--surface);
+    .pt {
+        stroke: var(--bg);
         stroke-width: 2;
     }
 
@@ -228,12 +229,12 @@
         position: absolute;
         transform: translateX(12px);
         pointer-events: none;
-        background: var(--bg);
+        background: var(--surface-3);
         border: 1px solid var(--border-strong);
-        border-radius: 6px;
-        padding: 8px 10px;
-        font-size: 0.82rem;
-        min-width: 150px;
+        border-radius: var(--radius);
+        padding: var(--sp-2) var(--sp-3);
+        font-size: var(--fs-sm);
+        min-width: 160px;
         box-shadow: var(--shadow);
         z-index: 2;
     }
@@ -245,7 +246,7 @@
     .tip-title {
         color: var(--text);
         font-weight: 600;
-        margin-bottom: 4px;
+        margin-bottom: var(--sp-1);
         white-space: nowrap;
     }
 
@@ -259,7 +260,7 @@
     .swatch {
         width: 8px;
         height: 8px;
-        border-radius: 50%;
+        border-radius: 2px;
         flex: none;
     }
 

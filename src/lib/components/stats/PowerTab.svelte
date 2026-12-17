@@ -1,4 +1,5 @@
 <script>
+    import { Swords } from "@lucide/svelte"
     import LineChart from "./LineChart.svelte"
     import { hasOpponent, firstDeath } from "$lib/stats/phases.js"
     import { powerTimeline, stateAt, shares, stateCurve, SPENT_EDGE } from "$lib/stats/power.js"
@@ -88,12 +89,14 @@
 </script>
 
 {#if !laned.length}
-    <div class="card"><p class="muted">
-        No games with a known lane opponent match these filters. Press <b>Import recent games</b> to read
-        timelines from the client's match history.
-    </p></div>
+    <div class="empty">
+        <div class="empty-icon"><Swords size={28} strokeWidth={1.5} aria-hidden="true" /></div>
+        <div class="empty-title">No known lane opponent</div>
+        <p>No games with a known lane opponent match these filters. Press <b>Import recent games</b> to read
+            timelines from the client's match history.</p>
+    </div>
 {:else}
-    <p class="muted small">
+    <p class="muted small lead">
         Compared with your lane opponent{position === "BOTTOM" ? " (the enemy ADC)" : ""}, from the game's
         timeline. <b>Stronger</b>: at least even on level and finished items and ahead on one of them, or
         even on both with {SPENT_EDGE} more gold spent on items (a big component). <b>Weaker</b> is the
@@ -132,8 +135,8 @@
         </div>
     </div>
 
-    <section class="card">
-        <h3>When you're stronger</h3>
+    <section class="section">
+        <div class="section-head"><h3>When you're stronger</h3></div>
         <p class="muted small">
             Share of games where you were stronger, or weaker, than your opponent at each minute, out of
             the games that lasted that long ({laned.length} game{laned.length === 1 ? "" : "s"}).
@@ -144,9 +147,9 @@
                    tooltipTitle={(i) => `Minute ${i} · ${sc.games[i]} game${sc.games[i] === 1 ? "" : "s"}`} />
     </section>
 
-    <section class="card">
-        <h3>Game by game</h3>
-        <div class="legend">
+    <section class="section">
+        <div class="section-head"><h3>Game by game</h3></div>
+        <div class="legend small">
             {#each Object.entries(WORDS) as [k, w]}
                 <span><i class="swatch" style="background:{COLORS[k]}"></i>{w}</span>
             {/each}
@@ -157,12 +160,12 @@
             <span class="muted">Hover a stretch for levels and items.</span>
         </div>
         <div class="table-wrap">
-            <table>
+            <table class="table">
                 <thead>
                 <tr>
                     <th>Date</th><th>Matchup</th><th>Result</th>
                     <th><div class="strip-head"><span>0:00</span><span>{span}:00</span></div></th>
-                    <th class="n">Lvl 2</th><th class="n">1st item</th><th>At first death</th>
+                    <th class="num">Lvl 2</th><th class="num">1st item</th><th>At first death</th>
                 </tr>
                 </thead>
                 <tbody>
@@ -171,12 +174,12 @@
                     {@const f = firstDeath(g)}
                     {@const atDeath = f ? stateAt(p, f.tMs)?.state : null}
                     <tr>
-                        <td>{date(g.playedAt)}</td>
+                        <td class="muted">{date(g.playedAt)}</td>
                         <td>
                             {champ(g.me.championId)}
                             {#if g.opponent}<span class="muted"> vs {champ(g.opponent.championId)}</span>{/if}
                         </td>
-                        <td><span class="result" class:win={g.win}>{g.win ? "Win" : "Loss"}</span></td>
+                        <td><span class="result" class:win-text={g.win} class:loss-text={!g.win}>{g.win ? "Win" : "Loss"}</span></td>
                         <td class="strip-cell">
                             <svg viewBox="0 0 {W} 16" preserveAspectRatio="none" class="strip">
                                 {#each p.stretches as s}
@@ -205,14 +208,14 @@
                                 {/if}
                             </svg>
                         </td>
-                        <td class="n">
+                        <td class="num">
                             {#if p.exactLevels && (p.level[2].me != null || p.level[2].opp != null)}
-                                <span class:strong={p.level[2].me != null && (p.level[2].opp == null || p.level[2].me < p.level[2].opp)}>
+                                <span class:pos={p.level[2].me != null && (p.level[2].opp == null || p.level[2].me < p.level[2].opp)}>
                                     {clock(p.level[2].me)}</span>
                                 <span class="muted"> / {clock(p.level[2].opp)}</span>
                             {:else}–{/if}
                         </td>
-                        <td class="n">
+                        <td class="num">
                             {#if p.items.me[0] || p.items.opp[0]}
                                 {#if p.items.me[0] && catalog}
                                     <img class="icon" src={itemIconUrl(catalog.version, p.items.me[0].id)}
@@ -223,7 +226,7 @@
                         </td>
                         <td>
                             {#if atDeath}
-                                <span class="pill" style="border-color:{COLORS[atDeath]}">{WORDS[atDeath]}</span>
+                                <span class="chip state"><i class="swatch" style="background:{COLORS[atDeath]}"></i>{WORDS[atDeath]}</span>
                                 <span class="muted">{clock(f?.tMs)}</span>
                             {:else}–{/if}
                         </td>
@@ -240,13 +243,18 @@
 {/if}
 
 <style>
+    .lead,
+    .section > p {
+        margin: 0;
+    }
+    .tiles {
+        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    }
     .legend {
         display: flex;
         flex-wrap: wrap;
-        gap: 6px 16px;
+        gap: var(--sp-1) var(--sp-4);
         align-items: center;
-        font-size: 12px;
-        margin-bottom: 8px;
         color: var(--text);
     }
     .legend span {
@@ -259,6 +267,9 @@
         height: 8px;
         border-radius: 2px;
         display: inline-block;
+    }
+    .state .swatch {
+        width: 8px;
     }
     .tick {
         width: 3px;
@@ -290,6 +301,15 @@
         stroke-dasharray: 1 1;
         vector-effect: non-scaling-stroke;
     }
+    .table-wrap {
+        overflow-x: auto;
+    }
+    .table td {
+        white-space: nowrap;
+    }
+    .result {
+        font-weight: 600;
+    }
     .strip-cell {
         width: 42%;
         min-width: 260px;
@@ -312,19 +332,14 @@
     .icon {
         width: 18px;
         height: 18px;
-        border-radius: 3px;
+        border-radius: 2px;
         vertical-align: middle;
-        margin-right: 4px;
+        margin-right: var(--sp-1);
     }
-    .pill {
-        border: 1px solid;
-        border-radius: 999px;
-        padding: 0 8px;
-        font-size: 12px;
-        margin-right: 4px;
+    .state {
+        margin-right: var(--sp-1);
     }
-    .strong {
-        color: var(--accent);
+    .pos {
         font-weight: 600;
     }
 </style>

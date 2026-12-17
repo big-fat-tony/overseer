@@ -2,6 +2,7 @@
     import { createEventDispatcher } from "svelte"
     import { runesData } from "$lib/runes/data.js"
     import { iconUrl } from "$lib/iconUrl.js"
+    import { ChevronDown } from "@lucide/svelte"
 
     export let primaryTreeId = null
 
@@ -23,7 +24,7 @@
 </script>
 
 <div class="primary-path">
-    <button class="selector" type="button" on:click={toggle}>
+    <button class="selector" class:picked={!!pickedTree} type="button" on:click={toggle} aria-expanded={open}>
         {#if pickedTree}
             <img class="icon" src={iconUrl(pickedTree.icon)} alt={pickedTree.name} />
             <div class="text">
@@ -36,14 +37,16 @@
                 <div class="hint">Choose a Rune Path</div>
             </div>
         {/if}
+        <ChevronDown size={16} strokeWidth={1.75} aria-hidden="true" class="chev" />
     </button>
 
-    <!-- CHOICES ARE OUTSIDE BUTTON → NO NESTING -->
+    <!-- choices sit outside the button, so buttons are not nested -->
     {#if open}
         <div class="choices-inline">
             {#each runesData as tree}
                 <button
                         class="choice"
+                        class:selected={tree.id === primaryTreeId}
                         type="button"
                         data-label={tree.name}
                         on:click={() => pick(tree)}
@@ -59,32 +62,79 @@
     .primary-path {
         position: relative;
         display: grid;
-        gap: 0.4rem;
+        gap: var(--sp-1);
         color: var(--text);
-    }
-
-    .text {
-        color: var(--text);
-    }
-
-    .name {
-        font-weight: bold;
     }
 
     .selector {
         display: flex;
         align-items: center;
         justify-content: flex-start;
-        gap: 0.8rem;
-        padding: 0.6rem 0.9rem;
+        gap: var(--sp-3);
+        padding: var(--sp-2) var(--sp-4);
         width: 100%;
-        height: 58px;
-        border-radius: 12px;
-        background: rgba(255,255,255,0.04);
-        border: 1px solid rgba(255,255,255,0.08);
-        cursor: pointer;
+        height: 64px;
+        border-radius: var(--radius-sm);
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        text-align: left;
+        white-space: normal;
         position: relative;
         z-index: 2;
+    }
+
+    .selector:hover {
+        background: var(--surface-3);
+        border-color: var(--border-strong);
+    }
+
+    .selector.picked {
+        border-color: var(--accent-line);
+    }
+
+    .selector :global(.chev) {
+        margin-left: auto;
+        color: var(--text-muted);
+    }
+
+    .icon {
+        width: 40px;
+        height: 40px;
+        object-fit: contain;
+    }
+
+    .text {
+        display: grid;
+        gap: 2px;
+        color: var(--text);
+    }
+
+    .name {
+        font-family: var(--font-display);
+        font-size: var(--fs-h2);
+        font-weight: 700;
+        line-height: 1.1;
+        text-transform: uppercase;
+        letter-spacing: 0.02em;
+    }
+
+    .selector:not(.picked) .name {
+        font-family: var(--font-ui);
+        font-size: var(--fs-base);
+        font-weight: 600;
+        text-transform: none;
+        letter-spacing: 0;
+    }
+
+    .selector:disabled:hover {
+        background: var(--surface-2);
+        border-color: var(--border);
+    }
+
+    .hint {
+        font-size: var(--fs-sm);
+        color: var(--text-muted);
     }
 
     .choices-inline {
@@ -92,23 +142,37 @@
         top: 0;
         left: 0;
         right: 0;
-        height: 58px;
-        background: rgba(20,20,32,0.95);
-        border-radius: 12px;
+        height: 64px;
+        background: var(--surface-3);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        box-shadow: var(--shadow);
         display: flex;
         align-items: center;
-        padding-left: 0.9rem;
-        gap: 0.7rem;
-        animation: fadeIn 120ms cubic-bezier(0.16,1,0.3,1) forwards;
+        padding: 0 var(--sp-3);
+        gap: var(--sp-2);
+        animation: fadeIn var(--dur-fast) var(--ease) forwards;
         z-index: 2;
     }
 
     .choice {
-        background: none;
-        border: none;
-        cursor: pointer;
-        padding: 0.2rem;
+        width: 48px;
+        height: 48px;
+        padding: var(--sp-1);
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: var(--radius-sm);
         position: relative;
+    }
+
+    .choice:hover {
+        background: var(--surface-2);
+        border-color: var(--border-strong);
+    }
+
+    .choice.selected {
+        background: var(--accent-soft);
+        border-color: var(--accent);
     }
 
     .choice img {
@@ -117,36 +181,38 @@
     }
 
     /* tooltip */
+    .choice::after {
+        opacity: 0;
+        transition: opacity var(--dur-fast) var(--ease);
+        color: var(--text);
+    }
+
     .choice:hover::after {
         content: attr(data-label);
         position: absolute;
         left: 50%;
         bottom: -32px;
         transform: translateX(-50%);
-        background: rgba(0,0,0,0.85);
-        padding: 4px 8px;
-        border-radius: 6px;
-        font-size: 0.75rem;
+        background: var(--surface-3);
+        border: 1px solid var(--border-strong);
+        padding: 2px var(--sp-2);
+        border-radius: var(--radius-sm);
+        font-size: var(--fs-sm);
         white-space: nowrap;
         pointer-events: none;
         opacity: 1;
     }
 
-    .choice::after {
-        opacity: 0;
-        transition: opacity 0.12s ease;
-        color: white;
-    }
-
     .empty {
-        width: 46px;
-        height: 46px;
-        border-radius: 999px;
-        background: radial-gradient(circle at top, #26263a, #0a0b12);
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        border: 1px dashed var(--border-strong);
+        flex-shrink: 0;
     }
 
     @keyframes fadeIn {
-        from { opacity: 0; transform: scale(0.92); }
+        from { opacity: 0; transform: scale(0.98); }
         to   { opacity: 1; transform: scale(1); }
     }
 </style>

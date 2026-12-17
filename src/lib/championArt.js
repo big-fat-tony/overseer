@@ -20,6 +20,12 @@ export function championKey(name) {
     return SPECIAL[name] ?? name.replace(/[^A-Za-z0-9]/g, "")
 }
 
+/** The champion's square tile (default skin), for chips, lists and pickers. No patch version needed. */
+export function tileUrl(name) {
+    const key = championKey(name)
+    return key ? `https://ddragon.leagueoflegends.com/cdn/img/champion/tiles/${key}_0.jpg` : ""
+}
+
 /** The champion's default skin splash: wide, for card backgrounds. */
 export function splashUrl(name) {
     const key = championKey(name)

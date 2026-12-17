@@ -1,5 +1,6 @@
 <script>
     // Whole-game numbers: win rate, end-of-game stats, rank and MMR, recent games.
+    import { ChartColumn, Trash2, TrendingUp } from "@lucide/svelte"
     import LineChart from "./LineChart.svelte"
     import {
         METRICS, MMR_WINDOW, MMR_FACTOR, queueName, metricValues, rollingMean, cumulativeMean,
@@ -82,13 +83,17 @@
 </script>
 
 {#if !games.length}
-    <div class="card empty"><p>No games match these filters.</p></div>
+    <div class="empty">
+        <div class="empty-icon"><ChartColumn size={28} strokeWidth={1.5} aria-hidden="true" /></div>
+        <div class="empty-title">No games match these filters</div>
+        <p>Widen the queue, position or game count above.</p>
+    </div>
 {:else}
     <div class="tiles">
         <div class="tile">
             <span class="tile-label">Games</span>
             <span class="tile-value">{games.length}</span>
-            <span class="tile-sub">{wins}W {games.length - wins}L</span>
+            <span class="tile-sub"><span class="win-text">{wins}W</span> <span class="loss-text">{games.length - wins}L</span></span>
         </div>
         <div class="tile">
             <span class="tile-label">Win rate</span>
@@ -99,7 +104,7 @@
         </div>
         <div class="tile">
             <span class="tile-label">K / D / A</span>
-            <span class="tile-value">{num(avg("kills"))} / {num(avg("deaths"))} / {num(avg("assists"))}</span>
+            <span class="tile-value small-value">{num(avg("kills"))} / {num(avg("deaths"))} / {num(avg("assists"))}</span>
             <span class="tile-sub">KDA {num(avg("kda"), 2)}</span>
         </div>
         <div class="tile">
@@ -114,23 +119,24 @@
         </div>
     </div>
 
-    <section class="card">
-        <h3>Win rate</h3>
+    <section class="section">
+        <div class="section-head"><h3>Win rate</h3></div>
         <LineChart series={winSeries} yDomain={[0, 100]} yTicks={() => [0, 25, 50, 75, 100]}
                    yFormat={pct} tooltipTitle={title} />
     </section>
 
-    <section class="card">
-        <div class="card-head">
+    <section class="section">
+        <div class="section-head">
             <h3>{m.label}{perMinute && m.perMinute ? " per minute" : ""}</h3>
-            <label class="check">
+            <label class="check small">
                 <input type="checkbox" bind:checked={perMinute} />
                 Per minute
             </label>
         </div>
-        <div class="segmented">
+        <div class="segmented metrics">
             {#each Object.entries(METRICS) as [key, def]}
-                <button class:selected={metric === key} on:click={() => (metric = key)}>{def.label}</button>
+                <button class:active={metric === key} aria-pressed={metric === key}
+                        on:click={() => (metric = key)}>{def.label}</button>
             {/each}
         </div>
         {#if m.diverging && !values.some((v) => v != null)}
@@ -140,7 +146,7 @@
             </p>
         {:else}
             {#if statFit}
-                <p class="muted small trend">Average {statFormat(mean(values))}, {trendText(statFit, (v) => signed(v, statDigits || 1))}</p>
+                <p class="muted small">Average {statFormat(mean(values))}, {trendText(statFit, (v) => signed(v, statDigits || 1))}</p>
             {/if}
             <LineChart series={statSeries} yFormat={statFormat} zeroLine={m.diverging} tooltipTitle={title} />
             {#if m.diverging}
@@ -153,25 +159,28 @@
     </section>
 {/if}
 
-<section class="card">
-    <div class="card-head">
+<section class="section">
+    <div class="section-head">
         <h3>Rank and MMR guess</h3>
         <div class="segmented">
-            <button class:selected={rankQueue === 420} on:click={() => (rankQueue = 420)}>Solo/Duo</button>
-            <button class:selected={rankQueue === 440} on:click={() => (rankQueue = 440)}>Flex</button>
+            <button class:active={rankQueue === 420} aria-pressed={rankQueue === 420} on:click={() => (rankQueue = 420)}>Solo/Duo</button>
+            <button class:active={rankQueue === 440} aria-pressed={rankQueue === 440} on:click={() => (rankQueue = 440)}>Flex</button>
         </div>
     </div>
     {#if !rankShown.length}
-        <p class="muted">
-            No {queueName(rankQueue)} games with an LP change yet. LP is read before and after each
-            game while Match Stats is on; imported games have none.
-        </p>
+        <div class="empty inline">
+            <div class="empty-icon"><TrendingUp size={16} aria-hidden="true" /></div>
+            <p>
+                No {queueName(rankQueue)} games with an LP change yet. LP is read before and after each
+                game while Match Stats is on; imported games have none.
+            </p>
+        </div>
     {:else}
-        <div class="tiles inline">
+        <div class="tiles">
             <div class="tile">
                 <span class="tile-label">Rank now</span>
                 <span class="tile-value small-value">{rankLabel(latestRank.rank)}</span>
-                <span class="tile-sub">{signed(lpNet)} LP over {rankShown.length} games</span>
+                <span class="tile-sub"><span class:pos={lpNet > 0} class:neg={lpNet < 0}>{signed(lpNet)} LP</span> over {rankShown.length} games</span>
             </div>
             <div class="tile">
                 <span class="tile-label">MMR guess</span>
@@ -183,13 +192,13 @@
             <div class="tile">
                 <span class="tile-label">LP per win / loss</span>
                 <span class="tile-value small-value">
-                    +{num(latestRank.avgGain, 0)} / −{num(latestRank.avgLoss, 0)}
+                    <span class="win-text">+{num(latestRank.avgGain, 0)}</span> / <span class="loss-text">−{num(latestRank.avgLoss, 0)}</span>
                 </span>
                 <span class="tile-sub">last {MMR_WINDOW} games</span>
             </div>
         </div>
         {#if rankFit}
-            <p class="muted small trend">Rank {trendText(rankFit, (v) => `${signed(v, 0)} LP`)}</p>
+            <p class="muted small">Rank {trendText(rankFit, (v) => `${signed(v, 0)} LP`)}</p>
         {/if}
         <LineChart series={rankChart} yDomain={rankDomain} left={92}
                    yTicks={(lo, hi) => rankTicks(lo, hi)} yFormat={(v) => rankLabel(v, false)}
@@ -203,35 +212,39 @@
 </section>
 
 {#if games.length}
-    <section class="card">
-        <h3>Recent games</h3>
+    <section class="section">
+        <div class="section-head"><h3>Recent games</h3></div>
         <div class="table-wrap">
-            <table>
+            <table class="table">
                 <thead>
                 <tr>
                     <th>Date</th><th>Queue</th><th>Position</th><th>Champion</th><th>Result</th>
-                    <th class="n">K / D / A</th><th class="n">CS</th><th class="n">Gold</th>
-                    <th class="n">vs opp.</th><th class="n">LP</th><th></th>
+                    <th class="num">K / D / A</th><th class="num">CS</th><th class="num">Gold</th>
+                    <th class="num">vs opp.</th><th class="num">LP</th><th><span class="sr-only">Remove</span></th>
                 </tr>
                 </thead>
                 <tbody>
                 {#each recent as g (g.gameId)}
+                    {@const gd = g.opponent ? g.me.gold - g.opponent.gold : null}
                     <tr>
-                        <td>{date(g.playedAt)}</td>
+                        <td class="muted">{date(g.playedAt)}</td>
                         <td>{queueName(g.queueId)}</td>
                         <td>{g.position ? POSITIONS[g.position] : "–"}</td>
                         <td>
                             {champ(g.me.championId)}
                             {#if g.opponent}<span class="muted"> vs {champ(g.opponent.championId)}</span>{/if}
                         </td>
-                        <td><span class="result" class:win={g.win}>{g.win ? "Win" : "Loss"}</span></td>
-                        <td class="n">{g.me.kills} / {g.me.deaths} / {g.me.assists}</td>
-                        <td class="n">{g.me.cs}</td>
-                        <td class="n">{g.me.gold.toLocaleString()}</td>
-                        <td class="n">{g.opponent ? signed(g.me.gold - g.opponent.gold) : "–"}</td>
-                        <td class="n">{g.lp ? signed(g.lp.delta) : "–"}</td>
-                        <td><button class="link" title="Remove this game from the stats"
-                                    on:click={() => remove(g.gameId)}>×</button></td>
+                        <td><span class="result" class:win-text={g.win} class:loss-text={!g.win}>{g.win ? "Win" : "Loss"}</span></td>
+                        <td class="num">{g.me.kills} / {g.me.deaths} / {g.me.assists}</td>
+                        <td class="num">{g.me.cs}</td>
+                        <td class="num">{g.me.gold.toLocaleString()}</td>
+                        <td class="num" class:pos={gd > 0} class:neg={gd < 0}>{gd == null ? "–" : signed(gd)}</td>
+                        <td class="num" class:pos={g.lp?.delta > 0} class:neg={g.lp?.delta < 0}>{g.lp ? signed(g.lp.delta) : "–"}</td>
+                        <td class="action">
+                            <button class="btn btn-ghost btn-icon btn-sm" title="Remove this game from the stats"
+                                    aria-label="Remove this game from the stats"
+                                    on:click={() => remove(g.gameId)}><Trash2 size={14} strokeWidth={2} aria-hidden="true" /></button>
+                        </td>
                     </tr>
                 {/each}
                 </tbody>
@@ -239,3 +252,43 @@
         </div>
     </section>
 {/if}
+
+<style>
+    .tiles {
+        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    }
+    /* long values (rank names, K / D / A) one step down so they fit a tile */
+    .tile-value.small-value {
+        font-size: var(--fs-h2);
+        line-height: 1.2;
+    }
+    .section > p {
+        margin: 0;
+    }
+    .metrics {
+        flex-wrap: wrap;
+        align-self: flex-start;
+    }
+    .table-wrap {
+        overflow-x: auto;
+    }
+    .table td {
+        white-space: nowrap;
+    }
+    .result {
+        font-weight: 600;
+    }
+    .action {
+        width: 1%;
+        text-align: right;
+        padding-top: 0;
+        padding-bottom: 0;
+    }
+    .action .btn {
+        opacity: 0.6;
+    }
+    tr:hover .action .btn,
+    .action .btn:focus-visible {
+        opacity: 1;
+    }
+</style>

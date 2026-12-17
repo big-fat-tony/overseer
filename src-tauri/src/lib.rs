@@ -5,9 +5,11 @@ pub mod domain;
 use crate::application::dev_flag::DevFlag;
 use crate::application::dodge_commands::*;
 use crate::application::features::dodge_timer::service::DodgeTimerService;
+use crate::application::features::hud::service::HudService;
 use crate::application::features::match_stats::service::MatchStatsService;
 use crate::application::features::recorder::status::RecorderStatus;
 use crate::application::features::youtube::service::YouTubeService;
+use crate::application::hud_commands::*;
 use crate::application::league_lifetime_manager::LeagueLifetimeManager;
 use crate::application::match_stats_commands::*;
 use crate::application::recorder_commands::*;
@@ -140,6 +142,13 @@ fn setup_services(
     );
 
     let dodge_timer = DodgeTimerService::new(lcu_api.clone(), store.clone());
+    let hud_champions = Arc::new(resolver.clone());
+    let hud = HudService::new(
+        app.handle().clone(),
+        app.path().app_data_dir()?.join("hud-notes.json"),
+        hud_champions.clone(),
+        hud_champions,
+    );
 
     let registry = FeatureRegistry::new(
         league_pub.clone(),
@@ -154,6 +163,7 @@ fn setup_services(
         match_stats.clone(),
         youtube.clone(),
         dodge_timer.clone(),
+        hud.clone(),
     );
 
     let feature_manager = Arc::new(FeatureManager::new(registry, store.clone()));
@@ -171,6 +181,7 @@ fn setup_services(
     app.manage(match_stats);
     app.manage(youtube);
     app.manage(dodge_timer);
+    app.manage(hud);
     app.manage(ItemCatalog::new(dd_api_for_items));
 
     Ok(())
@@ -217,6 +228,7 @@ pub fn run() {
             recorder_default_folder,
             reveal_in_explorer,
             open_log_folder,
+            default_pick_conditions,
             list_match_stats,
             import_match_history,
             delete_match_stat,
@@ -238,7 +250,11 @@ pub fn run() {
             youtube_remove,
             dodge_timer_status,
             dodge_timer_add,
-            dodge_timer_remove
+            dodge_timer_remove,
+            hud_notes_names,
+            hud_current,
+            hud_dry_run,
+            hud_hide
         ])
         .setup(move |app| setup_services(app, league_pub, ingame_pub))
         .build(tauri::generate_context!())

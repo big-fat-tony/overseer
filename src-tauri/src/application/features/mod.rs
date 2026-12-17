@@ -1,4 +1,5 @@
 pub(crate) mod dodge_timer;
+pub(crate) mod hud;
 pub(crate) mod ingame_log;
 pub(crate) mod league_log;
 pub(crate) mod match_ready;

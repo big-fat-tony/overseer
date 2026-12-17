@@ -11,6 +11,8 @@ pub struct Traits {
     /// Stands in front: tanks and fighters.
     pub frontline: bool,
     pub tank: bool,
+    /// Tagged Marksman: usually the bot laner.
+    pub marksman: bool,
 }
 
 /// Champions with lockdown that Data Dragon doesn't tag as tanks.
@@ -66,6 +68,7 @@ pub fn classify(name: &str, tags: &[String]) -> Traits {
         dive,
         frontline: tank || has("Fighter"),
         tank,
+        marksman: has("Marksman"),
     }
 }
 
@@ -86,7 +89,8 @@ mod tests {
                 cc: true,
                 dive: false,
                 frontline: true,
-                tank: true
+                tank: true,
+                marksman: false,
             }
         );
     }
@@ -107,6 +111,7 @@ mod tests {
     #[test]
     fn marksmen_tagged_assassin_do_not_dive() {
         assert!(!classify("Twitch", &tags(&["Marksman", "Assassin"])).dive);
+        assert!(classify("Twitch", &tags(&["Marksman", "Assassin"])).marksman);
     }
 
     #[test]

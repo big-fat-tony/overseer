@@ -3,6 +3,7 @@
     import { listChampions } from "$lib/commands.js"
 
     export let selectedChampions = []
+    export let placeholder = "Assign to champions..."
 
     let champions = []
     let query = ""
@@ -53,7 +54,7 @@
                 bind:value={query}
                 on:input={search}
                 on:focus={() => open = true}
-                placeholder="Assign to champions..."
+                {placeholder}
         />
 
         {#if open}

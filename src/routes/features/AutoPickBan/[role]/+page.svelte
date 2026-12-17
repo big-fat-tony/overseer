@@ -3,6 +3,8 @@
     import { goto } from "$app/navigation";
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js";
     import RoleCard from "$lib/components/autopickban/RoleCard.svelte";
+    import DraftConditions from "$lib/components/autopickban/DraftConditions.svelte";
+    import { defaultPickConditions } from "$lib/commands.js";
 
     const { settings, loaded, saveSetting } = useFeatureSettings("AutoPickBan");
 
@@ -10,6 +12,10 @@
     let pick = {};
     let ban = {};
     let banByPick = {};
+    /** Every role's conditions: the saved ones, or the built-in defaults until any are saved. */
+    let conditions = {};
+    let defaults = {};
+    defaultPickConditions().then((d) => (defaults = d ?? {}));
 
     $: role = $page.params.role;
 
@@ -17,6 +23,7 @@
         pick = $settings.pickPreferences ?? {};
         ban = $settings.banPreferences ?? {};
         banByPick = $settings.banByPick ?? {};
+        conditions = $settings.pickConditions ?? defaults;
     }
 
     const updatePick = (role, data) => {
@@ -32,6 +39,12 @@
     const updateBanByPick = (role, data) => {
         banByPick = { ...banByPick, [role]: data };
         saveSetting("banByPick", banByPick);
+    };
+
+    // Saves every role's conditions at once: the setting replaces the defaults as a whole.
+    const updateConditions = (role, data) => {
+        conditions = { ...conditions, [role]: data };
+        saveSetting("pickConditions", conditions);
     };
 
     const goBack = () => goto("/features/AutoPickBan");
@@ -57,6 +70,13 @@
                     on:updateBanByPick={(e) => updateBanByPick(role, e.detail)}
             />
         </div>
+
+        <DraftConditions
+                picks={pick[role] ?? []}
+                conditions={conditions[role] ?? {}}
+                ignored={$settings.ignorePickConditions ?? false}
+                on:update={(e) => updateConditions(role, e.detail)}
+        />
 
     </div>
 {/if}

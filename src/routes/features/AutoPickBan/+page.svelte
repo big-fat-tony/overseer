@@ -57,6 +57,14 @@
                        on:change={() => saveSetting("banDelayMs", Math.round(banDelay * 1000))} />
                 <span class="t-value">{banDelay ? `${banDelay} s` : "none"}</span>
             </label>
+            <label class="force">
+                <input type="checkbox" checked={$settings.ignorePickConditions ?? false}
+                       on:change={(e) => saveSetting("ignorePickConditions", e.currentTarget.checked)} />
+                <span>
+                    <strong>Force list order</strong>
+                    <small>Pick the first free champion in your list and ignore the draft conditions.</small>
+                </span>
+            </label>
             <p class="t-note">Hovering waits from the start of the planning phase, picks and bans from the start of
                 your turn. It always locks in at least 3 seconds before the
                 timer runs out, and picks what fits the champ select as it is by then.</p>
@@ -127,6 +135,23 @@
         grid-template-columns: 170px 1fr 60px;
         align-items: center;
         gap: 12px;
+    }
+
+    .timing label.force {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        cursor: pointer;
+    }
+
+    .force span {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .force small {
+        opacity: .7;
+        font-size: .8rem;
     }
 
     .t-value {

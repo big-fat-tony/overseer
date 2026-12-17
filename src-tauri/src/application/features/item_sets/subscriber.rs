@@ -63,9 +63,17 @@ impl LeagueEventSubscriber for ItemSetsSubscriber {
                 }
             }
 
+            let mut ally_names = Vec::new();
+            for id in ally_champion_ids(&session) {
+                if let Some(name) = resolver.resolve_name(id).await {
+                    ally_names.push(name);
+                }
+            }
+
             let ctx = SpellContext {
                 game_id: session.get("gameId").and_then(Value::as_i64).unwrap_or(0),
                 enemy_names,
+                ally_names,
                 current: local_spells(&session),
             };
             builds
@@ -115,6 +123,23 @@ fn enemy_champion_ids(session: &Value) -> Vec<i32> {
     ids
 }
 
+/// Teammates' champions other than ours: locked in, or else hovered.
+fn ally_champion_ids(session: &Value) -> Vec<i32> {
+    let me = session.get("localPlayerCellId").and_then(Value::as_i64);
+    session
+        .get("myTeam")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|p| p.get("cellId").and_then(Value::as_i64) != me)
+        .filter_map(|p| {
+            let id = |k: &str| p.get(k).and_then(Value::as_i64).filter(|&id| id > 0);
+            id("championId").or_else(|| id("championPickIntent"))
+        })
+        .map(|id| id as i32)
+        .collect()
+}
+
 fn local_spells(session: &Value) -> [i32; 2] {
     let cell = session.get("localPlayerCellId").and_then(Value::as_i64);
     let me = session
@@ -160,5 +185,19 @@ mod tests {
 
         assert_eq!(enemy_champion_ids(&session), vec![89, 238]);
         assert_eq!(local_spells(&session), [7, 4]);
+    }
+
+    #[test]
+    fn reads_allies_locked_or_hovered_but_not_us() {
+        let session = json!({
+            "localPlayerCellId": 2,
+            "myTeam": [
+                { "cellId": 1, "championId": 201 },
+                { "cellId": 2, "championId": 804 },
+                { "cellId": 3, "championId": 0, "championPickIntent": 117 },
+                { "cellId": 4, "championId": 0, "championPickIntent": 0 }
+            ]
+        });
+        assert_eq!(ally_champion_ids(&session), vec![201, 117]);
     }
 }

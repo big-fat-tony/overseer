@@ -39,10 +39,10 @@
     // Summoner spells: a default pair, swapped by the first rule whose champions are on the enemy team.
     let spellsOn = !!existingBuild?.summoner_spells
     let defaultSpells = existingBuild?.summoner_spells?.default ?? [21, 4]
-    let spellRules = (existingBuild?.summoner_spells?.rules ?? []).map(r => ({ key: key(), ...r }))
+    let spellRules = (existingBuild?.summoner_spells?.rules ?? []).map(r => ({ key: key(), minCount: 1, with: [], ...r }))
 
     function addRule() {
-        spellRules = [...spellRules, { key: key(), spells: [1, 4], vs: [], note: "" }]
+        spellRules = [...spellRules, { key: key(), spells: [1, 4], vs: [], minCount: 1, with: [], note: "" }]
     }
 
     function removeRule(ruleKey) {
@@ -136,8 +136,14 @@
                 ? {
                     default: defaultSpells,
                     rules: spellRules
-                        .filter(r => r.vs.length > 0)
-                        .map(({ spells, vs, note }) => ({ spells, vs, note: note.trim() }))
+                        .filter(r => r.vs.length > 0 || r.with.length > 0)
+                        .map(({ spells, vs, minCount, with: allies, note }) => ({
+                            spells,
+                            vs,
+                            minCount: Math.max(1, Number(minCount) || 1),
+                            with: allies,
+                            note: note.trim(),
+                        }))
                 }
                 : null
         })
@@ -206,15 +212,22 @@
                         <button type="button" title="Check this rule later" disabled={index === spellRules.length - 1} on:click={() => moveRule(index, 1)}>▼</button>
                         <button type="button" title="Remove rule" on:click={() => removeRule(rule.key)}>✕</button>
                     </header>
-                    <span class="label">when the enemy team has any of:</span>
-                    <ChampionPicker bind:selectedChampions={rule.vs} />
+                    <span class="label">
+                        when the enemy team has at least
+                        <input class="count" type="number" min="1" max="5" bind:value={rule.minCount} aria-label="How many" />
+                        of:
+                    </span>
+                    <ChampionPicker bind:selectedChampions={rule.vs} placeholder="Add enemies... (empty: any team)" />
+                    <span class="label">and our team has any of (empty: no condition):</span>
+                    <ChampionPicker bind:selectedChampions={rule.with} placeholder="Add allies, e.g. Braum for Ghost..." />
                 </div>
             {/each}
 
             <button type="button" class="add-block" on:click={addRule}>+ Add rule</button>
 
             <p class="hint">
-                Set in champ select and changed as enemies lock in. Rules are checked top to bottom; the first match wins.
+                Set in champ select and changed as champions lock in. Rules are checked top to bottom; the first match wins.
+                Use a count for team-wide threats: Cleanse against 2+ hard CC, Exhaust against 2+ divers.
                 The spell already on your D or F key stays there, and a change you make by hand isn't undone.
             </p>
         {/if}
@@ -376,6 +389,16 @@
     .rule header {
         flex-wrap: wrap;
         margin-bottom: 0;
+    }
+
+    .rule .count {
+        width: 3.2em;
+        margin: 0 0.3em;
+        padding: 2px 4px;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
     }
 
     .rule .label,

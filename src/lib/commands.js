@@ -159,3 +159,23 @@ export function dodgeTimerRemove(puuid, at) {
 export function openLogFolder() {
     return invoke("open_log_folder");
 }
+
+export function defaultPickConditions() {
+    return invoke("default_pick_conditions");
+}
+
+export function hudNotesNames() {
+    return invoke("hud_notes_names");
+}
+
+export function hudCurrent() {
+    return invoke("hud_current");
+}
+
+export function hudDryRun(own, allySupport, enemyAdc, enemySupport, phase) {
+    return invoke("hud_dry_run", { own, allySupport, enemyAdc, enemySupport, phase });
+}
+
+export function hudHide() {
+    return invoke("hud_hide");
+}

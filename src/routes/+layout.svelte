@@ -16,13 +16,18 @@
     let channel = null
     update.channel.subscribe(x => channel = x)
 
-    initLogsListener()
-    features.refresh()
-    update.check()
-    update.loadChannel()
-    // a nightly can land any time: look again every few minutes
-    setInterval(() => update.check(), 5 * 60 * 1000)
-    version.load()
+    // The in-game HUD is its own window: just the page, none of the app around it.
+    const hud = window.location.pathname.startsWith('/hud')
+
+    if (!hud) {
+        initLogsListener()
+        features.refresh()
+        update.check()
+        update.loadChannel()
+        // a nightly can land any time: look again every few minutes
+        setInterval(() => update.check(), 5 * 60 * 1000)
+        version.load()
+    }
 
     $: path = $page.url.pathname
     $: on = (id) => $features.find((f) => f.id === id)?.enabled
@@ -30,6 +35,9 @@
     $: nested = path.split('/').filter(Boolean).length > 2
 </script>
 
+{#if hud}
+    <slot />
+{:else}
 <div class="shell">
     <aside class="sidebar">
         <a class="brand" href="/">Overseer</a>
@@ -71,6 +79,7 @@
         </div>
     </main>
 </div>
+{/if}
 
 <style>
     .shell {

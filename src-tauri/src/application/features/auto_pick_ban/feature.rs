@@ -182,6 +182,13 @@ impl Feature for AutoPickBanFeature {
             self.apply_pick_conditions(c);
         }
 
+        if let Some(on) = settings
+            .get("ignorePickConditions")
+            .and_then(Value::as_bool)
+        {
+            self.pick_conditions.set_ignored(on);
+        }
+
         if let Some(b) = settings.get("banPreferences") {
             self.apply_ban_settings(b);
         }

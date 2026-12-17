@@ -21,6 +21,8 @@ pub struct ItemBuildManager {
 pub struct SpellContext {
     pub game_id: i64,
     pub enemy_names: Vec<String>,
+    /// Teammates' champions, locked or hovered.
+    pub ally_names: Vec<String>,
     pub current: [i32; 2],
 }
 
@@ -125,7 +127,7 @@ impl ItemBuildManager {
         else {
             return;
         };
-        let Some(wanted) = plan.decide(&ctx.enemy_names) else {
+        let Some(wanted) = plan.decide(&ctx.enemy_names, &ctx.ally_names) else {
             log::warn!("ItemSets: summoner spells for {champion} are not a valid pair");
             return;
         };
@@ -149,9 +151,10 @@ impl ItemBuildManager {
             .await
         {
             Ok(_) => log::info!(
-                "ItemSets: summoner spells {:?} for {champion} vs {:?}",
+                "ItemSets: summoner spells {:?} for {champion} vs {:?} with {:?}",
                 slots,
-                ctx.enemy_names
+                ctx.enemy_names,
+                ctx.ally_names
             ),
             Err(e) => {
                 log::error!("ItemSets: could not set summoner spells: {e}");

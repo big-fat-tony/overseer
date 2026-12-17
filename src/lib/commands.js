@@ -155,3 +155,7 @@ export function dodgeTimerAdd(puuid = null, name = null, queueId = null) {
 export function dodgeTimerRemove(puuid, at) {
     return invoke("dodge_timer_remove", { puuid, at });
 }
+
+export function openLogFolder() {
+    return invoke("open_log_folder");
+}

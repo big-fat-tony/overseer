@@ -17,11 +17,6 @@ impl IngameEventLogSubscriber {
 #[async_trait]
 impl IngameEventSubscriber for IngameEventLogSubscriber {
     async fn on_ingame_event(&self, event: &Value) {
-        let entry = LogEntry {
-            source: "ingame".into(),
-            payload: event.clone(),
-        };
-
-        let _ = self.log_pub.publish(entry);
+        self.log_pub.publish(LogEntry::new("ingame", event.clone()));
     }
 }

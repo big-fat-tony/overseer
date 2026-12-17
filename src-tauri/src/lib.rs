@@ -31,6 +31,7 @@ use crate::domain::league_event_publisher::LeagueEventPublisher;
 
 use crate::adapters::outbound::data_dragon_api::DataDragonApiAdapter;
 use crate::adapters::outbound::data_dragon_champion_resolver::DataDragonChampionResolver;
+use crate::adapters::outbound::jsonl_log_writer::JsonlLogWriter;
 use crate::adapters::outbound::lcu_api::LcuApiAdapter;
 use crate::adapters::outbound::tauri_log_publisher::TauriLogPublisherAdapter;
 
@@ -117,7 +118,10 @@ fn setup_services(
     let dd_api = Arc::new(DataDragonApiAdapter::new());
     let dd_api_for_items: Arc<dyn domain::ports::DataDragonApiPort> = dd_api.clone();
     let resolver = DataDragonChampionResolver::new(dd_api.clone());
-    let log_pub = TauriLogPublisherAdapter::new(app.handle().clone());
+    let log_pub = TauriLogPublisherAdapter::new(
+        app.handle().clone(),
+        JsonlLogWriter::start(app.path().app_data_dir()?.join("logs")),
+    );
     let recorder_status = Arc::new(RecorderStatus::new());
     let match_stats = MatchStatsService::new(
         lcu_api.clone(),
@@ -212,6 +216,7 @@ pub fn run() {
             recorder_status,
             recorder_default_folder,
             reveal_in_explorer,
+            open_log_folder,
             list_match_stats,
             import_match_history,
             delete_match_stat,

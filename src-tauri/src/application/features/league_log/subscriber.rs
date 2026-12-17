@@ -21,11 +21,6 @@ impl LeagueEventSubscriber for LeagueLogSubscriber {
             "data": event.data,
         });
 
-        let entry = LogEntry {
-            source: "league".into(),
-            payload: json,
-        };
-
-        self.log_pub.publish(entry);
+        self.log_pub.publish(LogEntry::new("league", json));
     }
 }

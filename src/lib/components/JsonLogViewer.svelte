@@ -1,62 +1,76 @@
 <script>
+    import { openLogFolder } from "$lib/commands.js"
+
+    /** Newest first, each with its JSON already as `text` and lowercased as `lower`. */
     export let entries = []
 
-    let processed = []
+    // Only this many are drawn at a time: drawing thousands of JSON blocks is what made
+    // the page lag. "Show more" draws the next page.
+    const PAGE = 50
+
+    let input = ""
     let query = ""
+    let shown = PAGE
+    let paused = false
+    let frozen = []
+    let debounce
 
-    function enrich(list) {
-        return list.map(e => ({
-            ...e,
-            clientTs: e.clientTs ?? Date.now()
-        }))
+    // Searching on every keystroke would re-filter while you type.
+    $: {
+        clearTimeout(debounce)
+        const next = input.trim().toLowerCase()
+        debounce = setTimeout(() => {
+            query = next
+            shown = PAGE
+        }, 150)
     }
 
-    $: processed = enrich(entries)
-
-    function match(entry, text) {
-        if (!text) return true
-        const t = text.toLowerCase()
-        return (
-            entry.source?.toLowerCase().includes(t) ||
-            String(entry.clientTs).includes(t) ||
-            JSON.stringify(entry.payload).toLowerCase().includes(t)
-        )
+    function togglePause() {
+        paused = !paused
+        if (paused) frozen = entries
     }
 
-    $: filtered = processed.filter(e => match(e, query))
+    $: source = paused ? frozen : entries
+    $: filtered = query ? source.filter(e => e.lower.includes(query)) : source
+    $: visible = filtered.slice(0, shown)
 </script>
 
 <section class="log-view">
     <div class="controls">
         <input
                 type="text"
-                bind:value={query}
+                bind:value={input}
                 placeholder="Search logs…"
                 class="search"
         />
 
         <div class="count">
-            {filtered.length} / {processed.length}
+            {filtered.length} / {source.length}
         </div>
+
+        <button class="btn" on:click={togglePause}>{paused ? "Resume" : "Pause"}</button>
+        <button class="btn" on:click={() => openLogFolder()}>Open log folder</button>
     </div>
 
     <div class="log-container">
         {#if filtered.length === 0}
             <div class="empty">No matching entries.</div>
         {:else}
-            {#each filtered as entry, i}
+            {#each visible as entry (entry.id)}
                 <div class="log-line">
                     <div class="line-meta">
-                        <span class="idx">#{i + 1}</span>
-                        <span class="ts">{new Date(entry.clientTs).toLocaleTimeString()}</span>
+                        <span class="ts">{new Date(entry.ts).toLocaleTimeString()}</span>
                         <span class="src">{entry.source}</span>
                     </div>
 
-                    <pre class="json">
-{JSON.stringify(entry.payload, null, 2)}
-                    </pre>
+                    <pre class="json">{entry.text}</pre>
                 </div>
             {/each}
+            {#if filtered.length > shown}
+                <button class="btn more" on:click={() => (shown += PAGE)}>
+                    Show {Math.min(PAGE, filtered.length - shown)} more
+                </button>
+            {/if}
         {/if}
     </div>
 </section>
@@ -134,9 +148,23 @@
         font-weight: 500;
     }
 
-    .idx {
-        color: var(--accent);
-        font-weight: 600;
+    .btn {
+        padding: 8px 12px;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
+        cursor: pointer;
+        white-space: nowrap;
+    }
+
+    .btn:hover {
+        border-color: var(--accent);
+    }
+
+    .more {
+        display: block;
+        margin: 12px auto 0;
     }
 
     .json {

@@ -194,6 +194,8 @@ pub struct YouTubeService {
     /// The next upload's edit, made while `current` uploads.
     preparing: Mutex<Option<Progress>>,
     preparing_path: Mutex<Option<String>>,
+    /// Recordings edited before their LP change was known; their thumbnail is drawn again.
+    early_edits: Mutex<std::collections::HashSet<String>>,
     cancel: Mutex<Option<String>>,
     running: AtomicBool,
     wake: Notify,
@@ -255,6 +257,7 @@ impl YouTubeService {
             current: Mutex::new(None),
             preparing: Mutex::new(None),
             preparing_path: Mutex::new(None),
+            early_edits: Mutex::new(Default::default()),
             cancel: Mutex::new(None),
             running: AtomicBool::new(false),
             wake: Notify::new(),
@@ -1047,6 +1050,31 @@ impl YouTubeService {
             Lookup::Found { lp_pending, .. } => *lp_pending,
         };
         if waiting && age < LP_WAIT && entry.bytes_sent == 0 && entry.session_uri.is_none() {
+            // only the title and thumbnail need the LP change: edit the recording now, so it can
+            // be reviewed edited right after the game, and draw the thumbnail again at upload
+            if let Lookup::Found { game_id, .. } = lookup {
+                if self.config().edit_video
+                    && entry.edit.is_none()
+                    && mark.is_none()
+                    && self.game_data(game_id).await.is_ok()
+                {
+                    let in_place = self.config().edit_in_place();
+                    let mut early = info.clone();
+                    match self
+                        .edited(path, &entry, &mut early, &lookup, None, in_place)
+                        .await
+                    {
+                        Ok(Some(_)) => {
+                            log::info!("youtube: edited {path} before its LP change is known");
+                            self.early_edits.lock_or_recover().insert(path.to_string());
+                        }
+                        Ok(None) => {}
+                        Err(EditWait::Later(m) | EditWait::Soon(m) | EditWait::Failed(m)) => {
+                            log::info!("youtube: early edit of {path} not made: {m}")
+                        }
+                    }
+                }
+            }
             self.edit_book(|b| b.defer(path, "Waiting for the game's LP change", now() + 20));
             return None;
         }
@@ -1078,7 +1106,25 @@ impl YouTubeService {
                 .edited(path, &entry, &mut info, &lookup, mark, in_place)
                 .await
             {
-                Ok(Some(e)) => upload_file = PathBuf::from(&e.file),
+                Ok(Some(e)) => {
+                    upload_file = PathBuf::from(&e.file);
+                    // edited before the LP change was known: its thumbnail lacks it
+                    if self.early_edits.lock_or_recover().remove(path) && e.thumb.is_some() {
+                        let title = metadata::title(&info);
+                        if let Some(thumb) = self.thumbnail_only(path, &info, &lookup, &title).await
+                        {
+                            self.edit_book(|b| {
+                                if let Some(x) =
+                                    b.entries.iter_mut().find(|x| same_path(&x.path, path))
+                                {
+                                    if let Some(ed) = x.edit.as_mut() {
+                                        ed.thumb = Some(thumb.clone());
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
                 Ok(None) => {}
                 Err(EditWait::Later(m)) => {
                     self.edit_book(|b| b.defer(path, &m, now() + 10 * 60));

@@ -21,6 +21,10 @@ const RANKED_STATS: &str = "/lol-ranked/v1/current-ranked-stats";
 const IMPORT_EVERY: Duration = Duration::from_secs(30 * 60);
 /// How long after a game to look again, for a timeline the client had not made yet.
 const IMPORT_AFTER_GAME: Duration = Duration::from_secs(5 * 60);
+/// A game recorded without its timeline is looked at again this often, for this long, so its
+/// timeline (and the mistakes found in it) shows up soon after the game.
+const TIMELINE_EVERY: Duration = Duration::from_secs(60);
+const TIMELINE_FOR: Duration = Duration::from_secs(20 * 60);
 
 /// What is known about the game in progress.
 #[derive(Default)]
@@ -40,6 +44,8 @@ pub struct MatchStatsService {
     importing: tokio::sync::Mutex<()>,
     /// When the background import should run next, sooner than `IMPORT_EVERY`.
     import_at: Mutex<Option<Instant>>,
+    /// Games just recorded without their timeline, and when.
+    awaiting_timeline: Mutex<Vec<(i64, Instant)>>,
 }
 
 impl MatchStatsService {
@@ -51,6 +57,7 @@ impl MatchStatsService {
             finished: Mutex::new(HashSet::new()),
             importing: tokio::sync::Mutex::new(()),
             import_at: Mutex::new(None),
+            awaiting_timeline: Mutex::new(Vec::new()),
         })
     }
 
@@ -188,10 +195,10 @@ impl MatchStatsService {
         let mut record = None;
         for attempt in 0..36 {
             if let Ok(game) = self.api.get(&path).await {
-                // The timeline can lag behind the game; after two minutes, record without it
-                // (Import fills it in later).
+                // The timeline can lag behind the game; after half a minute, record without it
+                // so the game shows at once (the background import fills it in, every minute).
                 let timeline = self.timeline(game_id).await;
-                if timeline.is_none() && attempt < 24 {
+                if timeline.is_none() && attempt < 6 {
                     sleep(Duration::from_secs(5)).await;
                     continue;
                 }
@@ -228,6 +235,12 @@ impl MatchStatsService {
         let remake = record.remake;
         if let Err(e) = self.store.upsert(&record) {
             return log::error!("MatchStats: could not save game {game_id}: {e}");
+        }
+        if record.timeline.is_none() && !remake {
+            self.awaiting_timeline
+                .lock()
+                .unwrap()
+                .push((game_id, Instant::now()));
         }
 
         // LP or placement: wait for the ranked queue's game count to move, then compare.
@@ -288,14 +301,30 @@ impl MatchStatsService {
                     .lock()
                     .unwrap()
                     .is_some_and(|t| Instant::now() >= t);
+                let timeline_due = {
+                    let mut waiting = self.awaiting_timeline.lock().unwrap();
+                    waiting.retain(|(_, at)| at.elapsed() < TIMELINE_FOR);
+                    !waiting.is_empty()
+                        && last
+                            .as_ref()
+                            .is_none_or(|(_, at)| at.elapsed() >= TIMELINE_EVERY)
+                };
                 let due = match &last {
-                    Some((p, at)) => *p != puuid || at.elapsed() >= IMPORT_EVERY || soon,
+                    Some((p, at)) => {
+                        *p != puuid || at.elapsed() >= IMPORT_EVERY || soon || timeline_due
+                    }
                     None => true,
                 };
                 if due {
                     *self.import_at.lock().unwrap() = None;
                     if let Err(e) = self.import_history().await {
                         log::warn!("MatchStats: automatic import: {e:#}");
+                    }
+                    if let Ok(missing) = self.store.without_timeline() {
+                        self.awaiting_timeline
+                            .lock()
+                            .unwrap()
+                            .retain(|(id, _)| missing.contains(id));
                     }
                     last = Some((puuid, Instant::now()));
                 }

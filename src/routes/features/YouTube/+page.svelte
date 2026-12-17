@@ -413,6 +413,17 @@
                         {#if status.current.bytesPerSec > 0}· {(status.current.bytesPerSec / 1024 ** 2).toFixed(1)} MB/s{/if}
                     </div>
                 </div>
+            {/if}
+            {#if status.preparing}
+                <div class="progress-box">
+                    <div class="row center">
+                        <span class="muted small">Next:</span>
+                        <strong class="grow ellipsis" title={status.preparing.title}>{status.preparing.title}</strong>
+                    </div>
+                    <div class="muted small">{status.preparing.stage ?? "Getting it ready"}</div>
+                </div>
+            {/if}
+            {#if status.current || status.preparing}
             {:else if status.pausedForGame && status.queued > 0}
                 <div class="muted">Uploads paused while a game is recorded ({status.queued} waiting).</div>
             {:else if status.queued > 0}

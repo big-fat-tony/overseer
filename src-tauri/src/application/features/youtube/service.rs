@@ -130,6 +130,8 @@ pub struct YouTubeStatus {
     pub paused_for_game: bool,
     pub queued: usize,
     pub current: Option<Progress>,
+    /// The next upload's edit, while `current` uploads.
+    pub preparing: Option<Progress>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -189,6 +191,9 @@ pub struct YouTubeService {
     sign_in_url: Mutex<Option<String>>,
     message: Mutex<Option<String>>,
     current: Mutex<Option<Progress>>,
+    /// The next upload's edit, made while `current` uploads.
+    preparing: Mutex<Option<Progress>>,
+    preparing_path: Mutex<Option<String>>,
     cancel: Mutex<Option<String>>,
     running: AtomicBool,
     wake: Notify,
@@ -248,6 +253,8 @@ impl YouTubeService {
             sign_in_url: Mutex::new(None),
             message: Mutex::new(None),
             current: Mutex::new(None),
+            preparing: Mutex::new(None),
+            preparing_path: Mutex::new(None),
             cancel: Mutex::new(None),
             running: AtomicBool::new(false),
             wake: Notify::new(),
@@ -361,6 +368,7 @@ impl YouTubeService {
             paused_for_game: self.recorder.busy() && !cfg.while_playing,
             queued,
             current: self.current.lock_or_recover().clone(),
+            preparing: self.preparing.lock_or_recover().clone(),
         }
     }
 
@@ -967,7 +975,14 @@ impl YouTubeService {
                 None
             };
             if let Some(path) = next {
-                self.upload_one(&path, &stop).await;
+                let done = AtomicBool::new(false);
+                tokio::join!(
+                    async {
+                        self.upload_one(&path, &stop).await;
+                        done.store(true, Ordering::SeqCst);
+                    },
+                    self.prepare_next(&path, &done)
+                );
                 *self.current.lock_or_recover() = None;
                 continue;
             }
@@ -990,15 +1005,17 @@ impl YouTubeService {
         log::info!("youtube: uploader stopped");
     }
 
-    async fn upload_one(&self, path: &str, stop: &AtomicBool) {
+    /// Everything before the upload itself: describe the recording, wait for Match Stats, make
+    /// the edited video. None: not to be uploaded now (waiting, failed; the book says which).
+    async fn prepare(&self, path: &str) -> Option<(UploadEntry, GameInfo, PathBuf)> {
         let file = PathBuf::from(path);
         if let Err(e) = std::fs::metadata(&file) {
             self.edit_book(|b| b.fail(path, &format!("cannot read the file: {e}")));
-            return;
+            return None;
         }
         let entry = match self.book.lock_or_recover().get(path).cloned() {
             Some(e) => e,
-            None => return,
+            None => return None,
         };
         // already replaced by its edited version? (also brings its summary onto that timeline)
         let f = file.clone();
@@ -1011,7 +1028,7 @@ impl YouTubeService {
             Ok(info) => info,
             Err(e) => {
                 self.edit_book(|b| b.fail(path, &format!("describing the recording: {e}")));
-                return;
+                return None;
             }
         };
         let mut names = HashMap::new();
@@ -1031,7 +1048,7 @@ impl YouTubeService {
         };
         if waiting && age < LP_WAIT && entry.bytes_sent == 0 && entry.session_uri.is_none() {
             self.edit_book(|b| b.defer(path, "Waiting for the game's LP change", now() + 20));
-            return;
+            return None;
         }
 
         // YouTube removes videos over 15 minutes from channels that are not verified, after the
@@ -1049,7 +1066,7 @@ impl YouTubeService {
                     now() + 10 * 60,
                 )
             });
-            return;
+            return None;
         }
 
         // the edited video (loading screen cut, panels): made once, either a copy kept until
@@ -1065,23 +1082,26 @@ impl YouTubeService {
                 Ok(None) => {}
                 Err(EditWait::Later(m)) => {
                     self.edit_book(|b| b.defer(path, &m, now() + 10 * 60));
-                    return;
+                    return None;
                 }
                 Err(EditWait::Soon(m)) => {
                     self.edit_book(|b| b.defer(path, &m, now()));
-                    return;
+                    return None;
                 }
                 Err(EditWait::Failed(m)) => {
                     log::warn!("youtube: editing {path}: {m}");
                     self.edit_book(|b| {
                         b.retry_later(path, &format!("editing the video: {m}"), now())
                     });
-                    return;
+                    return None;
                 }
             }
         }
-        *self.current.lock_or_recover() = None;
-        // taken off the queue (✕) while the copy was being made
+        Some((entry, info, upload_file))
+    }
+
+    /// Takes an upload off the queue if it was cancelled (✕) while its edit was being made.
+    fn drop_if_cancelled(&self, path: &str) -> bool {
         let cancelled = {
             let mut c = self.cancel.lock_or_recover();
             let hit = c.as_deref().is_some_and(|p| same_path(p, path));
@@ -1103,6 +1123,53 @@ impl YouTubeService {
             if let Some(e) = edited {
                 remove_edited(&e);
             }
+        }
+        cancelled
+    }
+
+    /// While `uploading` is being sent, makes the edited video for the next upload in the queue,
+    /// so it is ready when this one is done. `done` is set once the upload is over.
+    async fn prepare_next(&self, uploading: &str, done: &AtomicBool) {
+        // only once the upload itself has started, after its own edit
+        loop {
+            if done.load(Ordering::SeqCst) {
+                return;
+            }
+            let sending = self
+                .book
+                .lock_or_recover()
+                .get(uploading)
+                .is_some_and(|e| e.state == UploadState::Uploading);
+            if sending {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        if !(self.config().while_playing || !self.recorder.busy()) {
+            return;
+        }
+        let next = self
+            .book
+            .lock_or_recover()
+            .next_ready_except(now(), uploading)
+            .map(|e| e.path.clone());
+        let Some(next) = next else { return };
+        log::info!("youtube: preparing {next} while {uploading} uploads");
+        *self.preparing_path.lock_or_recover() = Some(next.clone());
+        let prepared = self.prepare(&next).await.is_some();
+        *self.preparing_path.lock_or_recover() = None;
+        *self.preparing.lock_or_recover() = None;
+        if prepared && !self.drop_if_cancelled(&next) {
+            self.edit_book(|b| b.prepared(&next));
+        }
+    }
+
+    async fn upload_one(&self, path: &str, stop: &AtomicBool) {
+        let Some((entry, info, upload_file)) = self.prepare(path).await else {
+            return;
+        };
+        *self.current.lock_or_recover() = None;
+        if self.drop_if_cancelled(path) {
             return;
         }
 
@@ -1237,7 +1304,17 @@ impl YouTubeService {
     }
 
     fn set_stage(&self, path: &str, title: &str, stage: &str) {
-        *self.current.lock_or_recover() = Some(Progress {
+        let preparing = self
+            .preparing_path
+            .lock_or_recover()
+            .as_deref()
+            .is_some_and(|p| same_path(p, path));
+        let slot = if preparing {
+            &self.preparing
+        } else {
+            &self.current
+        };
+        *slot.lock_or_recover() = Some(Progress {
             path: path.to_string(),
             title: title.to_string(),
             sent: 0,

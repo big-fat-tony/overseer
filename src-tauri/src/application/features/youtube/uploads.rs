@@ -267,6 +267,25 @@ impl UploadBook {
             .find(|e| e.state == UploadState::Queued && e.retry_after.is_none_or(|t| t <= now))
     }
 
+    /// The next to upload after `except` (the one uploading now).
+    pub fn next_ready_except(&self, now: i64, except: &str) -> Option<&UploadEntry> {
+        self.mine().find(|e| {
+            e.state == UploadState::Queued
+                && e.retry_after.is_none_or(|t| t <= now)
+                && !same_path(&e.path, except)
+        })
+    }
+
+    /// Its edit was made ahead of time; it waits for the upload before it.
+    pub fn prepared(&mut self, path: &str) {
+        if let Some(e) = self.get_mut(path) {
+            if e.state == UploadState::Processing {
+                e.state = UploadState::Queued;
+                e.message = Some("Edited; uploads next".into());
+            }
+        }
+    }
+
     /// The edited copy is being made; `start` follows once it is.
     pub fn processing(&mut self, path: &str) {
         if let Some(e) = self.get_mut(path) {
@@ -497,6 +516,29 @@ pub fn is_riot_message(m: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_next_upload_is_edited_while_one_uploads() {
+        let mut b = UploadBook::default();
+        b.enqueue("a.mp4", 10, "private", 1);
+        b.enqueue("b.mp4", 10, "private", 2);
+        b.start("a.mp4", "A");
+        assert_eq!(b.next_ready_except(3, "a.mp4").unwrap().path, "b.mp4");
+        b.processing("b.mp4");
+        assert!(b.next_ready_except(3, "a.mp4").is_none(), "not twice");
+        b.prepared("b.mp4");
+        let e = b.get("b.mp4").unwrap();
+        assert_eq!(e.state, UploadState::Queued);
+        b.done("a.mp4", "id", 4);
+        assert_eq!(b.next_ready(5).unwrap().path, "b.mp4");
+        b.defer("b.mp4", "Waiting for the game's LP change", 100);
+        b.prepared("b.mp4");
+        assert_eq!(
+            b.get("b.mp4").unwrap().retry_after,
+            Some(100),
+            "a wait stays"
+        );
+    }
 
     #[test]
     fn a_new_riot_key_retries_what_riot_stopped() {

@@ -154,6 +154,9 @@ impl Feature for AutoPickBanFeature {
             self.apply_ban_by_pick_settings(b);
         }
 
+        if let Some(ms) = settings.get("hoverDelayMs").and_then(Value::as_u64) {
+            self.delays.hover_ms.store(ms, Ordering::SeqCst);
+        }
         if let Some(ms) = settings.get("pickDelayMs").and_then(Value::as_u64) {
             self.delays.pick_ms.store(ms, Ordering::SeqCst);
         }

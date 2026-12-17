@@ -6,10 +6,12 @@
     const {settings, loaded, saveSetting} = useFeatureSettings("AutoPickBan");
 
     // seconds to wait, once it is your turn, before locking in
+    let hoverDelay = 0;
     let pickDelay = 0;
     let banDelay = 0;
     let delaysRead = false;
     $: if ($loaded && !delaysRead) {
+        hoverDelay = ($settings.hoverDelayMs ?? 0) / 1000;
         pickDelay = ($settings.pickDelayMs ?? 0) / 1000;
         banDelay = ($settings.banDelayMs ?? 0) / 1000;
         delaysRead = true;
@@ -38,6 +40,12 @@
 
         <section class="timing">
             <label>
+                <span class="t-label">Wait before hovering</span>
+                <input type="range" min="0" max="25" step="0.5" bind:value={hoverDelay}
+                       on:change={() => saveSetting("hoverDelayMs", Math.round(hoverDelay * 1000))} />
+                <span class="t-value">{hoverDelay ? `${hoverDelay} s` : "none"}</span>
+            </label>
+            <label>
                 <span class="t-label">Wait before picking</span>
                 <input type="range" min="0" max="25" step="0.5" bind:value={pickDelay}
                        on:change={() => saveSetting("pickDelayMs", Math.round(pickDelay * 1000))} />
@@ -49,7 +57,8 @@
                        on:change={() => saveSetting("banDelayMs", Math.round(banDelay * 1000))} />
                 <span class="t-value">{banDelay ? `${banDelay} s` : "none"}</span>
             </label>
-            <p class="t-note">Counted from the start of your turn. It always locks in at least 3 seconds before the
+            <p class="t-note">Hovering waits from the start of the planning phase, picks and bans from the start of
+                your turn. It always locks in at least 3 seconds before the
                 timer runs out, and picks what fits the champ select as it is by then.</p>
         </section>
 

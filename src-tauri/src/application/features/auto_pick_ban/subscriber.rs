@@ -14,8 +14,19 @@ use crate::domain::champ_select::models::{ChampSelectSessionPayload, CsAction};
 /// How long to wait, once it is the player's turn, before locking in a pick or a ban.
 #[derive(Default)]
 pub struct PickBanDelays {
+    pub hover_ms: AtomicU64,
     pub pick_ms: AtomicU64,
     pub ban_ms: AtomicU64,
+}
+
+/// The wait before hovering, once per planning phase.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum HoverGate {
+    /// The planning phase hasn't been seen yet (or has ended).
+    Closed,
+    Waiting,
+    /// The wait is over: hover on every update, as without a wait.
+    Open,
 }
 
 /// Locking in this close to the end of the turn is cut short, so a long delay never runs the
@@ -39,6 +50,7 @@ pub struct AutoPickBanSubscriber {
     latest: Arc<Mutex<Option<Value>>>,
     /// Actions waiting out their delay.
     waiting: Arc<Mutex<HashSet<i64>>>,
+    hover_gate: Arc<Mutex<HoverGate>>,
 }
 
 impl AutoPickBanSubscriber {
@@ -55,6 +67,7 @@ impl AutoPickBanSubscriber {
             delays,
             latest: Arc::new(Mutex::new(None)),
             waiting: Arc::new(Mutex::new(HashSet::new())),
+            hover_gate: Arc::new(Mutex::new(HoverGate::Closed)),
         })
     }
 }
@@ -99,7 +112,11 @@ impl LeagueEventSubscriber for AutoPickBanSubscriber {
         let delays = Arc::clone(&self.delays);
         let latest = Arc::clone(&self.latest);
         let waiting = Arc::clone(&self.waiting);
+        let hover_gate = Arc::clone(&self.hover_gate);
 
+        if session.timer.phase != "PLANNING" {
+            *self.hover_gate.lock().unwrap() = HoverGate::Closed;
+        }
         task::spawn(async move {
             let phase = session.timer.phase.as_str();
             info!("[APB] Phase = {}", phase);
@@ -107,6 +124,47 @@ impl LeagueEventSubscriber for AutoPickBanSubscriber {
             match phase {
                 "PLANNING" => {
                     info!("[APB] In PLANNING phase");
+
+                    let delay = delays.hover_ms.load(Ordering::SeqCst);
+                    let gate = {
+                        let mut g = hover_gate.lock().unwrap();
+                        let was = *g;
+                        if was == HoverGate::Closed {
+                            *g = if delay == 0 {
+                                HoverGate::Open
+                            } else {
+                                HoverGate::Waiting
+                            };
+                        }
+                        was
+                    };
+                    match gate {
+                        HoverGate::Waiting => return,
+                        HoverGate::Closed if delay > 0 => {
+                            let wait = wait_ms(delay, session.timer.adjustedTimeLeftInPhase);
+                            info!("[APB] Waiting {} ms before hovering", wait);
+                            sleep(Duration::from_millis(wait)).await;
+                            {
+                                let mut g = hover_gate.lock().unwrap();
+                                if *g != HoverGate::Waiting {
+                                    return; // the phase ended meanwhile
+                                }
+                                *g = HoverGate::Open;
+                            }
+                            let now = latest.lock().unwrap().clone().and_then(|v| {
+                                serde_json::from_value::<ChampSelectSessionPayload>(v).ok()
+                            });
+                            let Some(now) = now.filter(|s| s.timer.phase == "PLANNING") else {
+                                return;
+                            };
+                            if let Some(role) = resolve_role(&now) {
+                                info!("[APB] Calling hoverer.hover() after the wait");
+                                hoverer.hover(&now, &role).await;
+                            }
+                            return;
+                        }
+                        _ => {}
+                    }
 
                     if let Some(role) = resolve_role(&session) {
                         info!("[APB] Role = {}", role);

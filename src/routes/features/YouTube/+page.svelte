@@ -3,6 +3,7 @@
     import { openUrl } from "@tauri-apps/plugin-opener"
     import { ask } from "@tauri-apps/plugin-dialog"
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
+    import { keyStatus } from "$lib/youtube/riotKey.js"
     import {
         youtubeStatus,
         youtubeSaveClient,
@@ -106,9 +107,11 @@
         })
     }
 
-    // a development key works for 24 hours after Riot issues it
-    $: riotExpires = status?.riotKeySavedAt ? new Date((status.riotKeySavedAt + 24 * 3600) * 1000) : null
-    $: riotExpired = riotExpires && riotExpires < new Date()
+    // a development key works for 24 hours after Riot issues it; the age ticks while the page is open
+    let nowMs = Date.now()
+    const clockTimer = setInterval(() => (nowMs = Date.now()), 30000)
+    onDestroy(() => clearInterval(clockTimer))
+    $: riotKeyLine = status?.riotKeySavedAt ? keyStatus(status.riotKeySavedAt, nowMs) : ""
 
     function signIn() {
         run(async () => {
@@ -452,7 +455,7 @@
             <div class="setup">
                 <button class="link" on:click={() => (showRiot = !showRiot)}>
                     {showRiot ? "▾" : "▸"} Riot API key for video overlays
-                    {status.hasRiotKey ? (riotExpired ? "(probably expired)" : `(set, works until about ${riotExpires.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})`) : "(not set)"}
+                    {status.hasRiotKey ? (riotKeyLine ? `(${riotKeyLine})` : "(set)") : "(not set)"}
                 </button>
                 {#if showRiot}
                     <p class="small muted">

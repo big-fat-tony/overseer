@@ -263,6 +263,7 @@ pub fn run() {
             dodge_timer_remove,
             hud_notes_names,
             hud_current,
+            hud_cards_for,
             hud_dry_run,
             hud_hide,
             review_book,
@@ -273,6 +274,19 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building overseer")
         .run(|app, event| {
+            // The pop-out video belongs to the main window: it goes when the main window does.
+            if let tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Destroyed,
+                ..
+            } = &event
+            {
+                if label == "main" {
+                    if let Some(player) = app.get_webview_window("player") {
+                        let _ = player.destroy();
+                    }
+                }
+            }
             // A recording cut off by closing overseer would be unplayable: finish it first.
             if let tauri::RunEvent::ExitRequested { api, .. } = event {
                 let Some(status) = app

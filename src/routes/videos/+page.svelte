@@ -236,7 +236,7 @@
 </div>
 
 {#if playing}
-    <VideoPlayer path={playing.path} title={playing.title || playing.name} chapters={playing.info?.chapters ?? []}
+    <VideoPlayer info={playing.info} path={playing.path} title={playing.title || playing.name} chapters={playing.info?.chapters ?? []}
                  on:close={() => (playing = null)} />
 {/if}
 

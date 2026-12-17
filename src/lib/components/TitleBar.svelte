@@ -1,63 +1,50 @@
 <script>
-    import { onMount } from 'svelte'
-    import { getCurrentWindow } from '@tauri-apps/api/window'
-    import { Minus, Square, Copy, X } from '@lucide/svelte'
+    import { createEventDispatcher } from 'svelte'
+    import { PanelLeftClose, PanelLeftOpen } from '@lucide/svelte'
+    import WindowControls from './WindowControls.svelte'
 
     /** Muted text after the brand: the current page's name. */
     export let title = ''
+    /** the sidebar is icons only: just the brand's initial */
+    export let compact = false
+    /** the app's version, and which builds it updates to ("stable" | "nightly") */
+    export let version = ''
+    export let channel = ''
 
-    let appWindow = null
-    let maximized = false
+    const dispatch = createEventDispatcher()
 
-    onMount(() => {
-        let unlisten = null
-        let gone = false
-        try {
-            appWindow = getCurrentWindow()
-        } catch {
-            return // plain browser (vite dev without Tauri): no window to drive
-        }
-        const sync = async () => { maximized = await appWindow.isMaximized() }
-        sync()
-        appWindow.onResized(sync).then((u) => { if (gone) u(); else unlisten = u })
-        return () => { gone = true; unlisten?.() }
-    })
-
-    const minimize = () => appWindow?.minimize()
-    const toggleMaximize = () => appWindow?.toggleMaximize()
-    const close = () => appWindow?.close()
 </script>
 
 <header class="titlebar" data-tauri-drag-region>
-    <div class="lead" data-tauri-drag-region>
-        <a class="brand" href="/">Overseer</a>
+    <div class="lead" class:compact data-tauri-drag-region>
+        {#if !compact}<a class="brand" href="/">Overseer</a>{/if}
+        <button type="button" class="toggle" on:click={() => dispatch('toggle')}
+                title={compact ? 'Show the menu labels' : 'Icons only'} aria-label={compact ? 'Show the menu labels' : 'Icons only'}
+                aria-pressed={compact}>
+            <svelte:component this={compact ? PanelLeftOpen : PanelLeftClose} size={16} strokeWidth={1.75} aria-hidden="true" />
+        </button>
     </div>
     <div class="title" data-tauri-drag-region>
         {#if title}<span data-tauri-drag-region>{title}</span>{/if}
     </div>
-    <div class="controls">
-        <button type="button" class="ctl" aria-label="Minimize" title="Minimize" on:click={minimize}>
-            <Minus size={16} strokeWidth={1.5} aria-hidden="true" />
-        </button>
-        <button type="button" class="ctl" aria-label={maximized ? 'Restore' : 'Maximize'}
-                title={maximized ? 'Restore' : 'Maximize'} on:click={toggleMaximize}>
-            {#if maximized}
-                <Copy size={13} strokeWidth={1.5} aria-hidden="true" />
-            {:else}
-                <Square size={13} strokeWidth={1.5} aria-hidden="true" />
-            {/if}
-        </button>
-        <button type="button" class="ctl close" aria-label="Close" title="Close" on:click={close}>
-            <X size={16} strokeWidth={1.5} aria-hidden="true" />
-        </button>
+    <div class="meta" data-tauri-drag-region>
+        {#if version}<span class="ver" data-tauri-drag-region>v{version}</span>{/if}
+        {#if channel}
+            <select class="channel" title="Which builds to update to. Nightly: a build of every change, for testing."
+                    aria-label="Update channel" value={channel} on:change={(e) => dispatch('channel', e.currentTarget.value)}>
+                <option value="stable">Stable</option>
+                <option value="nightly">Nightly</option>
+            </select>
+        {/if}
     </div>
+    <WindowControls />
 </header>
 
 <style>
     .titlebar {
         grid-column: 1 / -1;
         display: grid;
-        grid-template-columns: var(--sidebar-w) 1fr auto;
+        grid-template-columns: var(--sidebar-w) 1fr auto auto;
         align-items: stretch;
         height: var(--titlebar-h);
         background: var(--surface);
@@ -73,6 +60,70 @@
         /* sidebar padding + nav item padding: lines the brand up with the nav labels' icons */
         padding: 0 calc(var(--sp-2) + var(--sp-3));
         border-right: 1px solid var(--border);
+    }
+
+    .lead {
+        justify-content: space-between;
+    }
+    .lead.compact {
+        justify-content: center;
+        padding: 0;
+    }
+    .meta {
+        display: flex;
+        align-items: center;
+        gap: var(--sp-2);
+        padding: 0 var(--sp-3);
+        background: var(--bg);
+        font-size: var(--fs-sm);
+        color: var(--text-faint);
+    }
+    .ver {
+        font-family: var(--font-mono);
+        font-size: var(--fs-micro);
+    }
+    .channel {
+        height: 24px;
+        padding: 0 var(--sp-2);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--surface);
+        color: var(--text-muted);
+        font: inherit;
+        font-size: var(--fs-micro);
+        cursor: pointer;
+    }
+    .channel:hover {
+        border-color: var(--border-strong);
+        color: var(--text);
+    }
+    .channel:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 1px;
+    }
+    .toggle {
+        display: grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        margin-right: calc(-1 * var(--sp-2));
+        padding: 0;
+        border: 0;
+        border-radius: var(--radius-sm);
+        background: transparent;
+        color: var(--text-faint);
+        cursor: pointer;
+    }
+    .compact .toggle {
+        margin: 0;
+    }
+    .toggle:hover {
+        background: var(--surface-2);
+        color: var(--text);
+    }
+    .toggle:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: -2px;
     }
 
     .brand {
@@ -108,42 +159,9 @@
         text-overflow: ellipsis;
     }
 
-    .controls {
-        display: flex;
-        background: var(--bg);
-    }
 
-    .ctl {
-        display: grid;
-        place-items: center;
-        width: 46px;
-        height: 100%;
-        padding: 0;
-        border: 0;
-        border-radius: 0;
-        background: transparent;
-        color: var(--text-muted);
-        cursor: default;
-        transition: background 120ms var(--ease), color 120ms var(--ease);
-    }
 
-    .ctl:hover {
-        background: var(--surface-2);
-        color: var(--text);
-    }
 
-    .ctl:active {
-        background: var(--surface-3);
-    }
 
-    .ctl.close:hover,
-    .ctl.close:active {
-        background: var(--danger-fill);
-        color: white;
-    }
 
-    .ctl:focus-visible {
-        outline: 2px solid var(--focus);
-        outline-offset: -2px;
-    }
 </style>

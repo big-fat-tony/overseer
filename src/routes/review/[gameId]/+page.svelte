@@ -255,7 +255,7 @@
         if (poppedOut && (await seekPopOut(start))) return
         poppedOut = false
         if (playing && player) return player.seekTo(start)
-        playing = { path: video.path, start, title: video.title, chapters: video.info?.chapters ?? [] }
+        playing = { path: video.path, start, title: video.title, chapters: video.info?.chapters ?? [], info: video.info }
     }
 
     async function finish() {
@@ -574,7 +574,7 @@
 </div>
 
 {#if playing}
-    <VideoPlayer bind:this={player} path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
+    <VideoPlayer info={playing.info} bind:this={player} path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
                  docked canMark={!done} canPopOut on:moment={markHere} on:popout={popVideo} on:close={() => (playing = null)} />
 {/if}
 

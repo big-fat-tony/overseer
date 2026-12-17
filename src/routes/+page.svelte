@@ -88,7 +88,7 @@
 
     function watch(/** @type {any} */ g, /** @type {number} */ tMs) {
         if (!lastVideo) return
-        playing = { path: lastVideo.path, start: videoTime(lastVideo, tMs), title: lastVideo.title, chapters: lastVideo.info?.chapters ?? [] }
+        playing = { path: lastVideo.path, start: videoTime(lastVideo, tMs), title: lastVideo.title, chapters: lastVideo.info?.chapters ?? [], info: lastVideo.info }
     }
 
     const kda = (/** @type {any} */ p) => `${p.kills}/${p.deaths}/${p.assists}`
@@ -139,7 +139,7 @@
                         </div>
                         <div class="cluster">
                             {#if lastVideo}
-                                <button class="btn btn-primary" on:click={() => (playing = { path: lastVideo.path, start: 0, title: lastVideo.title, chapters: lastVideo.info?.chapters ?? [] })}>
+                                <button class="btn btn-primary" on:click={() => (playing = { path: lastVideo.path, start: 0, title: lastVideo.title, chapters: lastVideo.info?.chapters ?? [], info: lastVideo.info })}>
                                     <Play size={16} strokeWidth={1.75} aria-hidden="true" />Watch
                                 </button>
                             {/if}
@@ -267,7 +267,7 @@
 </div>
 
 {#if playing}
-    <VideoPlayer path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
+    <VideoPlayer info={playing.info} path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
                  on:close={() => (playing = null)} />
 {/if}
 

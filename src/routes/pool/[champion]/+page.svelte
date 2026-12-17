@@ -43,7 +43,7 @@
     }))
 
     function watch(/** @type {any} */ video) {
-        playing = { path: video.path, start: 0, title: video.title, chapters: video.info?.chapters ?? [] }
+        playing = { path: video.path, start: 0, title: video.title, chapters: video.info?.chapters ?? [], info: video.info }
     }
 
     const kda = (/** @type {any} */ p) => `${p.kills}/${p.deaths}/${p.assists}`
@@ -288,7 +288,7 @@
 </div>
 
 {#if playing}
-    <VideoPlayer path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
+    <VideoPlayer info={playing.info} path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
                  on:close={() => (playing = null)} />
 {/if}
 

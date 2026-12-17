@@ -38,6 +38,13 @@
     let channel = null
     update.channel.subscribe(x => channel = x)
 
+    // the sidebar as icons only, remembered between runs
+    let compact = localStorage.getItem('sidebar.compact') === '1'
+    function toggleCompact() {
+        compact = !compact
+        localStorage.setItem('sidebar.compact', compact ? '1' : '0')
+    }
+
     // The in-game HUD and the pop-out video are their own windows: just the page, none of the
     // app around it.
     const hud = window.location.pathname.startsWith('/hud') || window.location.pathname.startsWith('/player')
@@ -66,14 +73,16 @@
 {#if hud}
     <slot />
 {:else}
-<div class="shell">
-    <TitleBar title={pageTitle} />
+<div class="shell" class:compact>
+    <TitleBar title={pageTitle} {compact} version={v} {channel}
+              on:toggle={toggleCompact} on:channel={(e) => update.setChannel(e.detail)} />
     <aside class="sidebar">
         <nav>
             {#each NAV as section}
-                {#if section.title}<div class="nav-label">{section.title}</div>{/if}
+                {#if section.title}<div class="nav-label">{compact ? '' : section.title}</div>{/if}
                 {#each section.items as item}
-                    <a class="item" class:active={isActive(item.href, path)} href={item.href}>
+                    <a class="item" class:active={isActive(item.href, path)} href={item.href}
+                       title={compact ? item.label : undefined} aria-label={compact ? item.label : undefined}>
                         <svelte:component this={NAV_ICONS[item.icon] ?? Circle} size={18} strokeWidth={1.75} aria-hidden="true" />
                         <span class="label">{item.label}</span>
                         {#if item.href === '/review' && $book.pending.length}
@@ -86,16 +95,6 @@
                 {/each}
             {/each}
         </nav>
-        <div class="ver">
-            {#if v}<span>v{v}</span>{/if}
-            {#if channel}
-                <select class="input input-sm" title="Which builds to update to. Nightly: a build of every change, for testing."
-                        value={channel} on:change={(e) => update.setChannel(e.currentTarget.value)}>
-                    <option value="stable">Stable</option>
-                    <option value="nightly">Nightly</option>
-                </select>
-            {/if}
-        </div>
     </aside>
 
     <main>
@@ -119,6 +118,10 @@
         grid-template-rows: auto minmax(0, 1fr);
         height: 100vh;
         background: var(--bg);
+    }
+
+    .shell.compact {
+        --sidebar-w: 60px;
     }
 
     .sidebar {
@@ -180,15 +183,37 @@
         color: var(--accent);
     }
 
-    .ver {
-        display: flex;
-        align-items: center;
-        gap: var(--sp-2);
-        padding: var(--sp-3) var(--sp-3) 0;
-        font-size: var(--fs-sm);
-        color: var(--text-faint);
-        border-top: 1px solid var(--border);
-        margin-top: var(--sp-3);
+    /* icons only: the labels go, section titles become a line, the counts sit on the icon */
+    .compact .sidebar {
+        overflow-x: hidden;
+    }
+    .compact .nav-label {
+        height: 1px;
+        padding: 0;
+        margin: var(--sp-3) var(--sp-2);
+        background: var(--border);
+    }
+    .compact .item {
+        position: relative;
+        grid-template-columns: 1fr;
+        justify-items: center;
+        padding: 0;
+    }
+    .compact .item .label {
+        display: none;
+    }
+    .compact .item .badge {
+        position: absolute;
+        top: 1px;
+        right: 4px;
+        padding: 0 4px;
+        font-size: 10px;
+        line-height: 14px;
+    }
+    .compact .item .dot {
+        position: absolute;
+        top: 7px;
+        right: 10px;
     }
 
     main {

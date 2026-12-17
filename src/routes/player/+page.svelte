@@ -40,8 +40,8 @@
 
 {#if args}
     {#key key}
-        <VideoPlayer bind:this={player} path={args.path} start={args.start} title={args.title} chapters={args.chapters ?? []}
-                     canMark={!!args.canMark} on:moment={moment} on:close={close} />
+        <VideoPlayer bind:this={player} path={args.path} start={args.start} title={args.title} chapters={args.chapters ?? []} info={args.info}
+                     canMark={!!args.canMark} windowed on:moment={moment} on:close={close} />
     {/key}
 {:else}
     <p class="empty">No video to play.</p>

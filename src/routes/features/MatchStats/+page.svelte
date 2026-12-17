@@ -121,6 +121,7 @@
             start: videoTime(r, tMs),
             title: `${champ(g.me.championId)}${vs} · ${g.win ? "Win" : "Loss"}`,
             chapters: r.info?.chapters ?? [],
+            info: r.info,
         }
     }
 
@@ -265,7 +266,7 @@
 </div>
 
 {#if playing}
-    <VideoPlayer path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
+    <VideoPlayer info={playing.info} path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
                  on:close={() => (playing = null)} />
 {/if}
 

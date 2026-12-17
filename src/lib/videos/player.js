@@ -38,7 +38,12 @@ export function keyAction(e) {
     switch (e.key) {
         case "ArrowRight": case "l": case "L": return "forward"
         case "ArrowLeft": case "j": case "J": return "back"
-        case " ": case "k": case "K": return "toggle"
+        case " ": return "toggle"
+        case "c": case "C": return "list:chapters"
+        case "d": case "D": return "list:deaths"
+        case "k": case "K": return "list:kills"
+        case "o": case "O": return "list:objectives"
+        case "h": case "H": return "notes"
         case "]": case ">": case "+": case "=": return "faster"
         case "[": case "<": case "-": return "slower"
         case "\\": case "0": return "normalSpeed"
@@ -52,9 +57,45 @@ export function keyAction(e) {
     }
 }
 
+/**
+ * The jump lists: chapters filtered by what the recorder titled them ("Death: Jinx",
+ * "Kill: Thresh", "Double kill: Jinx", "Assist: Lee Sin > Jinx", "Enemy Baron", "Took turret"…).
+ * `lead` is how many seconds before the moment a jump lands, so the build-up shows.
+ */
+export const LISTS = {
+    chapters: { key: "C", label: "Chapters", empty: "No chapters in this recording.", lead: 0, match: () => true },
+    deaths: { key: "D", label: "Deaths", empty: "No deaths in this recording.", lead: 10, match: (/** @type {string} */ t) => /^Death:/.test(t) },
+    kills: {
+        key: "K",
+        label: "Kills & assists",
+        empty: "No kills or assists in this recording.",
+        lead: 10,
+        match: (/** @type {string} */ t) => /^(Kill|Assist):|^(Double|Triple|Quadra|Penta|Multi)\s?kill/i.test(t),
+    },
+    objectives: {
+        key: "O",
+        label: "Objectives",
+        empty: "No objectives in this recording.",
+        lead: 15,
+        match: (/** @type {string} */ t) => /dragon|herald|baron|atakhan|voidgrubs|turret|inhibitor/i.test(t),
+    },
+}
+
+/** A list's entries: [{ start, title, index }] (index into the chapters). */
+export function listEntries(/** @type {Chapter[]} */ chapters, /** @type {keyof typeof LISTS} */ which) {
+    const l = LISTS[which]
+    return chapters.map((c, index) => ({ ...c, index })).filter((c) => l.match(c.title))
+}
+
 export const KEY_HELP = [
     ["← →", `±${SKIP_S} s`],
     ["Space", "play / pause"],
+    ["C", "chapters"],
+    ["D", "deaths"],
+    ["K", "kills & assists"],
+    ["O", "objectives"],
+    ["H", "HUD notes for the lane"],
+    ["↑ ↓ Enter, 1–9", "pick in a list"],
     ["[ ]", "speed"],
     ["\\", "normal speed"],
     ["N / P", "next / previous chapter"],

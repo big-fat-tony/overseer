@@ -17,6 +17,19 @@ pub fn hud_current(hud: State<'_, Arc<HudService>>) -> Option<HudCards> {
     hud.current()
 }
 
+/// The HUD notes for a bot lane, without showing them: for a recording being watched.
+#[tauri::command]
+pub fn hud_cards_for(
+    own: String,
+    ally_support: String,
+    enemy_adc: String,
+    enemy_support: String,
+    hud: State<'_, Arc<HudService>>,
+) -> HudCards {
+    hud.notes()
+        .cards(&own, &ally_support, &enemy_adc, &enemy_support)
+}
+
 /// Shows the HUD for a made-up game, without League running. Async: on Windows a window
 /// built from a synchronous command never loads its page.
 #[tauri::command]

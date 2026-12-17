@@ -34,6 +34,8 @@ export async function popOut(/** @type {any} */ args) {
         minWidth: 480,
         minHeight: 300,
         center: true,
+        decorations: false,
+        shadow: true,
     })
     win.once("tauri://error", (e) => console.error("Pop-out window failed", e))
 }

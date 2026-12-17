@@ -6,9 +6,12 @@
     import { onMount, onDestroy, createEventDispatcher } from "svelte"
     import { convertFileSrc } from "@tauri-apps/api/core"
     import { getCurrentWindow } from "@tauri-apps/api/window"
-    import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink } from "@lucide/svelte"
-    import { allowVideo } from "$lib/commands.js"
-    import { SKIP_S, KEY_HELP, stepSpeed, chapterAt, nextChapter, prevChapter, keyAction } from "$lib/videos/player.js"
+    import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink, ListVideo, NotebookText } from "@lucide/svelte"
+    import { allowVideo, hudCardsFor } from "$lib/commands.js"
+    import HudCard from "$lib/components/hud/HudCard.svelte"
+    import PlanCard from "$lib/components/hud/PlanCard.svelte"
+    import WindowControls from "$lib/components/WindowControls.svelte"
+    import { SKIP_S, KEY_HELP, LISTS, listEntries, stepSpeed, chapterAt, nextChapter, prevChapter, keyAction } from "$lib/videos/player.js"
 
     /** the recording's path */
     export let path
@@ -23,6 +26,11 @@
     export let canMark = false
     /** offer "Pop out" (dispatches `popout` with the video second; the page opens the window) */
     export let canPopOut = false
+    /** the player is its own undecorated window: its bar drags the window and has window controls */
+    export let windowed = false
+    /** the recording's info (teams, game start): what the HUD notes are looked up by */
+    /** @type {any} */
+    export let info = null
     /** pause while a text field on the page has focus */
     let pauseOnType = localStorage.getItem("player.pauseOnType") !== "0"
 
@@ -40,6 +48,52 @@
     let speed = 1
     let fullscreen = false
     let showHelp = false
+    // H: the HUD notes for this game's bot lane, as the HUD showed them in the game
+    let showNotes = false
+    /** @type {any} */
+    let cards = null
+    let notesError = ""
+    const at = (/** @type {any[]} */ team, /** @type {string} */ pos) => team?.find((p) => p.position === pos)?.champion ?? ""
+    $: lane = info?.champion
+        ? { own: info.champion, allySupport: at(info.allies, "UTILITY"), enemyAdc: at(info.enemies, "BOTTOM"), enemySupport: at(info.enemies, "UTILITY") }
+        : null
+    // lane tips until 14:00 on the game clock, mid game after
+    $: midGame = now - (info?.gameStartS ?? 0) >= 14 * 60
+    $: ownTips = cards?.own ? (midGame ? cards.own.mid : cards.own.lane) ?? [] : []
+    $: hasNotes = !!(cards?.own || cards?.allySupport || cards?.enemyAdc || cards?.enemySupport || cards?.plan)
+
+    async function toggleNotes() {
+        showNotes = !showNotes
+        if (showNotes) list = null
+        if (!showNotes || cards || !lane) return
+        try {
+            cards = await hudCardsFor(lane.own, lane.allySupport, lane.enemyAdc, lane.enemySupport)
+        } catch (e) {
+            notesError = String(e)
+        }
+    }
+
+    /** the open jump list (C, D, K, O), and the row picked in it */
+    let list = /** @type {keyof typeof LISTS | null} */ (null)
+    let picked = 0
+    $: entries = list ? listEntries(chapters, list) : []
+
+    function openList(/** @type {keyof typeof LISTS} */ which) {
+        if (list === which) return (list = null)
+        list = which
+        showHelp = false
+        showNotes = false
+        // start on the entry just before now, so Enter replays the latest one
+        const before = listEntries(chapters, which).filter((c) => c.start <= now + 1)
+        picked = Math.max(0, before.length - 1)
+    }
+
+    function jump(/** @type {any} */ c) {
+        if (!c || !list) return
+        seek(c.start - LISTS[list].lead)
+        note(c.title)
+        list = null
+    }
     /** a short note on what a key did ("+5 s", "1.5×") */
     let flash = ""
     /** @type {any} */
@@ -119,6 +173,18 @@
         if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT") return
         // docked, the page's buttons keep Space and Enter
         if (docked && target?.tagName === "BUTTON" && !target.closest(".player") && (e.key === " " || e.key === "Enter")) return
+        // an open list takes the arrows, Enter and the digits
+        if (list) {
+            const n = Number(e.key)
+            const nav = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0
+            if (nav || e.key === "Enter" || (n >= 1 && n <= 9)) {
+                e.preventDefault()
+                e.stopPropagation()
+                if (nav) picked = Math.max(0, Math.min(entries.length - 1, picked + nav))
+                else jump(e.key === "Enter" ? entries[picked] : entries[n - 1])
+                return
+            }
+        }
         const action = keyAction(e)
         if (!action) return
         // docked, Page Up and Down scroll the page beside it
@@ -126,6 +192,8 @@
         if (action === "mark" && !canMark) return
         e.preventDefault()
         e.stopPropagation()
+        if (action === "notes") return toggleNotes()
+        if (action.startsWith("list:")) return openList(/** @type {any} */ (action.slice(5)))
         switch (action) {
             case "forward":
                 seek(now + SKIP_S)
@@ -176,7 +244,9 @@
                 }
                 break
             case "close":
-                if (showHelp) showHelp = false
+                if (list) list = null
+                else if (showNotes) showNotes = false
+                else if (showHelp) showHelp = false
                 else if (fullscreen) setFullscreen(false)
                 else close()
                 break
@@ -188,10 +258,10 @@
 </script>
 
 <div class="player" class:docked role={docked ? "region" : "dialog"} aria-label={title || "Video"}>
-    <div class="bar">
-        <b class="title">{title}</b>
-        {#if current >= 0}<span class="chapter">{chapters[current].title}</span>{/if}
-        <span class="speed" class:off={speed === 1} title="[ and ] change the speed">{speed}×</span>
+    <div class="bar" class:windowed data-tauri-drag-region={windowed || undefined}>
+        <b class="title" data-tauri-drag-region={windowed || undefined}>{title}</b>
+        {#if current >= 0}<span class="chapter" data-tauri-drag-region={windowed || undefined}>{chapters[current].title}</span>{/if}
+        <span class="speed" class:off={speed === 1} title="[ and ] change the speed" data-tauri-drag-region={windowed || undefined}>{speed}×</span>
         <div class="tools">
             {#if canMark}
                 <button class="btn btn-sm mark" on:click={mark} title="Pause and add a moment at this time (B)">
@@ -216,8 +286,16 @@
                     <ExternalLink size={16} strokeWidth={1.75} aria-hidden="true" />
                 </button>
             {/if}
+            <button class="btn btn-ghost btn-icon btn-sm" class:on={showNotes} aria-pressed={showNotes}
+                    on:click={toggleNotes} title="HUD notes for the lane (H)" aria-label="HUD notes">
+                <NotebookText size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            <button class="btn btn-ghost btn-icon btn-sm" class:on={!!list} aria-pressed={!!list}
+                    on:click={() => openList(list ?? "chapters")} title="Chapters, deaths, kills, objectives (C D K O)" aria-label="Jump list">
+                <ListVideo size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
             <button class="btn btn-ghost btn-icon btn-sm" class:on={showHelp} aria-pressed={showHelp}
-                    on:click={() => (showHelp = !showHelp)} title="Keys" aria-label="Keys">
+                    on:click={() => { showHelp = !showHelp; list = null }} title="Keys" aria-label="Keys">
                 <Keyboard size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
             <button class="btn btn-ghost btn-icon btn-sm" on:click={() => setFullscreen(!fullscreen)}
@@ -225,10 +303,13 @@
                     aria-label={fullscreen ? "Leave full screen" : "Full screen"}>
                 <svelte:component this={fullscreen ? Minimize2 : Maximize2} size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
-            <button class="btn btn-ghost btn-icon btn-sm" on:click={close} title="Close (Esc)" aria-label="Close">
-                <X size={16} strokeWidth={1.75} aria-hidden="true" />
-            </button>
+            {#if !windowed}
+                <button class="btn btn-ghost btn-icon btn-sm" on:click={close} title="Close (Esc)" aria-label="Close">
+                    <X size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+            {/if}
         </div>
+        {#if windowed}<WindowControls ownClose on:close={close} />{/if}
     </div>
 
     <div class="stage">
@@ -241,6 +322,72 @@
                    on:ratechange={() => (speed = video.playbackRate)}></video>
         {/if}
         {#if flash}<div class="flash">{flash}</div>{/if}
+        {#if showNotes}
+            <div class="notes" role="dialog" aria-label="HUD notes">
+                <div class="notes-head">
+                    <b>HUD notes</b>
+                    <span class="muted">{midGame ? "Mid game" : "Lane"} · <kbd>H</kbd></span>
+                </div>
+                {#if notesError}
+                    <p class="lead-note">{notesError}</p>
+                {:else if !lane}
+                    <p class="lead-note">This recording doesn't say who played, so there are no notes to show.</p>
+                {:else if !cards}
+                    <p class="lead-note">Loading…</p>
+                {:else if !hasNotes}
+                    <p class="lead-note">No HUD notes for {lane.own}{lane.enemyAdc ? ` against ${lane.enemyAdc}` : ""}. Add them on the HUD notes page.</p>
+                {:else}
+                    <div class="notes-body">
+                        {#if cards.own}
+                            <HudCard kind="own" badge={midGame ? "You · mid game" : "You · lane"} champion={cards.own.champion}
+                                     headline={ownTips[0] ?? ""} actions={ownTips.slice(1)} />
+                        {/if}
+                        {#if cards.allySupport}
+                            <HudCard kind="ally" badge="Your support" champion={cards.allySupport.champion}
+                                     wants={cards.allySupport.wants} actions={cards.allySupport.playWith} />
+                        {/if}
+                        {#if cards.enemyAdc}
+                            <HudCard kind="enemy" badge="Enemy ADC" champion={cards.enemyAdc.champion}
+                                     wants={cards.enemyAdc.wants} actions={cards.enemyAdc.playAround} />
+                        {/if}
+                        {#if cards.enemySupport}
+                            <HudCard kind="enemy" badge="Enemy support" champion={cards.enemySupport.champion}
+                                     wants={cards.enemySupport.wants} actions={cards.enemySupport.playAround} />
+                        {/if}
+                        {#if cards.plan}<PlanCard plan={cards.plan} />{/if}
+                    </div>
+                {/if}
+            </div>
+        {/if}
+        {#if list}
+            <div class="jump" role="dialog" aria-label={LISTS[list].label}>
+                <div class="tabs" role="tablist">
+                    {#each Object.entries(LISTS) as [id, l]}
+                        <button role="tab" aria-selected={id === list} class:active={id === list}
+                                on:click={() => openList(/** @type {any} */ (id))}>
+                            {l.label}<kbd>{l.key}</kbd>
+                        </button>
+                    {/each}
+                </div>
+                {#if entries.length}
+                    <ol>
+                        {#each entries as c, i}
+                            <li>
+                                <button class:picked={i === picked} class:passed={c.start <= now} on:click={() => jump(c)}
+                                        on:mouseenter={() => (picked = i)}>
+                                    <span class="n">{i < 9 ? i + 1 : ""}</span>
+                                    <span class="t">{clock(c.start)}</span>
+                                    <span class="what">{c.title}</span>
+                                </button>
+                            </li>
+                        {/each}
+                    </ol>
+                    {#if LISTS[list].lead}<p class="lead-note">Jumps land {LISTS[list].lead} s early, to show the build-up.</p>{/if}
+                {:else}
+                    <p class="lead-note">{LISTS[list].empty}</p>
+                {/if}
+            </div>
+        {/if}
         {#if showHelp}
             <div class="help">
                 {#each KEY_HELP as [k, what]}<kbd>{k}</kbd><span>{what}</span>{/each}
@@ -248,15 +395,6 @@
         {/if}
     </div>
 
-    {#if chapters.length}
-        <div class="chapters">
-            {#each chapters as ch, i}
-                <button class="chip" aria-pressed={i === current} on:click={() => seek(ch.start)}>
-                    <span class="t">{clock(ch.start)}</span> {ch.title}
-                </button>
-            {/each}
-        </div>
-    {/if}
 </div>
 
 <style>
@@ -269,6 +407,13 @@
         display: flex;
         flex-direction: column;
         color: var(--text);
+    }
+    /* its own window: the bar is the title bar, the window controls flush at its right */
+    .bar.windowed {
+        min-height: var(--titlebar-h);
+        height: var(--titlebar-h);
+        padding: 0 0 0 var(--sp-4);
+        background: var(--surface);
     }
     .player.docked {
         inset: var(--titlebar-h) 0 0 auto;
@@ -379,16 +524,131 @@
         background: var(--surface-3);
         white-space: nowrap;
     }
-    .chapters {
+    .jump {
+        position: absolute;
+        top: var(--sp-3);
+        right: var(--sp-3);
+        bottom: var(--sp-3);
+        width: min(380px, calc(100% - 2 * var(--sp-3)));
         display: flex;
-        gap: 6px;
-        padding: var(--sp-2) var(--sp-3);
-        overflow-x: auto;
-        background: var(--bg);
-        border-top: 1px solid var(--border);
+        flex-direction: column;
+        background: var(--surface-translucent);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-lg);
+        backdrop-filter: blur(8px);
+        overflow: hidden;
     }
-    .chapters .chip {
-        flex-shrink: 0;
+    .notes {
+        position: absolute;
+        top: var(--sp-3);
+        left: var(--sp-3);
+        bottom: var(--sp-3);
+        width: min(400px, calc(100% - 2 * var(--sp-3)));
+        display: flex;
+        flex-direction: column;
+        background: var(--surface-translucent);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-lg);
+        backdrop-filter: blur(8px);
+        overflow: hidden;
+    }
+    .notes-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: var(--sp-2) var(--sp-3);
+        border-bottom: 1px solid var(--border);
+        font-size: var(--fs-sm);
+    }
+    .notes-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: var(--sp-2);
+        display: flex;
+        flex-direction: column;
+        gap: var(--sp-2);
+    }
+    .tabs {
+        display: flex;
+        border-bottom: 1px solid var(--border);
+    }
+    .tabs button {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: var(--sp-2) var(--sp-1);
+        border: 0;
+        border-bottom: 2px solid transparent;
+        background: none;
+        color: var(--text-muted);
+        font: inherit;
+        font-size: var(--fs-sm);
+        white-space: nowrap;
+        cursor: pointer;
+    }
+    .tabs button:hover {
+        color: var(--text);
+    }
+    .tabs button.active {
+        color: var(--text);
+        border-bottom-color: var(--accent);
+    }
+    .tabs kbd {
+        justify-self: auto;
+    }
+    .jump ol {
+        list-style: none;
+        margin: 0;
+        padding: var(--sp-1);
+        overflow-y: auto;
+        flex: 1;
+    }
+    .jump li button {
+        display: grid;
+        grid-template-columns: 14px 44px 1fr;
+        gap: var(--sp-2);
+        align-items: center;
+        width: 100%;
+        padding: 6px var(--sp-2);
+        border: 0;
+        border-radius: var(--radius);
+        background: none;
+        color: var(--text);
+        font: inherit;
+        font-size: var(--fs-sm);
+        text-align: left;
+        cursor: pointer;
+    }
+    .jump li button.passed {
+        color: var(--text-muted);
+    }
+    .jump li button.picked {
+        background: var(--surface-3);
+        color: var(--text);
+    }
+    .jump .n {
+        color: var(--text-faint);
+        font-size: var(--fs-micro);
+        font-weight: 700;
+    }
+    .jump .t {
+        color: var(--accent);
+    }
+    .what {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .lead-note {
+        margin: 0;
+        padding: var(--sp-2) var(--sp-3);
+        border-top: 1px solid var(--border);
+        color: var(--text-muted);
+        font-size: var(--fs-sm);
     }
     .t {
         font-variant-numeric: tabular-nums;

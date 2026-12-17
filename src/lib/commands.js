@@ -172,6 +172,11 @@ export function hudCurrent() {
     return invoke("hud_current");
 }
 
+/** The HUD notes for a bot lane, for a recording being watched. */
+export function hudCardsFor(own, allySupport, enemyAdc, enemySupport) {
+    return invoke("hud_cards_for", { own, allySupport, enemyAdc, enemySupport });
+}
+
 export function hudDryRun(own, allySupport, enemyAdc, enemySupport, phase) {
     return invoke("hud_dry_run", { own, allySupport, enemyAdc, enemySupport, phase });
 }

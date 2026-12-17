@@ -70,6 +70,18 @@
         padding: 0;
     }
 
+    /* a wide panel (placed by the player): the notes in columns */
+    @media (min-width: 640px) {
+        .hud:not(.box) {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+            align-content: start;
+        }
+        .hud:not(.box) .tag {
+            grid-column: 1 / -1;
+        }
+    }
+
     .tag {
         align-self: flex-start;
         padding: 2px 8px;

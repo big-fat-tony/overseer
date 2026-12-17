@@ -18,7 +18,8 @@ export function recordingFor(game, rows, champion) {
     let best = null
     let bestGap = Infinity
     for (const r of rows) {
-        if (!r.exists || r.recording) continue
+        // on disk, or uploaded (it plays from YouTube)
+        if ((!r.exists && !r.url) || r.recording) continue
         const gap = playedAt(r) - game.playedAt
         if (gap < -2 * 60 * 1000 || gap > WINDOW_MS) continue
         if (champion && r.info?.champion && norm(r.info.champion) !== norm(champion)) continue

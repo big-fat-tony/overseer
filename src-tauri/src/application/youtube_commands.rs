@@ -173,3 +173,12 @@ pub fn youtube_remove(path: String, yt: State<Arc<YouTubeService>>) -> bool {
 pub fn youtube_edit_locally(path: String, yt: State<Arc<YouTubeService>>) -> Result<(), String> {
     yt.edit_locally(&path).map_err(|e| format!("{e:#}"))
 }
+
+/// Where the player plays a recording from: the file, or YouTube once the file is gone.
+#[tauri::command]
+pub async fn youtube_video_source(
+    path: String,
+    yt: State<'_, Arc<YouTubeService>>,
+) -> Result<crate::application::features::youtube::service::VideoSource, String> {
+    yt.source(&path).await.map_err(|e| format!("{e:#}"))
+}

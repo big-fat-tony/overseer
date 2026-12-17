@@ -7,7 +7,7 @@
     import { convertFileSrc } from "@tauri-apps/api/core"
     import { getCurrentWindow } from "@tauri-apps/api/window"
     import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink, ListVideo, NotebookText } from "@lucide/svelte"
-    import { allowVideo, hudCardsFor } from "$lib/commands.js"
+    import { allowVideo, hudCardsFor, youtubeVideoSource } from "$lib/commands.js"
     import HudView from "$lib/components/hud/HudView.svelte"
     import WindowControls from "$lib/components/WindowControls.svelte"
     import { SKIP_S, KEY_HELP, LISTS, listEntries, stepSpeed, chapterAt, nextChapter, prevChapter, keyAction } from "$lib/videos/player.js"
@@ -42,6 +42,14 @@
     /** @type {HTMLVideoElement} */
     let video
     let src = ""
+    // Played from YouTube (the recording is gone): the sound comes as its own stream, played in
+    // step with the picture, and the uploaded video starts `shift` seconds into the recording
+    // (its loading screen was cut). Times here stay the recording's: `now` and `seek` convert.
+    let fromYouTube = false
+    let audioSrc = ""
+    /** @type {HTMLAudioElement} */
+    let audio
+    let shift = 0
     let error = ""
     let now = 0
     let speed = 1
@@ -129,8 +137,16 @@
 
     onMount(async () => {
         try {
-            await allowVideo(path)
-            src = convertFileSrc(path)
+            const source = await youtubeVideoSource(path)
+            if (source.kind === "youTube") {
+                fromYouTube = true
+                shift = source.shift
+                audioSrc = source.links.audio ?? ""
+                src = source.links.video
+            } else {
+                await allowVideo(path)
+                src = convertFileSrc(path)
+            }
         } catch (e) {
             error = String(e)
         }
@@ -186,8 +202,21 @@
 
     function seek(/** @type {number} */ s) {
         if (!video) return
-        video.currentTime = Math.max(0, Math.min(s, video.duration || s))
+        const t = s - shift
+        video.currentTime = Math.max(0, Math.min(t, video.duration || t))
         video.play().catch(() => {})
+    }
+
+    // the YouTube sound follows the picture
+    function syncAudio(/** @type {Event} */ e) {
+        if (!audio || !video) return
+        audio.playbackRate = video.playbackRate
+        audio.volume = video.volume
+        audio.muted = video.muted
+        const drift = Math.abs(audio.currentTime - video.currentTime)
+        if (e.type === "seeked" || e.type === "playing" || drift > 0.3) audio.currentTime = video.currentTime
+        if (video.paused || video.seeking || e.type === "waiting") audio.pause()
+        else if (audio.paused) audio.play().catch(() => {})
     }
 
     function setSpeed(/** @type {number} */ s) {
@@ -289,6 +318,7 @@
     <div class="bar" class:windowed data-tauri-drag-region={!docked || undefined}>
         <b class="title" data-tauri-drag-region={!docked || undefined}>{title}</b>
         {#if current >= 0}<span class="chapter" data-tauri-drag-region={!docked || undefined}>{chapters[current].title}</span>{/if}
+        {#if fromYouTube}<span class="from-yt" title="The recording is no longer on this computer: playing the uploaded video">From YouTube</span>{/if}
         <span class="speed" class:off={speed === 1} title="[ and ] change the speed" data-tauri-drag-region={!docked || undefined}>{speed}×</span>
         <div class="tools">
             {#if canMark}
@@ -345,9 +375,14 @@
             <div class="notice error failed"><CircleX size={16} strokeWidth={1.75} aria-hidden="true" /><span>{error}</span></div>
         {:else if src}
             <!-- svelte-ignore a11y-media-has-caption -->
-            <video bind:this={video} bind:currentTime={now} {src} controls autoplay preload="auto"
+            <video bind:this={video} {src} controls autoplay preload="auto"
+                   on:timeupdate={() => (now = video.currentTime + shift)}
                    on:loadedmetadata={() => { video.playbackRate = speed; videoW = video.videoWidth || 16; videoH = video.videoHeight || 9; seek(start) }}
-                   on:ratechange={() => (speed = video.playbackRate)}></video>
+                   on:ratechange={(e) => { speed = video.playbackRate; syncAudio(e) }}
+                   on:play={syncAudio} on:pause={syncAudio} on:playing={syncAudio} on:waiting={syncAudio}
+                   on:seeking={syncAudio} on:seeked={syncAudio} on:volumechange={syncAudio}
+                   on:error={() => { if (fromYouTube) error = "YouTube stopped the stream. Close the video and open it again for fresh links." }}></video>
+            {#if audioSrc}<audio bind:this={audio} src={audioSrc} preload="auto" on:canplay={() => video && syncAudio(new Event("seeked"))}></audio>{/if}
         {/if}
         {#if flash}<div class="flash">{flash}</div>{/if}
         {#if showNotes && hasNotes}
@@ -432,6 +467,14 @@
         color: var(--text);
     }
     /* its own window: the bar is the title bar, the window controls flush at its right */
+    .from-yt {
+        padding: 2px 8px;
+        border-radius: var(--radius-sm, 4px);
+        background: var(--surface-2);
+        color: var(--text-muted);
+        font-size: 12px;
+        white-space: nowrap;
+    }
     .bar.windowed {
         min-height: var(--titlebar-h);
         height: var(--titlebar-h);

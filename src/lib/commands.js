@@ -149,6 +149,15 @@ export function allowVideo(path) {
     return invoke("allow_video", { path });
 }
 
+/**
+ * Where a recording plays from: `{kind: "file"}`, or once the file is gone
+ * `{kind: "youTube", links: {video, audio, height}, shift}` (streamed with yt-dlp).
+ * @returns {Promise<any>}
+ */
+export function youtubeVideoSource(path) {
+    return invoke("youtube_video_source", { path });
+}
+
 export function dodgeTimerStatus() {
     return invoke("dodge_timer_status");
 }
@@ -188,6 +197,16 @@ export function hudDryRun(own, allySupport, enemyAdc, enemySupport, phase) {
 
 export function hudHide() {
     return invoke("hud_hide");
+}
+
+/** @returns {Promise<{x: number, y: number, width: number, height: number} | null>} */
+export function hudPanelPlace() {
+    return invoke("hud_panel_place");
+}
+
+/** @param {{x: number, y: number, width: number, height: number} | null} place */
+export function hudSetPanelPlace(place) {
+    return invoke("hud_set_panel_place", { place });
 }
 
 /** { pending: gameId[], objective, pastObjectives, reviews, blockQueue } */

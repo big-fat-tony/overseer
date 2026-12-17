@@ -258,6 +258,7 @@ pub fn run() {
             youtube_retry,
             youtube_reupload,
             youtube_edit_locally,
+            youtube_video_source,
             youtube_remove,
             dodge_timer_status,
             dodge_timer_add,
@@ -267,6 +268,8 @@ pub fn run() {
             hud_cards_for,
             hud_dry_run,
             hud_hide,
+            hud_panel_place,
+            hud_set_panel_place,
             review_book,
             review_save,
             review_set_objective

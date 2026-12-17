@@ -47,7 +47,6 @@
     $: privacy = ["unlisted", "public"].includes($settings.privacy) ? $settings.privacy : "private"
     $: autoUpload = $settings.autoUpload ?? true
     $: editVideo = $settings.editVideo ?? true
-    $: replaceOriginal = $settings.replaceOriginal ?? true
     $: whilePlaying = $settings.whilePlaying ?? false
     $: rankedOnly = $settings.rankedOnly ?? false
     $: mainAccount = $settings.mainAccount ?? ""
@@ -520,21 +519,8 @@
                 </label>
                 <span class="field-help">
                     Cuts off the loading screen, shows the lane's runes and lane gold for the first seconds, and item notices
-                    during the game. Needs a Riot API key for the panels.
-                </span>
-            </div>
-
-            <div class="field">
-                <label class="check">
-                    <input type="checkbox" class="switch" role="switch" checked={replaceOriginal} disabled={!editVideo}
-                           on:change={(e) => saveSetting("replaceOriginal", e.currentTarget.checked)} />
-                    <span>Replace the recording on this computer with the edited video</span>
-                </label>
-                <span class="field-help">
-                    The edited video overwrites the original recording (same file name), so playing it here shows the cut and
-                    the panels too. The loading screen and the unedited video are gone for good. Off: the edit is a temporary
-                    copy, deleted after the upload, and your recording is not changed. A recording is only ever edited once;
-                    use Edit on a recording to edit one without uploading it.
+                    during the game. Needs a Riot API key for the panels. The edit is a copy for YouTube, deleted after the
+                    upload: your recording stays as it is, and the player here shows the HUD notes and stats over it.
                 </span>
             </div>
 

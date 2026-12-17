@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tauri::State;
 
 use crate::application::features::hud::notes::HudCards;
-use crate::application::features::hud::service::HudService;
+use crate::application::features::hud::service::{HudService, PanelPlace};
 
 /// The champions that have notes: { own, enemyAdc, enemySupport }.
 #[tauri::command]
@@ -49,4 +49,18 @@ pub async fn hud_dry_run(
 pub async fn hud_hide(hud: State<'_, Arc<HudService>>) -> Result<(), String> {
     hud.hide();
     Ok(())
+}
+
+/// Where the in-game panel goes; `None` for the left edge.
+#[tauri::command]
+pub fn hud_panel_place(hud: State<'_, Arc<HudService>>) -> Option<PanelPlace> {
+    hud.panel_place()
+}
+
+#[tauri::command]
+pub async fn hud_set_panel_place(
+    place: Option<PanelPlace>,
+    hud: State<'_, Arc<HudService>>,
+) -> Result<(), String> {
+    hud.set_panel_place(place).map_err(|e| format!("{e:#}"))
 }

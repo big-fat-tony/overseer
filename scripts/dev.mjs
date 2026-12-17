@@ -93,19 +93,25 @@ function gameRunning() {
     });
 }
 
-function ffmpegRunning() {
+function processRunning(image) {
     try {
-        return execFileSync("tasklist", ["/FI", "IMAGENAME eq ffmpeg.exe", "/NH"], { encoding: "utf8" })
+        return execFileSync("tasklist", ["/FI", `IMAGENAME eq ${image}`, "/NH"], { encoding: "utf8" })
             .toLowerCase()
-            .includes("ffmpeg.exe");
+            .includes(image.toLowerCase());
     } catch {
         return false;
     }
 }
 
+const ffmpegRunning = () => processRunning("ffmpeg.exe");
+
 /** Why now is not a good time to restart, or null when it is. */
 async function busyReason() {
     if (await gameRunning()) return "a game is running";
+    if (processRunning("League of Legends.exe")) return "the game is still open";
+    // the recorder runs from the start of a game until its video is saved: stopping Overseer
+    // before then leaves an mp4 that won't play
+    if (processRunning("extprocess_recorder.exe")) return "the recorder is saving a video";
     const phase = await lcuPhase();
     if (BUSY_PHASES.has(phase)) return `the client is in ${phase}`;
     if (phase === "Unknown") return "the client isn't answering";

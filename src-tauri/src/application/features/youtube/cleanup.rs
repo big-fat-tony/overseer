@@ -71,12 +71,12 @@ pub fn plan(
     out
 }
 
-/// The recording and the files the recorder keeps beside it.
+/// The recording and the files the recorder keeps beside it that go with it. The game
+/// summary stays (a few KB): the video plays from YouTube with its chapters and HUD notes.
 pub fn files_of(video: &Path) -> Vec<PathBuf> {
     let stem = video.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     vec![
         video.to_path_buf(),
-        video.with_file_name(format!("{stem}.game.json")),
         video.with_file_name(format!("{stem}.chapters.txt")),
     ]
 }
@@ -148,15 +148,14 @@ mod tests {
     }
 
     #[test]
-    fn sidecars_go_with_the_video() {
+    fn the_summary_stays_for_playing_from_youtube() {
         let f = files_of(Path::new("C:\\Rec\\2026-12-15_20-35 Yunara.mp4"));
         assert_eq!(
-            f[1],
-            PathBuf::from("C:\\Rec\\2026-12-15_20-35 Yunara.game.json")
-        );
-        assert_eq!(
-            f[2],
-            PathBuf::from("C:\\Rec\\2026-12-15_20-35 Yunara.chapters.txt")
+            f,
+            vec![
+                PathBuf::from("C:\\Rec\\2026-12-15_20-35 Yunara.mp4"),
+                PathBuf::from("C:\\Rec\\2026-12-15_20-35 Yunara.chapters.txt"),
+            ]
         );
     }
 }

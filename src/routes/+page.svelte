@@ -75,7 +75,7 @@
     $: todayLp = today.reduce((a, g) => a + (g.lp?.delta ?? 0), 0)
     $: hint = habitHint(records)
 
-    $: recent = [...recordings].filter((r) => r.exists && !r.recording).sort((a, b) => playedAt(b) - playedAt(a)).slice(0, 4)
+    $: recent = [...recordings].filter((r) => (r.exists || r.url) && !r.recording).sort((a, b) => playedAt(b) - playedAt(a)).slice(0, 4)
 
     $: toggles = NAV.flatMap((s) => s.items).filter((i) => i.feature && !i.feature.endsWith("Log"))
     const featureOf = (/** @type {any} */ t) => /** @type {string} */ (t.feature)

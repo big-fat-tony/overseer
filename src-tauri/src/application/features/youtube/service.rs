@@ -157,6 +157,20 @@ pub struct CleanupDone {
     pub errors: Vec<String>,
 }
 
+/// Where a recording plays from.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum VideoSource {
+    File,
+    /// `shift`: seconds the uploaded video starts later than the recording (the cut loading
+    /// screen); the recording's chapters and times are that much earlier in it.
+    #[serde(rename_all = "camelCase")]
+    YouTube {
+        links: super::stream::StreamLinks,
+        shift: f64,
+    },
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordingRow {
@@ -186,6 +200,8 @@ pub struct RecordingRow {
 
 pub struct YouTubeService {
     http: reqwest::Client,
+    /// Plays uploaded videos from YouTube once their recording is gone.
+    relay: Arc<super::relay::Relay>,
     store: Arc<Store<Wry>>,
     recorder: Arc<RecorderStatus>,
     /// Match Stats history, to describe recordings made before game summaries existed.
@@ -249,11 +265,19 @@ impl YouTubeService {
                 false
             }
         };
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(20))
+            .build()
+            .expect("http client");
         Arc::new(Self {
-            http: reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(20))
-                .build()
-                .expect("http client"),
+            relay: super::relay::Relay::new(
+                Arc::new(super::stream::YtDlp::new(
+                    &app_data.join("tools"),
+                    http.clone(),
+                )),
+                http.clone(),
+            ),
+            http,
             store,
             recorder,
             matches,
@@ -703,6 +727,42 @@ impl YouTubeService {
         }
     }
 
+    /// What the player plays for a recording: the file, or once it is gone the uploaded video,
+    /// streamed from YouTube.
+    pub async fn source(&self, path: &str) -> Result<VideoSource> {
+        if Path::new(path).is_file() {
+            return Ok(VideoSource::File);
+        }
+        let entry = self
+            .book
+            .lock_or_recover()
+            .get(path)
+            .cloned()
+            .ok_or_else(|| anyhow!("{path} is gone and was not uploaded"))?;
+        let id = entry
+            .video_id
+            .clone()
+            .ok_or_else(|| anyhow!("{path} is gone and its upload did not finish"))?;
+        // yt-dlp first (it finds out now if the video can't be played), then the relay's
+        // addresses, which fetch from the links in chunks YouTube accepts
+        let found = self.relay.links(&id).await?;
+        let links = super::stream::StreamLinks {
+            video: self.relay.url(&id, false).await?,
+            audio: match found.audio {
+                Some(_) => Some(self.relay.url(&id, true).await?),
+                None => None,
+            },
+            height: found.height,
+        };
+        // an edited copy went up: the loading screen cut off its start
+        let shift = entry
+            .edit
+            .as_ref()
+            .filter(|e| !e.in_place)
+            .map_or(0.0, |e| e.cut);
+        Ok(VideoSource::YouTube { links, shift })
+    }
+
     pub fn play(&self, path: &str) -> Result<()> {
         let p = self.check_recording(path)?;
         tauri_plugin_opener::open_path(p, None::<&str>).map_err(|e| anyhow!("opening {path}: {e}"))
@@ -924,14 +984,15 @@ impl YouTubeService {
                     size: e.size,
                     modified: e.finished_at.unwrap_or(e.queued_at),
                     title: e.title.clone().unwrap_or_default(),
-                    has_summary: false,
+                    has_summary: game_info::read(p).is_some(),
                     recording: false,
                     url: e.url(),
                     upload: Some(e.clone()),
                     ranked: None,
                     edited: false,
                     local_edit: None,
-                    info: info_from_name(p),
+                    // the summary stays when "Free up space" deletes the video
+                    info: game_info::read(p).unwrap_or_else(|| info_from_name(p)),
                 });
             }
         }

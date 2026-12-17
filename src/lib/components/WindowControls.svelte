@@ -53,7 +53,9 @@
 <style>
     .controls {
         display: flex;
-        background: var(--bg);
+        align-self: stretch;
+        /* the bar it sits in shows through */
+        background: transparent;
     }
     .ctl {
         display: grid;

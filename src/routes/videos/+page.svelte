@@ -211,6 +211,10 @@
                             </div>
                         </div>
                         <div class="actions">
+                            {#if !r.exists && r.url}
+                                <button class="btn btn-sm row-action" on:click={() => (playing = r)}
+                                        title="The file is gone: watch the uploaded video here, with chapters"><Play size={14} aria-hidden="true" />Play</button>
+                            {/if}
                             {#if r.exists}
                                 <button class="btn btn-sm row-action" disabled={r.recording} on:click={() => (playing = r)}
                                         title="Watch here, with chapters"><Play size={14} aria-hidden="true" />Play</button>

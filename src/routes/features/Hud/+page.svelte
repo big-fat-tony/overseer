@@ -1,19 +1,45 @@
 <script>
     import { onMount } from "svelte";
-    import { hudNotesNames, hudDryRun, hudHide } from "$lib/commands.js";
+    import { hudNotesNames, hudDryRun, hudHide, hudPanelPlace, hudSetPanelPlace } from "$lib/commands.js";
     import PageHead from "$lib/components/PageHead.svelte";
-    import { ScanEye, Eye, EyeOff, Info, CircleX } from "@lucide/svelte";
+    import { ScanEye, Eye, EyeOff, Info, CircleX, Save, RotateCcw, CircleCheck } from "@lucide/svelte";
 
     let names = { own: [], allySupport: [], enemyAdc: [], enemySupport: [] };
     let own = "";
     let allySupport = "";
     let enemyAdc = "";
     let enemySupport = "";
-    let phase = "loading";
+    let phase = "game";
     let error = "";
     let loaded = false;
 
+    // the in-game panel: the left edge, or a place of the player's
+    let custom = false;
+    let place = { x: 40, y: 0, width: 1240, height: 1440 };
+    let placeSaved = "";
+
+    async function loadPlace() {
+        const p = await hudPanelPlace();
+        custom = !!p;
+        if (p) place = p;
+    }
+
+    async function savePlace() {
+        error = "";
+        placeSaved = "";
+        try {
+            await hudSetPanelPlace(custom ? {
+                x: Math.round(+place.x), y: Math.round(+place.y),
+                width: Math.round(+place.width), height: Math.round(+place.height),
+            } : null);
+            placeSaved = custom ? "Saved: the panel opens there." : "Saved: the panel goes on the left edge.";
+        } catch (e) {
+            error = String(e);
+        }
+    }
+
     onMount(async () => {
+        loadPlace().catch((e) => (error = String(e)));
         try {
             names = await hudNotesNames();
             own = names.own[0] ?? "";
@@ -46,7 +72,8 @@
         <p class="body">
             On the loading screen, boxes across the middle of the screen show reminders for your
             champion, how to play with your support, and what the enemy ADC and support want and
-            how to play around it. Once the game runs they move into a panel on the left edge. Lane notes
+            how to play around it. Once the loading screen is over they move into a panel: on the left
+            edge, or where you put it below. Lane notes
             switch to mid game ones at 14:00, and the panel closes when the game ends. Clicks go
             through it to the game.
         </p>
@@ -57,6 +84,38 @@
                 fullscreen. The notes come from <code>hud-notes.json</code> in the app data folder.
             </span>
         </div>
+    </section>
+
+    <section class="section">
+        <div class="section-head">
+            <h3>In-game panel</h3>
+            <span class="muted small">Where the notes go once the loading screen is over.</span>
+        </div>
+        <div class="cluster">
+            <label class="check"><input type="radio" bind:group={custom} value={false} /> Left edge of the game screen</label>
+            <label class="check"><input type="radio" bind:group={custom} value={true} /> A place of my own</label>
+        </div>
+        {#if custom}
+            <div class="form four">
+                <div class="field"><label for="p-x">X</label><input id="p-x" class="input mono" type="number" bind:value={place.x} /></div>
+                <div class="field"><label for="p-y">Y</label><input id="p-y" class="input mono" type="number" bind:value={place.y} /></div>
+                <div class="field"><label for="p-w">Width</label><input id="p-w" class="input mono" type="number" min="200" bind:value={place.width} /></div>
+                <div class="field"><label for="p-h">Height</label><input id="p-h" class="input mono" type="number" min="200" bind:value={place.height} /></div>
+            </div>
+            <p class="muted small hint">
+                Screen pixels, from the top left of your main screen; a screen to its left has negative X.
+                A wide panel lays the notes out in columns.
+            </p>
+        {/if}
+        <div class="cluster">
+            <button class="btn btn-primary" on:click={savePlace}><Save size={16} aria-hidden="true" />Save place</button>
+            {#if custom}
+                <button class="btn" on:click={() => { custom = false; savePlace(); }}><RotateCcw size={16} aria-hidden="true" />Back to the left edge</button>
+            {/if}
+        </div>
+        {#if placeSaved}
+            <div class="notice"><CircleCheck size={16} aria-hidden="true" /><span>{placeSaved} Try it with a dry run below, at "Laning".</span></div>
+        {/if}
     </section>
 
     <section class="section">
@@ -105,6 +164,7 @@
                 <div class="field">
                     <label for="hud-phase">Game time</label>
                     <select id="hud-phase" class="input" bind:value={phase}>
+                        <option value="game">Loading screen, then the game (moves after 8 s)</option>
                         <option value="loading">Loading screen (boxes)</option>
                         <option value="lane">Laning (before 14:00)</option>
                         <option value="mid">Mid game</option>
@@ -136,5 +196,20 @@
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: var(--sp-3) var(--sp-4);
+    }
+
+    .form.four {
+        grid-template-columns: repeat(4, 1fr);
+    }
+
+    .check {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--sp-2);
+        cursor: pointer;
+    }
+
+    .hint {
+        margin: 0;
     }
 </style>

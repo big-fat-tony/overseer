@@ -798,3 +798,8 @@ button.chip:hover, a.chip:hover { border-color: var(--border-strong); text-decor
 /* A <button> that reads as a link (in a sentence, or a "show more"). */
 button.link { background: none; border: 0; padding: 0; height: auto; font: inherit; color: var(--accent); cursor: pointer; }
 button.link:hover { background: none; color: var(--accent-hover); }
+
+/* A bar that moves the window shows it: buttons and fields in it keep their own cursor. */
+[data-tauri-drag-region]:not([data-tauri-drag-region="false"]) {
+    cursor: move;
+}

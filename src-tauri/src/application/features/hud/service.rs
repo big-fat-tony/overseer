@@ -6,12 +6,16 @@
 use super::notes::{HudCards, HudNotes};
 use crate::adapters::outbound::live_client_api::LiveClientApi;
 use crate::domain::ports::{ChampionResolverPort, ChampionTraitsPort};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, PhysicalSize, WebviewUrl,
+    WebviewWindowBuilder,
+};
 
 const LABEL: &str = "hud";
 const WIDTH: f64 = 330.0;
@@ -26,6 +30,8 @@ const BOX_GAP: f64 = 16.0;
 const PLAN: &str = "plan";
 const PLAN_HEIGHT: f64 = 256.0;
 /// When the lane notes give way to the mid game ones.
+/// How long a dry run's loading screen lasts before the boxes move into the panel.
+const DRY_RUN_LOADING: Duration = Duration::from_secs(8);
 const MID_GAME_SECS: f64 = 14.0 * 60.0;
 
 /// Our champion and the enemy ADC and support, as the in-game player list names them.
@@ -115,6 +121,21 @@ pub fn bot_lane(players: &[Value], me: &str) -> Option<BotLane> {
     })
 }
 
+/// Where the in-game panel goes, in screen pixels (as Windows' display settings count them).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct PanelPlace {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct HudLayout {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    panel: Option<PanelPlace>,
+}
+
 pub struct HudService {
     app: AppHandle,
     notes_path: PathBuf,
@@ -149,6 +170,38 @@ impl HudService {
 
     pub fn notes(&self) -> HudNotes {
         HudNotes::load(&self.notes_path)
+    }
+
+    fn layout_path(&self) -> PathBuf {
+        self.notes_path.with_file_name("hud-layout.json")
+    }
+
+    /// The panel's place, if the player chose one; else it goes on the left edge.
+    pub fn panel_place(&self) -> Option<PanelPlace> {
+        let text = std::fs::read_to_string(self.layout_path()).ok()?;
+        serde_json::from_str::<HudLayout>(&text).ok()?.panel
+    }
+
+    pub fn set_panel_place(&self, place: Option<PanelPlace>) -> anyhow::Result<()> {
+        let place = place.filter(|p| p.width >= 200 && p.height >= 200);
+        let text = serde_json::to_string_pretty(&HudLayout { panel: place })?;
+        std::fs::write(self.layout_path(), text)?;
+        // An open panel moves at once.
+        if let Some(w) = self.app.get_webview_window(LABEL) {
+            match place {
+                Some(p) => {
+                    let _ = w.set_size(PhysicalSize::new(p.width, p.height));
+                    let _ = w.set_position(PhysicalPosition::new(p.x, p.y));
+                }
+                None => {
+                    let _ = w.close();
+                    if let Some(cards) = self.current() {
+                        self.show(cards);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn current(&self) -> Option<HudCards> {
@@ -230,7 +283,7 @@ impl HudService {
             }
         }
 
-        // The player list is up once the loading screen is over.
+        // The player list is up during the loading screen already: it names the lane exactly.
         let mut lane = None;
         while still_on() && lane.is_none() {
             if let (Ok(me), Ok(players)) = (
@@ -257,6 +310,31 @@ impl HudService {
             self.hide();
             return;
         }
+        // Still on the loading screen until the game clock runs: keep the boxes up (with the
+        // lane as the game names it), and only then move to the side panel.
+        // During loading the Live Client's clock stands still (often well above 0); it runs
+        // once the game does.
+        let mut boxes_fixed = false;
+        let mut last: Option<f64> = None;
+        while still_on() {
+            if let Ok(t) = self.live.game_time().await {
+                if last.is_some_and(|l| t - l > 1.0) {
+                    break;
+                }
+                last = Some(t);
+            }
+            if !boxes_fixed {
+                let mut loading = cards.clone();
+                loading.phase = "loading".into();
+                self.show_boxes(loading);
+                boxes_fixed = true;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        if !still_on() {
+            return;
+        }
+        log::info!("HUD: game {game_id}: the game clock runs, side panel");
         self.show(cards.clone());
 
         while still_on() {
@@ -274,7 +352,7 @@ impl HudService {
 
     /// Shows a made-up game from the settings page. `phase` "loading" shows the boxes.
     pub fn dry_run(
-        &self,
+        self: &Arc<Self>,
         own: &str,
         ally_support: &str,
         enemy_adc: &str,
@@ -288,6 +366,19 @@ impl HudService {
         if phase == "loading" {
             cards.phase = "loading".into();
             self.show_boxes(cards);
+        } else if phase == "game" {
+            // The loading screen, then the game: the boxes move into the panel, as in a game.
+            cards.phase = "loading".into();
+            self.show_boxes(cards.clone());
+            let me = self.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(DRY_RUN_LOADING).await;
+                // unless hidden or replaced by another dry run meanwhile
+                if me.current().as_ref() == Some(&cards) {
+                    cards.phase = "lane".into();
+                    me.show(cards);
+                }
+            });
         } else {
             cards.phase = if phase == "mid" { "mid" } else { "lane" }.into();
             self.show(cards);
@@ -322,12 +413,24 @@ impl HudService {
         if self.app.get_webview_window(LABEL).is_some() {
             return;
         }
-        let y = self
-            .screen()
-            .map(|(_, h)| ((h - HEIGHT) * 0.3).max(0.0))
-            .unwrap_or(120.0);
-        // Left edge, below the top bar: out of the way of the minimap, scoreboard and chat.
-        if let Err(e) = self.open(LABEL, "hud", (12.0, y), (WIDTH, HEIGHT)) {
+        let opened = match self.panel_place() {
+            Some(p) => self
+                .open(LABEL, "hud", (0.0, 0.0), (WIDTH, HEIGHT))
+                .map(|w| {
+                    let _ = w.set_size(PhysicalSize::new(p.width, p.height));
+                    let _ = w.set_position(PhysicalPosition::new(p.x, p.y));
+                }),
+            None => {
+                let y = self
+                    .screen()
+                    .map(|(_, h)| ((h - HEIGHT) * 0.3).max(0.0))
+                    .unwrap_or(120.0);
+                // Left edge, below the top bar: out of the way of the minimap, scoreboard and chat.
+                self.open(LABEL, "hud", (12.0, y), (WIDTH, HEIGHT))
+                    .map(|_| ())
+            }
+        };
+        if let Err(e) = opened {
             log::error!("HUD: could not open the panel: {e}");
         }
     }
@@ -393,7 +496,13 @@ impl HudService {
         Some((size.width, size.height))
     }
 
-    fn open(&self, label: &str, url: &str, pos: (f64, f64), size: (f64, f64)) -> tauri::Result<()> {
+    fn open(
+        &self,
+        label: &str,
+        url: &str,
+        pos: (f64, f64),
+        size: (f64, f64),
+    ) -> tauri::Result<tauri::WebviewWindow> {
         let w = WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App(url.into()))
             .title("Overseer HUD")
             .inner_size(size.0, size.1)
@@ -410,7 +519,7 @@ impl HudService {
         // Clicks go through to the game.
         w.set_ignore_cursor_events(true)?;
         let _ = w.set_position(LogicalPosition::new(pos.0, pos.1));
-        Ok(())
+        Ok(w)
     }
 }
 

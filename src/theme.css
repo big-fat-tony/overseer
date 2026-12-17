@@ -120,6 +120,8 @@
     /* Layout */
     --sidebar-w: 216px;
     --page-pad-x: 32px;
+    --titlebar-h: 36px;
+    --dock-w: min(48vw, 820px); /* the video docked beside a review */
     --page-pad-y: 24px;
     --page-max: 1280px;
 }

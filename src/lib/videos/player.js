@@ -46,6 +46,7 @@ export function keyAction(e) {
         case "p": case "P": case "PageUp": return "prevChapter"
         case "f": case "F": return "fullscreen"
         case "m": case "M": return "mute"
+        case "b": case "B": return "mark"
         case "Escape": return "close"
         default: return null
     }
@@ -59,5 +60,6 @@ export const KEY_HELP = [
     ["N / P", "next / previous chapter"],
     ["F", "full screen"],
     ["M", "mute"],
+    ["B", "add a moment here (in a review)"],
     ["Esc", "close"],
 ]

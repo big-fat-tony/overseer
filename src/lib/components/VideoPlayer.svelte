@@ -1,10 +1,12 @@
 <script>
     // A recording played inside the app, filling the window, from a given second, with its
     // chapters to jump to and keys for skipping, speed and chapters (see $lib/videos/player.js).
+    // Docked, it sits at the window's right edge instead, so the page beside it stays usable:
+    // reviewing while you watch.
     import { onMount, onDestroy, createEventDispatcher } from "svelte"
     import { convertFileSrc } from "@tauri-apps/api/core"
     import { getCurrentWindow } from "@tauri-apps/api/window"
-    import { Keyboard, Maximize2, Minimize2, X, CircleX } from "@lucide/svelte"
+    import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink } from "@lucide/svelte"
     import { allowVideo } from "$lib/commands.js"
     import { SKIP_S, KEY_HELP, stepSpeed, chapterAt, nextChapter, prevChapter, keyAction } from "$lib/videos/player.js"
 
@@ -15,6 +17,19 @@
     export let title = ""
     /** @type {{ start: number, title: string }[]} */
     export let chapters = []
+    /** beside the page rather than over it; the user can switch */
+    export let docked = false
+    /** offer "Add a moment here" (dispatches `moment` with the video second) */
+    export let canMark = false
+    /** offer "Pop out" (dispatches `popout` with the video second; the page opens the window) */
+    export let canPopOut = false
+    /** pause while a text field on the page has focus */
+    let pauseOnType = localStorage.getItem("player.pauseOnType") !== "0"
+
+    /** Jump to a second of the video, from the page (a moment's Watch button). */
+    export function seekTo(/** @type {number} */ s) {
+        seek(s)
+    }
 
     const dispatch = createEventDispatcher()
     /** @type {HTMLVideoElement} */
@@ -39,12 +54,33 @@
         }
         // capture: before the video element's own arrow-key handling
         window.addEventListener("keydown", onKey, true)
+        window.addEventListener("focusin", onFocus)
     })
     onDestroy(() => {
         window.removeEventListener("keydown", onKey, true)
+        window.removeEventListener("focusin", onFocus)
         clearTimeout(flashTimer)
         if (fullscreen) setFullscreen(false)
     })
+
+    const typing = (/** @type {any} */ t) => t?.tagName === "TEXTAREA" || (t?.tagName === "INPUT" && !["checkbox", "radio", "range"].includes(t.type))
+
+    function onFocus(/** @type {FocusEvent} */ e) {
+        if (!docked || !pauseOnType || !video || video.paused || !typing(e.target)) return
+        video.pause()
+        note("Paused while you write")
+    }
+
+    function togglePauseOnType() {
+        pauseOnType = !pauseOnType
+        localStorage.setItem("player.pauseOnType", pauseOnType ? "1" : "0")
+        note(pauseOnType ? "Pauses while you write" : "Keeps playing while you write")
+    }
+
+    function mark() {
+        video?.pause()
+        dispatch("moment", { videoS: now })
+    }
 
     function note(/** @type {string} */ text) {
         flash = text
@@ -80,9 +116,14 @@
 
     function onKey(/** @type {KeyboardEvent} */ e) {
         const target = /** @type {HTMLElement} */ (e.target)
-        if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA") return
+        if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT") return
+        // docked, the page's buttons keep Space and Enter
+        if (docked && target?.tagName === "BUTTON" && !target.closest(".player") && (e.key === " " || e.key === "Enter")) return
         const action = keyAction(e)
         if (!action) return
+        // docked, Page Up and Down scroll the page beside it
+        if (docked && (e.key === "PageUp" || e.key === "PageDown")) return
+        if (action === "mark" && !canMark) return
         e.preventDefault()
         e.stopPropagation()
         switch (action) {
@@ -125,6 +166,9 @@
             case "fullscreen":
                 setFullscreen(!fullscreen)
                 break
+            case "mark":
+                mark()
+                break
             case "mute":
                 if (video) {
                     video.muted = !video.muted
@@ -143,12 +187,35 @@
     $: current = chapterAt(chapters, now)
 </script>
 
-<div class="player" role="dialog" aria-label={title || "Video"}>
+<div class="player" class:docked role={docked ? "region" : "dialog"} aria-label={title || "Video"}>
     <div class="bar">
         <b class="title">{title}</b>
         {#if current >= 0}<span class="chapter">{chapters[current].title}</span>{/if}
         <span class="speed" class:off={speed === 1} title="[ and ] change the speed">{speed}×</span>
         <div class="tools">
+            {#if canMark}
+                <button class="btn btn-sm mark" on:click={mark} title="Pause and add a moment at this time (B)">
+                    <BookmarkPlus size={16} strokeWidth={1.75} aria-hidden="true" />Add moment
+                </button>
+            {/if}
+            {#if docked}
+                <button class="btn btn-ghost btn-icon btn-sm" class:on={pauseOnType} aria-pressed={pauseOnType}
+                        on:click={togglePauseOnType} title="Pause while you write" aria-label="Pause while you write">
+                    <PauseCircle size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+            {/if}
+            {#if canMark}
+                <button class="btn btn-ghost btn-icon btn-sm" on:click={() => (docked = !docked)}
+                        title={docked ? "Fill the window" : "Dock beside the review"} aria-label={docked ? "Fill the window" : "Dock beside the review"}>
+                    <svelte:component this={docked ? Expand : PanelRight} size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+            {/if}
+            {#if canPopOut}
+                <button class="btn btn-ghost btn-icon btn-sm" on:click={() => { video?.pause(); dispatch("popout", { videoS: now }) }}
+                        title="Pop out into its own window" aria-label="Pop out into its own window">
+                    <ExternalLink size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+            {/if}
             <button class="btn btn-ghost btn-icon btn-sm" class:on={showHelp} aria-pressed={showHelp}
                     on:click={() => (showHelp = !showHelp)} title="Keys" aria-label="Keys">
                 <Keyboard size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -202,6 +269,22 @@
         display: flex;
         flex-direction: column;
         color: var(--text);
+    }
+    .player.docked {
+        inset: var(--titlebar-h) 0 0 auto;
+        width: var(--dock-w);
+        z-index: 40;
+        border-left: 1px solid var(--border);
+        box-shadow: var(--shadow-lg);
+    }
+    .docked .title {
+        font-size: var(--fs-sm);
+    }
+    .docked .chapter {
+        display: none;
+    }
+    .mark {
+        white-space: nowrap;
     }
     .bar {
         display: flex;

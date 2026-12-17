@@ -59,7 +59,7 @@
         display: grid;
         grid-template-columns: var(--sidebar-w) 1fr auto;
         align-items: stretch;
-        height: 36px;
+        height: var(--titlebar-h);
         background: var(--surface);
         border-bottom: 1px solid var(--border);
         user-select: none;

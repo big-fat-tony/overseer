@@ -1,7 +1,7 @@
 <script>
     // One game's review: pick the moments worth rewatching, answer the method's questions about
     // each, and leave a line for next time. The queue stays held until it's done (or skipped).
-    import { onMount, onDestroy } from "svelte"
+    import { onMount, onDestroy, tick } from "svelte"
     import { page } from "$app/stores"
     import { goto } from "$app/navigation"
     import { listMatchStats, listChampions, youtubeRecordings, reviewSave } from "$lib/commands.js"
@@ -17,6 +17,8 @@
     } from "$lib/review/methods.js"
     import PageHead from "$lib/components/PageHead.svelte"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
+    import { popOut, seekPopOut } from "$lib/videos/popout.js"
+    import { listen } from "@tauri-apps/api/event"
     import {
         NotebookPen, Play, Plus, X, Check, Bookmark, Target, Lock, Crosshair, HeartPulse, Compass,
         Swords, SkipForward, LoaderCircle, CircleCheck, Skull, Hourglass,
@@ -141,6 +143,33 @@
         changed()
     }
 
+    function popVideo(/** @type {CustomEvent} */ e) {
+        if (!playing) return
+        popOut({ ...playing, start: e.detail.videoS, canMark: !done })
+        poppedOut = true
+        playing = null
+    }
+    /** @type {(() => void)[]} */
+    const unlistenPopOut = []
+    onMount(async () => {
+        unlistenPopOut.push(
+            await listen("player-moment", (e) => markHere(/** @type {any} */ ({ detail: e.payload }))),
+            await listen("player-closed", () => (poppedOut = false)),
+        )
+    })
+    onDestroy(() => unlistenPopOut.forEach((u) => u()))
+
+    /** "Add moment" in the docked video: a moment at that second of the game, named next. */
+    function markHere(/** @type {CustomEvent} */ e) {
+        const tMs = Math.max(0, Math.round(e.detail.videoS - (video?.info?.gameStartS ?? 0)) * 1000)
+        const id = addMoment({ tMs, title: "" })
+        tick().then(() => {
+            const input = /** @type {HTMLInputElement | null} */ (document.querySelector(`[data-moment="${id}"] .title`))
+            input?.scrollIntoView({ behavior: "smooth", block: "center" })
+            input?.focus({ preventScroll: true })
+        })
+    }
+
     /** Clicking the timeline: a moment at that time, named next. */
     function pickTime(/** @type {MouseEvent} */ e) {
         if (done || !gameMs) return
@@ -169,10 +198,11 @@
     }
 
     function addMoment(/** @type {any} */ m) {
+        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
         review.moments = [
             ...review.moments,
             {
-                id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                id,
                 tMs: m.tMs,
                 kind: m.kind ?? null,
                 title: m.kind ? MISTAKES[m.kind]?.label ?? "" : m.title ?? "",
@@ -188,6 +218,7 @@
             },
         ].sort((a, b) => a.tMs - b.tMs)
         changed()
+        return id
     }
 
     let newTime = ""
@@ -214,9 +245,17 @@
     }
 
     /** Watch from a little before the moment: enough to see how it came about. */
-    function watch(/** @type {number} */ tMs, lead = 30) {
+    /** @type {any} */
+    let player
+    /** the video is in its own window */
+    let poppedOut = false
+    async function watch(/** @type {number} */ tMs, lead = 30) {
         if (!video) return
-        playing = { path: video.path, start: videoTime(video, tMs, lead), title: video.title, chapters: video.info?.chapters ?? [] }
+        const start = videoTime(video, tMs, lead)
+        if (poppedOut && (await seekPopOut(start))) return
+        poppedOut = false
+        if (playing && player) return player.seekTo(start)
+        playing = { path: video.path, start, title: video.title, chapters: video.info?.chapters ?? [] }
     }
 
     async function finish() {
@@ -245,7 +284,7 @@
     const aceDiagnosis = (/** @type {any} */ ace) => ACE.find((a) => ace?.[a.key] === "no")
 </script>
 
-<div class="page review">
+<div class="page review" class:docked={!!playing}>
     <PageHead icon={NotebookPen} title="Review" sub={game ? `${me}${opp ? ` vs ${opp}` : ""} · ${game.win ? "Victory" : "Defeat"} · ${new Date(game.playedAt).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : `Game ${gameId}`}>
         <svelte:fragment slot="actions">
             {#if review && !done}
@@ -405,10 +444,10 @@
             {/if}
 
             {#each review.moments as m (m.id)}
-                <article class="card moment" class:ok={momentDone(m, review.method)}>
+                <article class="card moment" data-moment={m.id} class:ok={momentDone(m, review.method)}>
                     <header class="moment-head">
                         <span class="row-time">{clock(m.tMs)}</span>
-                        <input class="input input-sm title" bind:value={m.title} on:input={changed} disabled={done} aria-label="Moment title" />
+                        <input class="input input-sm title" bind:value={m.title} on:input={changed} disabled={done} placeholder="What happened here?" aria-label="Moment title" />
                         {#if video}
                             <button class="btn btn-sm" on:click={() => watch(m.tMs)} title="From 30 s before"><Play size={14} aria-hidden="true" />Watch</button>
                         {/if}
@@ -535,13 +574,18 @@
 </div>
 
 {#if playing}
-    <VideoPlayer path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
-                 on:close={() => (playing = null)} />
+    <VideoPlayer bind:this={player} path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
+                 docked canMark={!done} canPopOut on:moment={markHere} on:popout={popVideo} on:close={() => (playing = null)} />
 {/if}
 
 <style>
     .review {
         max-width: 960px;
+    }
+    /* the video docked at the right: the review fills what's left */
+    .review.docked {
+        max-width: none;
+        margin-right: calc(var(--dock-w) - var(--page-pad-x) + var(--sp-6));
     }
     .hero-body.compact {
         padding: var(--sp-5) var(--sp-6);

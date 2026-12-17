@@ -38,8 +38,9 @@
     let channel = null
     update.channel.subscribe(x => channel = x)
 
-    // The in-game HUD is its own window: just the page, none of the app around it.
-    const hud = window.location.pathname.startsWith('/hud')
+    // The in-game HUD and the pop-out video are their own windows: just the page, none of the
+    // app around it.
+    const hud = window.location.pathname.startsWith('/hud') || window.location.pathname.startsWith('/player')
 
     if (!hud) {
         initLogsListener()

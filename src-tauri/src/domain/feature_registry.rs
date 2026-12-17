@@ -4,15 +4,17 @@ use std::sync::Arc;
 use crate::domain::feature::{Feature, FeatureId};
 use crate::domain::item_build_manager::ItemBuildManager;
 use crate::domain::ports::{
-    BannerPort, ChampionResolverPort, DataDragonApiPort, HovererPort, IngameEventPublisherPort,
-    LcuApiPort, LeagueEventPublisherPort, LogPublisherPort, PickerPort,
+    BannerPort, ChampionResolverPort, ChampionTraitsPort, DataDragonApiPort, HovererPort,
+    IngameEventPublisherPort, LcuApiPort, LeagueEventPublisherPort, LogPublisherPort, PickerPort,
 };
 use crate::domain::rune_page_manager::RunePageManager;
 
 use crate::application::features::auto_pick_ban::champion_preferences::ChampionPreferences;
+use crate::application::features::auto_pick_ban::draft_pick_strategy::{
+    DraftPickStrategy, PickConditions,
+};
 use crate::application::features::auto_pick_ban::feature::AutoPickBanFeature;
 use crate::application::features::auto_pick_ban::priority_ban_strategy::PriorityBanStrategy;
-use crate::application::features::auto_pick_ban::priority_pick_strategy::PriorityPickStrategy;
 use crate::application::features::dodge_timer::feature::DodgeTimerFeature;
 use crate::application::features::dodge_timer::service::DodgeTimerService;
 use crate::application::features::ingame_log::feature::IngameEventLogFeature;
@@ -57,13 +59,20 @@ impl FeatureRegistry {
     ) -> Self {
         let mut map = HashMap::<FeatureId, Arc<dyn Feature>>::new();
 
-        let resolver: Arc<dyn ChampionResolverPort> =
-            Arc::new(DataDragonChampionResolver::new(data_dragon_api.clone()));
+        let dd_resolver = Arc::new(DataDragonChampionResolver::new(data_dragon_api.clone()));
+        let resolver: Arc<dyn ChampionResolverPort> = dd_resolver.clone();
+        let traits: Arc<dyn ChampionTraitsPort> = dd_resolver;
 
         let pick_prefs = Arc::new(ChampionPreferences::new());
         let ban_prefs = Arc::new(BanPreferences::new());
 
-        let pick_strategy = Arc::new(PriorityPickStrategy::new(pick_prefs.clone()));
+        let pick_conditions = Arc::new(PickConditions::new());
+
+        let pick_strategy = Arc::new(DraftPickStrategy::new(
+            pick_prefs.clone(),
+            pick_conditions.clone(),
+            traits,
+        ));
         let ban_strategy = Arc::new(PriorityBanStrategy::new(
             ban_prefs.clone(),
             pick_strategy.clone(),
@@ -132,6 +141,7 @@ impl FeatureRegistry {
                 picker.clone(),
                 banner.clone(),
                 pick_prefs.clone(),
+                pick_conditions.clone(),
                 ban_prefs.clone(),
                 resolver.clone(),
             )),

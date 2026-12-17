@@ -81,7 +81,20 @@ impl BanStrategy for PriorityBanStrategy {
 mod tests {
     use super::*;
     use crate::application::features::auto_pick_ban::champion_preferences::ChampionPreferences;
-    use crate::application::features::auto_pick_ban::priority_pick_strategy::PriorityPickStrategy;
+    use crate::application::features::auto_pick_ban::draft_pick_strategy::{
+        DraftPickStrategy, PickConditions,
+    };
+    use crate::domain::champ_select::traits::Traits;
+    use crate::domain::ports::ChampionTraitsPort;
+
+    struct NoTraits;
+
+    #[async_trait]
+    impl ChampionTraitsPort for NoTraits {
+        async fn traits(&self, _: i32) -> Traits {
+            Traits::default()
+        }
+    }
 
     const ASHE: i32 = 22;
     const YUNARA: i32 = 804;
@@ -107,6 +120,7 @@ mod tests {
             queue_id: 420,
             my_pick,
             pickable: None,
+            allies: vec![],
         }
     }
 
@@ -116,7 +130,9 @@ mod tests {
         let bans = Arc::new(BanPreferences::new());
         bans.set_for_role("bottom", vec![MF, KALISTA]).await;
         bans.set_for_pick("bottom", YUNARA, vec![DRAVEN]).await;
-        PriorityBanStrategy::new(bans, Arc::new(PriorityPickStrategy::new(picks)))
+        let picks =
+            DraftPickStrategy::new(picks, Arc::new(PickConditions::new()), Arc::new(NoTraits));
+        PriorityBanStrategy::new(bans, Arc::new(picks))
     }
 
     #[tokio::test]

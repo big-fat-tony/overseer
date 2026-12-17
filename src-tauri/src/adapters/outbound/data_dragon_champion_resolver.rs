@@ -6,13 +6,16 @@ use async_trait::async_trait;
 use log::info;
 use serde::Deserialize;
 
-use crate::domain::ports::{ChampionResolverPort, DataDragonApiPort};
+use crate::domain::champ_select::traits::{classify, Traits};
+use crate::domain::ports::{ChampionResolverPort, ChampionTraitsPort, DataDragonApiPort};
 
 #[derive(Debug, Deserialize)]
 struct ChampionJsonData {
     #[serde(rename = "key")]
     key: String,
     name: String,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 /// Champion (name, id) pairs, cached after the first lookup.
@@ -24,6 +27,8 @@ pub struct DataDragonChampionResolver {
     name_to_id: Arc<RwLock<HashMap<String, i32>>>,
     id_to_name: Arc<RwLock<HashMap<i32, String>>>,
     champions_cache: Arc<RwLock<Option<ChampionList>>>,
+    /// Champion id -> Data Dragon tags, filled with the champion list.
+    tags: Arc<RwLock<HashMap<i32, Vec<String>>>>,
 }
 
 impl Clone for DataDragonChampionResolver {
@@ -34,6 +39,7 @@ impl Clone for DataDragonChampionResolver {
             name_to_id: Arc::clone(&self.name_to_id),
             id_to_name: Arc::clone(&self.id_to_name),
             champions_cache: Arc::clone(&self.champions_cache),
+            tags: Arc::clone(&self.tags),
         }
     }
 }
@@ -46,6 +52,7 @@ impl DataDragonChampionResolver {
             name_to_id: Arc::new(RwLock::new(HashMap::new())),
             id_to_name: Arc::new(RwLock::new(HashMap::new())),
             champions_cache: Arc::new(RwLock::new(None)),
+            tags: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -89,6 +96,7 @@ impl DataDragonChampionResolver {
         };
 
         let mut output = Vec::new();
+        let mut tags = HashMap::new();
 
         let Some(map) = json.get("data").and_then(|v| v.as_object()) else {
             info!("⚠️ champions.json missing `data` field");
@@ -112,8 +120,10 @@ impl DataDragonChampionResolver {
                 }
             };
 
+            tags.insert(id, parsed.tags);
             output.push((parsed.name, id));
         }
+        *self.tags.write().await = tags;
 
         let mut guard = self.champions_cache.write().await;
         *guard = Some(output.clone());
@@ -165,5 +175,23 @@ impl ChampionResolverPort for DataDragonChampionResolver {
 
         let guard = self.id_to_name.read().await;
         guard.get(&champ_id).cloned()
+    }
+}
+
+#[async_trait]
+impl ChampionTraitsPort for DataDragonChampionResolver {
+    async fn traits(&self, champ_id: i32) -> Traits {
+        if self.tags.read().await.is_empty() {
+            self.fetch_champions_once().await;
+        }
+        let tags = self
+            .tags
+            .read()
+            .await
+            .get(&champ_id)
+            .cloned()
+            .unwrap_or_default();
+        let name = self.resolve_name(champ_id).await.unwrap_or_default();
+        classify(&name, &tags)
     }
 }

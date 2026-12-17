@@ -2,7 +2,14 @@ use crate::domain::champ_select::models::ChampSelectSessionPayload;
 use crate::domain::ports::LcuApiPort;
 use std::collections::HashSet;
 
-#[derive(Debug, Clone)]
+/// A teammate's champion, locked or hovered, and the position they were given.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ally {
+    pub position: String,
+    pub champion_id: i32,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct BanPickRequest {
     pub role: String,
     pub banned: Vec<i32>,
@@ -14,6 +21,8 @@ pub struct BanPickRequest {
     /// Champions the player may pick (owned or free this week). `None` when the client
     /// couldn't be asked; then nothing is filtered out.
     pub pickable: Option<HashSet<i32>>,
+    /// Teammates other than the player who have a champion locked or hovered.
+    pub allies: Vec<Ally>,
 }
 
 impl BanPickRequest {
@@ -72,6 +81,27 @@ impl BanPickRequest {
             }
         }
 
+        let allies = session
+            .myTeam
+            .iter()
+            .filter(|p| p.cellId != session.localPlayerCellId)
+            .filter_map(|p| {
+                let cid = if p.championId != 0 {
+                    p.championId
+                } else {
+                    p.championPickIntent
+                };
+                (cid != 0).then(|| Ally {
+                    position: p
+                        .assignedPosition
+                        .clone()
+                        .unwrap_or_default()
+                        .to_lowercase(),
+                    champion_id: cid as i32,
+                })
+            })
+            .collect();
+
         Self {
             role: role.to_string(),
             banned,
@@ -81,6 +111,7 @@ impl BanPickRequest {
             queue_id: session.queueId,
             my_pick,
             pickable: None,
+            allies,
         }
     }
 
@@ -102,6 +133,14 @@ impl BanPickRequest {
         self.pickable
             .as_ref()
             .is_none_or(|ids| ids.contains(&champion_id))
+    }
+
+    /// Owned, not banned, and not locked by anyone.
+    pub fn is_free(&self, champion_id: i32) -> bool {
+        self.can_pick(champion_id)
+            && !self.banned.contains(&champion_id)
+            && !self.their_team.contains(&champion_id)
+            && !self.my_team.contains(&champion_id)
     }
 }
 
@@ -176,6 +215,24 @@ mod tests {
         let r = BanPickRequest::from_session(&s, "bottom");
         assert!(r.intended_picks.is_empty());
         assert_eq!(r.my_team, vec![64]);
+    }
+
+    #[test]
+    fn allies_carry_position_and_their_locked_or_hovered_champion() {
+        let s = session(vec![pick(1, ALLY, 0, false)], 89);
+        assert_eq!(
+            BanPickRequest::from_session(&s, "bottom").allies,
+            vec![Ally {
+                position: "jungle".into(),
+                champion_id: 89
+            }]
+        );
+    }
+
+    #[test]
+    fn allies_without_a_champion_and_the_player_are_left_out() {
+        let s = session(vec![], 0);
+        assert!(BanPickRequest::from_session(&s, "bottom").allies.is_empty());
     }
 
     #[test]

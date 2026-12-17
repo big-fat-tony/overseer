@@ -1,6 +1,7 @@
 use crate::application::features::auto_pick_ban::ban_pick_request::BanPickRequest;
 use crate::domain::champ_select::decision::Decision;
 use crate::domain::champ_select::models::{ChampSelectSessionPayload, CsAction};
+use crate::domain::champ_select::traits::Traits;
 use crate::domain::events::LeagueEvent;
 use crate::domain::log_entry::LogEntry;
 use anyhow::Result;
@@ -82,6 +83,12 @@ pub trait ChampionResolverPort: Send + Sync {
     async fn refresh_cache(&self);
     async fn resolve_id(&self, name: &str) -> Option<i32>;
     async fn resolve_name(&self, champ_id: i32) -> Option<String>;
+}
+
+/// What a champion brings to a draft.
+#[async_trait]
+pub trait ChampionTraitsPort: Send + Sync {
+    async fn traits(&self, champ_id: i32) -> Traits;
 }
 
 #[async_trait]

@@ -1,4 +1,7 @@
 use crate::application::features::auto_pick_ban::champion_preferences::ChampionPreferences;
+use crate::application::features::auto_pick_ban::draft_pick_strategy::{
+    ConditionNames, PickConditions,
+};
 use crate::domain::feature::{Feature, FeatureId};
 use crate::domain::ports::{
     BannerPort, ChampionResolverPort, HovererPort, LeagueEventPublisherPort, LeagueEventSubscriber,
@@ -19,18 +22,21 @@ pub struct AutoPickBanFeature {
     subscriber: Arc<dyn LeagueEventSubscriber>,
 
     pick_prefs: Arc<ChampionPreferences>,
+    pick_conditions: Arc<PickConditions>,
     ban_prefs: Arc<BanPreferences>,
     resolver: Arc<dyn ChampionResolverPort>,
     delays: Arc<PickBanDelays>,
 }
 
 impl AutoPickBanFeature {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         league_pub: Arc<dyn LeagueEventPublisherPort>,
         hoverer: Arc<dyn HovererPort>,
         picker: Arc<dyn PickerPort>,
         banner: Arc<dyn BannerPort>,
         pick_prefs: Arc<ChampionPreferences>,
+        pick_conditions: Arc<PickConditions>,
         ban_prefs: Arc<BanPreferences>,
         resolver: Arc<dyn ChampionResolverPort>,
     ) -> Self {
@@ -42,10 +48,17 @@ impl AutoPickBanFeature {
             delays.clone(),
         );
 
+        tauri::async_runtime::spawn({
+            let conditions = pick_conditions.clone();
+            let resolver = resolver.clone();
+            async move { conditions.use_defaults(resolver).await }
+        });
+
         Self {
             league_pub,
             subscriber,
             pick_prefs,
+            pick_conditions,
             ban_prefs,
             resolver,
             delays,
@@ -106,6 +119,25 @@ impl AutoPickBanFeature {
 }
 
 impl AutoPickBanFeature {
+    /// `{ role: { champion: { allyCcSupport, allyFrontline, enemyDive, enemyTanks } } }`: how
+    /// the draft counts for or against each champion in the pool. Until the settings have it,
+    /// the built-in defaults (Miss Fortune, Ashe and Yunara in bottom) apply.
+    fn apply_pick_conditions(&self, val: &Value) {
+        let names = match serde_json::from_value::<ConditionNames>(val.clone()) {
+            Ok(n) => n,
+            Err(e) => {
+                return log::warn!("[AutoPickBan] pickConditions has the wrong shape ({e}): {val}")
+            }
+        };
+
+        let conditions = self.pick_conditions.clone();
+        let resolver = self.resolver.clone();
+
+        tauri::async_runtime::spawn(async move {
+            conditions.resolve_from_names(names, resolver).await;
+        });
+    }
+
     /// `{ role: { pick: [bans] } }`: bans to try first when that pick is the planned one.
     fn apply_ban_by_pick_settings(&self, val: &Value) {
         let Ok(map) =
@@ -144,6 +176,10 @@ impl Feature for AutoPickBanFeature {
     fn configure(&self, settings: Value) {
         if let Some(p) = settings.get("pickPreferences") {
             self.apply_pick_settings(p);
+        }
+
+        if let Some(c) = settings.get("pickConditions") {
+            self.apply_pick_conditions(c);
         }
 
         if let Some(b) = settings.get("banPreferences") {

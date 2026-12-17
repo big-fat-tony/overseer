@@ -5,14 +5,18 @@
     import { update } from '$lib/stores/update.js'
     import { version } from '$lib/stores/version.js'
     import { NAV, isActive } from '$lib/nav.js'
+    import { book, initReviewListener } from '$lib/stores/review.js'
     import '../app.css'
     import '../theme.css'
     import Breadcrumbs from '$lib/components/BreadCrumbs.svelte'
     import UpdateNotification from '$lib/components/UpdateNotification.svelte'
     import UpdateProgress from '$lib/components/UpdateProgress.svelte'
+    import QueueHeldToast from '$lib/components/QueueHeldToast.svelte'
+    import TitleBar from '$lib/components/TitleBar.svelte'
     import {
         House, Clapperboard, ChartColumn, CircleCheckBig, Timer, Swords, Hexagon, Backpack,
-        ScanEye, CircleDot, Upload, LayoutGrid, ScrollText, SquareTerminal, Circle,
+        ScanEye, CircleDot, Upload, LayoutGrid, ScrollText, SquareTerminal, Circle, NotebookPen,
+        Users,
     } from '@lucide/svelte'
     import '@fontsource/barlow/latin-400.css'
     import '@fontsource/barlow/latin-500.css'
@@ -26,7 +30,7 @@
     /** nav.js names its icons; these are the Lucide components. */
     const NAV_ICONS = {
         House, Clapperboard, ChartColumn, CircleCheckBig, Timer, Swords, Hexagon, Backpack,
-        ScanEye, CircleDot, Upload, LayoutGrid, ScrollText, SquareTerminal,
+        ScanEye, CircleDot, Upload, LayoutGrid, ScrollText, SquareTerminal, NotebookPen, Users,
     }
 
     let v = null
@@ -45,20 +49,25 @@
         // a nightly can land any time: look again every few minutes
         setInterval(() => update.check(), 5 * 60 * 1000)
         version.load()
+        initReviewListener()
     }
 
     $: path = $page.url.pathname
     $: on = (id) => $features.find((f) => f.id === id)?.enabled
     // deeper than one level (a rune page, say): show where you are
     $: nested = path.split('/').filter(Boolean).length > 2
+    // the title bar names the page; the deepest nav entry that contains it
+    $: pageTitle = NAV.flatMap((s) => s.items)
+        .filter((i) => isActive(i.href, path) || (i.href !== '/' && path.startsWith(i.href + '/')))
+        .sort((a, b) => b.href.length - a.href.length)[0]?.label ?? ''
 </script>
 
 {#if hud}
     <slot />
 {:else}
 <div class="shell">
+    <TitleBar title={pageTitle} />
     <aside class="sidebar">
-        <a class="brand" href="/">Overseer</a>
         <nav>
             {#each NAV as section}
                 {#if section.title}<div class="nav-label">{section.title}</div>{/if}
@@ -66,7 +75,9 @@
                     <a class="item" class:active={isActive(item.href, path)} href={item.href}>
                         <svelte:component this={NAV_ICONS[item.icon] ?? Circle} size={18} strokeWidth={1.75} aria-hidden="true" />
                         <span class="label">{item.label}</span>
-                        {#if item.feature}
+                        {#if item.href === '/review' && $book.pending.length}
+                            <span class="badge accent" title="Games waiting for a review">{$book.pending.length}</span>
+                        {:else if item.feature}
                             <span class="dot" class:on={on(item.feature)}
                                   title={on(item.feature) ? 'On' : 'Off'}></span>
                         {/if}
@@ -89,6 +100,7 @@
     <main>
         <UpdateNotification />
         <UpdateProgress />
+        <QueueHeldToast />
         {#if nested}
             <div class="crumbs"><Breadcrumbs /></div>
         {/if}
@@ -103,6 +115,7 @@
     .shell {
         display: grid;
         grid-template-columns: var(--sidebar-w) 1fr;
+        grid-template-rows: auto minmax(0, 1fr);
         height: 100vh;
         background: var(--bg);
     }
@@ -112,19 +125,8 @@
         flex-direction: column;
         background: var(--surface);
         border-right: 1px solid var(--border);
-        padding: var(--sp-4) var(--sp-2);
+        padding: var(--sp-2) var(--sp-2) var(--sp-4);
         overflow-y: auto;
-    }
-
-    .brand {
-        font-family: var(--font-display);
-        font-weight: 800;
-        font-size: 1.5rem;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-        color: var(--accent);
-        padding: 0 var(--sp-3) var(--sp-4);
-        line-height: 1;
     }
 
     nav {

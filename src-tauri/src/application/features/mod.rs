@@ -5,6 +5,7 @@ pub(crate) mod league_log;
 pub(crate) mod match_ready;
 pub(crate) mod match_stats;
 pub(crate) mod recorder;
+pub(crate) mod review;
 
 pub(crate) mod auto_pick_ban;
 

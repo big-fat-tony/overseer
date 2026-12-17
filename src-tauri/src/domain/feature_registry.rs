@@ -27,6 +27,8 @@ use crate::application::features::match_stats::feature::MatchStatsFeature;
 use crate::application::features::match_stats::service::MatchStatsService;
 use crate::application::features::recorder::feature::RecorderFeature;
 use crate::application::features::recorder::status::RecorderStatus;
+use crate::application::features::review::feature::ReviewFeature;
+use crate::application::features::review::service::ReviewService;
 use crate::application::features::rune_picker::feature::RunePickerFeature;
 use crate::application::features::youtube::feature::YouTubeFeature;
 use crate::application::features::youtube::service::YouTubeService;
@@ -59,6 +61,7 @@ impl FeatureRegistry {
         youtube: Arc<YouTubeService>,
         dodge_timer: Arc<DodgeTimerService>,
         hud: Arc<HudService>,
+        review: Arc<ReviewService>,
     ) -> Self {
         let mut map = HashMap::<FeatureId, Arc<dyn Feature>>::new();
 
@@ -170,6 +173,11 @@ impl FeatureRegistry {
         map.insert(
             FeatureId::Hud,
             Arc::new(HudFeature::new(league_pub.clone(), hud)),
+        );
+
+        map.insert(
+            FeatureId::Review,
+            Arc::new(ReviewFeature::new(league_pub.clone(), review)),
         );
 
         Self { map }

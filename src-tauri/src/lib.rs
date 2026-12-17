@@ -8,11 +8,13 @@ use crate::application::features::dodge_timer::service::DodgeTimerService;
 use crate::application::features::hud::service::HudService;
 use crate::application::features::match_stats::service::MatchStatsService;
 use crate::application::features::recorder::status::RecorderStatus;
+use crate::application::features::review::service::ReviewService;
 use crate::application::features::youtube::service::YouTubeService;
 use crate::application::hud_commands::*;
 use crate::application::league_lifetime_manager::LeagueLifetimeManager;
 use crate::application::match_stats_commands::*;
 use crate::application::recorder_commands::*;
+use crate::application::review_commands::*;
 use crate::application::tauri_commands::*;
 use crate::application::youtube_commands::*;
 use crate::domain::feature_manager::FeatureManager;
@@ -150,6 +152,12 @@ fn setup_services(
         hud_champions,
     );
 
+    let review = ReviewService::new(
+        app.handle().clone(),
+        lcu_api.clone(),
+        app.path().app_data_dir()?.join("reviews.json"),
+    );
+
     let registry = FeatureRegistry::new(
         league_pub.clone(),
         ingame_pub.clone(),
@@ -164,6 +172,7 @@ fn setup_services(
         youtube.clone(),
         dodge_timer.clone(),
         hud.clone(),
+        review.clone(),
     );
 
     let feature_manager = Arc::new(FeatureManager::new(registry, store.clone()));
@@ -182,6 +191,7 @@ fn setup_services(
     app.manage(youtube);
     app.manage(dodge_timer);
     app.manage(hud);
+    app.manage(review);
     app.manage(ItemCatalog::new(dd_api_for_items));
 
     Ok(())
@@ -254,7 +264,10 @@ pub fn run() {
             hud_notes_names,
             hud_current,
             hud_dry_run,
-            hud_hide
+            hud_hide,
+            review_book,
+            review_save,
+            review_set_objective
         ])
         .setup(move |app| setup_services(app, league_pub, ingame_pub))
         .build(tauri::generate_context!())

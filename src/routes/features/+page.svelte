@@ -8,7 +8,7 @@
     import PageHead from "$lib/components/PageHead.svelte"
     import {
         LayoutGrid, ChartColumn, CircleCheckBig, Timer, Swords, Hexagon, Backpack, ScanEye,
-        CircleDot, Upload, ScrollText, SquareTerminal, Circle, ArrowRight,
+        CircleDot, Upload, ScrollText, SquareTerminal, Circle, ArrowRight, NotebookPen,
     } from "@lucide/svelte"
 
     let loading = false
@@ -39,7 +39,7 @@
     /** @type {Record<string, any>} */
     const ICONS = {
         ChartColumn, CircleCheckBig, Timer, Swords, Hexagon, Backpack, ScanEye, CircleDot, Upload,
-        ScrollText, SquareTerminal,
+        ScrollText, SquareTerminal, NotebookPen,
     }
     /** The sidebar entry of each feature, by feature id: its icon and label. */
     const navOf = Object.fromEntries(
@@ -57,6 +57,7 @@
         RunePicker: "Sets your rune page for the champion you lock in",
         ItemSets: "Pushes your item sets to the client",
         Hud: "Shows matchup notes in an overlay during the game",
+        Review: "Opens a review after every game and holds the queue until it's done",
         Recorder: "Records every game to a video file",
         YouTube: "Uploads recordings to your YouTube channel",
         LeagueLog: "Logs every client event, for debugging",

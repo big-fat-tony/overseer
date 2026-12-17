@@ -5,5 +5,6 @@ pub mod hud_commands;
 pub(crate) mod league_lifetime_manager;
 pub mod match_stats_commands;
 pub mod recorder_commands;
+pub mod review_commands;
 pub mod tauri_commands;
 pub mod youtube_commands;

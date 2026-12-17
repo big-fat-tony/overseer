@@ -34,6 +34,7 @@ pub enum FeatureId {
     YouTube,
     DodgeTimer,
     Hud,
+    Review,
 }
 
 impl fmt::Display for FeatureId {
@@ -50,6 +51,7 @@ impl fmt::Display for FeatureId {
             FeatureId::YouTube => write!(f, "YouTube"),
             FeatureId::DodgeTimer => write!(f, "DodgeTimer"),
             FeatureId::Hud => write!(f, "Hud"),
+            FeatureId::Review => write!(f, "Review"),
         }
     }
 }
@@ -70,6 +72,7 @@ impl FromStr for FeatureId {
             "YouTube" => Ok(FeatureId::YouTube),
             "DodgeTimer" => Ok(FeatureId::DodgeTimer),
             "Hud" => Ok(FeatureId::Hud),
+            "Review" => Ok(FeatureId::Review),
             _ => Err(anyhow::anyhow!("Unknown feature id: {}", s)),
         }
     }

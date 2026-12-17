@@ -179,3 +179,18 @@ export function hudDryRun(own, allySupport, enemyAdc, enemySupport, phase) {
 export function hudHide() {
     return invoke("hud_hide");
 }
+
+/** { pending: gameId[], objective, pastObjectives, reviews, blockQueue } */
+export function reviewBook() {
+    return invoke("review_book");
+}
+
+/** Saves a review; with `doneAt` set it's finished and the game is no longer due. */
+export function reviewSave(review) {
+    return invoke("review_save", { reviewData: review });
+}
+
+/** `objective`: { text, untilMin, setAt } or null to clear it. */
+export function reviewSetObjective(objective) {
+    return invoke("review_set_objective", { objective });
+}

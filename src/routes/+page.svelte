@@ -15,9 +15,10 @@
     import { dodgeTimerStatus } from "$lib/commands.js"
     import { dodgeStatus } from "$lib/dodge/penalty.js"
     import { splashUrl } from "$lib/championArt.js"
+    import { book } from "$lib/stores/review.js"
     import {
         Play, Crosshair, ArrowRight, Trophy, Clapperboard, CircleDot, ChartColumn, Lightbulb,
-        Clock, Timer,
+        Clock, Timer, NotebookPen,
     } from "@lucide/svelte"
 
     /** @type {any[]} */
@@ -100,6 +101,13 @@
 </script>
 
 <div class="page home">
+    {#if $book.pending.length}
+        <div class="notice warn due">
+            <NotebookPen size={16} aria-hidden="true" />
+            <span>{$book.pending.length === 1 ? "Your last game is" : `${$book.pending.length} games are`} waiting for a review.</span>
+            <a class="btn btn-primary btn-sm" href="/review/{$book.pending.at(-1)}">Review it<ArrowRight size={14} aria-hidden="true" /></a>
+        </div>
+    {/if}
     {#if !loaded}
         <div class="grid grid-2">
             <div class="skeleton" style="height: 184px"></div>
@@ -264,6 +272,12 @@
 {/if}
 
 <style>
+    .due {
+        align-items: center;
+    }
+    .due span {
+        flex: 1;
+    }
     .today {
         justify-content: flex-start;
     }

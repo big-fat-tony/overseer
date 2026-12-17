@@ -29,7 +29,8 @@ use super::riot::{self, RiotError};
 use super::upload::{self, Step, UploadError};
 use super::uploads::Edited;
 use super::uploads::{
-    next_quota_reset, same_path, video_url, Enqueued, UploadBook, UploadEntry, UploadState,
+    is_riot_message, next_quota_reset, same_path, video_url, Enqueued, UploadBook, UploadEntry,
+    UploadState,
 };
 use crate::application::features::recorder::config::default_folder;
 use crate::application::features::recorder::game_info::{self, EditMark, GameInfo};
@@ -369,12 +370,13 @@ impl YouTubeService {
 
     /// Check a Riot API key against Riot's status endpoint, then keep it in the credential
     /// store. An empty key removes the saved one.
-    pub async fn set_riot_key(&self, key: &str) -> Result<()> {
+    /// Returns how many uploads and edits that were stopped by Riot start again with it.
+    pub async fn set_riot_key(&self, key: &str) -> Result<usize> {
         let key = key.trim();
         if key.is_empty() {
             vault::set_riot_api_key("")?;
             self.store.delete(RIOT_KEY_SAVED);
-            return Ok(());
+            return Ok(0);
         }
         let r = self
             .http
@@ -391,7 +393,28 @@ impl YouTubeService {
         }
         vault::set_riot_api_key(key)?;
         self.store.set(RIOT_KEY_SAVED, json!(now()));
-        Ok(())
+        Ok(self.retry_riot())
+    }
+
+    /// Starts again, now, every upload and on-disk edit that is waiting or failed because of
+    /// Riot's API.
+    fn retry_riot(&self) -> usize {
+        let uploads = self.edit_book(|b| b.retry_riot());
+        let mut edits = 0;
+        for l in self.local.lock_or_recover().iter_mut() {
+            if matches!(l.state, LocalEditState::Queued | LocalEditState::Failed)
+                && l.message.as_deref().is_some_and(is_riot_message)
+            {
+                l.state = LocalEditState::Queued;
+                l.retry_after = None;
+                edits += 1;
+            }
+        }
+        if uploads + edits > 0 {
+            log::info!("youtube: new Riot key; retrying {uploads} uploads and {edits} edits");
+            self.wake();
+        }
+        uploads + edits
     }
 
     // ---- sign-in ----

@@ -101,8 +101,11 @@
 
     function saveRiotKey() {
         run(async () => {
-            await youtubeSaveRiotKey(riotKey)
-            notice = riotKey.trim() ? "Riot API key checked and saved in Windows Credential Manager." : "Riot API key removed."
+            const retried = await youtubeSaveRiotKey(riotKey)
+            notice = riotKey.trim()
+                ? "Riot API key checked and saved in Windows Credential Manager." +
+                  (retried ? ` Retrying ${retried} upload${retried === 1 ? "" : "s"} that stopped on Riot.` : "")
+                : "Riot API key removed."
             riotKey = ""
         })
     }

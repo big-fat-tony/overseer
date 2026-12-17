@@ -445,6 +445,24 @@ impl UploadBook {
         }
     }
 
+    /// Start again now every waiting or failed upload that stopped on Riot's API (a missing,
+    /// expired or rejected key, Riot's errors), as after a new key is saved. Returns how many.
+    pub fn retry_riot(&mut self) -> usize {
+        let channel = self.channel.clone();
+        let mut n = 0;
+        for e in self.entries.iter_mut().filter(|e| {
+            Self::is_mine(&channel, e)
+                && matches!(e.state, UploadState::Queued | UploadState::Failed)
+                && e.message.as_deref().is_some_and(is_riot_message)
+        }) {
+            e.state = UploadState::Queued;
+            e.attempts = 0;
+            e.retry_after = None;
+            n += 1;
+        }
+        n
+    }
+
     /// Take a queued or failed upload off the queue. Uploaded and uploading entries stay.
     pub fn remove(&mut self, path: &str) -> bool {
         let before = self.entries.len();
@@ -471,9 +489,46 @@ pub fn next_quota_reset(now: i64) -> i64 {
     }
 }
 
+/// Whether a wait or failure came from Riot's API: every such message names Riot.
+pub fn is_riot_message(m: &str) -> bool {
+    m.contains("Riot")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_riot_key_retries_what_riot_stopped() {
+        let mut b = UploadBook::default();
+        for (p, t) in [("a.mp4", 1), ("b.mp4", 2), ("c.mp4", 3), ("d.mp4", 4)] {
+            b.enqueue(p, 10, "private", t);
+        }
+        b.defer(
+            "a.mp4",
+            "Riot did not accept the API key; paste a fresh one",
+            1000,
+        );
+        for _ in 0..MAX_AUTO_ATTEMPTS {
+            b.retry_later("b.mp4", "editing the video: Riot's API answered 503", 5);
+        }
+        assert_eq!(b.get("b.mp4").unwrap().state, UploadState::Failed);
+        b.defer("c.mp4", "YouTube's daily upload limit is used up", 1000);
+        assert_eq!(b.retry_riot(), 2);
+        for p in ["a.mp4", "b.mp4"] {
+            let e = b.get(p).unwrap();
+            assert_eq!(
+                (e.state, e.retry_after, e.attempts),
+                (UploadState::Queued, None, 0)
+            );
+        }
+        assert_eq!(
+            b.get("c.mp4").unwrap().retry_after,
+            Some(1000),
+            "YouTube's wait stays"
+        );
+        assert_eq!(b.retry_riot(), 2, "still marked until they run again");
+    }
 
     const P: &str = "C:\\Rec\\2026-12-14_20-31 Jinx.mp4";
 

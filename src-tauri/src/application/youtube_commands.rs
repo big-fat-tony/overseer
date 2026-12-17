@@ -43,7 +43,7 @@ pub fn youtube_save_client(
 pub async fn youtube_save_riot_key(
     key: String,
     yt: State<'_, Arc<YouTubeService>>,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     yt.set_riot_key(&key).await.map_err(|e| format!("{e:#}"))
 }
 

@@ -1,0 +1,261 @@
+#!/usr/bin/env node
+// Runs Overseer in dev mode without hot reloading: the app only reloads when asked, and only
+// while League isn't in a ready check, champ select or a game.
+//
+//   node scripts/dev.mjs           start: Vite (no HMR) plus the app, then wait for reloads
+//   node scripts/dev.mjs reload    ask the running one to rebuild and restart the app
+//   node scripts/dev.mjs status    print whether now would be a safe time
+//
+// A reload builds first, while the old app keeps running (the app runs from a copy of the
+// build, so cargo can overwrite its own output). Only once the build is done and League is in a
+// safe phase is the old app stopped and the new one started. A failed build keeps the old app.
+
+import { spawn, execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import https from "node:https";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const TAURI = path.join(ROOT, "src-tauri");
+const BUILD = path.join(TAURI, "target", "debug");
+const RUN = path.join(TAURI, "target", "dev-run");
+const TRIGGER = path.join(RUN, "reload");
+const LOCKFILE = process.env.LEAGUE_LOCKFILE ?? "C:/Riot Games/League of Legends/lockfile";
+
+// Phases where a restart could cost an accept, a pick or a ban, or a recording.
+const BUSY_PHASES = new Set([
+    "ReadyCheck",
+    "ChampSelect",
+    "GameStart",
+    "InProgress",
+    "Reconnect",
+    "WaitingForStats",
+    "PreEndOfGame",
+]);
+
+const log = (...a) => console.log(`[dev ${new Date().toLocaleTimeString()}]`, ...a);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function lcuPhase() {
+    let parts;
+    try {
+        parts = fs.readFileSync(LOCKFILE, "utf8").split(":");
+    } catch {
+        return Promise.resolve("ClientClosed");
+    }
+    const [, , port, password] = parts;
+    return new Promise(resolve => {
+        const req = https.get(
+            {
+                host: "127.0.0.1",
+                port,
+                path: "/lol-gameflow/v1/gameflow-phase",
+                rejectUnauthorized: false,
+                auth: `riot:${password}`,
+                timeout: 3000,
+            },
+            res => {
+                let body = "";
+                res.on("data", d => (body += d));
+                res.on("end", () => {
+                    try {
+                        resolve(JSON.parse(body));
+                    } catch {
+                        resolve("Unknown");
+                    }
+                });
+            },
+        );
+        req.on("timeout", () => req.destroy());
+        req.on("error", () => resolve("Unknown"));
+    });
+}
+
+/** The in-game API answers only while a game is running, whatever the client says. */
+function gameRunning() {
+    return new Promise(resolve => {
+        const req = https.get(
+            {
+                host: "127.0.0.1",
+                port: 2999,
+                path: "/liveclientdata/gamestats",
+                rejectUnauthorized: false,
+                timeout: 1500,
+            },
+            res => {
+                res.resume();
+                resolve(true);
+            },
+        );
+        req.on("timeout", () => req.destroy());
+        req.on("error", () => resolve(false));
+    });
+}
+
+function ffmpegRunning() {
+    try {
+        return execFileSync("tasklist", ["/FI", "IMAGENAME eq ffmpeg.exe", "/NH"], { encoding: "utf8" })
+            .toLowerCase()
+            .includes("ffmpeg.exe");
+    } catch {
+        return false;
+    }
+}
+
+/** Why now is not a good time to restart, or null when it is. */
+async function busyReason() {
+    if (await gameRunning()) return "a game is running";
+    const phase = await lcuPhase();
+    if (BUSY_PHASES.has(phase)) return `the client is in ${phase}`;
+    if (phase === "Unknown") return "the client isn't answering";
+    if (ffmpegRunning()) return "ffmpeg is editing a video";
+    return null;
+}
+
+function run(cmd, args, opts = {}) {
+    return new Promise(resolve => {
+        const p = spawn(cmd, args, { stdio: "inherit", ...opts });
+        p.on("exit", code => resolve(code === 0));
+    });
+}
+
+function killTree(child) {
+    if (!child || child.exitCode !== null) return;
+    try {
+        execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    } catch {}
+}
+
+function copyBuild() {
+    fs.mkdirSync(RUN, { recursive: true });
+    for (const f of ["overseer.exe", "overseer_lib.dll"]) {
+        const from = path.join(BUILD, f);
+        if (fs.existsSync(from)) fs.copyFileSync(from, path.join(RUN, f));
+    }
+    const libobs = path.join(RUN, "libobs");
+    if (!fs.existsSync(libobs) && fs.existsSync(path.join(BUILD, "libobs"))) {
+        fs.cpSync(path.join(BUILD, "libobs"), libobs, { recursive: true });
+    }
+}
+
+let app = null;
+/** Vite asked the page to reload; without HMR only a restart of the app gets it there. */
+let pageStale = false;
+
+function startApp() {
+    log("Starting Overseer");
+    app = spawn(path.join(RUN, "overseer.exe"), [], { cwd: RUN, stdio: "inherit" });
+    const me = app;
+    app.on("exit", code => {
+        if (app === me) log(`Overseer exited (${code}). Run a reload to start it again.`);
+    });
+}
+
+async function waitUntilSafe() {
+    let said = null;
+    for (;;) {
+        const reason = await busyReason();
+        if (!reason) return;
+        if (reason !== said) log(`Waiting to restart: ${reason}`);
+        said = reason;
+        await sleep(5000);
+    }
+}
+
+async function restartApp() {
+    await waitUntilSafe();
+    if (app && app.exitCode === null) {
+        log("Stopping Overseer");
+        const old = app;
+        app = null;
+        killTree(old);
+        await sleep(500);
+    }
+    copyBuild();
+    startApp();
+}
+
+async function reload() {
+    log("Building…");
+    if (!(await run("cargo", ["build"], { cwd: TAURI }))) {
+        log("Build failed: the running app is unchanged.");
+        return;
+    }
+    await restartApp();
+}
+
+function otherOverseerRunning() {
+    try {
+        const out = execFileSync(
+            "powershell",
+            ["-NoProfile", "-Command", "Get-Process overseer -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Path"],
+            { encoding: "utf8" },
+        );
+        return out
+            .split(/\r?\n/)
+            .map(s => s.trim())
+            .filter(p => p && !path.resolve(p).startsWith(path.resolve(RUN)));
+    } catch {
+        return [];
+    }
+}
+
+async function main() {
+    const others = otherOverseerRunning();
+    if (others.length) {
+        log("Another Overseer is running and would act in champ select too. Close it first:");
+        others.forEach(p => log("  " + p));
+        process.exit(1);
+    }
+
+    fs.mkdirSync(RUN, { recursive: true });
+    fs.rmSync(TRIGGER, { force: true });
+
+    log("Starting Vite without hot reload");
+    const vite = spawn(process.execPath, [path.join(ROOT, "node_modules", "vite", "bin", "vite.js"), "dev"], {
+        cwd: ROOT,
+        stdio: ["inherit", "pipe", "inherit"],
+        env: { ...process.env, OVERSEER_NO_HMR: "1" },
+    });
+    vite.stdout.on("data", d => {
+        process.stdout.write(d);
+        if (/optimized dependencies changed\. reloading/.test(String(d))) {
+            log("Vite wants the page reloaded: restarting Overseer when it's safe");
+            pageStale = true;
+        }
+    });
+    const stop = () => {
+        killTree(app);
+        killTree(vite);
+        process.exit(0);
+    };
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+
+    await reload();
+
+    for (;;) {
+        await sleep(1000);
+        if (fs.existsSync(TRIGGER)) {
+            fs.rmSync(TRIGGER, { force: true });
+            pageStale = false;
+            await reload();
+        } else if (pageStale) {
+            pageStale = false;
+            await restartApp();
+        }
+    }
+}
+
+const cmd = process.argv[2];
+if (cmd === "reload") {
+    fs.mkdirSync(RUN, { recursive: true });
+    fs.writeFileSync(TRIGGER, String(Date.now()));
+    console.log("Reload requested: it builds now and restarts when League is in a safe phase.");
+} else if (cmd === "status") {
+    const reason = await busyReason();
+    console.log(reason ? `Busy: ${reason}` : "Safe to restart now.");
+} else {
+    await main();
+}

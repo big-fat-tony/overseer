@@ -8,6 +8,20 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(async () => ({
   plugins: [sveltekit()],
 
+  // Prepare these before the first page load. Vite otherwise finds them while the app is
+  // loading, then asks the page to reload: without hot reload (scripts/dev.mjs) that request
+  // never arrives, and the page is stuck on files Vite now refuses, so navigation stops working.
+  optimizeDeps: {
+    include: [
+      "@tauri-apps/api/core",
+      "@tauri-apps/api/event",
+      "@tauri-apps/api/window",
+      "@tauri-apps/plugin-opener",
+      "@tauri-apps/plugin-dialog",
+      "svelte-dnd-action",
+    ],
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors
@@ -17,7 +31,11 @@ export default defineConfig(async () => ({
     port: 1420,
     strictPort: true,
     host: host || false,
-    hmr: host
+    // scripts/dev.mjs turns hot reload off: the app reloads only when it says so.
+    // @ts-expect-error process is a nodejs global
+    hmr: process.env.OVERSEER_NO_HMR
+      ? false
+      : host
       ? {
           protocol: "ws",
           host,

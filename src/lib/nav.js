@@ -21,6 +21,7 @@ export const NAV = [
         title: "Champ select",
         items: [
             { href: "/features/MatchReady", label: "Accept match", icon: "✓", feature: "MatchReady" },
+            { href: "/features/DodgeTimer", label: "Dodge timer", icon: "⏱", feature: "DodgeTimer" },
             { href: "/features/AutoPickBan", label: "Pick & ban", icon: "⚔", feature: "AutoPickBan" },
             { href: "/features/RunePicker", label: "Runes", icon: "✦", feature: "RunePicker" },
             { href: "/features/ItemSets", label: "Item sets", icon: "▣", feature: "ItemSets" },

@@ -3,6 +3,8 @@ pub mod application;
 pub mod domain;
 
 use crate::application::dev_flag::DevFlag;
+use crate::application::dodge_commands::*;
+use crate::application::features::dodge_timer::service::DodgeTimerService;
 use crate::application::features::match_stats::service::MatchStatsService;
 use crate::application::features::recorder::status::RecorderStatus;
 use crate::application::features::youtube::service::YouTubeService;
@@ -133,6 +135,8 @@ fn setup_services(
         lcu_api.clone(),
     );
 
+    let dodge_timer = DodgeTimerService::new(lcu_api.clone(), store.clone());
+
     let registry = FeatureRegistry::new(
         league_pub.clone(),
         ingame_pub.clone(),
@@ -145,6 +149,7 @@ fn setup_services(
         recorder_status.clone(),
         match_stats.clone(),
         youtube.clone(),
+        dodge_timer.clone(),
     );
 
     let feature_manager = Arc::new(FeatureManager::new(registry, store.clone()));
@@ -161,6 +166,7 @@ fn setup_services(
     app.manage(recorder_status);
     app.manage(match_stats);
     app.manage(youtube);
+    app.manage(dodge_timer);
     app.manage(ItemCatalog::new(dd_api_for_items));
 
     Ok(())
@@ -224,7 +230,10 @@ pub fn run() {
             youtube_retry,
             youtube_reupload,
             youtube_edit_locally,
-            youtube_remove
+            youtube_remove,
+            dodge_timer_status,
+            dodge_timer_add,
+            dodge_timer_remove
         ])
         .setup(move |app| setup_services(app, league_pub, ingame_pub))
         .build(tauri::generate_context!())

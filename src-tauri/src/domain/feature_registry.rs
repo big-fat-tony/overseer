@@ -13,6 +13,8 @@ use crate::application::features::auto_pick_ban::champion_preferences::ChampionP
 use crate::application::features::auto_pick_ban::feature::AutoPickBanFeature;
 use crate::application::features::auto_pick_ban::priority_ban_strategy::PriorityBanStrategy;
 use crate::application::features::auto_pick_ban::priority_pick_strategy::PriorityPickStrategy;
+use crate::application::features::dodge_timer::feature::DodgeTimerFeature;
+use crate::application::features::dodge_timer::service::DodgeTimerService;
 use crate::application::features::ingame_log::feature::IngameEventLogFeature;
 use crate::application::features::item_sets::feature::ItemSetsFeature;
 use crate::application::features::league_log::feature::LeagueEventLogFeature;
@@ -51,6 +53,7 @@ impl FeatureRegistry {
         recorder_status: Arc<RecorderStatus>,
         match_stats: Arc<MatchStatsService>,
         youtube: Arc<YouTubeService>,
+        dodge_timer: Arc<DodgeTimerService>,
     ) -> Self {
         let mut map = HashMap::<FeatureId, Arc<dyn Feature>>::new();
 
@@ -145,6 +148,11 @@ impl FeatureRegistry {
         );
 
         map.insert(FeatureId::YouTube, Arc::new(YouTubeFeature::new(youtube)));
+
+        map.insert(
+            FeatureId::DodgeTimer,
+            Arc::new(DodgeTimerFeature::new(league_pub.clone(), dodge_timer)),
+        );
 
         Self { map }
     }

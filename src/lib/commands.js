@@ -143,3 +143,15 @@ export function youtubeEditLocally(path) {
 export function allowVideo(path) {
     return invoke("allow_video", { path });
 }
+
+export function dodgeTimerStatus() {
+    return invoke("dodge_timer_status");
+}
+
+export function dodgeTimerAdd(puuid = null, name = null, queueId = null) {
+    return invoke("dodge_timer_add", { puuid, name, queueId });
+}
+
+export function dodgeTimerRemove(puuid, at) {
+    return invoke("dodge_timer_remove", { puuid, at });
+}

@@ -1,6 +1,6 @@
 <script>
     // Home: the last game at a glance, today's session, what to review, and what's running.
-    import { onMount } from "svelte"
+    import { onMount, onDestroy } from "svelte"
     import { listMatchStats, listChampions, youtubeRecordings } from "$lib/commands.js"
     import { features } from "$lib/stores/features.js"
     import { hasTimeline } from "$lib/stats/phases.js"
@@ -11,6 +11,9 @@
     import { clock } from "$lib/stats/format.js"
     import { NAV } from "$lib/nav.js"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
+    import DodgeCard from "$lib/components/dodge/DodgeCard.svelte"
+    import { dodgeTimerStatus } from "$lib/commands.js"
+    import { dodgeStatus } from "$lib/dodge/penalty.js"
 
     /** @type {any[]} */
     let records = []
@@ -28,7 +31,29 @@
         if (c.status === "fulfilled") champions = new Map(c.value.map(([name, id]) => [id, name]))
         if (v.status === "fulfilled") recordings = v.value
         loaded = true
+        loadDodges()
     })
+
+    // the signed-in account's dodge penalty, while it has one
+    /** @type {any} */
+    let dodge = null
+    let nowMs = Date.now()
+    async function loadDodges() {
+        try {
+            dodge = await dodgeTimerStatus()
+        } catch {
+            dodge = null
+        }
+    }
+    const dodgeTick = setInterval(() => (nowMs = Date.now()), 1000)
+    const dodgePoll = setInterval(loadDodges, 30000)
+    onDestroy(() => {
+        clearInterval(dodgeTick)
+        clearInterval(dodgePoll)
+    })
+    $: myDodges = dodge?.current ? dodge.accounts?.[dodge.current.puuid]?.dodges ?? [] : []
+    $: dodgeOn = $features.find((/** @type {any} */ f) => f.id === "DodgeTimer")?.enabled
+    $: showDodge = dodgeOn && dodge?.current && dodgeStatus(myDodges, nowMs).level > 0
 
     $: champ = (/** @type {number} */ id) => champions.get(id) ?? `#${id}`
     $: last = records[records.length - 1]
@@ -113,6 +138,13 @@
                 {/if}
                 {#if hint}<p class="hint">{hint}</p>{/if}
             </section>
+
+            {#if showDodge}
+                <section class="card wide">
+                    <h3><a href="/features/DodgeTimer">Dodge timer</a> · {dodge.current.name}</h3>
+                    <DodgeCard dodges={myDodges} now={nowMs} compact />
+                </section>
+            {/if}
 
             <section class="card wide">
                 <h3>Worth reviewing from the last game</h3>

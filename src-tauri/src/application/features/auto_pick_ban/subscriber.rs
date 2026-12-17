@@ -1,16 +1,44 @@
 use log::info;
-use std::sync::Arc;
+use serde_json::Value;
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tokio::task;
+use tokio::time::{sleep, Duration};
 
 use crate::domain::events::{EventType, LeagueEvent};
 use crate::domain::ports::{BannerPort, HovererPort, LeagueEventSubscriber, PickerPort};
 
 use crate::domain::champ_select::models::{ChampSelectSessionPayload, CsAction};
 
+/// How long to wait, once it is the player's turn, before locking in a pick or a ban.
+#[derive(Default)]
+pub struct PickBanDelays {
+    pub pick_ms: AtomicU64,
+    pub ban_ms: AtomicU64,
+}
+
+/// Locking in this close to the end of the turn is cut short, so a long delay never runs the
+/// timer out.
+const SAFETY_MS: i64 = 3000;
+
+/// How long to wait before acting: the delay, but never past the turn's end less a margin.
+pub fn wait_ms(delay_ms: u64, time_left_ms: Option<i64>) -> u64 {
+    match time_left_ms {
+        Some(left) => delay_ms.min((left - SAFETY_MS).max(0) as u64),
+        None => delay_ms,
+    }
+}
+
 pub struct AutoPickBanSubscriber {
     hoverer: Arc<dyn HovererPort>,
     picker: Arc<dyn PickerPort>,
     banner: Arc<dyn BannerPort>,
+    delays: Arc<PickBanDelays>,
+    /// The newest session, for acting after a delay on what is true then.
+    latest: Arc<Mutex<Option<Value>>>,
+    /// Actions waiting out their delay.
+    waiting: Arc<Mutex<HashSet<i64>>>,
 }
 
 impl AutoPickBanSubscriber {
@@ -18,12 +46,36 @@ impl AutoPickBanSubscriber {
         hoverer: Arc<dyn HovererPort>,
         picker: Arc<dyn PickerPort>,
         banner: Arc<dyn BannerPort>,
+        delays: Arc<PickBanDelays>,
     ) -> Arc<Self> {
         Arc::new(Self {
             hoverer,
             picker,
             banner,
+            delays,
+            latest: Arc::new(Mutex::new(None)),
+            waiting: Arc::new(Mutex::new(HashSet::new())),
         })
+    }
+}
+
+async fn act(
+    picker: &Arc<dyn PickerPort>,
+    banner: &Arc<dyn BannerPort>,
+    session: &ChampSelectSessionPayload,
+    action: &CsAction,
+    role: &str,
+) {
+    match action.action_type.as_str() {
+        "pick" => {
+            info!("[APB] Calling picker.pick()");
+            picker.pick(session, action, role).await;
+        }
+        "ban" => {
+            info!("[APB] Calling banner.ban()");
+            banner.ban(session, action, role).await;
+        }
+        other => info!("[APB] Unknown action type {}", other),
     }
 }
 
@@ -40,9 +92,13 @@ impl LeagueEventSubscriber for AutoPickBanSubscriber {
             info!("[APB] Failed to parse ChampSelectSession");
             return;
         };
+        *self.latest.lock().unwrap() = Some(source.clone());
         let hoverer = Arc::clone(&self.hoverer);
         let picker = Arc::clone(&self.picker);
         let banner = Arc::clone(&self.banner);
+        let delays = Arc::clone(&self.delays);
+        let latest = Arc::clone(&self.latest);
+        let waiting = Arc::clone(&self.waiting);
 
         task::spawn(async move {
             let phase = session.timer.phase.as_str();
@@ -67,24 +123,45 @@ impl LeagueEventSubscriber for AutoPickBanSubscriber {
                     if let Some(action) = find_active_action(&session) {
                         info!("[APB] Active action type = {}", action.action_type);
 
-                        if let Some(role) = resolve_role(&session) {
-                            info!("[APB] Role = {}", role);
-
-                            match action.action_type.as_str() {
-                                "pick" => {
-                                    info!("[APB] Calling picker.pick()");
-                                    let _ = picker.pick(&session, action, &role).await;
-                                }
-                                "ban" => {
-                                    info!("[APB] Calling banner.ban()");
-                                    let _ = banner.ban(&session, action, &role).await;
-                                }
-                                other => {
-                                    info!("[APB] Unknown action type {}", other);
-                                }
+                        let delay = match action.action_type.as_str() {
+                            "pick" => delays.pick_ms.load(Ordering::SeqCst),
+                            "ban" => delays.ban_ms.load(Ordering::SeqCst),
+                            _ => 0,
+                        };
+                        if delay == 0 {
+                            match resolve_role(&session) {
+                                Some(role) => act(&picker, &banner, &session, action, &role).await,
+                                None => info!("[APB] No role resolved"),
                             }
-                        } else {
-                            info!("[APB] No role resolved");
+                            return;
+                        }
+
+                        // once per turn: wait, then act on the session as it is by then
+                        let id = action.id;
+                        if !waiting.lock().unwrap().insert(id) {
+                            return;
+                        }
+                        let wait = wait_ms(delay, session.timer.adjustedTimeLeftInPhase);
+                        info!(
+                            "[APB] Waiting {} ms before the {}",
+                            wait, action.action_type
+                        );
+                        sleep(Duration::from_millis(wait)).await;
+                        waiting.lock().unwrap().remove(&id);
+
+                        let now = latest.lock().unwrap().clone();
+                        let Some(now) = now.and_then(|v| {
+                            serde_json::from_value::<ChampSelectSessionPayload>(v).ok()
+                        }) else {
+                            return;
+                        };
+                        let Some(action) = find_active_action(&now).filter(|a| a.id == id) else {
+                            info!("[APB] Turn {} is over or already done", id);
+                            return;
+                        };
+                        match resolve_role(&now) {
+                            Some(role) => act(&picker, &banner, &now, action, &role).await,
+                            None => info!("[APB] No role resolved"),
                         }
                     } else {
                         info!("[APB] No active action found");
@@ -125,4 +202,17 @@ fn resolve_role(s: &ChampSelectSessionPayload) -> Option<String> {
                 _ => Some(role),
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wait_ms;
+
+    #[test]
+    fn a_delay_never_runs_the_turn_out() {
+        assert_eq!(wait_ms(5000, Some(30_000)), 5000);
+        assert_eq!(wait_ms(30_000, Some(20_000)), 17_000);
+        assert_eq!(wait_ms(5000, Some(2_000)), 0);
+        assert_eq!(wait_ms(5000, None), 5000);
+    }
 }

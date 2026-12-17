@@ -3,7 +3,17 @@
     import {useFeatureSettings} from "$lib/features/useFeatureSettings.js";
     import {goto} from "$app/navigation";
 
-    const {settings, loaded} = useFeatureSettings("AutoPickBan");
+    const {settings, loaded, saveSetting} = useFeatureSettings("AutoPickBan");
+
+    // seconds to wait, once it is your turn, before locking in
+    let pickDelay = 0;
+    let banDelay = 0;
+    let delaysRead = false;
+    $: if ($loaded && !delaysRead) {
+        pickDelay = ($settings.pickDelayMs ?? 0) / 1000;
+        banDelay = ($settings.banDelayMs ?? 0) / 1000;
+        delaysRead = true;
+    }
 
     let pick = {};
     let ban = {};
@@ -25,6 +35,23 @@
                 Champion Select, if there's no picks or bans available for the role the program will simply do
                 nothing.</p>
         </header>
+
+        <section class="timing">
+            <label>
+                <span class="t-label">Wait before picking</span>
+                <input type="range" min="0" max="25" step="0.5" bind:value={pickDelay}
+                       on:change={() => saveSetting("pickDelayMs", Math.round(pickDelay * 1000))} />
+                <span class="t-value">{pickDelay ? `${pickDelay} s` : "none"}</span>
+            </label>
+            <label>
+                <span class="t-label">Wait before banning</span>
+                <input type="range" min="0" max="25" step="0.5" bind:value={banDelay}
+                       on:change={() => saveSetting("banDelayMs", Math.round(banDelay * 1000))} />
+                <span class="t-value">{banDelay ? `${banDelay} s` : "none"}</span>
+            </label>
+            <p class="t-note">Counted from the start of your turn. It always locks in at least 3 seconds before the
+                timer runs out, and picks what fits the champ select as it is by then.</p>
+        </section>
 
         <section class="roles-grid">
             {#each ROLES as role}
@@ -74,6 +101,34 @@
     .header h2 {
         margin: 0;
         font-size: 1.6rem;
+    }
+
+    .timing {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 16px 18px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface);
+    }
+
+    .timing label {
+        display: grid;
+        grid-template-columns: 170px 1fr 60px;
+        align-items: center;
+        gap: 12px;
+    }
+
+    .t-value {
+        text-align: right;
+        font-weight: 600;
+    }
+
+    .t-note {
+        margin: 0;
+        font-size: .8rem;
+        opacity: .7;
     }
 
     .roles-grid {

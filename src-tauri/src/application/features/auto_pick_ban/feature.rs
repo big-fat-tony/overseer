@@ -8,8 +8,11 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::application::features::auto_pick_ban::subscriber::AutoPickBanSubscriber;
+use crate::application::features::auto_pick_ban::subscriber::{
+    AutoPickBanSubscriber, PickBanDelays,
+};
 use crate::domain::champ_select::ban_preferences::BanPreferences;
+use std::sync::atomic::Ordering;
 
 pub struct AutoPickBanFeature {
     league_pub: Arc<dyn LeagueEventPublisherPort>,
@@ -18,6 +21,7 @@ pub struct AutoPickBanFeature {
     pick_prefs: Arc<ChampionPreferences>,
     ban_prefs: Arc<BanPreferences>,
     resolver: Arc<dyn ChampionResolverPort>,
+    delays: Arc<PickBanDelays>,
 }
 
 impl AutoPickBanFeature {
@@ -30,8 +34,13 @@ impl AutoPickBanFeature {
         ban_prefs: Arc<BanPreferences>,
         resolver: Arc<dyn ChampionResolverPort>,
     ) -> Self {
-        let subscriber =
-            AutoPickBanSubscriber::new(hoverer.clone(), picker.clone(), banner.clone());
+        let delays = Arc::new(PickBanDelays::default());
+        let subscriber = AutoPickBanSubscriber::new(
+            hoverer.clone(),
+            picker.clone(),
+            banner.clone(),
+            delays.clone(),
+        );
 
         Self {
             league_pub,
@@ -39,6 +48,7 @@ impl AutoPickBanFeature {
             pick_prefs,
             ban_prefs,
             resolver,
+            delays,
         }
     }
 
@@ -142,6 +152,13 @@ impl Feature for AutoPickBanFeature {
 
         if let Some(b) = settings.get("banByPick") {
             self.apply_ban_by_pick_settings(b);
+        }
+
+        if let Some(ms) = settings.get("pickDelayMs").and_then(Value::as_u64) {
+            self.delays.pick_ms.store(ms, Ordering::SeqCst);
+        }
+        if let Some(ms) = settings.get("banDelayMs").and_then(Value::as_u64) {
+            self.delays.ban_ms.store(ms, Ordering::SeqCst);
         }
     }
 }

@@ -8,8 +8,8 @@
     import { getCurrentWindow } from "@tauri-apps/api/window"
     import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink, ListVideo, NotebookText } from "@lucide/svelte"
     import { allowVideo, hudCardsFor } from "$lib/commands.js"
-    import HudCard from "$lib/components/hud/HudCard.svelte"
-    import PlanCard from "$lib/components/hud/PlanCard.svelte"
+    import HudView from "$lib/components/hud/HudView.svelte"
+    import { primaryMonitor } from "@tauri-apps/api/window"
     import WindowControls from "$lib/components/WindowControls.svelte"
     import { SKIP_S, KEY_HELP, LISTS, listEntries, stepSpeed, chapterAt, nextChapter, prevChapter, keyAction } from "$lib/videos/player.js"
 
@@ -57,9 +57,57 @@
     $: lane = info?.champion
         ? { own: info.champion, allySupport: at(info.allies, "UTILITY"), enemyAdc: at(info.enemies, "BOTTOM"), enemySupport: at(info.enemies, "UTILITY") }
         : null
-    // lane tips until 14:00 on the game clock, mid game after
+    // lane tips until 14:00 on the game clock, mid game after; the loading screen before 0:00
     $: midGame = now - (info?.gameStartS ?? 0) >= 14 * 60
-    $: ownTips = cards?.own ? (midGame ? cards.own.mid : cards.own.lane) ?? [] : []
+    $: loading = info?.gameStartS != null && now < info.gameStartS
+    $: hudPhase = loading ? "loading" : midGame ? "mid" : "lane"
+
+    // The HUD drawn where it sat on the screen: a stage the size of the screen (logical px,
+    // as the HUD windows are placed), scaled onto the video's picture.
+    let screenW = 1920
+    let screenH = 1080
+    primaryMonitor()
+        .then((m) => {
+            if (!m) return
+            screenW = m.size.width / m.scaleFactor
+            screenH = m.size.height / m.scaleFactor
+        })
+        .catch(() => {})
+    let stageW = 0
+    let stageH = 0
+    let videoW = 16
+    let videoH = 9
+    // the picture inside the video element (object-fit: contain)
+    $: pic = (() => {
+        const k = Math.min(stageW / videoW, stageH / videoH) || 0
+        return { w: videoW * k, h: videoH * k, x: (stageW - videoW * k) / 2, y: (stageH - videoH * k) / 2 }
+    })()
+    // the screen the game ran on, fitted to the picture's shape
+    $: designH = screenH
+    $: designW = screenH * (videoW / videoH)
+    $: scale = pic.h / designH || 0
+
+    // where the HUD windows go (see the HUD service): the panel at the left edge, or the
+    // loading screen's boxes in a row with the plan above
+    const PANEL = { w: 330, h: 720 }
+    const BOX = { w: 330, h: 250, gap: 16, planH: 256 }
+    $: boxes = cards ? ["own", "allySupport", "enemyAdc", "enemySupport"].filter((c) => cards[c]) : []
+    $: layout = (() => {
+        if (!cards) return []
+        if (hudPhase !== "loading") return [{ only: null, x: 12, y: Math.max(0, (designH - PANEL.h) * 0.3), w: PANEL.w, h: PANEL.h }]
+        const n = boxes.length
+        const total = n * BOX.w + Math.max(0, n - 1) * BOX.gap
+        const x0 = Math.max(0, (designW - total) / 2)
+        const plan = !!cards.plan
+        const group = BOX.h + (plan ? BOX.planH + BOX.gap : 0)
+        const top = Math.max(0, (designH - group) / 2)
+        const out = boxes.map((c, i) => ({ only: c, x: x0 + i * (BOX.w + BOX.gap), y: plan ? top + BOX.planH + BOX.gap : top, w: BOX.w, h: BOX.h }))
+        if (plan) {
+            const w = Math.max(total, 2 * BOX.w + BOX.gap)
+            out.unshift({ only: "plan", x: Math.max(0, (designW - w) / 2), y: top, w, h: BOX.planH })
+        }
+        return out
+    })()
     $: hasNotes = !!(cards?.own || cards?.allySupport || cards?.enemyAdc || cards?.enemySupport || cards?.plan)
 
     async function toggleNotes() {
@@ -258,10 +306,10 @@
 </script>
 
 <div class="player" class:docked role={docked ? "region" : "dialog"} aria-label={title || "Video"}>
-    <div class="bar" class:windowed data-tauri-drag-region={windowed || undefined}>
-        <b class="title" data-tauri-drag-region={windowed || undefined}>{title}</b>
-        {#if current >= 0}<span class="chapter" data-tauri-drag-region={windowed || undefined}>{chapters[current].title}</span>{/if}
-        <span class="speed" class:off={speed === 1} title="[ and ] change the speed" data-tauri-drag-region={windowed || undefined}>{speed}×</span>
+    <div class="bar" class:windowed data-tauri-drag-region={!docked || undefined}>
+        <b class="title" data-tauri-drag-region={!docked || undefined}>{title}</b>
+        {#if current >= 0}<span class="chapter" data-tauri-drag-region={!docked || undefined}>{chapters[current].title}</span>{/if}
+        <span class="speed" class:off={speed === 1} title="[ and ] change the speed" data-tauri-drag-region={!docked || undefined}>{speed}×</span>
         <div class="tools">
             {#if canMark}
                 <button class="btn btn-sm mark" on:click={mark} title="Pause and add a moment at this time (B)">
@@ -312,21 +360,31 @@
         {#if windowed}<WindowControls ownClose on:close={close} />{/if}
     </div>
 
-    <div class="stage">
+    <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
         {#if error}
             <div class="notice error failed"><CircleX size={16} strokeWidth={1.75} aria-hidden="true" /><span>{error}</span></div>
         {:else if src}
             <!-- svelte-ignore a11y-media-has-caption -->
             <video bind:this={video} bind:currentTime={now} {src} controls autoplay preload="auto"
-                   on:loadedmetadata={() => { video.playbackRate = speed; seek(start) }}
+                   on:loadedmetadata={() => { video.playbackRate = speed; videoW = video.videoWidth || 16; videoH = video.videoHeight || 9; seek(start) }}
                    on:ratechange={() => (speed = video.playbackRate)}></video>
         {/if}
         {#if flash}<div class="flash">{flash}</div>{/if}
-        {#if showNotes}
+        {#if showNotes && hasNotes}
+            <div class="hud-stage" aria-label="HUD notes as in the game"
+                 style="left: {pic.x}px; top: {pic.y}px; width: {designW}px; height: {designH}px; transform: scale({scale})">
+                {#each layout as b (b.only ?? "panel")}
+                    <div class="hud-win" style="left: {b.x}px; top: {b.y}px; width: {b.w}px; height: {b.h}px; --hud-h: {b.h}px">
+                        <HudView {cards} only={b.only} phase={hudPhase} />
+                    </div>
+                {/each}
+            </div>
+            <div class="hud-tag">HUD notes · {hudPhase === "loading" ? "loading screen" : hudPhase === "mid" ? "mid game" : "lane"} <kbd>H</kbd></div>
+        {:else if showNotes}
             <div class="notes" role="dialog" aria-label="HUD notes">
                 <div class="notes-head">
                     <b>HUD notes</b>
-                    <span class="muted">{midGame ? "Mid game" : "Lane"} · <kbd>H</kbd></span>
+                    <span class="muted"><kbd>H</kbd></span>
                 </div>
                 {#if notesError}
                     <p class="lead-note">{notesError}</p>
@@ -336,26 +394,6 @@
                     <p class="lead-note">Loading…</p>
                 {:else if !hasNotes}
                     <p class="lead-note">No HUD notes for {lane.own}{lane.enemyAdc ? ` against ${lane.enemyAdc}` : ""}. Add them on the HUD notes page.</p>
-                {:else}
-                    <div class="notes-body">
-                        {#if cards.own}
-                            <HudCard kind="own" badge={midGame ? "You · mid game" : "You · lane"} champion={cards.own.champion}
-                                     headline={ownTips[0] ?? ""} actions={ownTips.slice(1)} />
-                        {/if}
-                        {#if cards.allySupport}
-                            <HudCard kind="ally" badge="Your support" champion={cards.allySupport.champion}
-                                     wants={cards.allySupport.wants} actions={cards.allySupport.playWith} />
-                        {/if}
-                        {#if cards.enemyAdc}
-                            <HudCard kind="enemy" badge="Enemy ADC" champion={cards.enemyAdc.champion}
-                                     wants={cards.enemyAdc.wants} actions={cards.enemyAdc.playAround} />
-                        {/if}
-                        {#if cards.enemySupport}
-                            <HudCard kind="enemy" badge="Enemy support" champion={cards.enemySupport.champion}
-                                     wants={cards.enemySupport.wants} actions={cards.enemySupport.playAround} />
-                        {/if}
-                        {#if cards.plan}<PlanCard plan={cards.plan} />{/if}
-                    </div>
                 {/if}
             </div>
         {/if}
@@ -562,13 +600,28 @@
         border-bottom: 1px solid var(--border);
         font-size: var(--fs-sm);
     }
-    .notes-body {
-        flex: 1;
-        overflow-y: auto;
-        padding: var(--sp-2);
-        display: flex;
-        flex-direction: column;
-        gap: var(--sp-2);
+    .hud-stage {
+        position: absolute;
+        transform-origin: 0 0;
+        pointer-events: none;
+    }
+    .hud-win {
+        position: absolute;
+        overflow: hidden;
+        background: #0b0f14;
+    }
+    .hud-tag {
+        position: absolute;
+        top: var(--sp-2);
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 2px var(--sp-3);
+        border-radius: var(--radius);
+        background: var(--surface-translucent);
+        border: 1px solid var(--border);
+        font-size: var(--fs-sm);
+        color: var(--text-muted);
+        pointer-events: none;
     }
     .tabs {
         display: flex;

@@ -8,6 +8,7 @@
 //!   so YouTube cannot mistake it for the chapter list.
 
 use crate::application::features::recorder::game_info::{ChapterMark, GameInfo, TeamMember};
+use serde::{Deserialize, Serialize};
 
 pub const TITLE_MAX_CHARS: usize = 100;
 pub const DESCRIPTION_MAX_BYTES: usize = 5000;
@@ -307,7 +308,7 @@ pub fn description(info: &GameInfo) -> String {
     }
     text = clean_keep_lines(&text);
 
-    let footer = "\n\nRecorded and uploaded with overseer.";
+    let footer = format!("\n\n{FOOTER}");
     let chapters = youtube_chapters(&info.chapters, info.duration_s);
     if !chapters.is_empty() {
         let mut block = String::from("\n\nChapters\n");
@@ -324,8 +325,102 @@ pub fn description(info: &GameInfo) -> String {
             text.push_str(block.trim_end());
         }
     }
-    text.push_str(footer);
+    text.push_str(&footer);
     text
+}
+
+/// What a finished review adds to its game's video: the learning objective, and each moment
+/// with what to do next time. Feelings and mindset notes stay in overseer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewNote {
+    #[serde(default)]
+    pub objective: Option<String>,
+    #[serde(default)]
+    pub moments: Vec<ReviewMoment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewMoment {
+    /// Milliseconds into the game (the game clock, not the video).
+    pub t_ms: i64,
+    #[serde(default)]
+    pub title: String,
+    /// The takeaway: what to do differently next time.
+    #[serde(default)]
+    pub next: String,
+}
+
+const REVIEW_HEAD: &str = "My review";
+const FOOTER: &str = "Recorded and uploaded with overseer.";
+
+/// The review as description lines. `game_start_s` is where the video's game clock reads 0:00,
+/// so each moment's timestamp is a link into the video; without it the game time is written.
+pub fn review_block(note: &ReviewNote, game_start_s: Option<f64>) -> String {
+    let mut lines = vec![REVIEW_HEAD.to_string()];
+    if let Some(o) = note
+        .objective
+        .as_deref()
+        .map(str::trim)
+        .filter(|o| !o.is_empty())
+    {
+        lines.push(format!("Learning objective: {}", clean(o)));
+    }
+    for m in &note.moments {
+        let game = timestamp((m.t_ms.max(0) / 1000) as u64);
+        let at = match game_start_s {
+            Some(start) => timestamp((start + m.t_ms as f64 / 1000.0).max(0.0) as u64),
+            None => format!("{game} in game"),
+        };
+        let title = clean(m.title.trim());
+        let next = clean(m.next.trim());
+        let what = if title.is_empty() {
+            "Moment".to_string()
+        } else {
+            title
+        };
+        lines.push(if next.is_empty() {
+            format!("{at} {what}")
+        } else {
+            format!("{at} {what}. Next time: {next}")
+        });
+    }
+    lines.join("\n")
+}
+
+/// `description` with `review` in it: in place of an earlier review, before the overseer
+/// footer, and cut to fit YouTube's limit (whole lines go from the end of the review).
+pub fn with_review(description: &str, review: &str) -> String {
+    let body = match description.find(&format!("\n\n{REVIEW_HEAD}\n")) {
+        Some(i) => {
+            let rest = &description[i + 2..];
+            match rest.find(&format!("\n\n{FOOTER}")) {
+                Some(j) => format!("{}{}", &description[..i], &rest[j..]),
+                None => description[..i].to_string(),
+            }
+        }
+        None => description.to_string(),
+    };
+    let (text, footer) = match body.rfind(&format!("\n\n{FOOTER}")) {
+        Some(i) => (body[..i].to_string(), body[i..].to_string()),
+        None => (body.clone(), String::new()),
+    };
+    let room = DESCRIPTION_MAX_BYTES.saturating_sub(text.len() + footer.len() + 2);
+    let mut kept = String::new();
+    for line in review.lines() {
+        if kept.len() + line.len() + 1 > room {
+            break;
+        }
+        if !kept.is_empty() {
+            kept.push('\n');
+        }
+        kept.push_str(line);
+    }
+    if kept.lines().count() <= 1 {
+        return format!("{text}{footer}");
+    }
+    format!("{text}\n\n{kept}{footer}")
 }
 
 fn clean_keep_lines(s: &str) -> String {
@@ -607,6 +702,59 @@ mod tests {
     fn timestamps_switch_to_hours() {
         assert_eq!(timestamp(65), "1:05");
         assert_eq!(timestamp(3725), "1:02:05");
+    }
+
+    fn review_note() -> ReviewNote {
+        ReviewNote {
+            objective: Some("Reset on time before 8 minutes".into()),
+            moments: vec![
+                ReviewMoment {
+                    t_ms: 879_000,
+                    title: "Caught in a side lane".into(),
+                    next: "Ward the river before I push".into(),
+                },
+                ReviewMoment {
+                    t_ms: 1_418_000,
+                    title: "Died before dragon".into(),
+                    next: String::new(),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn review_timestamps_point_into_the_video() {
+        let b = review_block(&review_note(), Some(90.0));
+        assert_eq!(
+            b,
+            "My review\nLearning objective: Reset on time before 8 minutes\n16:09 Caught in a side lane. Next time: Ward the river before I push\n25:08 Died before dragon"
+        );
+        assert!(review_block(&review_note(), None).contains("14:39 in game Caught"));
+    }
+
+    #[test]
+    fn review_goes_before_the_footer_and_replaces_an_earlier_one() {
+        let d = format!("Miss Fortune vs Jinx\n\nChapters\n0:00 Start\n\n{FOOTER}");
+        let once = with_review(&d, &review_block(&review_note(), Some(90.0)));
+        assert!(once.contains("0:00 Start\n\nMy review\n"));
+        assert!(once.ends_with(&format!("25:08 Died before dragon\n\n{FOOTER}")));
+        let mut note = review_note();
+        note.moments.truncate(1);
+        let twice = with_review(&once, &review_block(&note, Some(90.0)));
+        assert_eq!(twice.matches("My review").count(), 1);
+        assert!(!twice.contains("Died before dragon"));
+        assert!(twice.ends_with(FOOTER));
+        // an empty review takes the old one out
+        let none = with_review(&once, &review_block(&ReviewNote::default(), None));
+        assert_eq!(none, d);
+    }
+
+    #[test]
+    fn review_is_cut_to_the_limit() {
+        let d = format!("{}\n\n{FOOTER}", "x".repeat(4900));
+        let out = with_review(&d, &review_block(&review_note(), Some(0.0)));
+        assert!(out.len() <= DESCRIPTION_MAX_BYTES);
+        assert!(out.ends_with(FOOTER));
     }
 
     #[test]

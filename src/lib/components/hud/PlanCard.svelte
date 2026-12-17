@@ -48,7 +48,7 @@
 
 <style>
     .plan {
-        height: 100vh;
+        height: var(--hud-h, 100vh);
         box-sizing: border-box;
         display: grid;
         grid-template-columns: 1.05fr 1.35fr 1fr;

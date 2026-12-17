@@ -18,7 +18,7 @@ pub const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 pub const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 /// Upload videos, and read the channel's name to show which account is signed in.
 pub const SCOPES: &str =
-    "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly";
+    "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.force-ssl";
 
 const KEYRING_SERVICE: &str = "overseer-youtube";
 const KEY_REFRESH: &str = "refresh-token";

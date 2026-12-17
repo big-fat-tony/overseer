@@ -3,12 +3,23 @@ use std::sync::Arc;
 use tauri::{AppHandle, Manager, State};
 
 use crate::application::features::youtube::cleanup::CleanupPlan;
+use crate::application::features::youtube::metadata::ReviewNote;
 use crate::application::features::youtube::service::{
-    CleanupDone, RecordingRow, YouTubeService, YouTubeStatus,
+    CleanupDone, RecordingRow, ReviewOnVideo, YouTubeService, YouTubeStatus,
 };
 use crate::application::features::youtube::uploads::Enqueued;
 use crate::domain::feature::FeatureId;
 use crate::domain::feature_manager::FeatureManager;
+
+/// A finished review onto its recording's YouTube video (see [`YouTubeService::add_review`]).
+#[tauri::command]
+pub async fn youtube_add_review(
+    path: String,
+    review: ReviewNote,
+    yt: State<'_, Arc<YouTubeService>>,
+) -> Result<ReviewOnVideo, String> {
+    Ok(yt.add_review(&path, review).await)
+}
 
 #[tauri::command]
 pub fn youtube_status(yt: State<Arc<YouTubeService>>) -> YouTubeStatus {

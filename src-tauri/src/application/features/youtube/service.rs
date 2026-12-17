@@ -20,13 +20,13 @@ use super::cleanup::{self, CleanupPlan};
 use super::config::YouTubeConfig;
 use super::edit;
 use super::enrich;
-use super::metadata::{self, VideoMeta};
+use super::metadata::{self, ReviewNote, VideoMeta};
 use super::oauth::{self, vault, SignedOut};
 use super::overlay;
 use super::probe;
 use super::render;
 use super::riot::{self, RiotError};
-use super::upload::{self, Step, UploadError};
+use super::upload::{self, SnippetError, Step, UploadError};
 use super::uploads::Edited;
 use super::uploads::{
     is_riot_message, next_quota_reset, same_path, video_url, Enqueued, UploadBook, UploadEntry,
@@ -104,6 +104,21 @@ pub struct Progress {
     pub bytes_per_sec: f64,
     /// What is being done before the upload ("Editing the video…"); None while uploading.
     pub stage: Option<String>,
+}
+
+/// What became of a review sent to a recording's video.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", content = "detail", rename_all = "camelCase")]
+pub enum ReviewOnVideo {
+    /// In the uploaded video's description; the video's address.
+    Updated(String),
+    /// Kept for the description: the video is not uploaded yet.
+    AtUpload,
+    /// The recording is not queued for YouTube.
+    NotQueued,
+    /// Signed in before overseer could edit videos.
+    SignInAgain,
+    Failed(String),
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -638,6 +653,56 @@ impl YouTubeService {
 
     /// Open a recording in the default video player. Only MP4 files the uploader knows of
     /// (in the recorder's folder, or in its upload list) are opened.
+    /// Puts a finished review on the recording's YouTube video: into the description of the
+    /// uploaded video now, or kept for the description when it is uploaded.
+    pub async fn add_review(&self, path: &str, note: ReviewNote) -> ReviewOnVideo {
+        let Some(entry) = self.edit_book(|b| {
+            let e = b.entries.iter_mut().find(|e| same_path(&e.path, path))?;
+            e.review = Some(note.clone());
+            Some(e.clone())
+        }) else {
+            return ReviewOnVideo::NotQueued;
+        };
+        let Some(id) = entry.video_id.clone() else {
+            return ReviewOnVideo::AtUpload;
+        };
+        // where the uploaded video's game clock starts: kept at upload, else worked out the way
+        // the upload did (an edited copy is the recording with its start cut)
+        let game_start_s = match entry.game_start_s {
+            Some(s) => Some(s),
+            None => {
+                let p = PathBuf::from(path);
+                let info = tokio::task::spawn_blocking(move || describe_recording(&p))
+                    .await
+                    .ok();
+                match &entry.edit {
+                    Some(e) if !e.in_place => e.game_start.map(|g| g - e.cut),
+                    _ => info.and_then(|i| i.game_start_s),
+                }
+            }
+        };
+        let block = metadata::review_block(&note, game_start_s);
+        let token = match self.access_token().await {
+            Ok(t) => t,
+            Err(e) => return ReviewOnVideo::Failed(format!("{e:#}")),
+        };
+        match upload::update_description(&self.http, &token, &id, |d| {
+            metadata::with_review(d, &block)
+        })
+        .await
+        {
+            Ok(()) => {
+                log::info!("youtube: review added to {}", video_url(&id));
+                ReviewOnVideo::Updated(video_url(&id))
+            }
+            Err(SnippetError::Scope) => ReviewOnVideo::SignInAgain,
+            Err(e) => {
+                log::warn!("youtube: adding the review to {id}: {e}");
+                ReviewOnVideo::Failed(e.to_string())
+            }
+        }
+    }
+
     pub fn play(&self, path: &str) -> Result<()> {
         let p = self.check_recording(path)?;
         tauri_plugin_opener::open_path(p, None::<&str>).map_err(|e| anyhow!("opening {path}: {e}"))
@@ -1237,8 +1302,21 @@ impl YouTubeService {
                 }
             });
         }
-        let meta = metadata::build(&info);
-        self.edit_book(|b| b.start(path, &meta.title));
+        let mut meta = metadata::build(&info);
+        // reviewed before it went up: the review goes in now
+        if let Some(note) = &entry.review {
+            meta.description = metadata::with_review(
+                &meta.description,
+                &metadata::review_block(note, info.game_start_s),
+            );
+        }
+        let game_start_s = info.game_start_s;
+        self.edit_book(|b| {
+            b.start(path, &meta.title);
+            if let Some(e) = b.entries.iter_mut().find(|e| same_path(&e.path, path)) {
+                e.game_start_s = game_start_s;
+            }
+        });
         log::info!(
             "youtube: uploading {} as \"{}\" ({})",
             upload_file.display(),

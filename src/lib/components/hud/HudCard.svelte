@@ -81,7 +81,7 @@
     }
 
     .card.fill {
-        height: 100vh;
+        height: var(--hud-h, 100vh);
         box-sizing: border-box;
         border-radius: 0;
     }

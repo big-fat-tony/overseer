@@ -57,6 +57,13 @@ pub struct UploadEntry {
     /// YouTube has processed the video and kept it (see [`UploadBook::apply_checks`]).
     #[serde(default)]
     pub checked: bool,
+    /// The game's finished review, for the description: added at upload, or written into the
+    /// uploaded video's description when the review comes later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<super::metadata::ReviewNote>,
+    /// Where the uploaded video's game clock reads 0:00, so the review's moments link into it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_start_s: Option<f64>,
 }
 
 /// An edited copy of a recording (see `edit.rs`) and how it maps onto the recording.
@@ -257,6 +264,8 @@ impl UploadBook {
             channel: self.channel.clone(),
             edit: None,
             checked: false,
+            review: None,
+            game_start_s: None,
         });
         Enqueued::Added
     }

@@ -80,6 +80,11 @@ export function deleteMatchStat(gameId) {
     return invoke("delete_match_stat", { gameId });
 }
 
+/** A finished review onto the recording's YouTube video: { kind, detail }. */
+export function youtubeAddReview(path, review) {
+    return invoke("youtube_add_review", { path, review });
+}
+
 export function youtubeStatus() {
     return invoke("youtube_status");
 }

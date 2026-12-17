@@ -18,10 +18,12 @@
     import PageHead from "$lib/components/PageHead.svelte"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
     import { popOut, seekPopOut } from "$lib/videos/popout.js"
+    import { youtubeAddReview } from "$lib/commands.js"
+    import { openUrl } from "@tauri-apps/plugin-opener"
     import { listen } from "@tauri-apps/api/event"
     import {
         NotebookPen, Play, Plus, X, Check, Bookmark, Target, Lock, Crosshair, HeartPulse, Compass,
-        Swords, SkipForward, LoaderCircle, CircleCheck, Skull, Hourglass,
+        Swords, SkipForward, LoaderCircle, CircleCheck, Skull, Hourglass, Upload,
     } from "@lucide/svelte"
 
     const METHOD_ICONS = { Crosshair, HeartPulse, Compass, Skull }
@@ -263,9 +265,38 @@
         saving = true
         clearTimeout(saveTimer)
         review.doneAt = Date.now()
+        await toYouTube()
         await persist()
         saving = false
         goto("/review")
+    }
+
+    // The review's takeaways in the description of the game's YouTube video: each moment
+    // (a link to that second) with what to do next time, and the objective. Feelings and
+    // mindset notes stay here.
+    let sending = false
+    async function toYouTube() {
+        if (!video || review.skipped) return
+        const note = {
+            objective: objective?.text ?? null,
+            moments: review.moments.map((/** @type {any} */ m) => ({
+                tMs: m.tMs,
+                title: m.title,
+                next: m.answers?.next || m.answers?.what || "",
+            })),
+        }
+        sending = true
+        try {
+            review.youtube = { ...(await youtubeAddReview(video.path, note)), at: Date.now() }
+        } catch (e) {
+            review.youtube = { kind: "failed", detail: String(e), at: Date.now() }
+        }
+        sending = false
+    }
+    async function retryYouTube() {
+        await toYouTube()
+        await persist()
+        review = review
     }
 
     async function skip(/** @type {string} */ reason) {
@@ -320,6 +351,24 @@
                 <CircleCheck size={16} aria-hidden="true" />
                 <span>{review.skipped ? `Skipped: ${review.skipped}.` : "Reviewed."} <button class="link" on:click={reopen}>Reopen</button></span>
             </div>
+            {#if review.youtube && review.youtube.kind !== "notQueued"}
+                {@const yt = review.youtube}
+                <div class="notice" class:ok={yt.kind === "updated" || yt.kind === "atUpload"} class:warn={yt.kind === "signInAgain"} class:error={yt.kind === "failed"}>
+                    <Upload size={16} aria-hidden="true" />
+                    <span>
+                        {#if yt.kind === "updated"}
+                            The review is in the description of <button class="link" on:click={() => openUrl(yt.detail)}>the YouTube video</button>.
+                        {:else if yt.kind === "atUpload"}
+                            The review goes into the YouTube description when the video is uploaded.
+                        {:else if yt.kind === "signInAgain"}
+                            To put reviews on your videos, Overseer needs to edit their descriptions: <a class="link" href="/features/YouTube">sign in to YouTube again</a>, then
+                            <button class="link" on:click={retryYouTube} disabled={sending}>try again</button>.
+                        {:else}
+                            The review didn't reach YouTube: {yt.detail}. <button class="link" on:click={retryYouTube} disabled={sending}>Try again</button>
+                        {/if}
+                    </span>
+                </div>
+            {/if}
         {:else if due && $book.blockQueue}
             <div class="notice warn">
                 <Lock size={16} aria-hidden="true" />

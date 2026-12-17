@@ -243,6 +243,7 @@ pub fn run() {
             import_match_history,
             delete_match_stat,
             youtube_status,
+            youtube_add_review,
             youtube_save_client,
             youtube_save_riot_key,
             youtube_sign_in,

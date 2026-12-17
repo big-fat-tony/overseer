@@ -294,6 +294,106 @@ pub async fn video_statuses(
     Ok(out)
 }
 
+/// Why a video's description could not be changed.
+#[derive(Debug)]
+pub enum SnippetError {
+    /// Signed in before overseer asked to edit videos: sign in again.
+    Scope,
+    /// Gone from YouTube, or not this account's.
+    NotFound,
+    Other(String),
+}
+
+impl std::fmt::Display for SnippetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SnippetError::Scope => write!(
+                f,
+                "sign in to YouTube again to let overseer edit video descriptions"
+            ),
+            SnippetError::NotFound => write!(f, "the video is not on YouTube (any more)"),
+            SnippetError::Other(m) => write!(f, "{m}"),
+        }
+    }
+}
+
+async fn snippet_error(resp: reqwest::Response) -> SnippetError {
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let reason = v
+        .pointer("/error/errors/0/reason")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    match (status.as_u16(), reason) {
+        (403, "insufficientPermissions" | "forbidden") => SnippetError::Scope,
+        (403, _) if body.contains("insufficient") => SnippetError::Scope,
+        (404, _) => SnippetError::NotFound,
+        _ => SnippetError::Other(
+            v.pointer("/error/message")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("HTTP {status}")),
+        ),
+    }
+}
+
+/// Rewrite a video's description with `change`, keeping its title, tags and category as they
+/// are on YouTube (they may have been edited there). Needs the youtube.force-ssl scope.
+pub async fn update_description(
+    http: &Client,
+    token: &str,
+    id: &str,
+    change: impl FnOnce(&str) -> String,
+) -> Result<(), SnippetError> {
+    let net = |e: reqwest::Error| SnippetError::Other(format!("network: {e}"));
+    let resp = http
+        .get("https://www.googleapis.com/youtube/v3/videos")
+        .query(&[("part", "snippet"), ("id", id)])
+        .bearer_auth(token)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(net)?;
+    if !resp.status().is_success() {
+        return Err(snippet_error(resp).await);
+    }
+    let v: Value = resp.json().await.map_err(net)?;
+    let Some(snippet) = v.pointer("/items/0/snippet") else {
+        return Err(SnippetError::NotFound);
+    };
+    let description = snippet
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let mut out = serde_json::Map::new();
+    for key in [
+        "title",
+        "tags",
+        "categoryId",
+        "defaultLanguage",
+        "defaultAudioLanguage",
+    ] {
+        if let Some(x) = snippet.get(key) {
+            out.insert(key.into(), x.clone());
+        }
+    }
+    out.insert("description".into(), Value::String(change(description)));
+    let resp = http
+        .put("https://www.googleapis.com/youtube/v3/videos")
+        .query(&[("part", "snippet")])
+        .bearer_auth(token)
+        .timeout(Duration::from_secs(30))
+        .json(&serde_json::json!({ "id": id, "snippet": out }))
+        .send()
+        .await
+        .map_err(net)?;
+    if !resp.status().is_success() {
+        return Err(snippet_error(resp).await);
+    }
+    Ok(())
+}
+
 /// Set a video's thumbnail (a JPEG under 2 MB). YouTube refuses custom thumbnails until the
 /// channel is verified (youtube.com/verify).
 pub async fn set_thumbnail(

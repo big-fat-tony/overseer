@@ -9,7 +9,6 @@
     import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink, ListVideo, NotebookText } from "@lucide/svelte"
     import { allowVideo, hudCardsFor } from "$lib/commands.js"
     import HudView from "$lib/components/hud/HudView.svelte"
-    import { primaryMonitor } from "@tauri-apps/api/window"
     import WindowControls from "$lib/components/WindowControls.svelte"
     import { SKIP_S, KEY_HELP, LISTS, listEntries, stepSpeed, chapterAt, nextChapter, prevChapter, keyAction } from "$lib/videos/player.js"
 
@@ -57,22 +56,10 @@
     $: lane = info?.champion
         ? { own: info.champion, allySupport: at(info.allies, "UTILITY"), enemyAdc: at(info.enemies, "BOTTOM"), enemySupport: at(info.enemies, "UTILITY") }
         : null
-    // lane tips until 14:00 on the game clock, mid game after; the loading screen before 0:00
-    $: midGame = now - (info?.gameStartS ?? 0) >= 14 * 60
-    $: loading = info?.gameStartS != null && now < info.gameStartS
-    $: hudPhase = loading ? "loading" : midGame ? "mid" : "lane"
 
-    // The HUD drawn where it sat on the screen: a stage the size of the screen (logical px,
-    // as the HUD windows are placed), scaled onto the video's picture.
-    let screenW = 1920
-    let screenH = 1080
-    primaryMonitor()
-        .then((m) => {
-            if (!m) return
-            screenW = m.size.width / m.scaleFactor
-            screenH = m.size.height / m.scaleFactor
-        })
-        .catch(() => {})
+    // The HUD's loading screen layout (see the HUD service): the game plan above a row of
+    // boxes, as wide as the HUD windows; each grows to fit its notes (the game's windows have a
+    // fixed size), and the whole is scaled to fill the video's picture.
     let stageW = 0
     let stageH = 0
     let videoW = 16
@@ -82,40 +69,33 @@
         const k = Math.min(stageW / videoW, stageH / videoH) || 0
         return { w: videoW * k, h: videoH * k, x: (stageW - videoW * k) / 2, y: (stageH - videoH * k) / 2 }
     })()
-    // the screen the game ran on, fitted to the picture's shape
-    $: designH = screenH
-    $: designW = screenH * (videoW / videoH)
-    $: scale = pic.h / designH || 0
-
-    // where the HUD windows go (see the HUD service): the panel at the left edge, or the
-    // loading screen's boxes in a row with the plan above
-    const PANEL = { w: 330, h: 720 }
-    const BOX = { w: 330, h: 250, gap: 16, planH: 256 }
     $: boxes = cards ? ["own", "allySupport", "enemyAdc", "enemySupport"].filter((c) => cards[c]) : []
-    $: layout = (() => {
-        if (!cards) return []
-        if (hudPhase !== "loading") return [{ only: null, x: 12, y: Math.max(0, (designH - PANEL.h) * 0.3), w: PANEL.w, h: PANEL.h }]
-        const n = boxes.length
-        const total = n * BOX.w + Math.max(0, n - 1) * BOX.gap
-        const x0 = Math.max(0, (designW - total) / 2)
-        const plan = !!cards.plan
-        const group = BOX.h + (plan ? BOX.planH + BOX.gap : 0)
-        const top = Math.max(0, (designH - group) / 2)
-        const out = boxes.map((c, i) => ({ only: c, x: x0 + i * (BOX.w + BOX.gap), y: plan ? top + BOX.planH + BOX.gap : top, w: BOX.w, h: BOX.h }))
-        if (plan) {
-            const w = Math.max(total, 2 * BOX.w + BOX.gap)
-            out.unshift({ only: "plan", x: Math.max(0, (designW - w) / 2), y: top, w, h: BOX.planH })
-        }
-        return out
-    })()
+    // as wide as the row of boxes (two at least, as the HUD sizes its plan window)
+    $: rowWidth = Math.max(2, boxes.length) * 330 + (Math.max(2, boxes.length) - 1) * 16
+    // the laid out size, before scaling (offset sizes ignore the transform)
+    let layoutW = 0
+    let layoutH = 0
+    $: scale = layoutW && layoutH ? Math.min((pic.w * 0.96) / layoutW, (pic.h * 0.94) / layoutH) : 0
+    $: stageX = pic.x + (pic.w - layoutW * scale) / 2
+    $: stageY = pic.y + (pic.h - layoutH * scale) / 2
     $: hasNotes = !!(cards?.own || cards?.allySupport || cards?.enemyAdc || cards?.enemySupport || cards?.plan)
+
+    /** A box for every champion in the lane: one without notes says so. */
+    function withPlaceholders(/** @type {any} */ c, /** @type {any} */ l) {
+        const none = (/** @type {string} */ name) => [`No notes for ${name} yet: add them on the HUD notes page.`]
+        const out = { ...c }
+        if (!out.allySupport && l.allySupport) out.allySupport = { champion: l.allySupport, wants: [], playWith: none(l.allySupport) }
+        if (!out.enemyAdc && l.enemyAdc) out.enemyAdc = { champion: l.enemyAdc, wants: [], playAround: none(l.enemyAdc) }
+        if (!out.enemySupport && l.enemySupport) out.enemySupport = { champion: l.enemySupport, wants: [], playAround: none(l.enemySupport) }
+        return out
+    }
 
     async function toggleNotes() {
         showNotes = !showNotes
         if (showNotes) list = null
         if (!showNotes || cards || !lane) return
         try {
-            cards = await hudCardsFor(lane.own, lane.allySupport, lane.enemyAdc, lane.enemySupport)
+            cards = withPlaceholders(await hudCardsFor(lane.own, lane.allySupport, lane.enemyAdc, lane.enemySupport), lane)
         } catch (e) {
             notesError = String(e)
         }
@@ -371,15 +351,20 @@
         {/if}
         {#if flash}<div class="flash">{flash}</div>{/if}
         {#if showNotes && hasNotes}
-            <div class="hud-stage" aria-label="HUD notes as in the game"
-                 style="left: {pic.x}px; top: {pic.y}px; width: {designW}px; height: {designH}px; transform: scale({scale})">
-                {#each layout as b (b.only ?? "panel")}
-                    <div class="hud-win" style="left: {b.x}px; top: {b.y}px; width: {b.w}px; height: {b.h}px; --hud-h: {b.h}px">
-                        <HudView {cards} only={b.only} phase={hudPhase} />
+            <div class="hud-stage" aria-label="HUD notes as on the loading screen" bind:offsetWidth={layoutW} bind:offsetHeight={layoutH}
+                 style="left: {stageX}px; top: {stageY}px; width: {rowWidth}px; transform: scale({scale}); visibility: {scale ? 'visible' : 'hidden'}">
+                {#if cards.plan}
+                    <div class="hud-win"><HudView {cards} only="plan" phase="loading" /></div>
+                {/if}
+                {#if boxes.length}
+                    <div class="hud-row">
+                        {#each boxes as c (c)}
+                            <div class="hud-win box"><HudView {cards} only={c} phase="loading" /></div>
+                        {/each}
                     </div>
-                {/each}
+                {/if}
             </div>
-            <div class="hud-tag">HUD notes · {hudPhase === "loading" ? "loading screen" : hudPhase === "mid" ? "mid game" : "lane"} <kbd>H</kbd></div>
+            <div class="hud-tag">HUD notes, as on the loading screen <kbd>H</kbd></div>
         {:else if showNotes}
             <div class="notes" role="dialog" aria-label="HUD notes">
                 <div class="notes-head">
@@ -602,13 +587,31 @@
     }
     .hud-stage {
         position: absolute;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
         transform-origin: 0 0;
         pointer-events: none;
+        --hud-h: auto;
+    }
+    .hud-row {
+        display: flex;
+        justify-content: center;
+        gap: 16px;
     }
     .hud-win {
-        position: absolute;
-        overflow: hidden;
         background: #0b0f14;
+    }
+    .hud-win.box {
+        width: 330px;
+        display: flex;
+        flex-direction: column;
+    }
+    /* the boxes in a row as tall as the tallest */
+    .hud-win.box > :global(.hud),
+    .hud-win.box :global(.card.fill) {
+        flex: 1;
+        height: 100%;
     }
     .hud-tag {
         position: absolute;

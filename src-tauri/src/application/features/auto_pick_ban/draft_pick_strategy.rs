@@ -28,6 +28,40 @@ pub struct DraftSignals {
     pub enemy_tanks: f64,
     /// 1 while no enemy marksman is locked in: we'd be picking blind.
     pub blind: f64,
+    /// Whether our support engages (true) or pokes and sustains (false); None while unknown.
+    pub ally_engage: Option<bool>,
+    /// The same for the enemy support.
+    pub enemy_engage: Option<bool>,
+}
+
+/// The kinds of 2v2 lane, as "ours-theirs": what each support does.
+pub const LANES: [&str; 4] = [
+    "ranged-ranged",
+    "ranged-melee",
+    "melee-melee",
+    "melee-ranged",
+];
+
+impl DraftSignals {
+    /// The lane types still possible: one when both supports are known, two when one is,
+    /// none when neither is.
+    pub fn lanes(&self) -> Vec<String> {
+        if self.ally_engage.is_none() && self.enemy_engage.is_none() {
+            return Vec::new();
+        }
+        let sides = |e: Option<bool>| match e {
+            Some(true) => vec!["melee"],
+            Some(false) => vec!["ranged"],
+            None => vec!["ranged", "melee"],
+        };
+        let mut out = Vec::new();
+        for ours in sides(self.ally_engage) {
+            for theirs in sides(self.enemy_engage) {
+                out.push(format!("{ours}-{theirs}"));
+            }
+        }
+        out
+    }
 }
 
 /// How much each condition counts for or against one champion. Positive: wants more of it.
@@ -43,6 +77,9 @@ pub struct Weights {
     pub vs: HashMap<String, f64>,
     /// Our support's champion name -> score when they're locked or hovered (synergy).
     pub with_support: HashMap<String, f64>,
+    /// Lane type ("ranged-melee": our ranged support vs their engage support) -> score.
+    /// While one support is unknown, the possible lane types' scores are averaged.
+    pub lane: HashMap<String, f64>,
 }
 
 impl Weights {
@@ -52,6 +89,16 @@ impl Weights {
             + self.enemy_dive * s.enemy_dive
             + self.enemy_tanks * s.enemy_tanks
             + self.blind * s.blind
+            + self.lane_score(s)
+    }
+
+    fn lane_score(&self, s: &DraftSignals) -> f64 {
+        let lanes = s.lanes();
+        if lanes.is_empty() {
+            return 0.0;
+        }
+        let sum: f64 = lanes.iter().filter_map(|l| self.lane.get(l)).sum();
+        sum / lanes.len() as f64
     }
 }
 
@@ -78,6 +125,16 @@ impl Scoring {
 /// role -> champion name -> weights, as settings give them.
 pub type ConditionNames = HashMap<String, HashMap<String, Weights>>;
 
+/// Lane type scores, in `LANES` order: ranged-ranged, ranged-melee, melee-melee, melee-ranged.
+fn lanes(values: [f64; 4]) -> HashMap<String, f64> {
+    LANES
+        .iter()
+        .zip(values)
+        .filter(|(_, v)| *v != 0.0)
+        .map(|(l, v)| (l.to_string(), v))
+        .collect()
+}
+
 fn scores(tiers: &[(f64, &[&str])]) -> HashMap<String, f64> {
     tiers
         .iter()
@@ -94,6 +151,9 @@ pub fn default_conditions() -> ConditionNames {
         ally_frontline: 1.0,
         enemy_dive: -2.0,
         enemy_tanks: -1.0,
+        // A short trader: best where the lane is poke and short trades (a ranged support,
+        // above all into an engage support). Behind an engage support her CC weight counts.
+        lane: lanes([1.0, 2.0, 0.0, 0.0]),
         // A counter-pick: hard into ult cancellers and all-ins, easy into short range.
         vs: scores(&[
             (
@@ -126,12 +186,16 @@ pub fn default_conditions() -> ConditionNames {
         ally_cc_support: 1.0,
         ally_frontline: 0.5,
         blind: 1.0,
+        // Wins extended trades and all-ins: best behind an engage support.
+        lane: lanes([0.0, -1.0, 1.0, 1.0]),
         with_support: scores(&[(1.0, &["Lulu", "Milio"])]),
         ..Default::default()
     };
     let yunara = Weights {
         // On-hit with long trades: the pick into tanks. Lives or dies by her support.
         enemy_tanks: 2.0,
+        // Long fights with Q stacks: wants engage lanes, not poke lanes.
+        lane: lanes([-1.0, -1.0, 2.0, 1.0]),
         with_support: scores(&[
             (2.0, &["Braum", "Lulu"]),
             (
@@ -308,13 +372,17 @@ impl DraftPickStrategy {
             blind: 1.0,
             ..Default::default()
         };
+        let we_support = req.role.eq_ignore_ascii_case("utility");
         for ally in &req.allies {
             let t = self.traits.traits(ally.champion_id).await;
             if t.frontline {
                 s.ally_frontline += 1.0;
             }
-            if ally.position == "utility" && t.cc && req.role.to_lowercase() != "utility" {
-                s.ally_cc_support = 1.0;
+            if ally.position == "utility" && !we_support && ally.champion_id > 0 {
+                if t.cc {
+                    s.ally_cc_support = 1.0;
+                }
+                s.ally_engage = Some(t.engage);
             }
         }
         for &enemy in &req.their_team {
@@ -327,6 +395,12 @@ impl DraftPickStrategy {
             }
             if t.marksman {
                 s.blind = 0.0;
+            }
+            // Enemy positions aren't shown: an engage support decides it, else any support.
+            if t.engage {
+                s.enemy_engage = Some(true);
+            } else if t.support && !t.marksman && s.enemy_engage.is_none() {
+                s.enemy_engage = Some(false);
             }
         }
         s
@@ -402,6 +476,7 @@ mod tests {
     const DRAVEN: i32 = 119;
     const BRAUM: i32 = 201;
     const BRAND: i32 = 63;
+    const LULU: i32 = 117;
 
     struct FakeTraits;
 
@@ -413,16 +488,27 @@ mod tests {
                 dive,
                 frontline,
                 tank,
-                marksman: false,
+                ..Default::default()
+            };
+            let engage = Traits {
+                support: true,
+                engage: true,
+                ..t(true, false, true, true)
             };
             match id {
-                LEONA => t(true, false, true, true),
+                LEONA | BRAUM => engage,
+                SORAKA | LULU => Traits {
+                    support: true,
+                    ..Default::default()
+                },
                 SION | ORNN => t(true, false, true, true),
                 MALPHITE => t(true, true, true, true),
                 ZED => t(false, true, false, false),
                 CAMILLE => t(false, true, true, false),
-                BRAUM => t(true, false, true, true),
-                BRAND => t(true, false, false, false),
+                BRAND => Traits {
+                    support: true,
+                    ..t(true, false, false, false)
+                },
                 JINX | EZREAL | DRAVEN => Traits {
                     marksman: true,
                     ..Default::default()
@@ -498,6 +584,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lane_types_narrow_as_supports_lock_in() {
+        let s = strategy().await;
+        assert!(s
+            .signals(&request(vec![], vec![], vec![]))
+            .await
+            .lanes()
+            .is_empty());
+        let sig = s.signals(&request(vec![], vec![LEONA], vec![])).await;
+        assert_eq!(sig.lanes(), vec!["ranged-melee", "melee-melee"]);
+        let sig = s
+            .signals(&request(vec![ally("utility", SORAKA)], vec![LEONA], vec![]))
+            .await;
+        assert_eq!(sig.lanes(), vec!["ranged-melee"]);
+        let sig = s
+            .signals(&request(vec![ally("utility", BRAUM)], vec![SORAKA], vec![]))
+            .await;
+        assert_eq!(sig.lanes(), vec!["melee-ranged"]);
+    }
+
+    #[tokio::test]
+    async fn ranged_vs_engage_favours_the_short_trader() {
+        let s = strategy().await;
+        let c = s.conditions.get_for_role("bottom").await;
+        let sig = DraftSignals {
+            ally_engage: Some(false),
+            enemy_engage: Some(true),
+            ..Default::default()
+        };
+        assert!(c[&MF].score(&sig, &[], None) > c[&ASHE].score(&sig, &[], None));
+        // Soraka into Leona: Miss Fortune (Yunara ties, lower in the list).
+        let r = request(vec![ally("utility", SORAKA)], vec![LEONA], vec![]);
+        assert_eq!(pick(r).await, MF);
+    }
+
+    #[tokio::test]
+    async fn engage_vs_ranged_favours_the_extended_trader() {
+        // Braum into Soraka: stay healthy, then all in behind Braum.
+        let r = request(vec![ally("utility", BRAUM)], vec![SORAKA], vec![]);
+        assert_eq!(pick(r).await, ASHE);
+    }
+
+    #[tokio::test]
     async fn the_support_counts_only_when_we_are_not_it() {
         let mut r = request(vec![ally("utility", BRAUM)], vec![], vec![]);
         assert_eq!(our_support(&r), Some(BRAUM));
@@ -512,6 +640,7 @@ mod tests {
             vec![ZED, JINX],
             vec![],
         );
+        // Ashe ties with her engage-lane bonus; Miss Fortune is higher in the list.
         assert_eq!(pick(r).await, MF);
     }
 

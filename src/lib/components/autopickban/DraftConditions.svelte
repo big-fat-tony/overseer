@@ -19,7 +19,24 @@
         { key: "blind", label: "Blind", hint: "1 until an enemy marksman locks in" },
     ];
 
-    const EMPTY = { allyCcSupport: 0, allyFrontline: 0, enemyDive: 0, enemyTanks: 0, blind: 0, vs: {}, withSupport: {} };
+    const EMPTY = { allyCcSupport: 0, allyFrontline: 0, enemyDive: 0, enemyTanks: 0, blind: 0, vs: {}, withSupport: {}, lane: {} };
+
+    /** The 2v2 lane types, as "our support - their support". */
+    const LANES = [
+        { key: "ranged-ranged", label: "Ranged vs ranged", hint: "win the push, bait spells" },
+        { key: "ranged-melee", label: "Ranged vs melee", hint: "poke and short trades" },
+        { key: "melee-melee", label: "Melee vs melee", hint: "all-in windows" },
+        { key: "melee-ranged", label: "Melee vs ranged", hint: "stay healthy, then all in" },
+    ];
+
+    function setLane(champ, lane, raw) {
+        const n = Number(raw);
+        if (!Number.isFinite(n)) return;
+        const current = { ...(conditions[champ]?.lane ?? {}) };
+        if (n === 0) delete current[lane];
+        else current[lane] = n;
+        setValue(champ, "lane", current);
+    }
 
     /** Which champions have their matchup lists open. */
     let open = {};
@@ -46,7 +63,7 @@
                 Off: picks go by list order. Turn them on with "Force list order" on the Pick &amp; ban page.
             {:else}
                 Each free champion is scored on the draft so far: every weight times its count, added up,
-                plus its score against each enemy locked in and with our support. The highest score is
+                plus its score against each enemy locked in, with our support, and for the lane type. The highest score is
                 picked; on a tie, the one higher in your list. Positive means the champion wants more of
                 it, negative less.
             {/if}
@@ -66,7 +83,7 @@
                 <button type="button" class="champ" on:click={() => (open = { ...open, [champ]: !open[champ] })}
                         title="Lane matchups and support synergy">
                     <span class="caret">{open[champ] ? "▾" : "▸"}</span>{champ}
-                    <small>{count(conditions[champ]?.vs)} matchups · {count(conditions[champ]?.withSupport)} supports</small>
+                    <small>{count(conditions[champ]?.vs)} matchups · {count(conditions[champ]?.withSupport)} supports · {count(conditions[champ]?.lane)} lane types</small>
                 </button>
                 {#each FIELDS as f}
                     <label class="cell" class:pos={(conditions[champ]?.[f.key] ?? 0) > 0} class:neg={(conditions[champ]?.[f.key] ?? 0) < 0}>
@@ -83,6 +100,20 @@
                     </label>
                 {/each}
                 {#if open[champ]}
+                    <div class="lanes">
+                        <h4>Lane type <small>our support vs theirs: engage ("melee") or poke and sustain ("ranged"). While one is unknown, the possible types are averaged.</small></h4>
+                        <div class="lane-row">
+                            {#each LANES as l}
+                                {@const v = conditions[champ]?.lane?.[l.key] ?? 0}
+                                <label class="cell lane" class:pos={v > 0} class:neg={v < 0}>
+                                    <span>{l.label}<small>{l.hint}</small></span>
+                                    <input type="number" step="0.5" min="-10" max="10" value={v}
+                                           disabled={ignored} aria-label="{champ}: {l.label}"
+                                           on:change={(e) => setLane(champ, l.key, e.currentTarget.value)} />
+                                </label>
+                            {/each}
+                        </div>
+                    </div>
                     <div class="lists">
                         <div>
                             <h4>Against <small>score when this enemy locks in</small></h4>
@@ -168,6 +199,32 @@
     }
 
     .champ small {
+        font-weight: 400;
+        font-size: .7rem;
+        opacity: .6;
+    }
+
+    .lanes {
+        grid-column: 1 / -1;
+        padding-top: 6px;
+    }
+
+    .lane-row {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 10px;
+    }
+
+    .lane {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: .8rem;
+        font-weight: 600;
+    }
+
+    .lane small {
+        display: block;
         font-weight: 400;
         font-size: .7rem;
         opacity: .6;

@@ -13,7 +13,32 @@ pub struct Traits {
     pub tank: bool,
     /// Tagged Marksman: usually the bot laner.
     pub marksman: bool,
+    /// Tagged Support.
+    pub support: bool,
+    /// An engage support: the "melee" side of a 2v2 lane. Other supports poke or sustain.
+    pub engage: bool,
 }
+
+/// Supports that lane by engaging: one key spell to start an all-in.
+const ENGAGE: &[&str] = &[
+    "alistar",
+    "amumu",
+    "blitzcrank",
+    "braum",
+    "camille",
+    "galio",
+    "leona",
+    "maokai",
+    "nautilus",
+    "poppy",
+    "pyke",
+    "rakan",
+    "rell",
+    "shen",
+    "tahmkench",
+    "taric",
+    "thresh",
+];
 
 /// Champions with lockdown that Data Dragon doesn't tag as tanks.
 const CC: &[&str] = &[
@@ -69,6 +94,8 @@ pub fn classify(name: &str, tags: &[String]) -> Traits {
         frontline: tank || has("Fighter"),
         tank,
         marksman: has("Marksman"),
+        support: has("Support"),
+        engage: ENGAGE.contains(&key.as_str()),
     }
 }
 
@@ -91,8 +118,17 @@ mod tests {
                 frontline: true,
                 tank: true,
                 marksman: false,
+                support: true,
+                engage: true,
             }
         );
+    }
+
+    #[test]
+    fn engage_supports_are_listed_and_enchanters_are_not() {
+        assert!(classify("Tahm Kench", &tags(&["Support", "Tank"])).engage);
+        assert!(!classify("Lulu", &tags(&["Support", "Mage"])).engage);
+        assert!(classify("Lulu", &tags(&["Support", "Mage"])).support);
     }
 
     #[test]

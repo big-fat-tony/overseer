@@ -133,11 +133,15 @@ export const DEFAULT_FILTERS = {
     sort: "newest",
 }
 
+/** A gaming day starts at 6:00: games played after midnight belong to the evening before. */
+export const DAY_STARTS_AT_HOUR = 6
+
 function sinceFor(when, now) {
     const days = DATE_RANGES[when]?.days
     if (days == null) return null
     const d = new Date(now)
-    d.setHours(0, 0, 0, 0)
+    if (d.getHours() < DAY_STARTS_AT_HOUR) d.setDate(d.getDate() - 1)
+    d.setHours(DAY_STARTS_AT_HOUR, 0, 0, 0)
     return d.getTime() - days * 86400000
 }
 

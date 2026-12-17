@@ -999,6 +999,134 @@ impl YouTubeService {
         rows
     }
 
+    /// Write the game details (summary and chapters) of a recording that has none, from the
+    /// League client's match history: the game is found by the recording's start time, and the
+    /// game start in the video from the edit's mark or the loading screen's end. Returns how
+    /// many chapters it has.
+    pub async fn rebuild_details(&self, path: &str) -> Result<usize> {
+        use crate::application::features::recorder::chapters::{self, Roster};
+        use crate::application::features::recorder::rebuild;
+        use crate::domain::match_timeline::positions_from_timeline;
+
+        let video = PathBuf::from(path);
+        if !video.exists() {
+            bail!("the video is not on disk");
+        }
+        if game_info::read(&video).is_some() {
+            bail!("this recording already has its game details");
+        }
+        let guess = info_from_name(&video);
+        let start = enrich::started_ms(&guess)
+            .ok_or_else(|| anyhow!("the file name does not say when the game was recorded"))?;
+        let history = self.history();
+        let mut names = HashMap::new();
+        let mut found = None;
+        for rec in enrich::candidates(&history, start) {
+            let mine = self.champion_name(rec.me.champion_id, &mut names).await;
+            if guess.champion.is_empty()
+                || mine
+                    .as_deref()
+                    .is_some_and(|m| enrich::same_champion(m, &guess.champion))
+            {
+                found = Some(rec.clone());
+                break;
+            }
+        }
+        let rec = found.ok_or_else(|| {
+            anyhow!("Match Stats has no game of yours that started when this was recorded")
+        })?;
+
+        let client = |what: &str| {
+            format!(
+                "open the League client: it has the game's {what} ({})",
+                rec.game_id
+            )
+        };
+        let game = self
+            .lcu
+            .get(&format!("/lol-match-history/v1/games/{}", rec.game_id))
+            .await
+            .with_context(|| client("players"))?;
+        let timeline = self
+            .lcu
+            .get(&format!(
+                "/lol-match-history/v1/game-timelines/{}",
+                rec.game_id
+            ))
+            .await
+            .with_context(|| client("timeline"))?;
+        let ids: Vec<i64> = game["participants"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p["championId"].as_i64())
+            .collect();
+        let mut champion_names = HashMap::new();
+        for id in ids {
+            if let Some(n) = self.champion_name(id, &mut names).await {
+                champion_names.insert(id, n);
+            }
+        }
+        let positions = positions_from_timeline(&game, &timeline);
+        let shape = rebuild::live_shape(
+            &game,
+            &timeline,
+            rec.me.champion_id,
+            &champion_names,
+            &positions,
+        )
+        .ok_or_else(|| anyhow!("you are not in game {}", rec.game_id))?;
+
+        // the game time at the start of the video
+        let probe_path = video.clone();
+        let (info, keyframes) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let info = edit::probe(&probe_path)?;
+            let kf = if info.edited.is_some() {
+                Vec::new()
+            } else {
+                edit::keyframes(&probe_path)?
+            };
+            Ok((info, kf))
+        })
+        .await??;
+        let offset = match &info.edited {
+            // edited in place: the video starts at the cut
+            Some(m) => m.cut - m.game_start.unwrap_or(m.cut),
+            None => -edit::scene_keyframe(&keyframes, None).ok_or_else(|| {
+                anyhow!("could not find where the loading screen ends in the video")
+            })?,
+        };
+
+        let roster = Roster::new(&shape.active_name, &shape.players);
+        let chapters = chapters::build(
+            &shape.events,
+            &roster,
+            offset,
+            info.duration,
+            chapters::LEAD_SECS,
+        );
+        let mut details = game_info::build(
+            &shape.active_name,
+            &shape.players,
+            &shape.events,
+            &chapters,
+            &guess.started_at,
+            info.duration,
+        );
+        details.game_start_s = Some(-offset);
+        details.queue_id = Some(rec.queue_id);
+        details.edited = info.edited;
+        game_info::write(&video, &details)?;
+        log::info!(
+            "youtube: rebuilt the details of {} from game {} ({} chapters, game start {:.1} s)",
+            video.display(),
+            rec.game_id,
+            chapters.len(),
+            -offset
+        );
+        Ok(chapters.len())
+    }
+
     fn history(&self) -> Vec<MatchRecord> {
         self.matches.list().unwrap_or_else(|e| {
             log::warn!("youtube: reading match stats: {e:#}");

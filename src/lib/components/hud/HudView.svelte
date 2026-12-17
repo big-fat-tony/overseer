@@ -17,22 +17,33 @@
     $: ph = phase ?? cards?.phase
     $: own = cards?.own
     $: ownTips = own ? (ph === "mid" ? own.mid : own.lane) ?? [] : []
+    // A wide panel (the player placed it): the game plan across the top and the cards in a
+    // 2 × 2 grid filling the rest, all scaled up to the panel's width. Narrow: the side column.
+    let width = 0
+    let height = 0
+    $: wide = !only && width >= 640
+    $: zoom = wide ? Math.min(1.8, Math.max(1, width / 1000)) : 1
     $: enemies = [
         ["enemyAdc", "Enemy ADC", cards?.enemyAdc],
         ["enemySupport", "Enemy support", cards?.enemySupport],
     ].filter(([key, , c]) => c && shows(/** @type {string} */ (key)))
 </script>
 
+<svelte:window bind:innerWidth={width} bind:innerHeight={height} />
+
 {#if cards}
-    <div class="hud" class:box={only}>
+    <div class="hud" class:box={only} class:wide
+         style={wide ? `zoom: ${zoom}; height: ${height / zoom}px` : ""}>
         {#if cards.dryRun && !only}<div class="tag">Dry run</div>{/if}
 
-        {#if cards.plan && only === "plan"}
-            <PlanCard plan={cards.plan} />
+        {#if cards.plan && (only === "plan" || wide)}
+            <div class="plan-slot"><PlanCard plan={cards.plan} /></div>
         {/if}
 
+        <div class="cards" class:grid={wide}>
+
         {#if own && shows("own")}
-            <HudCard kind="own" fill={!!only} delay={0}
+            <HudCard kind="own" fill={!!only || wide} delay={0}
                      badge={ph === "mid" ? "You · mid game" : ph === "loading" ? "You" : "You · lane"}
                      champion={own.champion}
                      headline={ownTips[0] ?? ""}
@@ -40,7 +51,7 @@
         {/if}
 
         {#if cards.allySupport && shows("allySupport")}
-            <HudCard kind="ally" fill={!!only} delay={only ? 0.12 : 0.06}
+            <HudCard kind="ally" fill={!!only || wide} delay={only ? 0.12 : 0.06}
                      badge="Your support"
                      champion={cards.allySupport.champion}
                      wants={cards.allySupport.wants}
@@ -48,12 +59,13 @@
         {/if}
 
         {#each enemies as [key, label, c], i}
-            <HudCard kind="enemy" fill={!!only} delay={(only ? 0.24 : 0.12) + i * (only ? 0.12 : 0.06)}
+            <HudCard kind="enemy" fill={!!only || wide} delay={(only ? 0.24 : 0.12) + i * (only ? 0.12 : 0.06)}
                      badge={label}
                      champion={c.champion}
                      wants={c.wants}
                      actions={c.playAround} />
         {/each}
+        </div>
     </div>
 {/if}
 
@@ -70,16 +82,34 @@
         padding: 0;
     }
 
-    /* a wide panel (placed by the player): the notes in columns */
-    @media (min-width: 640px) {
-        .hud:not(.box) {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-            align-content: start;
-        }
-        .hud:not(.box) .tag {
-            grid-column: 1 / -1;
-        }
+    .cards {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .hud.box .cards {
+        display: contents;
+    }
+
+    /* a wide panel: plan on top, the cards in a 2 × 2 grid filling the rest */
+    .hud.wide {
+        box-sizing: border-box;
+        gap: 12px;
+        padding: 12px;
+    }
+    .hud.wide .plan-slot {
+        --hud-h: auto;
+        flex: none;
+    }
+    .cards.grid {
+        flex: 1;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        grid-auto-rows: 1fr;
+        gap: 12px;
+        --hud-h: 100%;
     }
 
     .tag {

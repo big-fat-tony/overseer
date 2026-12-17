@@ -2,11 +2,11 @@
     // Find a recording: one search box, a row of quick filters, and the matching games.
     import { onMount } from "svelte"
     import { openUrl } from "@tauri-apps/plugin-opener"
-    import { youtubeRecordings, youtubePlay, revealInExplorer } from "$lib/commands.js"
+    import { youtubeRecordings, youtubePlay, revealInExplorer, youtubeRebuildDetails } from "$lib/commands.js"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
     import PageHead from "$lib/components/PageHead.svelte"
     import {
-        Clapperboard, Search, X, Play, ExternalLink, FolderOpen, CircleX, CircleDot, Clock,
+        Clapperboard, Search, X, Play, ExternalLink, FolderOpen, CircleX, CircleDot, Clock, ListRestart, CircleCheck, LoaderCircle,
     } from "@lucide/svelte"
     import {
         filterVideos, DEFAULT_FILTERS, DATE_RANGES, SORTS, POSITION_LABELS,
@@ -62,6 +62,20 @@
         new Date(playedAt(r)).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
     const duration = (s) => (s ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "")
     const gb = (b) => `${(b / 1e9).toFixed(1)} GB`
+
+    // a recording without its game details: rebuilt from the League client's match history
+    let rebuilding = ""
+    let rebuilt = ""
+    async function rebuild(/** @type {any} */ r) {
+        rebuilding = r.path
+        rebuilt = ""
+        await act(async () => {
+            const n = await youtubeRebuildDetails(r.path)
+            rows = await youtubeRecordings()
+            rebuilt = `${r.title}: rebuilt with ${n} chapters.`
+        })
+        rebuilding = ""
+    }
 
     async function act(fn) {
         error = ""
@@ -142,6 +156,9 @@
         {/if}
     </div>
 
+    {#if rebuilt}
+        <div class="notice"><CircleCheck size={16} strokeWidth={1.75} aria-hidden="true" /><span>{rebuilt}</span></div>
+    {/if}
     {#if error}
         <div class="notice error"><CircleX size={16} strokeWidth={1.75} aria-hidden="true" /><span>{error}</span></div>
     {/if}
@@ -222,6 +239,12 @@
                                         title="Open in your usual video player"><ExternalLink size={14} aria-hidden="true" />Open</button>
                                 <button class="btn btn-sm btn-ghost" on:click={() => act(() => revealInExplorer(r.path))}
                                         title="Show in the folder"><FolderOpen size={14} aria-hidden="true" />Folder</button>
+                                {#if !r.hasSummary && !r.recording}
+                                    <button class="btn btn-sm btn-ghost" disabled={!!rebuilding} on:click={() => rebuild(r)}
+                                            title="This recording lost its chapters and game details: rebuild them from the League client's match history (the client must be open)">
+                                        {#if rebuilding === r.path}<LoaderCircle size={14} class="spin" aria-hidden="true" />Rebuilding…{:else}<ListRestart size={14} aria-hidden="true" />Rebuild details{/if}
+                                    </button>
+                                {/if}
                             {/if}
                             {#if r.url}
                                 <button class="btn btn-sm btn-ghost" on:click={() => act(() => openUrl(r.url))}

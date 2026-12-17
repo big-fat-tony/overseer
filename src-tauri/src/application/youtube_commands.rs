@@ -182,3 +182,15 @@ pub async fn youtube_video_source(
 ) -> Result<crate::application::features::youtube::service::VideoSource, String> {
     yt.source(&path).await.map_err(|e| format!("{e:#}"))
 }
+
+/// Rebuild a recording's missing game details (and chapters) from the League client's match
+/// history; returns how many chapters it got.
+#[tauri::command]
+pub async fn youtube_rebuild_details(
+    path: String,
+    yt: State<'_, Arc<YouTubeService>>,
+) -> Result<usize, String> {
+    yt.rebuild_details(&path)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}

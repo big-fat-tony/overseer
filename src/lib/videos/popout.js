@@ -4,6 +4,7 @@
 //   player -> main: "player-moment" ({ videoS }: Add moment pressed), "player-closed"
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow"
 import { emitTo } from "@tauri-apps/api/event"
+import { place } from "$lib/review/layout.js"
 
 export const PLAYER_LABEL = "player"
 const ARGS_KEY = "popout.player"
@@ -17,8 +18,11 @@ export function poppedArgs() {
     }
 }
 
-/** Open the pop-out window on a video, or load it into the one already open. */
-export async function popOut(/** @type {any} */ args) {
+/**
+ * Open the pop-out window on a video, or load it into the one already open. `at`: where a new
+ * window goes, in screen pixels (else centred, 1100 × 680).
+ */
+export async function popOut(/** @type {any} */ args, /** @type {any} */ at = null) {
     localStorage.setItem(ARGS_KEY, JSON.stringify(args))
     const open = await WebviewWindow.getByLabel(PLAYER_LABEL)
     if (open) {
@@ -38,6 +42,7 @@ export async function popOut(/** @type {any} */ args) {
         shadow: true,
     })
     win.once("tauri://error", (e) => console.error("Pop-out window failed", e))
+    if (at) win.once("tauri://created", () => place(win, at).catch((e) => console.error("Placing the pop-out", e)))
 }
 
 /** Jump the pop-out to a second of its video; false when no pop-out is open. */

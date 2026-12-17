@@ -259,6 +259,7 @@ pub fn run() {
             youtube_reupload,
             youtube_edit_locally,
             youtube_video_source,
+            youtube_rebuild_details,
             youtube_remove,
             dodge_timer_status,
             dodge_timer_add,

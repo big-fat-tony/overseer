@@ -47,6 +47,10 @@ describe("video filter", () => {
     it("filters by date and sorts", () => {
         const now = Date.parse("2026-12-16T22:00:00+01:00")
         expect(names(filterVideos(rows, f({ when: "today" }), now))).toEqual(["a.mp4"])
+        // just after midnight, the evening's games are still today's
+        const late = [row("late.mp4", { startedAt: "2026-12-17T23:01:00" }), row("early.mp4", { startedAt: "2026-12-17T05:00:00" })]
+        expect(names(filterVideos(late, f({ when: "today" }), new Date("2026-12-18T00:30:00").getTime()))).toEqual(["late.mp4"])
+        expect(names(filterVideos(late, f({ when: "today" }), new Date("2026-12-18T07:00:00").getTime()))).toEqual([])
         expect(names(filterVideos(rows, f({ sort: "oldest" })))).toEqual(["b.mp4", "a.mp4"])
         expect(names(filterVideos(rows, f({ sort: "kda" })))).toEqual(["b.mp4", "a.mp4"])
     })

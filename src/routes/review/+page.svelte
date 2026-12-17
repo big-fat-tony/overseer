@@ -7,9 +7,32 @@
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
     import { methodById, trends, categoryById } from "$lib/review/methods.js"
     import PageHead from "$lib/components/PageHead.svelte"
-    import { NotebookPen, ArrowRight, Target, TrendingUp, Bookmark, ChevronRight, Lock, X, Save } from "@lucide/svelte"
+    import { layoutFrom, placeOr, placeNotes, DEFAULT_LAYOUT } from "$lib/review/layout.js"
+    import { NotebookPen, ArrowRight, Target, TrendingUp, Bookmark, ChevronRight, Lock, X, Save, LayoutPanelLeft, RotateCcw, CircleCheck } from "@lucide/svelte"
 
     const { settings, saveSetting } = useFeatureSettings("Review")
+
+    // the review layout: edited here, saved with "Save layout"
+    let layout = layoutFrom(null)
+    let layoutEdited = false
+    let layoutSaved = ""
+    $: if (!layoutEdited) layout = structuredClone(layoutFrom($settings))
+    function saveLayout() {
+        const clean = {
+            enabled: layout.enabled,
+            video: placeOr(layout.video, DEFAULT_LAYOUT.video),
+            notes: placeOr(layout.notes, DEFAULT_LAYOUT.notes),
+        }
+        saveSetting("layout", clean)
+        layout = structuredClone(clean)
+        layoutEdited = false
+        layoutSaved = "Saved: the next review opens like this."
+    }
+    function resetLayout() {
+        layout = structuredClone(DEFAULT_LAYOUT)
+        saveLayout()
+    }
+    const FIELDS = [["x", "X"], ["y", "Y"], ["width", "Width"], ["height", "Height"]]
 
     /** @type {Map<number, any>} */
     let games = new Map()
@@ -153,6 +176,38 @@
     </section>
 
     <section class="section">
+        <div class="section-head">
+            <h3>Review layout</h3>
+            <span class="muted small">Where the windows go as soon as a review opens.</span>
+        </div>
+        <label class="check">
+            <input type="checkbox" class="switch" role="switch" bind:checked={layout.enabled} on:change={() => (layoutEdited = true)} />
+            <span>Pop the video out and place both windows</span>
+        </label>
+        {#if layout.enabled}
+            <div class="layout-grid" on:input={() => { layoutEdited = true; layoutSaved = "" }}>
+                <span class="place-name">Video</span>
+                {#each FIELDS as [k, label]}
+                    <div class="field"><label for="video-{k}">{label}</label><input id="video-{k}" class="input mono" type="number" bind:value={layout.video[k]} /></div>
+                {/each}
+                <span class="place-name">Overseer, with the notes</span>
+                {#each FIELDS as [k, label]}
+                    <div class="field"><label for="notes-{k}">{label}</label><input id="notes-{k}" class="input mono" type="number" bind:value={layout.notes[k]} /></div>
+                {/each}
+            </div>
+            <p class="muted small hint">Screen pixels from the top left of your main screen; a screen to its left has negative X.</p>
+        {/if}
+        <div class="cluster">
+            <button class="btn btn-primary" on:click={saveLayout}><Save size={16} aria-hidden="true" />Save layout</button>
+            {#if layout.enabled}
+                <button class="btn" on:click={() => placeNotes(placeOr(layout.notes, DEFAULT_LAYOUT.notes))}><LayoutPanelLeft size={16} aria-hidden="true" />Try Overseer's place</button>
+            {/if}
+            <button class="btn btn-ghost" on:click={resetLayout}><RotateCcw size={16} aria-hidden="true" />Defaults</button>
+        </div>
+        {#if layoutSaved}<div class="notice"><CircleCheck size={16} aria-hidden="true" /><span>{layoutSaved}</span></div>{/if}
+    </section>
+
+    <section class="section">
         <div class="section-head"><h3>Done</h3>{#if done.length}<span class="muted small">{done.length}</span>{/if}</div>
         {#if done.length}
             <ul class="rows">
@@ -201,5 +256,24 @@
     }
     .narrow {
         max-width: 240px;
+    }
+    .check {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--sp-2);
+        cursor: pointer;
+    }
+    .layout-grid {
+        display: grid;
+        grid-template-columns: max-content repeat(4, minmax(80px, 140px));
+        gap: var(--sp-2) var(--sp-3);
+        align-items: end;
+    }
+    .place-name {
+        padding-bottom: 10px;
+        font-weight: 600;
+    }
+    .hint {
+        margin: 0;
     }
 </style>

@@ -18,6 +18,8 @@
     import PageHead from "$lib/components/PageHead.svelte"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
     import { popOut, seekPopOut } from "$lib/videos/popout.js"
+    import { layoutFrom, placeNotes } from "$lib/review/layout.js"
+    import { getFeatureSettings } from "$lib/commands.js"
     import { youtubeAddReview } from "$lib/commands.js"
     import { openUrl } from "@tauri-apps/plugin-opener"
     import { listen } from "@tauri-apps/api/event"
@@ -56,7 +58,28 @@
         await loadGame()
         loaded = true
         startReview()
+        await openLayout()
     })
+
+    // The review layout (set on the Review page): the video popped out in its place and
+    // Overseer beside it, as soon as a review opens.
+    let layout = layoutFrom(null)
+    async function openLayout() {
+        try {
+            layout = layoutFrom(await getFeatureSettings("Review"))
+        } catch {
+            // the defaults
+        }
+        if (!layout.enabled || !video || review?.doneAt || review?.skipped) return
+        placeNotes(layout.notes).catch((e) => console.error("Placing Overseer", e))
+        openPopOut(videoTime(video, 0, 5))
+    }
+
+    function openPopOut(/** @type {number} */ start) {
+        if (!video) return
+        popOut({ path: video.path, start, title: video.title, chapters: video.info?.chapters ?? [], info: video.info, canMark: !done }, layout.video)
+        poppedOut = true
+    }
     // time spent on this review, over every time it was open: five minutes is the budget
     let openedAt = Date.now()
     let baseSpent = 0
@@ -147,7 +170,7 @@
 
     function popVideo(/** @type {CustomEvent} */ e) {
         if (!playing) return
-        popOut({ ...playing, start: e.detail.videoS, canMark: !done })
+        popOut({ ...playing, start: e.detail.videoS, canMark: !done }, layout.enabled ? layout.video : null)
         poppedOut = true
         playing = null
     }
@@ -256,6 +279,7 @@
         const start = videoTime(video, tMs, lead)
         if (poppedOut && (await seekPopOut(start))) return
         poppedOut = false
+        if (layout.enabled) return openPopOut(start)
         if (playing && player) return player.seekTo(start)
         playing = { path: video.path, start, title: video.title, chapters: video.info?.chapters ?? [], info: video.info }
     }

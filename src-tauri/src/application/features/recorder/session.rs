@@ -36,8 +36,7 @@ impl StopSignal {
     }
 }
 
-/// Chapters start this many seconds before their event.
-const CHAPTER_LEAD_SECS: f64 = 10.0;
+use super::chapters::LEAD_SECS as CHAPTER_LEAD_SECS;
 
 /// The queue of the game in progress, from the League client: (queue id, ranked, name).
 /// None when the client cannot be asked.

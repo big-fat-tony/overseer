@@ -158,6 +158,11 @@ export function youtubeVideoSource(path) {
     return invoke("youtube_video_source", { path });
 }
 
+/** Rebuild a recording's missing game details (chapters) from the League client; resolves to the chapter count. */
+export function youtubeRebuildDetails(path) {
+    return invoke("youtube_rebuild_details", { path });
+}
+
 export function dodgeTimerStatus() {
     return invoke("dodge_timer_status");
 }

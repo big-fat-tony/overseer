@@ -6,6 +6,9 @@
 
 use serde_json::Value;
 
+/// How long before its event a chapter starts, so jumping to it shows the fight leading up to it.
+pub const LEAD_SECS: f64 = 10.0;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chapter {
     /// Seconds into the video.

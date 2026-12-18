@@ -19,7 +19,11 @@ impl LeagueEventSubscriber for GameflowSubscriber {
         match event.event_type {
             EventType::GameflowSession => {
                 let phase = event.data.get("phase").and_then(|p| p.as_str());
-                if phase != Some("ChampSelect") {
+                // keep champ select up through the game; a new queue clears it
+                if matches!(
+                    phase,
+                    None | Some("None" | "Lobby" | "Matchmaking" | "ReadyCheck")
+                ) {
                     self.preview.clear();
                 }
                 self.hud.on_phase(phase.unwrap_or(""));

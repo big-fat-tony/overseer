@@ -183,7 +183,6 @@
 
 <style>
     .board { display: flex; flex-direction: column; gap: var(--sp-3); }
-    .board.ended { opacity: 0.7; }
 
     /* top band */
     .band {

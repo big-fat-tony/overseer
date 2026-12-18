@@ -6,6 +6,7 @@
     import { goto } from "$app/navigation"
     import { listMatchStats, listChampions, youtubeRecordings, reviewSave } from "$lib/commands.js"
     import { book, refreshBook } from "$lib/stores/review.js"
+    import { features } from "$lib/stores/features.js"
     import { hasTimeline } from "$lib/stats/phases.js"
     import { findMistakes, csBaseline, MISTAKES } from "$lib/stats/mistakes.js"
     import { recordingFor, videoTime } from "$lib/videos/match.js"
@@ -20,12 +21,14 @@
     import { popOut, seekPopOut } from "$lib/videos/popout.js"
     import { layoutFrom, placeNotes } from "$lib/review/layout.js"
     import { getFeatureSettings } from "$lib/commands.js"
-    import { youtubeAddReview } from "$lib/commands.js"
+    import { youtubeAddReview, reviewDictateFill } from "$lib/commands.js"
+    import TalkThrough from "$lib/components/review/TalkThrough.svelte"
+    import { buildPrompt, parseFill, applyFill, saidText } from "$lib/review/dictate.js"
     import { openUrl } from "@tauri-apps/plugin-opener"
     import { listen } from "@tauri-apps/api/event"
     import {
         NotebookPen, Play, Plus, X, Check, Bookmark, Target, Lock, Crosshair, HeartPulse, Compass,
-        Swords, SkipForward, LoaderCircle, CircleCheck, Skull, Hourglass, Upload,
+        Swords, SkipForward, LoaderCircle, CircleCheck, Skull, Hourglass, Upload, Undo2,
     } from "@lucide/svelte"
 
     const METHOD_ICONS = { Crosshair, HeartPulse, Compass, Skull }
@@ -91,11 +94,50 @@
     onDestroy(() => {
         clearInterval(clockTimer)
         clearTimeout(pollTimer)
+        clearTimeout(videoTimer)
         if (saveTimer) {
             clearTimeout(saveTimer)
             persist()
         }
     })
+
+    // The recording is saved a little after the game ends, often after the review opened:
+    // while a recent game has none, look again every few seconds, and once it's there start it
+    // as the review layout does (or docked, without the layout).
+    const VIDEO_WAIT_MS = 10 * 60 * 1000
+    let videoTimer = 0
+    /** "" | "waiting" | "gave-up" */
+    let videoWait = ""
+    $: recorderOn = $features.find((/** @type {any} */ f) => f.id === "Recorder")?.enabled ?? false
+    $: endedAt = game ? game.playedAt + game.durationS * 1000 : 0
+    $: if (loaded && game && !video && !videoWait && recorderOn && Date.now() - endedAt < 30 * 60 * 1000) waitForVideo()
+
+    function waitForVideo() {
+        videoWait = "waiting"
+        const until = Date.now() + VIDEO_WAIT_MS
+        const look = async () => {
+            try {
+                recordings = await youtubeRecordings()
+            } catch {
+                // try again next time
+            }
+            await tick()
+            if (video) {
+                videoWait = ""
+                return startVideo()
+            }
+            if (Date.now() < until) videoTimer = setTimeout(look, 4000)
+            else videoWait = "gave-up"
+        }
+        videoTimer = setTimeout(look, 4000)
+    }
+
+    /** The recording just came in: into review mode, unless the review is already over. */
+    async function startVideo() {
+        if (review?.doneAt || review?.skipped) return
+        if (layout.enabled) return openLayout()
+        watch(0, 0)
+    }
 
     // Match Stats writes the game a few seconds after it ends: look again until it's there.
     async function loadGame() {
@@ -222,28 +264,76 @@
         changed()
     }
 
+    /** A new moment, not yet in the review. */
+    function newMoment(/** @type {any} */ m) {
+        return {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            tMs: m.tMs,
+            kind: m.kind ?? null,
+            title: m.kind ? MISTAKES[m.kind]?.label ?? "" : m.title ?? "",
+            detail: m.text ?? "",
+            answers: {},
+            feelings: [],
+            justified: null,
+            tags: [],
+            fight: false,
+            micro: {},
+            macro: {},
+            ace: {},
+        }
+    }
+
     function addMoment(/** @type {any} */ m) {
-        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-        review.moments = [
-            ...review.moments,
-            {
-                id,
-                tMs: m.tMs,
-                kind: m.kind ?? null,
-                title: m.kind ? MISTAKES[m.kind]?.label ?? "" : m.title ?? "",
-                detail: m.text ?? "",
-                answers: {},
-                feelings: [],
-                justified: null,
-                tags: [],
-                fight: false,
-                micro: {},
-                macro: {},
-                ace: {},
-            },
-        ].sort((a, b) => a.tMs - b.tMs)
+        const moment = newMoment(m)
+        review.moments = [...review.moments, moment].sort((a, b) => a.tMs - b.tMs)
         changed()
-        return id
+        return moment.id
+    }
+
+    // Talking it through: each batch of sentences the player says goes to Claude with the game
+    // and the method's questions, and the answer is merged into the review (nothing written is
+    // replaced). One fill at a time, in order; the last one can be undone.
+    let filling = false
+    let fillError = ""
+    /** @type {any} the review as it was before the last fill */
+    let beforeFill = null
+    let fills = Promise.resolve()
+    // primes Whisper's spelling: this game's lane, and the words a bot laner says
+    $: champNames = [me, opp, "League of Legends", "ADC", "support", "jungler", "gank", "wave", "freeze", "crash", "recall", "trade", "all-in", "dragon", "grubs", "herald", "tri bush", "flash"]
+        .filter(Boolean).join(", ")
+
+    async function onSaid(/** @type {{ tMs: number | null, text: string }[]} */ lines) {
+        if (!review || done) return
+        review.spoken = [...(review.spoken ?? []), ...lines]
+        changed()
+        fills = fills.then(() => fillFrom(lines))
+        return fills
+    }
+
+    async function fillFrom(/** @type {{ tMs: number | null, text: string }[]} */ lines) {
+        if (!review || done) return
+        filling = true
+        try {
+            const prompt = buildPrompt({ said: saidText(lines), review, me, opp, deaths, gameMs, objective })
+            const fill = parseFill(await reviewDictateFill(prompt))
+            const before = structuredClone(review)
+            review = applyFill(review, fill, newMoment)
+            beforeFill = before
+            fillError = ""
+            changed()
+        } catch (e) {
+            fillError = String(e?.message ?? e)
+        } finally {
+            filling = false
+        }
+    }
+
+    function undoFill() {
+        if (!beforeFill) return
+        const spoken = review.spoken
+        review = { ...beforeFill, spoken }
+        beforeFill = null
+        changed()
     }
 
     let newTime = ""
@@ -353,6 +443,18 @@
         </svelte:fragment>
     </PageHead>
 
+    {#if videoWait === "waiting"}
+        <div class="notice video-wait" role="status">
+            <LoaderCircle size={16} class="spin" aria-hidden="true" />
+            <span>The recording is still being saved. It starts here by itself as soon as it's ready.</span>
+        </div>
+    {:else if videoWait === "gave-up" && !video}
+        <div class="notice warn" role="status">
+            <Hourglass size={16} aria-hidden="true" />
+            <span>No recording turned up within 10 minutes. If it shows up later, open the review again.</span>
+        </div>
+    {/if}
+
     {#if !loaded || !review}
         <div class="skeleton" style="height: 160px"></div>
     {:else}
@@ -411,7 +513,7 @@
                         <span class="chip">{game.me.kills}/{game.me.deaths}/{game.me.assists} KDA</span>
                         <span class="chip">{game.me.cs} CS</span>
                         <span class="chip">{clock(game.durationS * 1000)}</span>
-                        {#if !video}<span class="muted small">No recording of this game</span>{/if}
+                        {#if !video}<span class="muted small">{videoWait === "waiting" ? "Recording is being saved…" : "No recording of this game"}</span>{/if}
                     </div>
                 </div>
             </article>
@@ -461,6 +563,16 @@
             </div>
             <p class="muted small method-text">{method.when} {method.pick}</p>
         </section>
+
+        <TalkThrough active={!done} said={review.spoken ?? []} names={champNames} gameStartS={video?.info?.gameStartS ?? 0} {onSaid} {filling} />
+        {#if fillError || beforeFill}
+            <div class="fill-bar small">
+                {#if fillError}<span class="err">Couldn't fill the review in: {fillError}</span>{/if}
+                {#if beforeFill && !done}
+                    <button class="btn btn-ghost btn-sm" on:click={undoFill}><Undo2 size={14} aria-hidden="true" /> Undo the last fill</button>
+                {/if}
+            </div>
+        {/if}
 
         <section class="section" id="moments">
             <div class="section-head">
@@ -863,6 +975,8 @@
     .req {
         color: var(--accent);
     }
+    .fill-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3, 12px); margin-top: calc(-1 * var(--space-2, 8px)); }
+    .fill-bar .err { color: var(--danger); }
     textarea.input {
         height: auto;
         padding: var(--sp-2) var(--sp-3);

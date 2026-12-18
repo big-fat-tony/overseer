@@ -261,3 +261,18 @@ export function hudInGamePanel() {
 export function hudSetInGamePanel(on) {
     return invoke("hud_set_in_game_panel", { on });
 }
+
+/**
+ * Transcribes a piece of the player's talk with Whisper on this PC.
+ * @param {Uint8Array} pcm 16-bit mono 16 kHz PCM
+ * @param {string} prompt names to prime the spelling with (the game's champions)
+ * @returns {Promise<{start: number, end: number, text: string}[]>}
+ */
+export function reviewSpeechTranscribe(pcm, prompt) {
+    return invoke("review_speech_transcribe", pcm, { headers: { "x-prompt": encodeURIComponent(prompt ?? "") } });
+}
+
+/** Claude's answer (text) to a review-filling prompt. */
+export function reviewDictateFill(prompt) {
+    return invoke("review_dictate_fill", { prompt });
+}

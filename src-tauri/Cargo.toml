@@ -45,9 +45,14 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 keyring = { version = "3", features = ["windows-native"] }
 sha2 = "0.10"
 rand = "0.8"
+whisper-rs = "0.16.0"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
+
+[features]
+# Whisper on an NVIDIA GPU (needs the CUDA toolkit to build); without it Whisper runs on the CPU.
+whisper-cuda = ["whisper-rs/cuda"]

@@ -156,6 +156,28 @@ async function copyBuild() {
     if (!fs.existsSync(libobs) && fs.existsSync(path.join(BUILD, "libobs"))) {
         fs.cpSync(path.join(BUILD, "libobs"), libobs, { recursive: true });
     }
+    // Whisper built for the GPU loads CUDA's runtime: put it beside the exe, so the app starts
+    // whatever PATH it was started with
+    for (const f of cudaDlls()) {
+        const to = path.join(RUN, path.basename(f));
+        if (!fs.existsSync(to)) fs.copyFileSync(f, to);
+    }
+}
+
+/** CUDA's runtime DLLs, when the toolkit is installed (CUDA 13 keeps them in bin\\x64). */
+function cudaDlls() {
+    const roots = [];
+    if (process.env.CUDA_PATH) roots.push(process.env.CUDA_PATH);
+    const base = path.join(process.env.ProgramFiles ?? "C:\\Program Files", "NVIDIA GPU Computing Toolkit", "CUDA");
+    if (fs.existsSync(base)) for (const v of fs.readdirSync(base).sort().reverse()) roots.push(path.join(base, v));
+    for (const root of roots) {
+        for (const dir of [path.join(root, "bin", "x64"), path.join(root, "bin")]) {
+            if (!fs.existsSync(dir)) continue;
+            const dlls = fs.readdirSync(dir).filter(f => /^(cudart64|cublas64|cublasLt64)_\d+\.dll$/i.test(f));
+            if (dlls.length >= 3) return dlls.map(f => path.join(dir, f));
+        }
+    }
+    return [];
 }
 
 let app = null;
@@ -201,7 +223,7 @@ async function restartApp() {
 
 async function reload() {
     log("Building…");
-    if (!(await run("cargo", ["build"], { cwd: TAURI }))) {
+    if (!(await run("cmd", ["/c", path.join(ROOT, "scripts", "cargo-build.cmd")], { cwd: TAURI }))) {
         log("Build failed: the running app is unchanged.");
         return;
     }

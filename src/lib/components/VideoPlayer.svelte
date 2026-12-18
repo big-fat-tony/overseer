@@ -5,6 +5,7 @@
     // reviewing while you watch.
     import { onMount, onDestroy, createEventDispatcher } from "svelte"
     import { convertFileSrc } from "@tauri-apps/api/core"
+    import { emit } from "@tauri-apps/api/event"
     import { getCurrentWindow } from "@tauri-apps/api/window"
     import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink, ListVideo, NotebookText } from "@lucide/svelte"
     import { allowVideo, hudCardsFor, youtubeVideoSource } from "$lib/commands.js"
@@ -39,6 +40,18 @@
     }
 
     const dispatch = createEventDispatcher()
+
+    // Tells the app where the video is (`player-time`: the recording's second and whether it's
+    // playing), docked or popped out, so what the player says while watching can be placed on
+    // the game's timeline. About once a second, and at once on play, pause and seek.
+    let toldAt = 0
+    function tellTime(force = false) {
+        if (!video) return
+        const t = performance.now()
+        if (!force && t - toldAt < 1000) return
+        toldAt = t
+        emit("player-time", { path, videoS: video.currentTime + shift, playing: !video.paused }).catch(() => {})
+    }
     /** @type {HTMLVideoElement} */
     let video
     let src = ""
@@ -376,11 +389,11 @@
         {:else if src}
             <!-- svelte-ignore a11y-media-has-caption -->
             <video bind:this={video} {src} controls autoplay preload="auto"
-                   on:timeupdate={() => (now = video.currentTime + shift)}
+                   on:timeupdate={() => { now = video.currentTime + shift; tellTime() }}
                    on:loadedmetadata={() => { video.playbackRate = speed; videoW = video.videoWidth || 16; videoH = video.videoHeight || 9; seek(start) }}
                    on:ratechange={(e) => { speed = video.playbackRate; syncAudio(e) }}
-                   on:play={syncAudio} on:pause={syncAudio} on:playing={syncAudio} on:waiting={syncAudio}
-                   on:seeking={syncAudio} on:seeked={syncAudio} on:volumechange={syncAudio}
+                   on:play={(e) => { syncAudio(e); tellTime(true) }} on:pause={(e) => { syncAudio(e); tellTime(true) }} on:playing={syncAudio} on:waiting={syncAudio}
+                   on:seeking={syncAudio} on:seeked={(e) => { syncAudio(e); tellTime(true) }} on:volumechange={syncAudio}
                    on:error={() => { if (fromYouTube) error = "YouTube stopped the stream. Close the video and open it again for fresh links." }}></video>
             {#if audioSrc}<audio bind:this={audio} src={audioSrc} preload="auto" on:canplay={() => video && syncAudio(new Event("seeked"))}></audio>{/if}
         {/if}

@@ -154,8 +154,10 @@ impl SecondaryRole {
         self.ask_to_swap(&prefs).await;
     }
 
-    /// Once per champ select, when we play bot and our support hasn't hovered a champion yet,
-    /// asks them in the team chat to hover, so the pick can fit their support.
+    /// Once per champ select, when we play bot and still need to know what our support plays,
+    /// asks them in the team chat to hover, so the pick can fit their support. `support_hovered`
+    /// is true when there's nothing to ask: they hovered, we know their pillar, or they pick
+    /// before us (or a pick order swap is still open).
     pub async fn ask_support(&self, key: &str, assigned: &str, support_hovered: bool) {
         if key.is_empty() || !assigned.eq_ignore_ascii_case("bottom") || support_hovered {
             return;

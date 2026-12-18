@@ -7,7 +7,7 @@ use tokio::task;
 use tokio::time::{sleep, Duration};
 
 use crate::application::features::auto_pick_ban::pick_order_swap::{
-    request, swap_to_request, Asked,
+    request, support_chat_needed, swap_to_request, Asked,
 };
 use crate::application::features::auto_pick_ban::secondary_role::{session_key, SecondaryRole};
 use crate::application::features::auto_pick_ban::support_intel;
@@ -193,7 +193,10 @@ impl LeagueEventSubscriber for AutoPickBanSubscriber {
         self.watch_chat(&key);
         self.ask_pick_order_swap(&key, source, &session);
         let assigned = assigned_position(&session);
-        let support_hovered = support_hovered(&session);
+        // only ask in chat when they pick after us and the pick order swap didn't happen
+        let support_hovered = support_hovered(&session)
+            || support_intel::support_known(&session)
+            || !support_chat_needed(source);
 
         if session.timer.phase != "PLANNING" {
             *self.hover_gate.lock().unwrap() = HoverGate::Closed;

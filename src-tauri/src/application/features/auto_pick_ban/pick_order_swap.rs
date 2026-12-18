@@ -42,9 +42,8 @@ fn cell_at(session: &Value, position: &str) -> Option<i64> {
         .as_i64()
 }
 
-/// The pick order swap to request: Some(its id) when we play bot, the support picks after us,
-/// neither has picked, and the swap with them can be requested. Otherwise None.
-pub fn swap_to_request(session: &Value) -> Option<i64> {
+/// Our support's cell when we play bot, they pick after us, and neither has picked yet.
+fn support_after_us(session: &Value) -> Option<i64> {
     let me = session.get("localPlayerCellId")?.as_i64()?;
     let my_position = session
         .get("myTeam")?
@@ -57,17 +56,40 @@ pub fn swap_to_request(session: &Value) -> Option<i64> {
         return None;
     }
     let support = cell_at(session, "utility").filter(|&c| c != me)?;
-    if open_pick_turn(session, support)? <= open_pick_turn(session, me)? {
-        return None;
-    }
+    (open_pick_turn(session, support)? > open_pick_turn(session, me)?).then_some(support)
+}
+
+/// The pick order swap entry with `cell`.
+fn swap_with(session: &Value, cell: i64) -> Option<&Value> {
     session
         .get("pickOrderSwaps")?
         .as_array()?
         .iter()
-        .find(|s| s.get("cellId").and_then(Value::as_i64) == Some(support))
+        .find(|s| s.get("cellId").and_then(Value::as_i64) == Some(cell))
+}
+
+/// The pick order swap to request: Some(its id) when we play bot, the support picks after us,
+/// neither has picked, and the swap with them can be requested. Otherwise None.
+pub fn swap_to_request(session: &Value) -> Option<i64> {
+    let support = support_after_us(session)?;
+    swap_with(session, support)
         .filter(|s| s.get("state").and_then(Value::as_str) == Some("AVAILABLE"))?
         .get("id")?
         .as_i64()
+}
+
+/// Whether to ask our support in chat what they play. Only when they pick after us and the
+/// pick order swap didn't happen (declined, cancelled, or not possible): if they pick first,
+/// their champion shows before ours anyway, and while a swap is open it may still come.
+pub fn support_chat_needed(session: &Value) -> bool {
+    let Some(support) = support_after_us(session) else {
+        return false;
+    };
+    let state = swap_with(session, support)
+        .and_then(|s| s.get("state"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    !matches!(state, "AVAILABLE" | "SENT" | "RECEIVED" | "ACCEPTED")
 }
 
 /// Asks for pick order swap `id`; the other player sees it and accepts or declines.
@@ -238,5 +260,32 @@ mod tests {
             *api.0.lock().unwrap(),
             ["/lol-champ-select/v1/session/pick-order-swaps/3/request"]
         );
+    }
+
+    #[test]
+    fn asks_in_chat_only_when_the_support_picks_after_us_and_wont_swap() {
+        let at = |state: &str, support_turn: usize| {
+            let mut actions = vec![json!([]), json!([]), json!([])];
+            actions[0] = json!([{ "actorCellId": 1, "type": "pick", "completed": false }]);
+            actions[support_turn] =
+                json!([{ "actorCellId": 2, "type": "pick", "completed": false }]);
+            json!({
+                "localPlayerCellId": 1,
+                "myTeam": [
+                    { "cellId": 1, "assignedPosition": "bottom" },
+                    { "cellId": 2, "assignedPosition": "utility" }
+                ],
+                "actions": actions,
+                "pickOrderSwaps": [{ "cellId": 2, "id": 7, "state": state }]
+            })
+        };
+        // they pick after us: wait while the swap can still happen, ask once it can't
+        assert!(!support_chat_needed(&at("AVAILABLE", 2)));
+        assert!(!support_chat_needed(&at("SENT", 2)));
+        assert!(support_chat_needed(&at("DECLINED", 2)));
+        assert!(support_chat_needed(&at("INVALID", 2)));
+        assert!(support_chat_needed(&at("CANCELLED", 2)));
+        // they pick at the same time or first: nothing to ask
+        assert!(!support_chat_needed(&at("DECLINED", 0)));
     }
 }

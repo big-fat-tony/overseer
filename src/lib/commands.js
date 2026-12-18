@@ -158,6 +158,26 @@ export function youtubeVideoSource(path) {
     return invoke("youtube_video_source", { path });
 }
 
+/** A recording's review overlay file (`<name>.overlay.json` beside it) as text, or null. */
+export function reviewOverlay(path) {
+    return invoke("review_overlay", { path });
+}
+
+/** Start the live overlay analysis of a recording from `start` seconds; its lines come as `live-overlay` events tagged with `run`. */
+export function liveOverlayStart(path, start, run = 0) {
+    return invoke("live_overlay_start", { path, start, run });
+}
+
+/** Tell the live analysis where the video is (`playhead`) or to start over from there (`seek`). */
+export function liveOverlaySend(path, cmd, t) {
+    return invoke("live_overlay_send", { path, cmd, t });
+}
+
+/** Stop the live analysis of a recording. */
+export function liveOverlayStop(path) {
+    return invoke("live_overlay_stop", { path });
+}
+
 /** Rebuild a recording's missing game details (chapters) from the League client; resolves to the chapter count. */
 export function youtubeRebuildDetails(path) {
     return invoke("youtube_rebuild_details", { path });

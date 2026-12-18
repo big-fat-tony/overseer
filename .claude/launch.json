@@ -4,8 +4,34 @@
     {
       "name": "frontend",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["vite", "dev", "--port", "1420", "--strictPort"],
+      "runtimeArgs": [
+        "vite",
+        "dev",
+        "--port",
+        "1420",
+        "--strictPort"
+      ],
       "port": 1420
+    },
+    {
+      "name": "agents-board",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "tools/agents-board/server.mjs"
+      ],
+      "port": 5179
+    },
+    {
+      "name": "frontend-check",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "dev",
+        "--port",
+        "1431",
+        "--strictPort"
+      ],
+      "port": 1431
     }
   ]
 }

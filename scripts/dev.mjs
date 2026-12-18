@@ -13,6 +13,7 @@
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import http from "node:http";
 import https from "node:https";
 import { fileURLToPath } from "node:url";
 
@@ -103,7 +104,31 @@ function processRunning(image) {
     }
 }
 
-const ffmpegRunning = () => processRunning("ffmpeg.exe");
+/**
+ * Whether an ffmpeg that writes a file is running. Analysis scripts that only read frames
+ * (output to stdout, "-") don't count: stopping Overseer can't break their output.
+ */
+function ffmpegRunning() {
+    if (!processRunning("ffmpeg.exe")) return false;
+    try {
+        const out = execFileSync(
+            "powershell",
+            [
+                "-NoProfile",
+                "-Command",
+                "Get-CimInstance Win32_Process -Filter \"name='ffmpeg.exe'\" | ForEach-Object { $_.CommandLine }",
+            ],
+            { encoding: "utf8" },
+        );
+        return out
+            .split(/\r?\n/)
+            .map(s => s.trim())
+            .filter(Boolean)
+            .some(line => !/\s-$/.test(line));
+    } catch {
+        return true;
+    }
+}
 
 /** Why now is not a good time to restart, or null when it is. */
 async function busyReason() {
@@ -178,6 +203,34 @@ function cudaDlls() {
         }
     }
     return [];
+}
+
+/** Asks Vite for one page and waits up to `timeout` ms for all of it; false on any failure. */
+function fetchPage(url, timeout) {
+    return new Promise(resolve => {
+        const req = http.get(url, { timeout }, res => {
+            res.resume();
+            res.on("end", () => resolve(res.statusCode === 200));
+        });
+        req.on("timeout", () => req.destroy());
+        req.on("error", () => resolve(false));
+    });
+}
+
+/**
+ * Loads the app shell once, so Vite compiles it while cargo builds and the window's first load
+ * finds a warm server rather than a white page.
+ */
+async function warmVite() {
+    const started = Date.now();
+    while (Date.now() - started < 180_000) {
+        if (await fetchPage("http://localhost:1420/", 120_000)) {
+            log(`Vite warmed up in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+            return;
+        }
+        await sleep(500);
+    }
+    log("Vite didn't answer in 3 minutes: starting the app anyway");
 }
 
 let app = null;
@@ -278,7 +331,14 @@ async function main() {
     process.on("SIGINT", stop);
     process.on("SIGTERM", stop);
 
-    await reload();
+    const warm = warmVite();
+    log("Building…");
+    if (await run("cmd", ["/c", path.join(ROOT, "scripts", "cargo-build.cmd")], { cwd: TAURI })) {
+        await warm;
+        await restartApp();
+    } else {
+        log("Build failed: run a reload once it's fixed.");
+    }
 
     for (;;) {
         await sleep(1000);

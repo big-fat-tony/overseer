@@ -52,6 +52,7 @@ export function keyAction(e) {
         case "f": case "F": return "fullscreen"
         case "m": case "M": return "mute"
         case "b": case "B": return "mark"
+        case "v": case "V": return "overlay"
         case "Escape": return "close"
         default: return null
     }
@@ -102,5 +103,6 @@ export const KEY_HELP = [
     ["F", "full screen"],
     ["M", "mute"],
     ["B", "add a moment here (in a review)"],
+    ["V", "review overlay on / off"],
     ["Esc", "close"],
 ]

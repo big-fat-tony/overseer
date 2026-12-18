@@ -194,3 +194,43 @@ pub async fn youtube_rebuild_details(
         .await
         .map_err(|e| format!("{e:#}"))
 }
+
+/// Where a recording's review overlay lives: beside it, `<name>.overlay.json` (see
+/// tools/overlay/README.md for the format).
+fn overlay_path(recording: &std::path::Path) -> std::path::PathBuf {
+    recording.with_extension("overlay.json")
+}
+
+/// A recording's review overlay (rings, ability rows, warnings drawn over the video while it
+/// plays), as the file's JSON text, or nothing when there is none.
+#[tauri::command]
+pub fn review_overlay(
+    path: String,
+    yt: State<Arc<YouTubeService>>,
+) -> Result<Option<String>, String> {
+    // only beside a recording the app knows; a recording that's gone has no overlay to show
+    let Ok(p) = yt.check_recording(&path) else {
+        return Ok(None);
+    };
+    let file = overlay_path(p);
+    if !file.is_file() {
+        return Ok(None);
+    }
+    std::fs::read_to_string(&file)
+        .map(Some)
+        .map_err(|e| format!("{}: {e}", file.display()))
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::overlay_path;
+    use std::path::Path;
+
+    #[test]
+    fn the_overlay_sits_beside_the_recording() {
+        assert_eq!(
+            overlay_path(Path::new(r"A:\Videos\2026-12-18_17-03 Ashe.mp4")),
+            Path::new(r"A:\Videos\2026-12-18_17-03 Ashe.overlay.json")
+        );
+    }
+}

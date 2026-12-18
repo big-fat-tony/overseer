@@ -14,6 +14,9 @@ use crate::application::features::review::service::ReviewService;
 use crate::application::features::youtube::service::YouTubeService;
 use crate::application::hud_commands::*;
 use crate::application::league_lifetime_manager::LeagueLifetimeManager;
+use crate::application::live_overlay_commands::{
+    live_overlay_send, live_overlay_start, live_overlay_stop, LiveOverlay,
+};
 use crate::application::lobby_reveal_commands::*;
 use crate::application::match_stats_commands::*;
 use crate::application::recorder_commands::*;
@@ -210,6 +213,7 @@ fn setup_services(
     app.manage(recorder_status);
     app.manage(match_stats);
     app.manage(youtube);
+    app.manage(LiveOverlay::default());
     app.manage(dodge_timer);
     app.manage(hud);
     app.manage(review);
@@ -282,6 +286,10 @@ pub fn run() {
             youtube_reupload,
             youtube_edit_locally,
             youtube_video_source,
+            review_overlay,
+            live_overlay_start,
+            live_overlay_send,
+            live_overlay_stop,
             youtube_rebuild_details,
             youtube_remove,
             dodge_timer_status,

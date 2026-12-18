@@ -5,10 +5,13 @@
     // reviewing while you watch.
     import { onMount, onDestroy, createEventDispatcher } from "svelte"
     import { convertFileSrc } from "@tauri-apps/api/core"
-    import { emit } from "@tauri-apps/api/event"
+    import { emit, listen } from "@tauri-apps/api/event"
     import { getCurrentWindow } from "@tauri-apps/api/window"
-    import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink, ListVideo, NotebookText } from "@lucide/svelte"
-    import { allowVideo, hudCardsFor, youtubeVideoSource } from "$lib/commands.js"
+    import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink, ListVideo, NotebookText, Layers, Radius, Zap, TriangleAlert, Trees, Waves, List, Crosshair, Radar, Tag, Target, Hourglass, Anchor, Gauge } from "@lucide/svelte"
+    import { allowVideo, hudCardsFor, youtubeVideoSource, reviewOverlay, liveOverlayStart, liveOverlaySend, liveOverlayStop } from "$lib/commands.js"
+    import ReviewOverlay from "$lib/components/ReviewOverlay.svelte"
+    import { LAYERS, loadLayers, saveLayers, parseOverlay, available } from "$lib/videos/overlay.js"
+    import { createLive, applyMessage, liveOverlay, needsRestart, statusText, ratesText, liveWanted, loadLiveAuto, saveLiveAuto } from "$lib/videos/live.js"
     import HudView from "$lib/components/hud/HudView.svelte"
     import WindowControls from "$lib/components/WindowControls.svelte"
     import { SKIP_S, KEY_HELP, LISTS, listEntries, stepSpeed, chapterAt, nextChapter, prevChapter, keyAction } from "$lib/videos/player.js"
@@ -31,6 +34,124 @@
     /** the recording's info (teams, game start): what the HUD notes are looked up by */
     /** @type {any} */
     export let info = null
+    // The review overlay (rings, ability cooldowns, warnings) drawn live over the video, when the
+    // recording has one (`<name>.overlay.json` beside it); each layer switches on and off.
+    /** @type {any} */
+    let overlay = null
+    let layers = { ...loadLayers(), live: loadLiveAuto() }
+    let showLayers = false
+    $: has = ((a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] || b[k]])))(available(overlay), available(layers.live ? liveData : null))
+    const LAYER_ICONS = { ranges: Radius, abilities: Zap, warnings: TriangleAlert, jungle: Trees, waves: Waves, legend: List, lasthits: Crosshair, hitnow: Target, diesnext: Hourglass, hooks: Anchor, miniontypes: Tag, playerstats: Gauge }
+    function setLayer(/** @type {string} */ id, /** @type {boolean} */ on) {
+        layers = { ...layers, [id]: on }
+        saveLayers(layers)
+        if (id === "live") {
+            saveLiveAuto(on)
+            liveFailed = false
+        }
+        syncLive()
+    }
+
+    // Live analysis: the vision service analyses the recording just ahead of the playhead and
+    // streams overlay frames, so any local recording gets the overlay without a prepared file. It
+    // starts by itself while the video plays with the overlay on and no prepared file covers the
+    // playhead, and stops on pause and close; the Layers switch turns it off (remembered).
+    let live = createLive()
+    /** @type {any} */
+    let liveData = null
+    let liveVersion = 0
+    let liveRunning = false
+    /** the start failed (no service, no GPU packages): not retried until the switch is flipped */
+    let liveFailed = false
+    /** this player's number for the running session; lines of older ones are ignored */
+    let liveRun = 0
+    /** @type {(() => void) | null} */
+    let unlisten = null
+    let playheadSent = 0
+    $: canLive = !!src && !fromYouTube
+    $: liveStatus = liveRunning || live.error ? statusText(live) : ""
+    // another video in this player: the last one's analysis stops and is cleared
+    let livePath = path
+    $: if (path !== livePath) {
+        livePath = path
+        stopLive()
+        liveFailed = false
+    }
+    /** starts or stops the analysis to match what's wanted now */
+    function syncLive() {
+        const want = liveWanted({
+            can: canLive, on: layers.on, auto: layers.live, failed: liveFailed, running: liveRunning,
+            playing: !!video && !video.paused && !video.ended, prepared: overlay, t: video ? video.currentTime + shift : start,
+        })
+        if (want && !liveRunning) startLive()
+        else if (!want && liveRunning) stopLive(true)
+    }
+    async function startLive() {
+        if (!canLive || liveRunning) return
+        // what was analysed stays drawn until the new session's first lines replace it
+        live = { ...createLive(), header: live.header, frames: live.frames, rows: live.rows, flags: live.flags, jungle: live.jungle, casts: live.casts }
+        liveRunning = true
+        const run = ++liveRun
+        try {
+            if (!unlisten) {
+                unlisten = await listen("live-overlay", (/** @type {any} */ e) => {
+                    if (e.payload?.path !== path || (e.payload?.run ?? 0) !== liveRun) return
+                    let m
+                    try {
+                        m = JSON.parse(e.payload.line)
+                    } catch {
+                        return
+                    }
+                    if (m.type === "status" && m.state === "stopped") liveRunning = false
+                    if (applyMessage(live, m)) {
+                        liveData = liveOverlay(live)
+                        liveVersion++
+                    }
+                    live = live
+                })
+            }
+            if (run !== liveRun) return
+            await liveOverlayStart(path, video ? video.currentTime + shift : start, run)
+        } catch (e) {
+            // no Python, no venv, a recording the app doesn't know: say so in the panel, quietly
+            live.error = String(e)
+            live = live
+            liveRunning = false
+            liveFailed = true
+        }
+    }
+    /** stops the analysis; `keep` leaves what it analysed drawn (a pause), else it's cleared */
+    function stopLive(keep = false) {
+        if (liveRunning) liveOverlayStop(path).catch(() => {})
+        liveRunning = false
+        liveRun++
+        if (keep) return
+        live = createLive()
+        liveData = null
+        liveVersion++
+    }
+    /** keeps the service at the playhead: where the video is, or a restart after a far jump */
+    function tellLive(seeked = false) {
+        syncLive()
+        if (!liveRunning || !video) return
+        const t = video.currentTime + shift
+        if (seeked && needsRestart(live, t)) {
+            liveOverlaySend(path, "seek", t).catch(() => {})
+            return
+        }
+        const p = performance.now()
+        if (!seeked && p - playheadSent < 500) return
+        playheadSent = p
+        liveOverlaySend(path, "playhead", t).catch(() => {})
+    }
+    async function loadOverlay() {
+        try {
+            overlay = parseOverlay(await reviewOverlay(path))
+            syncLive()
+        } catch (e) {
+            console.warn("review overlay:", e)
+        }
+    }
     /** pause while a text field on the page has focus */
     let pauseOnType = localStorage.getItem("player.pauseOnType") !== "0"
 
@@ -163,11 +284,14 @@
         } catch (e) {
             error = String(e)
         }
+        loadOverlay()
         // capture: before the video element's own arrow-key handling
         window.addEventListener("keydown", onKey, true)
         window.addEventListener("focusin", onFocus)
     })
     onDestroy(() => {
+        stopLive()
+        unlisten?.()
         window.removeEventListener("keydown", onKey, true)
         window.removeEventListener("focusin", onFocus)
         clearTimeout(flashTimer)
@@ -263,6 +387,11 @@
         e.preventDefault()
         e.stopPropagation()
         if (action === "notes") return toggleNotes()
+        if (action === "overlay") {
+            if (!overlay && !canLive) return
+            setLayer("on", !layers.on)
+            return note(layers.on ? "Overlay on" : "Overlay off")
+        }
         if (action.startsWith("list:")) return openList(/** @type {any} */ (action.slice(5)))
         switch (action) {
             case "forward":
@@ -315,6 +444,7 @@
                 break
             case "close":
                 if (list) list = null
+                else if (showLayers) showLayers = false
                 else if (showNotes) showNotes = false
                 else if (showHelp) showHelp = false
                 else if (fullscreen) setFullscreen(false)
@@ -357,6 +487,13 @@
                     <ExternalLink size={16} strokeWidth={1.75} aria-hidden="true" />
                 </button>
             {/if}
+            {#if overlay || canLive}
+                <button class="btn btn-ghost btn-icon btn-sm" class:on={showLayers} class:off={!layers.on} aria-pressed={showLayers}
+                        on:click={() => { showLayers = !showLayers; showHelp = false; list = null }}
+                        title="Overlay layers (V turns the overlay off and on)" aria-label="Overlay layers">
+                    <Layers size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+            {/if}
             <button class="btn btn-ghost btn-icon btn-sm" class:on={showNotes} aria-pressed={showNotes}
                     on:click={toggleNotes} title="HUD notes for the lane (H)" aria-label="HUD notes">
                 <NotebookText size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -366,7 +503,7 @@
                 <ListVideo size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
             <button class="btn btn-ghost btn-icon btn-sm" class:on={showHelp} aria-pressed={showHelp}
-                    on:click={() => { showHelp = !showHelp; list = null }} title="Keys" aria-label="Keys">
+                    on:click={() => { showHelp = !showHelp; list = null; showLayers = false }} title="Keys" aria-label="Keys">
                 <Keyboard size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
             <button class="btn btn-ghost btn-icon btn-sm" on:click={() => setFullscreen(!fullscreen)}
@@ -389,13 +526,16 @@
         {:else if src}
             <!-- svelte-ignore a11y-media-has-caption -->
             <video bind:this={video} {src} controls autoplay preload="auto"
-                   on:timeupdate={() => { now = video.currentTime + shift; tellTime() }}
+                   on:timeupdate={() => { now = video.currentTime + shift; tellTime(); tellLive() }}
                    on:loadedmetadata={() => { video.playbackRate = speed; videoW = video.videoWidth || 16; videoH = video.videoHeight || 9; seek(start) }}
                    on:ratechange={(e) => { speed = video.playbackRate; syncAudio(e) }}
-                   on:play={(e) => { syncAudio(e); tellTime(true) }} on:pause={(e) => { syncAudio(e); tellTime(true) }} on:playing={syncAudio} on:waiting={syncAudio}
-                   on:seeking={syncAudio} on:seeked={(e) => { syncAudio(e); tellTime(true) }} on:volumechange={syncAudio}
+                   on:play={(e) => { syncAudio(e); tellTime(true); syncLive() }} on:pause={(e) => { syncAudio(e); tellTime(true); syncLive() }} on:ended={syncLive} on:playing={syncAudio} on:waiting={syncAudio}
+                   on:seeking={syncAudio} on:seeked={(e) => { syncAudio(e); tellTime(true); tellLive(true) }} on:volumechange={syncAudio}
                    on:error={() => { if (fromYouTube) error = "YouTube stopped the stream. Close the video and open it again for fresh links." }}></video>
             {#if audioSrc}<audio bind:this={audio} src={audioSrc} preload="auto" on:canplay={() => video && syncAudio(new Event("seeked"))}></audio>{/if}
+        {/if}
+        {#if (overlay || liveData) && src}
+            <ReviewOverlay {overlay} live={liveData} {liveVersion} {video} {shift} {layers} />
         {/if}
         {#if flash}<div class="flash">{flash}</div>{/if}
         {#if showNotes && hasNotes}
@@ -457,6 +597,35 @@
                 {:else}
                     <p class="lead-note">{LISTS[list].empty}</p>
                 {/if}
+            </div>
+        {/if}
+        {#if showLayers && (overlay || canLive)}
+            <div class="layers" role="dialog" aria-label="Overlay layers">
+                <label class="layer master">
+                    <Layers size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>Overlay</span>
+                    <kbd>V</kbd>
+                    <input type="checkbox" class="switch" role="switch" checked={layers.on}
+                           on:change={(e) => setLayer("on", e.currentTarget.checked)} />
+                </label>
+                {#if canLive}
+                    <label class="layer live" title="Analyses the video by itself while it plays where no prepared overlay covers it; off stays off (needs the vision service in tools/live and a GPU for real time)">
+                        <Radar size={16} strokeWidth={1.75} aria-hidden="true" />
+                        <span>Live analysis</span>
+                        {#if layers.live && liveStatus}<small class="live-status" class:bad={!!live.error || liveStatus === "behind" || liveStatus === "no GPU"} title={live.error || [liveStatus, ratesText(live)].filter(Boolean).join(" · ")}>{live.error ? "unavailable" : liveStatus}</small>{:else}<small></small>{/if}
+                        <input type="checkbox" class="switch" role="switch" data-layer="live" checked={layers.live}
+                               on:change={(e) => setLayer("live", e.currentTarget.checked)} />
+                    </label>
+                {/if}
+                {#each LAYERS as l (l.id)}
+                    <label class="layer" class:none={!has[l.id]} title={has[l.id] ? l.help : `No ${l.label.toLowerCase()} data in this overlay yet`}>
+                        <svelte:component this={LAYER_ICONS[l.id]} size={16} strokeWidth={1.75} aria-hidden="true" />
+                        <span>{l.label}</span>
+                        <input type="checkbox" class="switch" role="switch" data-layer={l.id}
+                               checked={has[l.id] && layers[l.id]} disabled={!has[l.id] || !layers.on}
+                               on:change={(e) => setLayer(l.id, e.currentTarget.checked)} />
+                    </label>
+                {/each}
             </div>
         {/if}
         {#if showHelp}
@@ -575,6 +744,63 @@
         font-size: var(--fs-h2);
         font-weight: 700;
         pointer-events: none;
+    }
+    .tools .off {
+        color: var(--text-faint);
+    }
+    .layers {
+        position: absolute;
+        top: var(--sp-3);
+        right: var(--sp-3);
+        z-index: 1;
+        width: 240px;
+        display: flex;
+        flex-direction: column;
+        padding: var(--sp-1) 0;
+        background: var(--surface-translucent);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-lg);
+        backdrop-filter: blur(8px);
+        font-size: var(--fs-sm);
+    }
+    .layer {
+        display: grid;
+        grid-template-columns: 16px 1fr auto auto;
+        align-items: center;
+        gap: var(--sp-2);
+        padding: 6px var(--sp-3);
+        color: var(--text);
+        cursor: pointer;
+    }
+    .layer.master {
+        border-bottom: 1px solid var(--border);
+        padding-bottom: var(--sp-2);
+        margin-bottom: var(--sp-1);
+        font-weight: 600;
+    }
+    .layer:not(.master) span {
+        grid-column: 2 / 4;
+    }
+    .layer.live {
+        border-bottom: 1px solid var(--border);
+        padding-bottom: var(--sp-2);
+        margin-bottom: var(--sp-1);
+    }
+    .live-status {
+        color: var(--text-muted);
+        font-size: var(--fs-micro);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 90px;
+    }
+    .live-status.bad {
+        color: var(--warn);
+    }
+    .layer.none {
+        color: var(--text-faint);
+        cursor: not-allowed;
     }
     .help {
         position: absolute;

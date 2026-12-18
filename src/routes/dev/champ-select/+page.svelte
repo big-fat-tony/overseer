@@ -56,16 +56,24 @@
         { isMe: false, gameName: "HookCity", position: "UTILITY", rank: rank("EMERALD", "III"), recent: recent(3) },
     ]
 
-    // the matchup partway: us, the enemy ADC and support locked, our support still to pick
+    // the matchup partway: us, the enemy ADC and support locked; our support not yet, Lulu likely
     const lanePick = (champion, range, marksman = false) => ({ champion, range, melee: range <= 325, marksman })
     const matchup = {
         own: { champion: "Ashe", lane: ["Slow them with every auto: walk them down", "Volley the wave and the ADC together", "Arrow to start the fight your support wants"], mid: [] },
-        allySupport: null,
+        allySupport: { champion: "Lulu", wants: ["Poke with Q", "Shield your all-ins"], playWith: ["Trade when she can W you", "Fight around her E + Q poke"] },
         enemyAdc: null,
         enemySupport: { champion: "Leona", wants: ["Level 2 all-in", "You in E range"], playAround: ["Stay out of E range before level 2", "Walk behind your minions when she has E"] },
-        plan: null,
+        plan: {
+            blueprint: { name: "Ranged vs melee", goal: "Their Leona wants to walk at you: keep the wave on your side and punish every step forward.", points: ["Poke when Leona walks up without E", "Stay behind minions before level 2"] },
+            winCons: [
+                { who: "you", champion: "Ashe", text: "Long trades at max range", trade: "extended" },
+                { who: "enemySupport", champion: "Leona", text: "Level 2 all-in", trade: "" },
+            ],
+            level1: ["Their Leona threatens from level 1: respect E"],
+            allIn: "Leona lands E: Lulu polymorphs her, you kite back.",
+        },
         phase: "loading",
-        lane: { own: lanePick("Ashe", 600, true), allySupport: null, enemyAdc: lanePick("Caitlyn", 650, true), enemySupport: lanePick("Leona", 125) },
+        lane: { own: lanePick("Ashe", 600, true), allySupport: { ...lanePick("Lulu", 550), likely: { games: 11, of: 20 } }, enemyAdc: lanePick("Caitlyn", 650, true), enemySupport: lanePick("Leona", 125) },
     }
 </script>
 

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::application::features::auto_pick_ban::pick_preview::PickPreview;
-use crate::application::features::hud::service::HudService;
+use crate::application::features::hud::service::{HudService, LikelySupport};
 use crate::application::features::lobby_reveal::service::LobbyRevealService;
 use crate::domain::events::{EventType, LeagueEvent};
 use crate::domain::feature::{Feature, FeatureId};
@@ -32,6 +32,15 @@ impl LeagueEventSubscriber for GameflowSubscriber {
             EventType::ChampSelectSession => {
                 self.service.on_champ_select(&event.data);
                 self.preview.on_champ_select(&event.data);
+                // our support's predicted pick fills their box until they lock
+                let likely = self.service.board().and_then(|b| {
+                    b.likely_support().map(|l| LikelySupport {
+                        champion_id: l.champion_id as i32,
+                        games: l.games,
+                        of: l.of,
+                    })
+                });
+                self.hud.set_likely_support(likely);
                 self.hud.on_champ_select(&event.data);
             }
             _ => {}

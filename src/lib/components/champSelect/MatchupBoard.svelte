@@ -5,7 +5,7 @@
     import PlanCard from "$lib/components/hud/PlanCard.svelte"
     import RangeCard from "$lib/components/hud/RangeCard.svelte"
     import { rangeTag, laneBox } from "$lib/hud/lane.js"
-    import { Swords } from "@lucide/svelte"
+    import { Swords, Sparkles } from "@lucide/svelte"
 
     /** HudCards from the backend: notes cards, plan, and `lane` */
     /** @type {any} */
@@ -25,7 +25,9 @@
           headline: "", actions: cards?.enemyAdc?.playAround ?? [], wants: cards?.enemyAdc?.wants ?? [] },
         { key: "enemySupport", kind: "enemy", badge: "Enemy support", pick: lane.enemySupport, card: cards?.enemySupport,
           headline: "", actions: cards?.enemySupport?.playAround ?? [], wants: cards?.enemySupport?.wants ?? [] },
-    ].map((s) => ({ ...s, champion: s.card?.champion ?? s.pick?.champion ?? "" }))
+    ].map((s) => ({ ...s, champion: s.card?.champion ?? s.pick?.champion ?? "", likely: !!s.pick?.likely }))
+    // our support hasn't locked: their likely pick stands in for the read and the plan
+    $: guess = lane.allySupport?.likely ? lane.allySupport.champion : ""
 </script>
 
 <section class="matchup">
@@ -39,7 +41,7 @@
             <div class="lane-range"><RangeCard {lane} /></div>
             <div class="lane-support">
                 {#if box.support}
-                    <span class="lane-title">{box.support.title}</span>
+                    <span class="lane-title">{box.support.title}{#if box.support.likely}<span class="predicted-tag"><Sparkles size={12} strokeWidth={2} aria-hidden="true" />If {guess}</span>{/if}</span>
                     <p>{box.support.line}</p>
                 {:else}
                     <span class="lane-title faint">Supports</span>
@@ -50,16 +52,22 @@
     {/if}
 
     {#if cards?.plan}
-        <div class="plan"><PlanCard plan={cards.plan} /></div>
+        <div class="plan">
+            {#if guess}<span class="predicted-note"><Sparkles size={14} strokeWidth={2} aria-hidden="true" />Plan for {guess}, your support's likely pick: it changes if they lock something else.</span>{/if}
+            <PlanCard plan={cards.plan} />
+        </div>
     {/if}
 
     <div class="boxes">
         {#each slots as s, i (s.key)}
             {#if s.champion}
                 {#key s.champion}
-                    <HudCard kind={s.kind} badge={s.badge} champion={s.champion} tag={rangeTag(s.pick)}
-                             headline={s.headline} wants={s.wants} actions={s.actions}
-                             empty="No notes for {s.champion} yet" delay={0} />
+                    <div class="box" class:predicted={s.likely}>
+                        <HudCard kind={s.kind} badge={s.likely ? "Likely support" : s.badge} champion={s.champion}
+                                 tag={s.likely ? `${rangeTag(s.pick)} · ${s.pick.likely.games}/${s.pick.likely.of} games` : rangeTag(s.pick)}
+                                 headline={s.headline} wants={s.wants} actions={s.actions}
+                                 empty="No notes for {s.champion} yet" delay={0} />
+                    </div>
                 {/key}
             {:else}
                 <div class="pending"><span class="badge">{s.badge}</span><span class="faint">Not locked yet</span></div>
@@ -88,6 +96,17 @@
     .lane-support p { margin: 0; font-size: var(--fs-base); font-weight: 600; }
     .lane-support p.faint { font-weight: 400; font-size: var(--fs-sm); }
 
+    /* a predicted pick: dashed and a little dimmer than a locked one */
+    .box.predicted { position: relative; opacity: 0.8; }
+    .box.predicted::after {
+        content: ""; position: absolute; inset: 0; border: 1px dashed var(--accent-line); border-radius: 10px; pointer-events: none;
+    }
+    .predicted-tag {
+        display: inline-flex; align-items: center; gap: 4px; margin-left: var(--sp-2);
+        color: var(--text-muted); font-weight: 700; text-transform: none; letter-spacing: 0;
+    }
+    .plan { display: flex; flex-direction: column; gap: var(--sp-2); --hud-h: auto; }
+    .predicted-note { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--fs-sm); }
     .boxes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); align-items: start; }
     .pending {
         min-height: 120px; display: flex; flex-direction: column; gap: 6px; justify-content: center; align-items: flex-start;

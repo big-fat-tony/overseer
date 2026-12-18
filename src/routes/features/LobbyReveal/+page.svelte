@@ -5,6 +5,7 @@
     import { lobbyRevealCurrent, lobbyRevealRefresh, listChampions, enableFeature, champSelectCurrent, supportPillarLists, hudMatchup } from "$lib/commands.js"
     import ChampSelectBoard from "$lib/components/champSelect/ChampSelectBoard.svelte"
     import MatchupBoard from "$lib/components/champSelect/MatchupBoard.svelte"
+    import LoadingScreenSettings from "$lib/components/champSelect/LoadingScreenSettings.svelte"
     import { features } from "$lib/stores/features.js"
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
     import { tileUrl } from "$lib/championArt.js"
@@ -281,6 +282,15 @@
         {/if}
     </details>
 
+    <details class="section details">
+        <summary class="section-head">
+            <ChevronRight size={16} strokeWidth={2} aria-hidden="true" class="chev" />
+            <h3>Loading screen</h3>
+            <span class="muted small">The matchup over the game while it loads</span>
+        </summary>
+        <LoadingScreenSettings />
+    </details>
+
     <section class="section">
         <div class="section-head"><h3>Settings</h3></div>
         <div class="field">
@@ -302,7 +312,7 @@
 
 <style>
     .page { max-width: 1680px; }
-    .details summary { cursor: pointer; list-style: none; }
+    .details summary { cursor: pointer; list-style: none; justify-content: flex-start; align-items: center; }
     .details summary::-webkit-details-marker { display: none; }
     .details :global(.chev) { align-self: center; transition: transform 0.15s; color: var(--text-muted); }
     .details[open] :global(.chev) { transform: rotate(90deg); }

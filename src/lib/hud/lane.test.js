@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { rangeGap, rangeTag, supportDuel, laneBox } from "./lane.js"
+import { rangeGap, rangeTag, likelyTag, supportDuel, laneBox } from "./lane.js"
 
 const pick = (champion, range) => ({ champion, range, melee: range <= 325, marksman: range >= 500 })
 
@@ -38,5 +38,18 @@ describe("laneBox", () => {
         const box = laneBox({ own: pick("Ashe", 600), enemySupport: pick("Leona", 125) })
         expect(box).toEqual({ adc: null, support: null })
         expect(laneBox({ own: pick("Ashe", 600), enemyAdc: pick("Caitlyn", 650) }).adc.tone).toBe("bad")
+    })
+})
+
+describe("predicted support", () => {
+    const lulu = { ...pick("Lulu", 550), likely: { games: 11, of: 20 } }
+    it("tags a likely pick with how often they played it", () => {
+        expect(likelyTag(lulu)).toBe("Likely · 11 of 20")
+        expect(likelyTag(pick("Lulu", 550))).toBe("")
+    })
+    it("marks the lane read as a prediction", () => {
+        const duel = supportDuel({ allySupport: lulu, enemySupport: pick("Leona", 125) })
+        expect(duel).toMatchObject({ title: "Ranged vs melee support", likely: true })
+        expect(supportDuel({ allySupport: pick("Lulu", 550), enemySupport: pick("Leona", 125) }).likely).toBe(false)
     })
 })

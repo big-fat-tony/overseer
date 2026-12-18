@@ -19,7 +19,7 @@ impl LeagueEventSubscriber for GameflowSubscriber {
     }
 }
 
-/// Notes on screen during a game: your champion's reminders, and the enemy bot lane's plan.
+/// The bot lane matchup over the loading screen (and in game, if turned on).
 pub struct HudFeature {
     league_pub: Arc<dyn LeagueEventPublisherPort>,
     subscriber: Arc<dyn LeagueEventSubscriber>,
@@ -44,7 +44,7 @@ impl Feature for HudFeature {
     }
 
     fn display_name(&self) -> String {
-        "In-game HUD".into()
+        "Loading screen matchup".into()
     }
 
     fn enable(&self) {

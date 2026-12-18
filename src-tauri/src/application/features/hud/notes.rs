@@ -149,6 +149,17 @@ pub struct LanePick {
     /// Range 325 or less (Leona 125, Thresh 450 is ranged).
     pub melee: bool,
     pub marksman: bool,
+    /// Not locked: their most played champion lately, a prediction.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub likely: Option<Likely>,
+}
+
+/// A predicted pick: played in `games` of their last `of` games.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Likely {
+    pub games: u32,
+    pub of: u32,
 }
 
 impl LanePick {
@@ -158,6 +169,7 @@ impl LanePick {
             range,
             melee: range <= MELEE_RANGE,
             marksman,
+            likely: None,
         }
     }
 }

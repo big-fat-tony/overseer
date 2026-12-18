@@ -32,12 +32,6 @@ export const NAV = [
         ],
     },
     {
-        title: "In game",
-        items: [
-            { href: "/features/Hud", label: "HUD notes", icon: "ScanEye", feature: "Hud" },
-        ],
-    },
-    {
         title: "Recording",
         items: [
             { href: "/features/Recorder", label: "Recorder", icon: "CircleDot", feature: "Recorder" },

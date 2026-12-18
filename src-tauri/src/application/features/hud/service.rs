@@ -3,7 +3,7 @@
 //! page (the `matchup` event); during the loading screen it shows as boxes across the middle of
 //! the screen; once the game runs, as a side panel only if the player turned that on.
 
-use super::notes::{HudCards, HudNotes, Lane, LanePick};
+use super::notes::{HudCards, HudNotes, Lane, LanePick, Likely};
 use crate::adapters::outbound::live_client_api::LiveClientApi;
 use crate::domain::ports::{ChampionResolverPort, ChampionTraitsPort};
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,16 @@ pub struct DraftLane {
     pub own: i32,
     pub ally_support: i32,
     pub enemies: Vec<i32>,
+    /// Our support's predicted pick while they haven't locked one.
+    pub likely_support: Option<LikelySupport>,
+}
+
+/// Our support's most played champion lately (from Champion select's lobby lookup).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LikelySupport {
+    pub champion_id: i32,
+    pub games: u32,
+    pub of: u32,
 }
 
 /// Locked picks by cell: completed pick actions. None for a session without actions.
@@ -119,6 +129,7 @@ pub fn draft_lane(session: &Value) -> Option<DraftLane> {
         own,
         ally_support,
         enemies,
+        likely_support: None,
     })
 }
 
@@ -183,6 +194,8 @@ pub struct HudService {
     game: AtomicI64,
     /// Champ select's matchup so far, for the Champion select page.
     matchup: Mutex<Option<HudCards>>,
+    /// Our support's predicted pick, from Champion select; None once unknown.
+    likely_support: Mutex<Option<LikelySupport>>,
     /// Bumped on each draft change, so an older lookup doesn't show over a newer one.
     draft_generation: AtomicU64,
 }
@@ -204,6 +217,7 @@ impl HudService {
             draft: Mutex::new(None),
             game: AtomicI64::new(0),
             matchup: Mutex::new(None),
+            likely_support: Mutex::new(None),
             draft_generation: AtomicU64::new(0),
         })
     }
@@ -284,9 +298,12 @@ impl HudService {
     /// Keeps the draft for the loading screen, and sends the Champion select page the matchup
     /// as it builds up: a box for each bot lane pick once it is locked.
     pub fn on_champ_select(self: &Arc<Self>, session: &Value) {
-        let Some(d) = draft_lane(session) else {
+        let Some(mut d) = draft_lane(session) else {
             return;
         };
+        if d.ally_support == 0 {
+            d.likely_support = *self.likely_support.lock().unwrap();
+        }
         {
             let mut draft = self.draft.lock().unwrap();
             if draft.as_ref() == Some(&d) {
@@ -305,6 +322,12 @@ impl HudService {
         });
     }
 
+    /// Our support's predicted pick, for their box until they lock (call before
+    /// `on_champ_select`, which picks it up).
+    pub fn set_likely_support(&self, likely: Option<LikelySupport>) {
+        *self.likely_support.lock().unwrap() = likely;
+    }
+
     /// Champ select is over and no game came of it, or a new queue starts: the matchup goes.
     pub fn on_phase(&self, phase: &str) {
         if matches!(phase, "None" | "Lobby" | "Matchmaking" | "ReadyCheck")
@@ -312,6 +335,7 @@ impl HudService {
         {
             self.draft_generation.fetch_add(1, Ordering::SeqCst);
             *self.draft.lock().unwrap() = None;
+            *self.likely_support.lock().unwrap() = None;
             self.set_matchup(None);
         }
     }
@@ -360,7 +384,9 @@ impl HudService {
             }
         };
         let own = name(draft.own).await;
-        let ally = name(draft.ally_support).await;
+        // not locked yet: their likely pick stands in, marked as such
+        let likely = draft.likely_support.filter(|_| draft.ally_support == 0);
+        let ally = name(likely.map_or(draft.ally_support, |l| l.champion_id)).await;
 
         let mut enemies = Vec::new();
         for &id in &draft.enemies {
@@ -382,6 +408,14 @@ impl HudService {
         let mut cards = notes.cards(&own, &ally, &adc, &support);
         cards.phase = "loading".into();
         cards.lane = self.lane(&own, &ally, &adc, &support).await;
+        if let (Some(l), Some(lane)) = (likely, cards.lane.as_mut()) {
+            if let Some(pick) = lane.ally_support.as_mut() {
+                pick.likely = Some(Likely {
+                    games: l.games,
+                    of: l.of,
+                });
+            }
+        }
         Some(cards)
     }
 
@@ -738,6 +772,7 @@ mod tests {
                 own: 21,
                 ally_support: 0,
                 enemies: vec![222, 117],
+                likely_support: None,
             })
         );
     }
@@ -767,6 +802,7 @@ mod tests {
                 own: 22,
                 ally_support: 0,
                 enemies: vec![222],
+                likely_support: None,
             })
         );
     }

@@ -16,6 +16,14 @@ export function rangeGap(own, enemy) {
 }
 
 /**
+ * "Likely · 11 of 20" for a predicted pick, "" for a locked one.
+ * @param {{ likely?: { games: number, of: number } } | null | undefined} pick
+ */
+export function likelyTag(pick) {
+    return pick?.likely ? `Likely · ${pick.likely.games} of ${pick.likely.of}` : ""
+}
+
+/**
  * "Ranged · 600" for a box's tag.
  * @param {{ range: number, melee: boolean } | null | undefined} pick
  */
@@ -26,7 +34,8 @@ export function rangeTag(pick) {
 /**
  * What the supports' kinds say about the lane, once both supports are locked.
  * @param {any} lane
- * @returns {{ title: string, line: string } | null}
+ * `likely` when our support hasn't locked and their predicted pick stands in.
+ * @returns {{ title: string, line: string, likely: boolean } | null}
  */
 export function supportDuel(lane) {
     const ours = lane?.allySupport
@@ -39,7 +48,7 @@ export function supportDuel(lane) {
         : !ours.melee && theirs.melee ? `They have the engage, you poke: trade from range and respect ${theirs.champion}.`
         : ours.melee ? "Both supports engage: whoever lands theirs first wins the fight."
         : "A poke lane: range and HP bars decide who takes space."
-    return { title, line }
+    return { title, line, likely: !!ours.likely }
 }
 
 /**

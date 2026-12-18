@@ -90,6 +90,16 @@ fn team(session: &Value, key: &str) -> Vec<Cell> {
 }
 
 impl Board {
+    /// Our support's likely pick while they haven't locked one (not when we are the support).
+    pub fn likely_support(&self) -> Option<&LikelyPick> {
+        self.my_team
+            .iter()
+            .filter(|c| c.cell_id != self.local_player_cell_id)
+            .find(|c| c.assigned_position == "utility")?
+            .likely
+            .as_ref()
+    }
+
     /// Champions nobody can pick any more: banned or locked by either team.
     pub fn taken(&self) -> std::collections::HashSet<i32> {
         self.actions

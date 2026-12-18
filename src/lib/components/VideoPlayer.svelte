@@ -103,7 +103,7 @@
 
     /** A box for every champion in the lane: one without notes says so. */
     function withPlaceholders(/** @type {any} */ c, /** @type {any} */ l) {
-        const none = (/** @type {string} */ name) => [`No notes for ${name} yet: add them on the HUD notes page.`]
+        const none = (/** @type {string} */ name) => [`No notes for ${name} yet: add them to hud-notes.json.`]
         const out = { ...c }
         if (!out.allySupport && l.allySupport) out.allySupport = { champion: l.allySupport, wants: [], playWith: none(l.allySupport) }
         if (!out.enemyAdc && l.enemyAdc) out.enemyAdc = { champion: l.enemyAdc, wants: [], playAround: none(l.enemyAdc) }
@@ -426,7 +426,7 @@
                 {:else if !cards}
                     <p class="lead-note">Loading…</p>
                 {:else if !hasNotes}
-                    <p class="lead-note">No HUD notes for {lane.own}{lane.enemyAdc ? ` against ${lane.enemyAdc}` : ""}. Add them on the HUD notes page.</p>
+                    <p class="lead-note">No HUD notes for {lane.own}{lane.enemyAdc ? ` against ${lane.enemyAdc}` : ""}. Add them to hud-notes.json.</p>
                 {/if}
             </div>
         {/if}

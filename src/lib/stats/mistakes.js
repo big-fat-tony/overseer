@@ -18,7 +18,7 @@ export const MISTAKES = {
     },
     objective: {
         label: "Died before an objective",
-        hint: "The enemy took a dragon, herald, grubs, baron or Atakhan within 90 s after you died.",
+        hint: "The enemy took a dragon, herald, grubs, baron or Atakhan before you could be back there: your death timer, the walk from base and 10 s to spare.",
     },
     cs: {
         label: "Low CS in lane",
@@ -28,7 +28,26 @@ export const MISTAKES = {
 
 const OBJECTIVES = new Set(["dragon", "herald", "grubs", "baron", "atakhan"])
 const GOLD_LIMIT = 1300
-const OBJECTIVE_WINDOW_MS = 90 * 1000
+/** Walking from the fountain to dragon or baron, roughly, and the time to be set up there. */
+const WALK_TO_OBJECTIVE_S = 30
+const SPARE_S = 10
+
+/** Base respawn wait by level (Summoner's Rift, the League wiki's Death page). */
+const RESPAWN_BY_LEVEL = [10, 10, 12, 12, 14, 16, 20, 25, 28, 32.5, 35, 37.5, 40, 42.5, 45, 47.5, 50, 52.5]
+
+/**
+ * Seconds dead at `level`, `tMs` into the game: the base wait, longer from 15:00 on by the
+ * time factor (every half minute: +0.425% to 30:00, +0.3% to 45:00, +1.45% after; at most 50%).
+ */
+export function respawnSeconds(level, tMs) {
+    const base = RESPAWN_BY_LEVEL[Math.min(18, Math.max(1, Math.round(level || 1))) - 1]
+    const min = tMs / 60000
+    let factor = 0
+    if (min >= 45) factor = 21.75 + Math.ceil(2 * (min - 45)) * 1.45
+    else if (min >= 30) factor = 12.75 + Math.ceil(2 * (min - 30)) * 0.3
+    else if (min >= 15) factor = Math.ceil(2 * (min - 15)) * 0.425
+    return base * (1 + Math.min(50, factor) / 100)
+}
 
 const mine = (g) => (g.timeline?.frames ?? []).filter((f) => f.slot === "me").sort((a, b) => a.tMs - b.tMs)
 
@@ -86,11 +105,18 @@ export function findMistakes(g, { earlyEnd = 14, baseline = null } = {}) {
         if (e.tMs >= earlyMs && e.participants <= 2 && ["top", "bot", "jungle"].includes(zone)) {
             out.push({ kind: "caught", tMs: e.tMs, text: `${zone === "jungle" ? "jungle" : zone + " lane"}, ${e.participants} enem${e.participants === 1 ? "y" : "ies"}` })
         }
+        // out of it: dead, then walking there, and not there with time to spare
+        const deadS = respawnSeconds(f?.level ?? 1, e.tMs)
+        const outMs = (deadS + WALK_TO_OBJECTIVE_S + SPARE_S) * 1000
         const lost = events.find(
-            (o) => OBJECTIVES.has(o.kind) && o.subject === "enemy" && o.tMs > e.tMs && o.tMs - e.tMs <= OBJECTIVE_WINDOW_MS,
+            (o) => OBJECTIVES.has(o.kind) && o.subject === "enemy" && o.tMs > e.tMs && o.tMs - e.tMs <= outMs,
         )
         if (lost) {
-            out.push({ kind: "objective", tMs: e.tMs, text: `${objectiveName(lost)} ${Math.round((lost.tMs - e.tMs) / 1000)} s later` })
+            out.push({
+                kind: "objective",
+                tMs: e.tMs,
+                text: `${objectiveName(lost)} ${Math.round((lost.tMs - e.tMs) / 1000)} s later, you were dead ${Math.round(deadS)} s`,
+            })
         }
     }
 

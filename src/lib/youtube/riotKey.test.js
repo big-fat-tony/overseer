@@ -14,12 +14,10 @@ describe("Riot key age", () => {
         expect(ageText(set, after(23, 12))).toBe("23 h 12 min ago")
         expect(ageText(set, after(26, 30))).toBe("26 h ago")
     })
-    it("says when it runs out", () => {
+    it("says when it was set, without guessing when it runs out", () => {
         expect(minutesLeft(set, after(23, 12))).toBe(48)
-        expect(keyStatus(set, after(5))).not.toMatch(/runs out|expired/)
-        expect(keyStatus(set, after(21, 30))).toMatch(/runs out in 2 h 30 min$/)
-        expect(keyStatus(set, after(23, 12))).toMatch(/23 h 12 min ago · runs out in 48 min$/)
-        expect(keyStatus(set, after(24, 1))).toMatch(/24 h ago · probably expired$/)
+        expect(keyStatus(set, after(23, 12))).toMatch(/^set .+ · 23 h 12 min ago$/)
+        expect(keyStatus(set, after(30))).toMatch(/^set .+ · 30 h ago$/)
         expect(keyStatus(set, after(1))).toMatch(/^set .+ · 1 h ago$/)
     })
 })

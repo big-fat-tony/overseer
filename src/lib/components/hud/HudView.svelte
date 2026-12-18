@@ -3,6 +3,7 @@
     // with `only` one loading screen box. Used by the HUD windows and by the video player.
     import HudCard from "$lib/components/hud/HudCard.svelte"
     import PlanCard from "$lib/components/hud/PlanCard.svelte"
+    import RangeCard from "$lib/components/hud/RangeCard.svelte"
 
     /** @type {any} */
     export let cards = null
@@ -38,6 +39,10 @@
 
         {#if cards.plan && (only === "plan" || wide)}
             <div class="plan-slot"><PlanCard plan={cards.plan} /></div>
+        {/if}
+
+        {#if cards.range && !only}
+            <div class="range-slot"><RangeCard range={cards.range} /></div>
         {/if}
 
         <div class="cards" class:grid={wide}>
@@ -98,6 +103,7 @@
         gap: 12px;
         padding: 12px;
     }
+    .range-slot { flex: none; }
     .hud.wide .plan-slot {
         --hud-h: auto;
         flex: none;

@@ -9,11 +9,20 @@ use crate::domain::ports::{HovererPort, PickingStrategy};
 pub struct ChampionHoverer<S> {
     api: Arc<dyn LcuApiPort>,
     strategy: Arc<S>,
+    predictor: Arc<dyn crate::domain::ports::AllyPredictionPort>,
 }
 
 impl<S> ChampionHoverer<S> {
-    pub fn new(api: Arc<dyn LcuApiPort>, strategy: Arc<S>) -> Self {
-        Self { api, strategy }
+    pub fn new(
+        api: Arc<dyn LcuApiPort>,
+        strategy: Arc<S>,
+        predictor: Arc<dyn crate::domain::ports::AllyPredictionPort>,
+    ) -> Self {
+        Self {
+            api,
+            strategy,
+            predictor,
+        }
     }
 }
 
@@ -24,6 +33,8 @@ where
 {
     async fn hover(&self, session: &ChampSelectSessionPayload, role: &str) {
         let req = BanPickRequest::from_session(session, role)
+            .with_predicted(session, self.predictor.as_ref())
+            .with_support_said()
             .with_pickable(self.api.as_ref())
             .await;
         info!("{:?}", req);

@@ -17,6 +17,8 @@ pub struct Traits {
     pub support: bool,
     /// An engage support: the "melee" side of a 2v2 lane. Other supports poke or sustain.
     pub engage: bool,
+    /// Base auto-attack range (Data Dragon `stats.attackrange`); 0 when unknown.
+    pub attack_range: u32,
 }
 
 /// Supports that lane by engaging: one key spell to start an all-in.
@@ -96,6 +98,7 @@ pub fn classify(name: &str, tags: &[String]) -> Traits {
         marksman: has("Marksman"),
         support: has("Support"),
         engage: ENGAGE.contains(&key.as_str()),
+        attack_range: 0,
     }
 }
 
@@ -120,6 +123,7 @@ mod tests {
                 marksman: false,
                 support: true,
                 engage: true,
+                attack_range: 0,
             }
         );
     }

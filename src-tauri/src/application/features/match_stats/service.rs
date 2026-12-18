@@ -5,7 +5,7 @@
 
 use crate::adapters::outbound::live_client_api::LiveClientApi;
 use crate::domain::match_stats::{
-    positions_from_eog, positions_from_live_players, rank_outcome, ranked_queue_type,
+    lp_change, positions_from_eog, positions_from_live_players, rank_outcome, ranked_queue_type,
     record_from_game, standing_in, KnownPositions, RankOutcome, Standing,
 };
 use crate::domain::match_stats_store::MatchStatsStore;
@@ -247,13 +247,15 @@ impl MatchStatsService {
         let (Some(queue_type), Some(before)) = (ranked_queue_type(queue_id), rank_before) else {
             return;
         };
-        if remake {
-            return;
-        }
-        for _ in 0..36 {
+        // A remake costs LP only for whoever left, and isn't counted as a game: watch the
+        // rank itself for a minute, then record "no change".
+        let tries = if remake { 12 } else { 36 };
+        for _ in 0..tries {
             if let Ok(stats) = self.api.get(RANKED_STATS).await {
                 if let Some(after) = standing_in(&stats, queue_type) {
-                    if after.games != before.games {
+                    let moved = after.games != before.games
+                        || (remake && after.rank.is_some() && after.rank != before.rank);
+                    if moved {
                         let saved = match rank_outcome(queue_type, &before, &after) {
                             Some(RankOutcome::Lp(change)) => {
                                 log::info!("MatchStats: game {game_id} LP {:+}", change.delta);
@@ -283,6 +285,19 @@ impl MatchStatsService {
                 }
             }
             sleep(Duration::from_secs(5)).await;
+        }
+        if remake {
+            if let Some(change) = before
+                .rank
+                .clone()
+                .and_then(|r| lp_change(queue_type, r.clone(), r))
+            {
+                log::info!("MatchStats: remake {game_id} cost no LP");
+                if let Err(e) = self.store.set_lp(game_id, &change) {
+                    log::error!("MatchStats: could not save the rank change for {game_id}: {e}");
+                }
+            }
+            return;
         }
         log::warn!("MatchStats: ranked stats did not change after game {game_id}");
     }

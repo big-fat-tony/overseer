@@ -31,12 +31,8 @@ export function minutesLeft(savedAtS, nowMs = Date.now()) {
     return Math.floor((savedAtS * 1000 + KEY_LIFE_H * 3600000 - nowMs) / 60000)
 }
 
-/** The whole line: "set Wed 17 Dec, 01:27 · 23 h 12 min ago · runs out in 48 min". */
+/** The whole line: "set Wed 17 Dec, 01:27 · 23 h 12 min ago". No guess at when it runs out:
+ * a personal or production key never does, and a rejected key shows on the uploads. */
 export function keyStatus(savedAtS, nowMs = Date.now()) {
-    const left = minutesLeft(savedAtS, nowMs)
-    const parts = [`set ${setAtText(savedAtS)}`, ageText(savedAtS, nowMs)]
-    if (left <= 0) parts.push("probably expired")
-    else if (left < 60) parts.push(`runs out in ${left} min`)
-    else if (left < (KEY_LIFE_H - PRECISE_FROM_H) * 60) parts.push(`runs out in ${Math.floor(left / 60)} h ${left % 60} min`)
-    return parts.join(" · ")
+    return [`set ${setAtText(savedAtS)}`, ageText(savedAtS, nowMs)].join(" · ")
 }

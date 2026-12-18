@@ -4,13 +4,14 @@ use crate::application::features::auto_pick_ban::draft_pick_strategy::{
 };
 use crate::domain::feature::{Feature, FeatureId};
 use crate::domain::ports::{
-    BannerPort, ChampionResolverPort, HovererPort, LeagueEventPublisherPort, LeagueEventSubscriber,
-    PickerPort,
+    BannerPort, ChampionResolverPort, HovererPort, LcuApiPort, LeagueEventPublisherPort,
+    LeagueEventSubscriber, PickerPort,
 };
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::application::features::auto_pick_ban::secondary_role::SecondaryRole;
 use crate::application::features::auto_pick_ban::subscriber::{
     AutoPickBanSubscriber, PickBanDelays,
 };
@@ -39,6 +40,7 @@ impl AutoPickBanFeature {
         pick_conditions: Arc<PickConditions>,
         ban_prefs: Arc<BanPreferences>,
         resolver: Arc<dyn ChampionResolverPort>,
+        lcu: Arc<dyn LcuApiPort>,
     ) -> Self {
         let delays = Arc::new(PickBanDelays::default());
         let subscriber = AutoPickBanSubscriber::new(
@@ -46,6 +48,8 @@ impl AutoPickBanFeature {
             picker.clone(),
             banner.clone(),
             delays.clone(),
+            SecondaryRole::new(lcu.clone()),
+            lcu,
         );
 
         tauri::async_runtime::spawn({

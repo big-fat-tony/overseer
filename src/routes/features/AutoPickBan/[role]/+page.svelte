@@ -3,8 +3,9 @@
     import { goto } from "$app/navigation";
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js";
     import RoleCard from "$lib/components/autopickban/RoleCard.svelte";
-    import DraftConditions from "$lib/components/autopickban/DraftConditions.svelte";
+    import PickRatings from "$lib/components/autopickban/PickRatings.svelte";
     import { defaultPickConditions } from "$lib/commands.js";
+    import { savedRatings } from "$lib/pool/ratings.js";
     import PageHead from "$lib/components/PageHead.svelte";
     import { Swords, ArrowLeft } from "@lucide/svelte";
 
@@ -14,8 +15,9 @@
     let pick = {};
     let ban = {};
     let banByPick = {};
-    /** Every role's conditions: the saved ones, or the built-in defaults until any are saved. */
-    let conditions = {};
+    /** Every role's saved ratings (only the edited champions: they replace their defaults). */
+    let saved = {};
+    /** The built-in ratings: role -> champion -> Rating. */
     let defaults = {};
     defaultPickConditions().then((d) => (defaults = d ?? {}));
 
@@ -25,7 +27,7 @@
         pick = $settings.pickPreferences ?? {};
         ban = $settings.banPreferences ?? {};
         banByPick = $settings.banByPick ?? {};
-        conditions = $settings.pickConditions ?? defaults;
+        saved = $settings.pickConditions ?? {};
     }
 
     const updatePick = (role, data) => {
@@ -43,17 +45,18 @@
         saveSetting("banByPick", banByPick);
     };
 
-    // Saves every role's conditions at once: the setting replaces the defaults as a whole.
-    const updateConditions = (role, data) => {
-        conditions = { ...conditions, [role]: data };
-        saveSetting("pickConditions", conditions);
+    // Saves the edited champions only; each replaces its default entry, the rest keep theirs.
+    // Old-format entries of the role are dropped on save.
+    const updateRatings = (role, data) => {
+        saved = { ...saved, [role]: data };
+        saveSetting("pickConditions", saved);
     };
 
     const goBack = () => goto("/features/AutoPickBan");
 </script>
 
 <div class="page">
-    <PageHead icon={Swords} title={role ?? ""} sub="Pick order, bans and draft conditions for this role.">
+    <PageHead icon={Swords} title={role ?? ""} sub="Pick order, bans and pick ratings for this role.">
         <button slot="actions" type="button" class="btn btn-ghost" on:click={goBack}>
             <ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />Back
         </button>
@@ -71,11 +74,12 @@
                 on:updateBanByPick={(e) => updateBanByPick(role, e.detail)}
         />
 
-        <DraftConditions
+        <PickRatings
                 picks={pick[role] ?? []}
-                conditions={conditions[role] ?? {}}
+                defaults={defaults[role] ?? {}}
+                saved={savedRatings(saved[role])}
                 ignored={$settings.ignorePickConditions ?? false}
-                on:update={(e) => updateConditions(role, e.detail)}
+                on:update={(e) => updateRatings(role, e.detail)}
         />
     {/if}
 </div>

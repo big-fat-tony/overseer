@@ -85,6 +85,30 @@ pub struct ChampionPlays {
     pub wins: u32,
 }
 
+/// The champions a player has played in one position lately.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RolePool {
+    /// "TOP", "JUNGLE", "MIDDLE", "BOTTOM" or "UTILITY".
+    pub role: String,
+    pub champions: Vec<ChampionPlays>,
+}
+
+/// Counts one game on a champion in a list of plays.
+fn add_play(list: &mut Vec<ChampionPlays>, champion_id: i64, win: bool) {
+    match list.iter_mut().find(|c| c.champion_id == champion_id) {
+        Some(c) => {
+            c.games += 1;
+            c.wins += win as u32;
+        }
+        None => list.push(ChampionPlays {
+            champion_id,
+            games: 1,
+            wins: win as u32,
+        }),
+    }
+}
+
 /// A player's last Summoner's Rift games, summed up.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,6 +124,8 @@ pub struct Recent {
     pub roles: Vec<(String, u32)>,
     /// Up to three champions, most played first.
     pub champions: Vec<ChampionPlays>,
+    /// Every champion played in each position, most played first; positions as in `roles`.
+    pub pool: Vec<RolePool>,
     /// Wins (positive) or losses (negative) in a row, newest game first.
     pub streak: i32,
     /// Results, newest first: true for a win.
@@ -159,6 +185,7 @@ pub fn summarize(history: &Value) -> Recent {
     let mut cs = 0i64;
     let mut roles: HashMap<&str, u32> = HashMap::new();
     let mut champs: Vec<ChampionPlays> = Vec::new();
+    let mut pools: Vec<(&str, Vec<ChampionPlays>)> = Vec::new();
 
     for game in &games {
         let Some(p) = game.pointer("/participants/0") else {
@@ -181,21 +208,19 @@ pub fn summarize(history: &Value) -> Recent {
             .and_then(Value::as_f64)
             .unwrap_or(0.0)
             / 60.0;
+        let champion_id = p.get("championId").and_then(Value::as_i64).unwrap_or(0);
         if let Some(pos) = position(p) {
             *roles.entry(pos).or_default() += 1;
-        }
-        let champion_id = p.get("championId").and_then(Value::as_i64).unwrap_or(0);
-        match champs.iter_mut().find(|c| c.champion_id == champion_id) {
-            Some(c) => {
-                c.games += 1;
-                c.wins += win as u32;
+            match pools.iter_mut().find(|(r, _)| *r == pos) {
+                Some((_, list)) => add_play(list, champion_id, win),
+                None => {
+                    let mut list = Vec::new();
+                    add_play(&mut list, champion_id, win);
+                    pools.push((pos, list));
+                }
             }
-            None => champs.push(ChampionPlays {
-                champion_id,
-                games: 1,
-                wins: win as u32,
-            }),
         }
+        add_play(&mut champs, champion_id, win);
     }
 
     if minutes > 0.0 {
@@ -214,6 +239,19 @@ pub fn summarize(history: &Value) -> Recent {
     let mut roles: Vec<(String, u32)> = roles.into_iter().map(|(r, n)| (r.into(), n)).collect();
     roles.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     recent.roles = roles;
+    // in the order of `roles`, champions most played first (ties: most recent first)
+    recent.pool = recent
+        .roles
+        .iter()
+        .filter_map(|(role, _)| {
+            let (_, mut list) = pools.iter().find(|(r, _)| r == role)?.clone();
+            list.sort_by_key(|c| std::cmp::Reverse(c.games));
+            Some(RolePool {
+                role: role.clone(),
+                champions: list,
+            })
+        })
+        .collect();
 
     // Stable: on a tie the champion played most recently stays first.
     champs.sort_by_key(|c| std::cmp::Reverse(c.games));
@@ -294,6 +332,25 @@ mod tests {
                 }
             }]
         })
+    }
+
+    #[test]
+    fn pools_each_role_most_played_first() {
+        let history = json!({ "games": { "games": [
+            game(true, "MIDDLE", "SOLO", 134, 1, 1, 1),
+            game(false, "MIDDLE", "SOLO", 103, 1, 1, 1),
+            game(true, "MIDDLE", "SOLO", 103, 1, 1, 1),
+            game(true, "TOP", "SOLO", 24, 1, 1, 1),
+        ]}});
+        let r = summarize(&history);
+        let roles: Vec<&str> = r.pool.iter().map(|p| p.role.as_str()).collect();
+        assert_eq!(roles, ["MIDDLE", "TOP"]);
+        let mid: Vec<(i64, u32, u32)> = r.pool[0]
+            .champions
+            .iter()
+            .map(|c| (c.champion_id, c.games, c.wins))
+            .collect();
+        assert_eq!(mid, [(103, 2, 1), (134, 1, 1)]);
     }
 
     #[test]

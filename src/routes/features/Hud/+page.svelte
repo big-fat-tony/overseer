@@ -65,15 +65,14 @@
 
 <div class="page narrow">
     <PageHead icon={ScanEye} title="HUD notes" feature="Hud"
-              sub="Matchup reminders over the game: on the loading screen, then in a panel on the left edge." />
+              sub="Matchup reminders in a panel on the left edge, from the loading screen to the end of the game." />
 
     <section class="section">
         <div class="section-head"><h3>How it works</h3></div>
         <p class="body">
-            On the loading screen, boxes across the middle of the screen show reminders for your
-            champion, how to play with your support, and what the enemy ADC and support want and
-            how to play around it. Once the loading screen is over they move into a panel: on the left
-            edge, or where you put it below. Lane notes
+            From the loading screen on, a panel shows reminders for your champion, how to play with
+            your support, and what the enemy ADC and support want and how to play around it: on the
+            left edge, or where you put it below. Lane notes
             switch to mid game ones at 14:00, and the panel closes when the game ends. Clicks go
             through it to the game.
         </p>
@@ -89,7 +88,7 @@
     <section class="section">
         <div class="section-head">
             <h3>In-game panel</h3>
-            <span class="muted small">Where the notes go once the loading screen is over.</span>
+            <span class="muted small">Where the notes go.</span>
         </div>
         <div class="cluster">
             <label class="check"><input type="radio" bind:group={custom} value={false} /> Left edge of the game screen</label>
@@ -164,8 +163,8 @@
                 <div class="field">
                     <label for="hud-phase">Game time</label>
                     <select id="hud-phase" class="input" bind:value={phase}>
-                        <option value="game">Loading screen, then the game (moves after 8 s)</option>
-                        <option value="loading">Loading screen (boxes)</option>
+                        <option value="game">Loading screen, then the game (after 8 s)</option>
+                        <option value="loading">Loading screen</option>
                         <option value="lane">Laning (before 14:00)</option>
                         <option value="mid">Mid game</option>
                     </select>

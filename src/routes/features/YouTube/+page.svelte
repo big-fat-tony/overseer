@@ -104,15 +104,28 @@
         })
     }
 
-    function saveRiotKey() {
-        run(async () => {
-            const retried = await youtubeSaveRiotKey(riotKey)
-            notice = riotKey.trim()
-                ? "Riot API key checked and saved in Windows Credential Manager." +
+    // the Riot key's own feedback, shown under its buttons: the page's notices are far above
+    let riotBusy = false
+    let riotError = ""
+    let riotNotice = ""
+    async function saveRiotKey(/** @type {string} */ key) {
+        if (riotBusy) return
+        riotBusy = true
+        riotError = ""
+        riotNotice = ""
+        try {
+            const retried = await youtubeSaveRiotKey(key)
+            riotNotice = key.trim()
+                ? "Riot accepted the key; it's saved in Windows Credential Manager." +
                   (retried ? ` Retrying ${retried} upload${retried === 1 ? "" : "s"} that stopped on Riot.` : "")
                 : "Riot API key removed."
             riotKey = ""
-        })
+        } catch (e) {
+            riotError = String(e)
+        } finally {
+            riotBusy = false
+            await refreshStatus()
+        }
     }
 
     // a development key works for 24 hours after Riot issues it; the age ticks while the page is open
@@ -601,21 +614,29 @@
                         <p class="small muted">
                             The full match data (every player's rune shards, when items were bought) comes from Riot's API.
                             Get a key at <button class="textlink" on:click={() => openUrl("https://developer.riotgames.com/")}>developer.riotgames.com</button>.
-                            A development key lasts 24 hours, so paste a fresh one when it runs out.
+                            A development key lasts 24 hours, so paste a fresh one when it runs out; a personal or
+                            production key doesn't expire.
                         </p>
-                        <div class="field">
-                            <label for="yt-riot-key">API key</label>
-                            <input id="yt-riot-key" class="input" type="password" bind:value={riotKey}
-                                   placeholder={status.hasRiotKey ? "saved (paste a new key to replace it)" : "RGAPI-…"} />
-                        </div>
-                        <div class="cluster">
-                            <button class="btn" on:click={saveRiotKey} disabled={!riotKey.trim()}><KeyRound size={16} aria-hidden="true" />Check and save</button>
-                            {#if status.hasRiotKey}
-                                <button class="btn btn-danger" on:click={() => { riotKey = ""; run(() => youtubeSaveRiotKey("")) }}>
-                                    <Trash2 size={16} aria-hidden="true" />Remove
+                        <form class="stack" on:submit|preventDefault={() => saveRiotKey(riotKey)}>
+                            <div class="field">
+                                <label for="yt-riot-key">API key</label>
+                                <input id="yt-riot-key" class="input" type="password" bind:value={riotKey} disabled={riotBusy}
+                                       autocomplete="off" spellcheck="false"
+                                       placeholder={status.hasRiotKey ? "saved (paste a new key to replace it)" : "RGAPI-…"} />
+                            </div>
+                            <div class="cluster">
+                                <button class="btn" type="submit" disabled={!riotKey.trim() || riotBusy}>
+                                    {#if riotBusy}<LoaderCircle size={16} class="spin" aria-hidden="true" />Checking with Riot…{:else}<KeyRound size={16} aria-hidden="true" />Check and save{/if}
                                 </button>
-                            {/if}
-                        </div>
+                                {#if status.hasRiotKey}
+                                    <button class="btn btn-danger" type="button" disabled={riotBusy} on:click={() => saveRiotKey("")}>
+                                        <Trash2 size={16} aria-hidden="true" />Remove
+                                    </button>
+                                {/if}
+                            </div>
+                        </form>
+                        {#if riotError}<div class="notice error pre" role="alert"><CircleX size={16} aria-hidden="true" /><span>{riotError}</span></div>{/if}
+                        {#if riotNotice}<div class="notice ok pre" role="status"><CircleCheck size={16} aria-hidden="true" /><span>{riotNotice}</span></div>{/if}
                     </div>
                 {/if}
             </div>

@@ -14,6 +14,7 @@ use crate::application::features::auto_pick_ban::draft_pick_strategy::{
     DraftPickStrategy, PickConditions,
 };
 use crate::application::features::auto_pick_ban::feature::AutoPickBanFeature;
+use crate::application::features::auto_pick_ban::pick_preview::PickPreview;
 use crate::application::features::auto_pick_ban::priority_ban_strategy::PriorityBanStrategy;
 use crate::application::features::dodge_timer::feature::DodgeTimerFeature;
 use crate::application::features::dodge_timer::service::DodgeTimerService;
@@ -65,6 +66,7 @@ impl FeatureRegistry {
         hud: Arc<HudService>,
         review: Arc<ReviewService>,
         lobby_reveal: Arc<LobbyRevealService>,
+        pick_preview: Arc<PickPreview>,
     ) -> Self {
         let mut map = HashMap::<FeatureId, Arc<dyn Feature>>::new();
 
@@ -82,17 +84,24 @@ impl FeatureRegistry {
             pick_conditions.clone(),
             traits,
         ));
+        pick_preview.attach(pick_strategy.clone());
         let ban_strategy = Arc::new(PriorityBanStrategy::new(
             ban_prefs.clone(),
             pick_strategy.clone(),
             pick_prefs.clone(),
         ));
 
-        let hoverer: Arc<dyn HovererPort> =
-            Arc::new(ChampionHoverer::new(lcu_api.clone(), pick_strategy.clone()));
+        let hoverer: Arc<dyn HovererPort> = Arc::new(ChampionHoverer::new(
+            lcu_api.clone(),
+            pick_strategy.clone(),
+            lobby_reveal.clone(),
+        ));
 
-        let picker: Arc<dyn PickerPort> =
-            Arc::new(ChampionPicker::new(lcu_api.clone(), pick_strategy.clone()));
+        let picker: Arc<dyn PickerPort> = Arc::new(ChampionPicker::new(
+            lcu_api.clone(),
+            pick_strategy.clone(),
+            lobby_reveal.clone(),
+        ));
 
         let banner: Arc<dyn BannerPort> =
             Arc::new(ChampionBanner::new(lcu_api.clone(), ban_strategy.clone()));
@@ -154,6 +163,7 @@ impl FeatureRegistry {
                 pick_conditions.clone(),
                 ban_prefs.clone(),
                 resolver.clone(),
+                lcu_api.clone(),
             )),
         );
 
@@ -186,7 +196,11 @@ impl FeatureRegistry {
 
         map.insert(
             FeatureId::LobbyReveal,
-            Arc::new(LobbyRevealFeature::new(league_pub.clone(), lobby_reveal)),
+            Arc::new(LobbyRevealFeature::new(
+                league_pub.clone(),
+                lobby_reveal,
+                pick_preview,
+            )),
         );
 
         Self { map }

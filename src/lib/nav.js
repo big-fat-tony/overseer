@@ -24,7 +24,7 @@ export const NAV = [
         items: [
             { href: "/pool", label: "Champion pool", icon: "Users" },
             { href: "/features/MatchReady", label: "Accept match", icon: "CircleCheckBig", feature: "MatchReady" },
-            { href: "/features/LobbyReveal", label: "Lobby reveal", icon: "UserSearch", feature: "LobbyReveal" },
+            { href: "/features/LobbyReveal", label: "Champion select", icon: "UserSearch", feature: "LobbyReveal" },
             { href: "/features/DodgeTimer", label: "Dodge timer", icon: "Timer", feature: "DodgeTimer" },
             { href: "/features/AutoPickBan", label: "Pick & ban", icon: "Swords", feature: "AutoPickBan" },
             { href: "/features/RunePicker", label: "Runes", icon: "Hexagon", feature: "RunePicker" },

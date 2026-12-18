@@ -135,6 +135,7 @@ mod tests {
             my_pick,
             pickable: None,
             allies: vec![],
+            ..Default::default()
         }
     }
 

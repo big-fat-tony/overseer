@@ -1,12 +1,11 @@
-// The champion pool: which champions it holds, your record on each, and how they cover the four
-// lane types.
+// The champion pool: which champions it holds, your record on each, and their pick ratings.
 
 import {
     getFeatureSettings, defaultPickConditions, listMatchStats, listChampions, listRunePages, listItemBuilds,
     youtubeRecordings,
 } from "$lib/commands.js"
 import { championKey } from "$lib/championArt.js"
-import { LANES, DEFAULT_LANE_SCORES } from "./lanes.js"
+import { mergeRatings, savedRatings } from "./ratings.js"
 
 /** The pick list the pool is: AutoPickBan's bottom role. */
 export const POOL_ROLE = "bottom"
@@ -39,27 +38,21 @@ export async function loadPool({ withSetup = false, withRecordings = false } = {
     const picks = settings.pickPreferences?.[POOL_ROLE] ?? []
     const pool = picks.length ? [...picks] : mostPlayed(records, names)
 
-    // Lane scores: saved conditions replace the defaults as a whole (as in the Rust side); until
-    // any are saved, the backend's defaults, else the JS copy of them.
-    const saved = settings.pickConditions
+    // Ratings: saved champions replace their default entry, the rest keep the backend's defaults.
     const defaults = ok(d, null)
-    /** @type {Record<string, any> | null} */
-    let conditions = null
-    if (saved) conditions = saved[POOL_ROLE] ?? {}
-    else if (defaults) conditions = defaults[POOL_ROLE] ?? {}
-    /** @type {Record<string, Record<string, number>>} */
-    const laneScores = {}
-    for (const name of pool) {
-        laneScores[name] = conditions ? conditions[name]?.lane ?? {} : DEFAULT_LANE_SCORES[name] ?? {}
-    }
+    const saved = savedRatings(settings.pickConditions?.[POOL_ROLE])
+    const ratings = mergeRatings(defaults?.[POOL_ROLE], saved)
 
     return {
         pool,
         /** "picks": the bottom pick list; "played": most played bottom champions; "none". */
         poolSource: picks.length ? "picks" : pool.length ? "played" : "none",
-        laneScores,
-        /** "settings": saved draft conditions; "defaults": the backend's; "builtin": lanes.js. */
-        laneSource: saved ? "settings" : defaults ? "defaults" : "builtin",
+        /** Champion name -> Rating (defaults with the saved edits over them). */
+        ratings,
+        /** Pool champions whose rating is edited in the settings. */
+        edited: pool.filter((name) => name in saved),
+        /** False when the backend's defaults didn't load: only edited champions are rated. */
+        hasDefaults: !!defaults,
         settings,
         records,
         names,
@@ -109,34 +102,6 @@ export function recordOf(games) {
         avg: games.length ? { kills: k / games.length, deaths: d / games.length, assists: a / games.length } : null,
         csPerMin: minutes > 0 ? cs / minutes : null,
     }
-}
-
-/**
- * The coverage grid: per lane type, each pool champion's score, the best one (only when it scores
- * above 0) and whether it's a gap (no champion above 0).
- * @param {string[]} pool
- * @param {Record<string, Record<string, number>>} laneScores
- */
-export function coverage(pool, laneScores) {
-    return LANES.map((lane) => {
-        const scores = pool.map((champion) => ({ champion, value: laneScores[champion]?.[lane.key] ?? 0 }))
-        const top = Math.max(...scores.map((s) => s.value), -Infinity)
-        return {
-            ...lane,
-            scores,
-            best: top > 0 ? scores.filter((s) => s.value === top).map((s) => s.champion) : [],
-            gap: !(top > 0),
-        }
-    })
-}
-
-/** A champion's best and worst lane types, or null for each when all its scores are equal. */
-export function bestWorstLanes(/** @type {Record<string, number>} */ scores) {
-    const values = LANES.map((l) => ({ ...l, value: scores?.[l.key] ?? 0 }))
-    const max = Math.max(...values.map((v) => v.value))
-    const min = Math.min(...values.map((v) => v.value))
-    if (max === min) return { best: null, worst: null }
-    return { best: values.find((v) => v.value === max), worst: values.find((v) => v.value === min) }
 }
 
 /**

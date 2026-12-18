@@ -12,7 +12,7 @@ describe("dodge penalty", () => {
         expect(s.lockedUntil).toBeNull()
     })
 
-    it("escalates within a day and steps down a level per day", () => {
+    it("escalates within a day and is clean a day after the last dodge", () => {
         const dodges = [{ at: t0, queueId: 420 }, { at: t0 + 2 * HOUR, queueId: 420 }]
         const { counted } = replay(dodges)
         expect(counted.map((d) => [d.level, d.lp])).toEqual([[1, 5], [2, 15]])
@@ -21,12 +21,11 @@ describe("dodge penalty", () => {
         const s = dodgeStatus(dodges, t0 + 3 * HOUR)
         expect(s.level).toBe(2)
         expect(s.next).toEqual({ lockoutMin: 720, lp: 15 })
-        expect(s.dropsAt).toBe(t0 + DAY) // timer 48 h from t0, level 1 from 24 h
-        expect(s.cleanAt).toBe(t0 + 2 * DAY)
+        expect(s.cleanAt).toBe(t0 + 2 * HOUR + DAY) // 24 h after the last dodge, not 48
         expect(s.lastDay).toEqual({ count: 2, lp: 20 })
 
-        expect(dodgeStatus(dodges, t0 + DAY + HOUR).level).toBe(1)
-        expect(dodgeStatus(dodges, t0 + 2 * DAY).level).toBe(0)
+        expect(dodgeStatus(dodges, t0 + DAY + HOUR).level).toBe(2)
+        expect(dodgeStatus(dodges, t0 + DAY + 2 * HOUR).level).toBe(0)
     })
 
     it("a dodge a day apart stays at level 1", () => {

@@ -277,6 +277,7 @@ function esc(s) {
 function thumb() {
   const T = G.thumb || {};
   const win = T.result ? T.result === 'Win' : me.win;
+  const remake = T.result === 'Remake';
   const [kk, d, a] = me.kda;
   // the LP change, green or red
   const lp = T.lp ? `<b style="color:${T.lp.startsWith('+') ? 'var(--ahead)' : T.lp.startsWith('-') || T.lp.startsWith('−') ? 'var(--behind)' : 'var(--muted)'}">${T.lp}</b>` : '';
@@ -287,7 +288,7 @@ function thumb() {
     ${me.champion.splash ? `<img class="splash" src="${me.champion.splash}">` : ''}
     <div class="shade"></div>
     <div class="col">
-      <div class="result" style="background:${win ? 'var(--ahead)' : 'var(--behind)'}">${win ? 'VICTORY' : 'DEFEAT'}</div>${T.alt ? `<div class="alt"><b>ALT</b>${esc(T.alt)}</div>` : ''}
+      <div class="result" style="background:${remake ? 'var(--muted)' : win ? 'var(--ahead)' : 'var(--behind)'}">${remake ? 'REMAKE' : win ? 'VICTORY' : 'DEFEAT'}</div>${T.alt ? `<div class="alt"><b>ALT</b>${esc(T.alt)}</div>` : ''}
       <div class="champ">${me.champion.name}</div>
       ${opp ? `<div class="vs">vs <img class="round" src="${opp.champion.icon}"><b>${opp.champion.name}</b></div>` : ''}
     </div>

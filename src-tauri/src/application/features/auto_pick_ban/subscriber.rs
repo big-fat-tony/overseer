@@ -6,8 +6,15 @@ use std::sync::{Arc, Mutex};
 use tokio::task;
 use tokio::time::{sleep, Duration};
 
+use crate::application::features::auto_pick_ban::pick_order_swap::{
+    request, swap_to_request, Asked,
+};
+use crate::application::features::auto_pick_ban::secondary_role::{session_key, SecondaryRole};
+use crate::application::features::auto_pick_ban::support_intel;
 use crate::domain::events::{EventType, LeagueEvent};
-use crate::domain::ports::{BannerPort, HovererPort, LeagueEventSubscriber, PickerPort};
+use crate::domain::ports::{
+    BannerPort, HovererPort, LcuApiPort, LeagueEventSubscriber, PickerPort,
+};
 
 use crate::domain::champ_select::models::{ChampSelectSessionPayload, CsAction};
 
@@ -33,6 +40,10 @@ enum HoverGate {
 /// timer out.
 const SAFETY_MS: i64 = 3000;
 
+/// On the player's second position, the pick waits until this close to the end of the turn,
+/// so a swap can still happen.
+const LATE_LOCK_MS: i64 = 2000;
+
 /// How long to wait before acting: the delay, but never past the turn's end less a margin.
 pub fn wait_ms(delay_ms: u64, time_left_ms: Option<i64>) -> u64 {
     match time_left_ms {
@@ -51,6 +62,11 @@ pub struct AutoPickBanSubscriber {
     /// Actions waiting out their delay.
     waiting: Arc<Mutex<HashSet<i64>>>,
     hover_gate: Arc<Mutex<HoverGate>>,
+    secondary: Arc<SecondaryRole>,
+    lcu: Arc<dyn LcuApiPort>,
+    /// The champ select whose chat is being read.
+    chat_key: Arc<Mutex<String>>,
+    swaps: Arc<Asked>,
 }
 
 impl AutoPickBanSubscriber {
@@ -59,6 +75,8 @@ impl AutoPickBanSubscriber {
         picker: Arc<dyn PickerPort>,
         banner: Arc<dyn BannerPort>,
         delays: Arc<PickBanDelays>,
+        secondary: Arc<SecondaryRole>,
+        lcu: Arc<dyn LcuApiPort>,
     ) -> Arc<Self> {
         Arc::new(Self {
             hoverer,
@@ -68,7 +86,63 @@ impl AutoPickBanSubscriber {
             latest: Arc::new(Mutex::new(None)),
             waiting: Arc::new(Mutex::new(HashSet::new())),
             hover_gate: Arc::new(Mutex::new(HoverGate::Closed)),
+            secondary,
+            lcu,
+            chat_key: Arc::new(Mutex::new(String::new())),
+            swaps: Arc::new(Asked::default()),
         })
+    }
+
+    /// Once per champ select: reads its chat every second for what our support says they play,
+    /// until the champ select ends.
+    fn watch_chat(&self, key: &str) {
+        {
+            let mut k = self.chat_key.lock().unwrap();
+            if key.is_empty() || *k == key {
+                return;
+            }
+            *k = key.to_string();
+        }
+        let (lcu, latest, key) = (self.lcu.clone(), self.latest.clone(), key.to_string());
+        task::spawn(async move {
+            let mut seen = HashSet::new();
+            // a champ select lasts a few minutes at most
+            for _ in 0..600 {
+                let now = latest.lock().unwrap().clone();
+                let Some(now) = now.filter(|v| session_key(v) == key) else {
+                    break;
+                };
+                let Ok(s) = serde_json::from_value::<ChampSelectSessionPayload>(now) else {
+                    break;
+                };
+                if !matches!(s.timer.phase.as_str(), "PLANNING" | "BAN_PICK") {
+                    break;
+                }
+                support_intel::read_chat(lcu.as_ref(), &s, &mut seen).await;
+                sleep(Duration::from_secs(1)).await;
+            }
+        });
+    }
+
+    /// Once per champ select: asks our support to swap pick order when they pick after us and
+    /// we don't know yet what they play.
+    fn ask_pick_order_swap(&self, key: &str, session: &Value, parsed: &ChampSelectSessionPayload) {
+        if support_intel::support_known(parsed) {
+            return;
+        }
+        let Some(id) = swap_to_request(session) else {
+            return;
+        };
+        if key.is_empty() || !self.swaps.first_time(key) {
+            return;
+        }
+        let lcu = self.lcu.clone();
+        task::spawn(async move {
+            info!("[APB] Asking our support to swap pick order (swap {id})");
+            if let Err(e) = request(lcu.as_ref(), id).await {
+                log::warn!("[APB] Couldn't ask for a pick order swap: {e}");
+            }
+        });
     }
 }
 
@@ -113,11 +187,29 @@ impl LeagueEventSubscriber for AutoPickBanSubscriber {
         let latest = Arc::clone(&self.latest);
         let waiting = Arc::clone(&self.waiting);
         let hover_gate = Arc::clone(&self.hover_gate);
+        let secondary = Arc::clone(&self.secondary);
+        let key = session_key(source);
+        support_intel::on_session(&key);
+        self.watch_chat(&key);
+        self.ask_pick_order_swap(&key, source, &session);
+        let assigned = assigned_position(&session);
+        let support_hovered = support_hovered(&session);
 
         if session.timer.phase != "PLANNING" {
             *self.hover_gate.lock().unwrap() = HoverGate::Closed;
         }
         task::spawn(async move {
+            secondary.on_session(&key, &assigned).await;
+            {
+                // in its own task: the three lines take a couple of seconds to send
+                let secondary = Arc::clone(&secondary);
+                let (key, assigned) = (key.clone(), assigned.clone());
+                task::spawn(async move {
+                    secondary
+                        .ask_support(&key, &assigned, support_hovered)
+                        .await
+                });
+            }
             let phase = session.timer.phase.as_str();
             info!("[APB] Phase = {}", phase);
 
@@ -186,6 +278,63 @@ impl LeagueEventSubscriber for AutoPickBanSubscriber {
                             "ban" => delays.ban_ms.load(Ordering::SeqCst),
                             _ => 0,
                         };
+                        // On bot, the pick waits for our support's pillar: their hover, their
+                        // chat, or the player's override in Overseer.
+                        let for_support = |s: &ChampSelectSessionPayload| {
+                            resolve_role(s).as_deref() == Some("bottom")
+                                && !support_intel::support_known(s)
+                        };
+                        let late = action.action_type == "pick"
+                            && (secondary.is_secondary_now(&key) || for_support(&session))
+                            && session.timer.adjustedTimeLeftInPhase.is_some();
+                        if late {
+                            let id = action.id;
+                            if !waiting.lock().unwrap().insert(id) {
+                                return;
+                            }
+                            let left = session.timer.adjustedTimeLeftInPhase.unwrap_or(0);
+                            let deadline = tokio::time::Instant::now()
+                                + Duration::from_millis((left - LATE_LOCK_MS).max(0) as u64);
+                            info!(
+                                "[APB] Waiting for a swap or our support's pick, locking in with {} ms left at the latest",
+                                LATE_LOCK_MS
+                            );
+                            // until the last moment, until a swap puts us on our main role, and
+                            // until we know what our support plays
+                            let mut now_session = None;
+                            loop {
+                                let waiting_for_support = now_session
+                                    .as_ref()
+                                    .map_or(for_support(&session), for_support);
+                                if tokio::time::Instant::now() >= deadline
+                                    || !(secondary.is_secondary_now(&key) || waiting_for_support)
+                                {
+                                    break;
+                                }
+                                sleep(Duration::from_millis(500)).await;
+                                now_session = latest.lock().unwrap().clone().and_then(|v| {
+                                    serde_json::from_value::<ChampSelectSessionPayload>(v).ok()
+                                });
+                                if let Some(now) = &now_session {
+                                    secondary.on_session(&key, &assigned_position(now)).await;
+                                }
+                            }
+                            waiting.lock().unwrap().remove(&id);
+                            let now = latest.lock().unwrap().clone().and_then(|v| {
+                                serde_json::from_value::<ChampSelectSessionPayload>(v).ok()
+                            });
+                            let Some(now) = now else { return };
+                            let Some(action) = find_active_action(&now).filter(|a| a.id == id)
+                            else {
+                                info!("[APB] Turn {} is over or already done", id);
+                                return;
+                            };
+                            match resolve_role(&now) {
+                                Some(role) => act(&picker, &banner, &now, action, &role).await,
+                                None => info!("[APB] No role resolved"),
+                            }
+                            return;
+                        }
                         if delay == 0 {
                             match resolve_role(&session) {
                                 Some(role) => act(&picker, &banner, &session, action, &role).await,
@@ -245,6 +394,30 @@ fn find_active_action(s: &ChampSelectSessionPayload) -> Option<&CsAction> {
         }
     }
     None
+}
+
+/// The player's position as champ select gives it ("BOTTOM"), or "".
+fn assigned_position(s: &ChampSelectSessionPayload) -> String {
+    s.myTeam
+        .iter()
+        .find(|p| p.cellId == s.localPlayerCellId)
+        .and_then(|p| p.assignedPosition.clone())
+        .unwrap_or_default()
+}
+
+/// Whether a teammate on support has a champion hovered or locked. Also true when no
+/// teammate is on support (a mode without positions): nobody to ask.
+fn support_hovered(s: &ChampSelectSessionPayload) -> bool {
+    let mut supports = s.myTeam.iter().filter(|p| {
+        p.cellId != s.localPlayerCellId
+            && p.assignedPosition
+                .as_deref()
+                .is_some_and(|a| a.eq_ignore_ascii_case("utility"))
+    });
+    match supports.next() {
+        None => true,
+        Some(p) => p.championId != 0 || p.championPickIntent != 0,
+    }
 }
 
 fn resolve_role(s: &ChampSelectSessionPayload) -> Option<String> {

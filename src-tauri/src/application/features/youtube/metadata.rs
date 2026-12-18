@@ -53,6 +53,7 @@ fn result_word(r: Option<&str>) -> Option<&'static str> {
     match r {
         Some("Win") => Some("Victory"),
         Some("Lose") => Some("Defeat"),
+        Some("Remake") => Some("Remake"),
         _ => None,
     }
 }

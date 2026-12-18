@@ -1,4 +1,4 @@
-use crate::application::features::auto_pick_ban::ban_pick_request::BanPickRequest;
+use crate::application::features::auto_pick_ban::ban_pick_request::{Ally, BanPickRequest};
 use crate::domain::champ_select::decision::Decision;
 use crate::domain::champ_select::models::{ChampSelectSessionPayload, CsAction};
 use crate::domain::champ_select::traits::Traits;
@@ -8,6 +8,23 @@ use anyhow::Result;
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
+
+/// Guesses teammates' champions before they hover one (from the lobby reveal).
+pub trait AllyPredictionPort: Send + Sync {
+    /// For teammates in `session` without a champion, the champion each most likely plays,
+    /// leaving out `taken`.
+    fn predict(
+        &self,
+        session: &ChampSelectSessionPayload,
+        taken: &std::collections::HashSet<i32>,
+    ) -> Vec<Ally>;
+
+    /// What our support has played lately, as (champion id, games), most played first; empty
+    /// when they aren't known. Tells which kind of support they will likely play.
+    fn support_history(&self, _session: &ChampSelectSessionPayload) -> Vec<(i32, u32)> {
+        Vec::new()
+    }
+}
 
 pub trait LeagueEventPublisherPort: Send + Sync {
     fn subscribe(&self, subscriber: Arc<dyn LeagueEventSubscriber>);

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::application::features::auto_pick_ban::pick_preview::PickPreview;
 use crate::application::features::lobby_reveal::service::LobbyRevealService;
 use crate::domain::events::{EventType, LeagueEvent};
 use crate::domain::feature::{Feature, FeatureId};
@@ -7,17 +8,30 @@ use crate::domain::ports::{LeagueEventPublisherPort, LeagueEventSubscriber};
 
 struct GameflowSubscriber {
     service: Arc<LobbyRevealService>,
+    preview: Arc<PickPreview>,
 }
 
 impl LeagueEventSubscriber for GameflowSubscriber {
     fn on_event(&self, event: &LeagueEvent) {
-        if event.event_type == EventType::GameflowSession {
-            self.service.on_gameflow_session(&event.data);
+        match event.event_type {
+            EventType::GameflowSession => {
+                let phase = event.data.get("phase").and_then(|p| p.as_str());
+                if phase != Some("ChampSelect") {
+                    self.preview.clear();
+                }
+                self.service.on_gameflow_session(&event.data)
+            }
+            EventType::ChampSelectSession => {
+                self.service.on_champ_select(&event.data);
+                self.preview.on_champ_select(&event.data);
+            }
+            _ => {}
         }
     }
 }
 
-/// Names the players in champ select, ranked included, with their rank and recent form.
+/// Champ select at a glance: the players, ranked included, with their rank and recent form,
+/// and what Overseer would pick for us right now.
 pub struct LobbyRevealFeature {
     league_pub: Arc<dyn LeagueEventPublisherPort>,
     service: Arc<LobbyRevealService>,
@@ -28,11 +42,13 @@ impl LobbyRevealFeature {
     pub fn new(
         league_pub: Arc<dyn LeagueEventPublisherPort>,
         service: Arc<LobbyRevealService>,
+        preview: Arc<PickPreview>,
     ) -> Self {
         Self {
             league_pub,
             subscriber: Arc::new(GameflowSubscriber {
                 service: service.clone(),
+                preview,
             }),
             service,
         }
@@ -45,7 +61,7 @@ impl Feature for LobbyRevealFeature {
     }
 
     fn display_name(&self) -> String {
-        "Lobby Reveal".into()
+        "Champion Select".into()
     }
 
     fn enable(&self) {

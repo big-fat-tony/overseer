@@ -136,13 +136,33 @@ pub struct HudCards {
     pub phase: String,
     /// Shown from the settings page, not by a game.
     pub dry_run: bool,
+    /// Our attack range against the enemy marksman's, when we play a marksman.
+    pub range: Option<RangeDuel>,
+}
+
+/// One champion's base attack range.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChampRange {
+    pub champion: String,
+    pub range: u32,
+}
+
+/// Our attack range and the enemy marksman's (unknown until they lock one).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RangeDuel {
+    pub own: ChampRange,
+    pub enemy: Option<ChampRange>,
 }
 
 impl HudCards {
+    /// Anything to show: a card, or the attack ranges.
     pub fn has_any(&self) -> bool {
-        ["own", "allySupport", "enemyAdc", "enemySupport"]
-            .iter()
-            .any(|c| self.has_card(c))
+        self.range.is_some()
+            || ["own", "allySupport", "enemyAdc", "enemySupport"]
+                .iter()
+                .any(|c| self.has_card(c))
     }
 
     /// `card` is a box name: own, allySupport, enemyAdc or enemySupport.
@@ -229,6 +249,7 @@ impl HudNotes {
             plan: None,
             phase: "lane".into(),
             dry_run: false,
+            range: None,
         };
         cards.plan = self.plan(&cards, ally_support, enemy_support);
         cards

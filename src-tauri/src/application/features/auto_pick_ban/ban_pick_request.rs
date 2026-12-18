@@ -1,3 +1,4 @@
+use crate::application::features::auto_pick_ban::support_intel::Known;
 use crate::domain::champ_select::models::ChampSelectSessionPayload;
 use crate::domain::ports::LcuApiPort;
 use std::collections::HashSet;
@@ -21,8 +22,15 @@ pub struct BanPickRequest {
     /// Champions the player may pick (owned or free this week). `None` when the client
     /// couldn't be asked; then nothing is filtered out.
     pub pickable: Option<HashSet<i32>>,
-    /// Teammates other than the player who have a champion locked or hovered.
+    /// Teammates other than the player who have a champion locked or hovered, plus guesses for
+    /// the others (see `predicted`).
     pub allies: Vec<Ally>,
+    /// The positions whose ally in `allies` is a guess from the lobby reveal, not a hover.
+    pub predicted: HashSet<String>,
+    /// What our support has played lately, as (champion id, games); empty when unknown.
+    pub support_history: Vec<(i32, u32)>,
+    /// Our support's pillar as the player set it in Overseer or the support said in chat.
+    pub support_said: Option<Known>,
 }
 
 impl BanPickRequest {
@@ -112,7 +120,47 @@ impl BanPickRequest {
             my_pick,
             pickable: None,
             allies,
+            predicted: HashSet::new(),
+            support_history: Vec::new(),
+            support_said: None,
         }
+    }
+
+    /// Adds what the player set in Overseer or the support said in chat about their pillar.
+    pub fn with_support_said(mut self) -> Self {
+        self.support_said = crate::application::features::auto_pick_ban::support_intel::known();
+        self
+    }
+
+    /// Adds a guessed champion for each teammate who hasn't hovered one, so the pick can plan
+    /// around what they will probably play.
+    pub fn with_predicted(
+        mut self,
+        session: &ChampSelectSessionPayload,
+        predictor: &dyn crate::domain::ports::AllyPredictionPort,
+    ) -> Self {
+        let taken: HashSet<i32> = self
+            .banned
+            .iter()
+            .chain(&self.my_team)
+            .chain(&self.their_team)
+            .chain(&self.intended_picks)
+            .copied()
+            .collect();
+        let predicted = predictor.predict(session, &taken);
+        for p in predicted {
+            if !self.allies.iter().any(|a| a.position == p.position) {
+                log::info!(
+                    "[BanPickRequest] Predicting champion {} for our {} (lobby reveal)",
+                    p.champion_id,
+                    p.position
+                );
+                self.predicted.insert(p.position.clone());
+                self.allies.push(p);
+            }
+        }
+        self.support_history = predictor.support_history(session);
+        self
     }
 
     /// Asks the client which champions the player can pick right now.
@@ -233,6 +281,47 @@ mod tests {
     fn allies_without_a_champion_and_the_player_are_left_out() {
         let s = session(vec![], 0);
         assert!(BanPickRequest::from_session(&s, "bottom").allies.is_empty());
+    }
+
+    struct Guess(Vec<Ally>);
+    impl crate::domain::ports::AllyPredictionPort for Guess {
+        fn predict(&self, _: &ChampSelectSessionPayload, taken: &HashSet<i32>) -> Vec<Ally> {
+            self.0
+                .iter()
+                .filter(|a| !taken.contains(&a.champion_id))
+                .cloned()
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_guess_fills_in_a_teammate_without_a_hover_only() {
+        let guess = Guess(vec![
+            Ally {
+                position: "jungle".into(),
+                champion_id: 64,
+            },
+            Ally {
+                position: "utility".into(),
+                champion_id: 89,
+            },
+        ]);
+        // the jungler hovers Amumu: that beats the guess
+        let s = session(vec![], 32);
+        let r = BanPickRequest::from_session(&s, "bottom").with_predicted(&s, &guess);
+        assert_eq!(
+            r.allies,
+            vec![
+                Ally {
+                    position: "jungle".into(),
+                    champion_id: 32
+                },
+                Ally {
+                    position: "utility".into(),
+                    champion_id: 89
+                },
+            ]
+        );
     }
 
     #[test]

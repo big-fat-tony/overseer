@@ -71,7 +71,7 @@
                        on:change={(e) => saveSetting("ignorePickConditions", e.currentTarget.checked)} />
                 <span class="force-text">
                     <span class="force-title">Force list order</span>
-                    <span class="field-help">Pick the first free champion in your list and ignore the draft conditions.</span>
+                    <span class="field-help">Pick the first free champion in your list and ignore the pick ratings.</span>
                 </span>
             </label>
 

@@ -6,12 +6,12 @@
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
     import { splashUrl, tileUrl } from "$lib/championArt.js"
     import { recordingFor } from "$lib/videos/match.js"
-    import { TRADE_STYLE } from "$lib/pool/lanes.js"
+    import { TRADE_STYLE } from "$lib/pool/trade.js"
     import { supportGuide } from "$lib/pool/supports.js"
     import {
-        loadPool, gamesOn, recordOf, bestWorstLanes, supportRecords, championFromSlug, assignedTo, pickEntries,
-        pct, signed,
+        loadPool, gamesOn, recordOf, supportRecords, championFromSlug, assignedTo, pickEntries, pct,
     } from "$lib/pool/pool.js"
+    import { bestWorstPillars, tierOf } from "$lib/pool/ratings.js"
     import {
         Users, ArrowLeft, Play, ChevronRight, Hexagon, Backpack, Swords, Plus, ChartColumn, HeartHandshake,
         Info, TrendingUp, TrendingDown, ArrowRight,
@@ -29,7 +29,7 @@
     $: champion = data ? championFromSlug(slug, [...data.pool, ...data.names.values()]) : null
     $: games = data && champion ? gamesOn(data.records, data.names, champion) : []
     $: rec = recordOf(games)
-    $: lanes = data && champion ? bestWorstLanes(data.laneScores[champion] ?? {}) : { best: null, worst: null }
+    $: pillars = data && champion ? bestWorstPillars(data.ratings[champion]) : { best: null, worst: null }
     $: inPool = !!(data && champion && data.pool.includes(champion))
     $: guide = champion ? supportGuide(champion) : null
     $: duo = data ? supportRecords(games, data.names) : { with: [], against: [] }
@@ -88,14 +88,14 @@
                         </span>
                     {/if}
                     {#if rec.csPerMin != null}<span class="chip">{fixed(rec.csPerMin)} CS/min</span>{/if}
-                    {#if lanes.best}
-                        <span class="chip win" title="Best lane type (our support vs theirs)">
-                            <TrendingUp size={14} aria-hidden="true" />{lanes.best.label} {signed(lanes.best.value)}
+                    {#if pillars.best}
+                        <span class="chip win" title="Best kind of support (pick rating)">
+                            <TrendingUp size={14} aria-hidden="true" />With {pillars.best.label.toLowerCase()} {tierOf(pillars.best.value)} {pillars.best.value}
                         </span>
                     {/if}
-                    {#if lanes.worst}
-                        <span class="chip loss" title="Worst lane type (our support vs theirs)">
-                            <TrendingDown size={14} aria-hidden="true" />{lanes.worst.label} {signed(lanes.worst.value)}
+                    {#if pillars.worst}
+                        <span class="chip loss" title="Worst kind of support (pick rating)">
+                            <TrendingDown size={14} aria-hidden="true" />With {pillars.worst.label.toLowerCase()} {tierOf(pillars.worst.value)} {pillars.worst.value}
                         </span>
                     {/if}
                 </div>

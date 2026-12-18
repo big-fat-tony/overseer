@@ -9,7 +9,6 @@
     export let compact = false
 
     $: s = dodgeStatus(dodges, now)
-    $: dropsAt = s.dropsAt ?? now
     $: cleanAt = s.cleanAt ?? now
     const when = (/** @type {number} */ ms) =>
         new Date(ms).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })
@@ -33,7 +32,6 @@
     </div>
     {#if s.level}
         <p class="meta">
-            {#if s.level > 1}Drops to level {s.level - 1} in {leftText(dropsAt - now)} ({when(dropsAt)}) ·{/if}
             clean in {leftText(cleanAt - now)} ({when(cleanAt)})
             {#if s.lastDay.count}· {s.lastDay.count} dodge{s.lastDay.count === 1 ? "" : "s"} in 24 h{#if s.lastDay.lp}, −{s.lastDay.lp} LP{/if}{/if}
         </p>

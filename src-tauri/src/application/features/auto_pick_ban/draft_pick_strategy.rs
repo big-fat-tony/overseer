@@ -1,12 +1,19 @@
-//! Picks from the role's champion pool by what the draft shows so far.
+//! Picks from the role's champion pool, support first.
 //!
-//! Each champion in the pool can have weights for a few draft conditions, plus scores against
-//! named enemies (lane matchups) and with named supports (synergy). The champion with the highest
-//! score is picked, and the pool's order breaks ties.
+//! Every champion we know about has a rating: a base, plus an offset for each kind of support
+//! ("pillar": engage, enchanter, other), plus offsets for supports a guide names. Our support's
+//! pillar decides most of the pick. The enemy bot lane and team comp only nudge the rating,
+//! within `ADJUST_CAP`. The pool is a filter: the best-rated free champion in it is picked, and
+//! the pool's order breaks ties.
+//!
+//! When we don't know what our support plays (or only by a guess we aren't sure of), the pick
+//! goes to the champion whose worst case is best: one that works with everything.
 
 use crate::application::features::auto_pick_ban::ban_pick_request::BanPickRequest;
 use crate::application::features::auto_pick_ban::champion_preferences::ChampionPreferences;
+use crate::application::features::auto_pick_ban::support_intel::Source;
 use crate::domain::champ_select::decision::{choose, no_decision, Decision};
+use crate::domain::champ_select::pillar::{listed, Pillar};
 use crate::domain::ports::{ChampionResolverPort, ChampionTraitsPort, PickingStrategy};
 use log::{info, warn};
 use serde::{Deserialize, Serialize};
@@ -15,245 +22,113 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
-/// What the draft shows so far, as counts.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub struct DraftSignals {
-    /// 1 when our support (locked or hovered) has lockdown to follow up on.
-    pub ally_cc_support: f64,
-    /// Teammates (locked or hovered) who stand in front.
-    pub ally_frontline: f64,
-    /// Enemies locked in who get onto the backline.
-    pub enemy_dive: f64,
-    /// Enemy tanks locked in.
-    pub enemy_tanks: f64,
-    /// 1 while no enemy marksman is locked in: we'd be picking blind.
-    pub blind: f64,
-    /// Whether our support engages (true) or pokes and sustains (false); None while unknown.
-    pub ally_engage: Option<bool>,
-    /// The same for the enemy support.
-    pub enemy_engage: Option<bool>,
-}
+/// The rating of a pillar a champion has no tier for (a little below C).
+pub const UNRATED: f64 = 1500.0;
+/// The most the enemy bot lane and team comp can move a rating, either way: two thirds of a
+/// tier (150), so they decide between neighbouring tiers but never jump two.
+pub const ADJUST_CAP: f64 = 100.0;
+/// A guess from the support's recent games counts as known from this share on.
+pub const CONFIDENT: f64 = 0.75;
+/// While unsure, pillars the support plays at least this share of the time are considered.
+pub const PLAUSIBLE: f64 = 0.2;
 
-/// The kinds of 2v2 lane, as "ours-theirs": what each support does.
-pub const LANES: [&str; 4] = [
-    "ranged-ranged",
-    "ranged-melee",
-    "melee-melee",
-    "melee-ranged",
-];
-
-impl DraftSignals {
-    /// The lane types still possible: one when both supports are known, two when one is,
-    /// none when neither is.
-    pub fn lanes(&self) -> Vec<String> {
-        if self.ally_engage.is_none() && self.enemy_engage.is_none() {
-            return Vec::new();
-        }
-        let sides = |e: Option<bool>| match e {
-            Some(true) => vec!["melee"],
-            Some(false) => vec!["ranged"],
-            None => vec!["ranged", "melee"],
-        };
-        let mut out = Vec::new();
-        for ours in sides(self.ally_engage) {
-            for theirs in sides(self.enemy_engage) {
-                out.push(format!("{ours}-{theirs}"));
-            }
-        }
-        out
-    }
-}
-
-/// How much each condition counts for or against one champion. Positive: wants more of it.
+/// One champion's rating, as the knowledge file and the settings give it. Names are as the
+/// client spells them.
 #[derive(Debug, Default, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct Weights {
-    pub ally_cc_support: f64,
-    pub ally_frontline: f64,
-    pub enemy_dive: f64,
-    pub enemy_tanks: f64,
-    pub blind: f64,
-    /// Enemy champion name -> score when they're locked in (lane matchups).
+pub struct Rating {
+    pub base: f64,
+    /// "engage" / "enchanter" / "other" -> offset from base. A missing pillar is `UNRATED`.
+    pub pillars: HashMap<String, f64>,
+    /// Our support's champion -> offset from base, replacing the pillar's when a guide names
+    /// that support.
+    pub supports: HashMap<String, f64>,
+    /// Enemy marksman or support -> points (lane matchups).
     pub vs: HashMap<String, f64>,
-    /// Our support's champion name -> score when they're locked or hovered (synergy).
-    pub with_support: HashMap<String, f64>,
-    /// Lane type ("ranged-melee": our ranged support vs their engage support) -> score.
-    /// While one support is unknown, the possible lane types' scores are averaged.
-    pub lane: HashMap<String, f64>,
+    /// Points per enemy champion that dives the backline.
+    pub enemy_dive: f64,
+    /// Points per enemy tank.
+    pub enemy_tanks: f64,
+    /// Where the numbers come from (wiki page or transcript names).
+    pub sources: Vec<String>,
 }
 
-impl Weights {
-    pub fn score(&self, s: &DraftSignals) -> f64 {
-        self.ally_cc_support * s.ally_cc_support
-            + self.ally_frontline * s.ally_frontline
-            + self.enemy_dive * s.enemy_dive
-            + self.enemy_tanks * s.enemy_tanks
-            + self.blind * s.blind
-            + self.lane_score(s)
-    }
-
-    fn lane_score(&self, s: &DraftSignals) -> f64 {
-        let lanes = s.lanes();
-        if lanes.is_empty() {
-            return 0.0;
+impl Rating {
+    /// The rating with a support of this pillar.
+    pub fn with(&self, pillar: Pillar) -> f64 {
+        match self.pillars.get(pillar.name()) {
+            Some(offset) => self.base + offset,
+            None => UNRATED,
         }
-        let sum: f64 = lanes.iter().filter_map(|l| self.lane.get(l)).sum();
-        sum / lanes.len() as f64
     }
 }
 
-/// `Weights` with the named champions turned into ids.
+/// role -> champion name -> rating.
+pub type ConditionNames = HashMap<String, HashMap<String, Rating>>;
+
+#[derive(Deserialize)]
+struct Knowledge {
+    champions: HashMap<String, Rating>,
+}
+
+/// The built-in ratings for bottom, from `pick_knowledge.json` (built from docs/wtl-wiki).
+pub fn default_conditions() -> ConditionNames {
+    let knowledge: Knowledge = serde_json::from_str(include_str!("pick_knowledge.json"))
+        .expect("pick_knowledge.json is valid");
+    HashMap::from([("bottom".to_string(), knowledge.champions)])
+}
+
+/// `Rating` with the named champions turned into ids.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Scoring {
-    pub weights: Weights,
+    pub rating: Rating,
+    pub supports: HashMap<i32, f64>,
     pub vs: HashMap<i32, f64>,
-    pub with_support: HashMap<i32, f64>,
 }
 
 impl Scoring {
-    /// The weights times the draft signals, plus the matchups and the support synergy.
-    pub fn score(&self, s: &DraftSignals, enemies: &[i32], support: Option<i32>) -> f64 {
-        let vs: f64 = enemies.iter().filter_map(|e| self.vs.get(e)).sum();
-        let with = support
-            .and_then(|id| self.with_support.get(&id))
-            .copied()
-            .unwrap_or(0.0);
-        self.weights.score(s) + vs + with
+    /// The rating with our support known: the named support's, else the pillar's.
+    pub fn with_support(&self, pillar: Pillar, champion: Option<i32>) -> f64 {
+        champion
+            .and_then(|c| self.supports.get(&c))
+            .map(|offset| self.rating.base + offset)
+            .unwrap_or_else(|| self.rating.with(pillar))
     }
 }
 
-/// role -> champion name -> weights, as settings give them.
-pub type ConditionNames = HashMap<String, HashMap<String, Weights>>;
-
-/// Lane type scores, in `LANES` order: ranged-ranged, ranged-melee, melee-melee, melee-ranged.
-fn lanes(values: [f64; 4]) -> HashMap<String, f64> {
-    LANES
-        .iter()
-        .zip(values)
-        .filter(|(_, v)| *v != 0.0)
-        .map(|(l, v)| (l.to_string(), v))
-        .collect()
+/// What we know of our support's pillar when deciding.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SupportRead {
+    /// Their hover or lock, the player's override, chat, or a confident guess.
+    Sure {
+        pillar: Pillar,
+        /// Their champion when it's their hover or lock: a guide may name it.
+        champion: Option<i32>,
+    },
+    /// A guess from their recent games that isn't sure enough: pillar -> share.
+    Odds(Vec<(Pillar, f64)>),
+    Unknown,
 }
 
-fn scores(tiers: &[(f64, &[&str])]) -> HashMap<String, f64> {
-    tiers
-        .iter()
-        .flat_map(|(score, names)| names.iter().map(move |n| (n.to_string(), *score)))
-        .collect()
-}
-
-/// Used until the settings name conditions of their own. Matchups and synergy are from Bot
-/// Lane Academy's Miss Fortune lane tier list and Yunara support tier list.
-pub fn default_conditions() -> ConditionNames {
-    let mf = Weights {
-        // Wants a CC support and frontline to ult behind; hates dive and tanks.
-        ally_cc_support: 2.0,
-        ally_frontline: 1.0,
-        enemy_dive: -2.0,
-        enemy_tanks: -1.0,
-        // A short trader: best where the lane is poke and short trades (a ranged support,
-        // above all into an engage support). Behind an engage support her CC weight counts.
-        lane: lanes([1.0, 2.0, 0.0, 0.0]),
-        // A counter-pick: hard into ult cancellers and all-ins, easy into short range.
-        vs: scores(&[
-            (
-                -3.0,
-                &[
-                    "Ashe",
-                    "Draven",
-                    "Kalista",
-                    "Tristana",
-                    "Yasuo",
-                    "Seraphine",
-                ],
-            ),
-            (
-                -1.0,
-                &["Corki", "Zeri", "Sivir", "Samira", "Kog'Maw", "Varus"],
-            ),
-            (
-                1.0,
-                &[
-                    "Caitlyn", "Aphelios", "Lucian", "Yunara", "Jinx", "Kai'Sa", "Jhin", "Senna",
-                ],
-            ),
-            (2.0, &["Ezreal", "Xayah", "Vayne", "Smolder", "Twitch"]),
-        ]),
-        ..Default::default()
-    };
-    let ashe = Weights {
-        // Safe blind pick; best with an enchanter and a frontline.
-        ally_cc_support: 1.0,
-        ally_frontline: 0.5,
-        blind: 1.0,
-        // Wins extended trades and all-ins: best behind an engage support.
-        lane: lanes([0.0, -1.0, 1.0, 1.0]),
-        with_support: scores(&[(1.0, &["Lulu", "Milio"])]),
-        ..Default::default()
-    };
-    let yunara = Weights {
-        // On-hit with long trades: the pick into tanks. Lives or dies by her support.
-        enemy_tanks: 2.0,
-        // Long fights with Q stacks: wants engage lanes, not poke lanes.
-        lane: lanes([-1.0, -1.0, 2.0, 1.0]),
-        with_support: scores(&[
-            (2.0, &["Braum", "Lulu"]),
-            (
-                1.0,
-                &[
-                    "Blitzcrank",
-                    "Nautilus",
-                    "Rell",
-                    "Renata Glasc",
-                    "Nami",
-                    "Zilean",
-                    "Rakan",
-                    "Leona",
-                    "Milio",
-                    "Pyke",
-                ],
-            ),
-            (
-                -1.0,
-                &["Alistar", "Morgana", "Neeko", "Poppy", "Yuumi", "Pantheon"],
-            ),
-            (
-                -2.0,
-                &[
-                    "Bard",
-                    "Lux",
-                    "Swain",
-                    "Tahm Kench",
-                    "Vel'Koz",
-                    "Zyra",
-                    "Brand",
-                    "Xerath",
-                    "Senna",
-                ],
-            ),
-        ]),
-        ..Default::default()
-    };
-    let bottom = HashMap::from([
-        ("Miss Fortune".to_string(), mf),
-        ("Ashe".to_string(), ashe),
-        ("Yunara".to_string(), yunara),
-    ]);
-    HashMap::from([("bottom".to_string(), bottom)])
-}
-
-/// Conditions per role and champion id.
+/// Ratings per role and champion id, and which pillar each support is.
 pub struct PickConditions {
     data: RwLock<Resolved>,
-    /// Pick in list order, as if no champion had conditions.
+    /// Pick in list order, as if no champion had a rating.
     ignored: AtomicBool,
 }
 
 #[derive(Default)]
 struct Resolved {
     by_role: HashMap<String, HashMap<i32, Scoring>>,
-    /// The settings named conditions: the defaults no longer apply.
+    support_pillars: HashMap<i32, Pillar>,
+    /// The settings named ratings of their own: they're merged over the defaults.
     from_settings: bool,
+}
+
+impl Default for PickConditions {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PickConditions {
@@ -268,7 +143,7 @@ impl PickConditions {
         self.ignored.store(ignored, Ordering::SeqCst);
     }
 
-    /// Empty while the conditions are ignored.
+    /// Empty while the ratings are ignored.
     pub async fn get_for_role(&self, role: &str) -> HashMap<i32, Scoring> {
         if self.ignored.load(Ordering::SeqCst) {
             return HashMap::new();
@@ -280,26 +155,63 @@ impl PickConditions {
             .unwrap_or_default()
     }
 
-    /// The conditions the settings name; they replace whatever was there.
+    pub async fn support_pillar(&self, champion: i32) -> Pillar {
+        let g = self.data.read().await;
+        g.support_pillars
+            .get(&champion)
+            .copied()
+            .unwrap_or(Pillar::Other)
+    }
+
+    /// Ratings from the settings: each champion named there replaces the default one.
     pub async fn resolve_from_names(
         &self,
         names: ConditionNames,
         resolver: Arc<dyn ChampionResolverPort>,
     ) {
-        let by_role = Self::resolve(names, &resolver).await;
-        *self.data.write().await = Resolved {
-            by_role,
-            from_settings: true,
-        };
+        let mut merged = default_conditions();
+        for (role, champs) in names {
+            // an entry without a base is from the old draft-condition format: keep the default
+            let champs = champs.into_iter().filter(|(_, r)| r.base != 0.0);
+            merged
+                .entry(role.to_lowercase())
+                .or_default()
+                .extend(champs);
+        }
+        self.load(merged, &resolver, true).await;
     }
 
-    /// The built-in defaults, unless the settings have named conditions meanwhile.
+    /// The built-in ratings, unless the settings have named some meanwhile.
     pub async fn use_defaults(&self, resolver: Arc<dyn ChampionResolverPort>) {
-        let by_role = Self::resolve(default_conditions(), &resolver).await;
-        let mut g = self.data.write().await;
-        if !g.from_settings {
-            g.by_role = by_role;
+        if self.data.read().await.from_settings {
+            return;
         }
+        self.load(default_conditions(), &resolver, false).await;
+    }
+
+    /// Replaces the ratings with `names`.
+    pub async fn load(
+        &self,
+        names: ConditionNames,
+        resolver: &Arc<dyn ChampionResolverPort>,
+        from_settings: bool,
+    ) {
+        let by_role = Self::resolve(names, resolver).await;
+        let mut support_pillars = HashMap::new();
+        for (name, pillar) in listed() {
+            if let Some(id) = resolver.resolve_id(name).await {
+                support_pillars.insert(id, pillar);
+            }
+        }
+        let mut g = self.data.write().await;
+        if g.from_settings && !from_settings {
+            return; // the settings came in meanwhile
+        }
+        *g = Resolved {
+            by_role,
+            support_pillars,
+            from_settings,
+        };
     }
 
     async fn resolve_names(
@@ -312,7 +224,7 @@ impl PickConditions {
                 Some(id) => {
                     out.insert(id, *score);
                 }
-                None => info!("Unknown champion in pick conditions: {name}"),
+                None => info!("Unknown champion in pick ratings: {name}"),
             }
         }
         out
@@ -325,21 +237,21 @@ impl PickConditions {
         let mut resolved: HashMap<String, HashMap<i32, Scoring>> = HashMap::new();
         for (role, champs) in names {
             let mut by_id = HashMap::new();
-            for (name, w) in champs {
+            for (name, rating) in champs {
                 match resolver.resolve_id(&name).await {
                     Some(id) => {
-                        let vs = Self::resolve_names(&w.vs, resolver).await;
-                        let with_support = Self::resolve_names(&w.with_support, resolver).await;
+                        let vs = Self::resolve_names(&rating.vs, resolver).await;
+                        let supports = Self::resolve_names(&rating.supports, resolver).await;
                         by_id.insert(
                             id,
                             Scoring {
-                                weights: w,
+                                rating,
+                                supports,
                                 vs,
-                                with_support,
                             },
                         );
                     }
-                    None => info!("Unknown champion in pick conditions: {name}"),
+                    None => info!("Unknown champion in pick ratings: {name}"),
                 }
             }
             resolved.insert(role.to_lowercase(), by_id);
@@ -352,6 +264,15 @@ pub struct DraftPickStrategy {
     prefs: Arc<ChampionPreferences>,
     conditions: Arc<PickConditions>,
     traits: Arc<dyn ChampionTraitsPort>,
+}
+
+/// What the enemy team brings, for the adjustments.
+#[derive(Debug, Default, Clone)]
+struct Enemies {
+    /// Locked enemy marksmen and supports: the bot lane, as far as it can be told.
+    lane: Vec<i32>,
+    dive: f64,
+    tanks: f64,
 }
 
 impl DraftPickStrategy {
@@ -367,88 +288,224 @@ impl DraftPickStrategy {
         }
     }
 
-    async fn signals(&self, req: &BanPickRequest) -> DraftSignals {
-        let mut s = DraftSignals {
-            blind: 1.0,
-            ..Default::default()
-        };
-        let we_support = req.role.eq_ignore_ascii_case("utility");
-        for ally in &req.allies {
-            let t = self.traits.traits(ally.champion_id).await;
-            if t.frontline {
-                s.ally_frontline += 1.0;
-            }
-            if ally.position == "utility" && !we_support && ally.champion_id > 0 {
-                if t.cc {
-                    s.ally_cc_support = 1.0;
-                }
-                s.ally_engage = Some(t.engage);
-            }
-        }
+    async fn enemies(&self, req: &BanPickRequest) -> Enemies {
+        let mut e = Enemies::default();
         for &enemy in &req.their_team {
             let t = self.traits.traits(enemy).await;
+            if t.marksman || t.support {
+                e.lane.push(enemy);
+            }
             if t.dive {
-                s.enemy_dive += 1.0;
+                e.dive += 1.0;
             }
             if t.tank {
-                s.enemy_tanks += 1.0;
-            }
-            if t.marksman {
-                s.blind = 0.0;
-            }
-            // Enemy positions aren't shown: an engage support decides it, else any support.
-            if t.engage {
-                s.enemy_engage = Some(true);
-            } else if t.support && !t.marksman && s.enemy_engage.is_none() {
-                s.enemy_engage = Some(false);
+                e.tanks += 1.0;
             }
         }
-        s
+        e
+    }
+
+    /// Our support's pillar, from the most to the least certain source: the player's override,
+    /// their hover or lock, their chat, their recent games.
+    pub async fn support_read(&self, req: &BanPickRequest) -> SupportRead {
+        if req.role.eq_ignore_ascii_case("utility") || req.role.eq_ignore_ascii_case("support") {
+            return SupportRead::Unknown;
+        }
+        if let Some(k) = req.support_said.filter(|k| k.source == Source::Manual) {
+            return SupportRead::Sure {
+                pillar: k.pillar,
+                champion: None,
+            };
+        }
+        let hovered = req
+            .allies
+            .iter()
+            .find(|a| {
+                a.position == "utility" && a.champion_id > 0 && !req.predicted.contains("utility")
+            })
+            .map(|a| a.champion_id);
+        if let Some(champion) = hovered {
+            return SupportRead::Sure {
+                pillar: self.conditions.support_pillar(champion).await,
+                champion: Some(champion),
+            };
+        }
+        if let Some(k) = req.support_said {
+            return SupportRead::Sure {
+                pillar: k.pillar,
+                champion: None,
+            };
+        }
+        let total: u32 = req.support_history.iter().map(|(_, g)| g).sum();
+        if total == 0 {
+            return SupportRead::Unknown;
+        }
+        let mut shares: HashMap<Pillar, f64> = HashMap::new();
+        for &(champion, games) in &req.support_history {
+            let p = self.conditions.support_pillar(champion).await;
+            *shares.entry(p).or_default() += games as f64 / total as f64;
+        }
+        let mut odds: Vec<(Pillar, f64)> = shares.into_iter().collect();
+        odds.sort_by(|a, b| b.1.total_cmp(&a.1));
+        match odds.first() {
+            Some(&(pillar, share)) if share >= CONFIDENT => SupportRead::Sure {
+                pillar,
+                champion: None,
+            },
+            _ => SupportRead::Odds(odds),
+        }
     }
 }
 
-/// Our support, locked or hovered, unless we are the support.
-fn our_support(req: &BanPickRequest) -> Option<i32> {
-    if req.role.eq_ignore_ascii_case("utility") {
-        return None;
+/// The adjustment for the enemy bot lane and comp, capped.
+fn adjustment(s: &Scoring, e: &Enemies) -> f64 {
+    let vs: f64 = e.lane.iter().filter_map(|id| s.vs.get(id)).sum();
+    let comp = s.rating.enemy_dive * e.dive + s.rating.enemy_tanks * e.tanks;
+    (vs + comp).clamp(-ADJUST_CAP, ADJUST_CAP)
+}
+
+/// (primary, tie-break): the rating with our support; while unsure, the worst rating over the
+/// pillars they may play, then the average.
+fn score(s: &Scoring, read: &SupportRead, e: &Enemies) -> (f64, f64) {
+    let adjust = adjustment(s, e);
+    match read {
+        SupportRead::Sure { pillar, champion } => {
+            let r = s.with_support(*pillar, *champion) + adjust;
+            (r, r)
+        }
+        SupportRead::Odds(odds) => {
+            let plausible: Vec<_> = odds.iter().filter(|(_, p)| *p >= PLAUSIBLE).collect();
+            let worst = plausible
+                .iter()
+                .map(|(pillar, _)| s.rating.with(*pillar))
+                .fold(f64::INFINITY, f64::min);
+            let mean: f64 = odds
+                .iter()
+                .map(|(pillar, p)| s.rating.with(*pillar) * p)
+                .sum();
+            (worst + adjust, mean + adjust)
+        }
+        SupportRead::Unknown => {
+            let ratings = Pillar::ALL.map(|p| s.rating.with(p));
+            let worst = ratings.iter().copied().fold(f64::INFINITY, f64::min);
+            let mean = ratings.iter().sum::<f64>() / 3.0;
+            (worst + adjust, mean + adjust)
+        }
     }
-    req.allies
-        .iter()
-        .find(|a| a.position == "utility" && a.champion_id > 0)
-        .map(|a| a.champion_id)
+}
+
+/// Why a pool champion can't be picked right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Unavailable {
+    Banned,
+    /// Locked by someone (either team).
+    Taken,
+    /// Not owned, nor free this week.
+    NotOwned,
+}
+
+/// One pool champion as the pick sees it now.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Candidate {
+    pub champion_id: i32,
+    pub unavailable: Option<Unavailable>,
+    /// The rating with our support: their pillar's (or named support's), or while unsure the
+    /// worst over the pillars they may play.
+    pub rating: f64,
+    /// The enemy bot lane and comp, capped.
+    pub adjust: f64,
+    /// rating + adjust: what the pick compares.
+    pub score: f64,
+    /// Breaks ties: the same as score when the support is known, else the average.
+    pub tie_break: f64,
+}
+
+/// The pick as it stands: every pool champion, in pool order, and the one that would be picked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Evaluation {
+    pub read: SupportRead,
+    pub candidates: Vec<Candidate>,
+    pub pick: Option<i32>,
+    /// The ratings are ignored: the pick goes by pool order.
+    pub ignored: bool,
+}
+
+impl DraftPickStrategy {
+    /// Scores every champion in the role's pool for the draft as `req` shows it.
+    pub async fn evaluate(&self, req: &BanPickRequest) -> Evaluation {
+        let pool = self.prefs.get_for_role(&req.role).await;
+        let conditions = self.conditions.get_for_role(&req.role).await;
+        let read = self.support_read(req).await;
+        let enemies = self.enemies(req).await;
+        let unrated = Scoring::default();
+
+        let mut candidates = Vec::new();
+        let mut best: Option<(i32, (f64, f64))> = None;
+        for cid in pool {
+            let unavailable = if req.banned.contains(&cid) {
+                Some(Unavailable::Banned)
+            } else if req.their_team.contains(&cid) || req.my_team.contains(&cid) {
+                Some(Unavailable::Taken)
+            } else if !req.can_pick(cid) {
+                Some(Unavailable::NotOwned)
+            } else {
+                None
+            };
+            let s = conditions.get(&cid).unwrap_or(&unrated);
+            let (sc, adjust) = if conditions.is_empty() {
+                ((0.0, 0.0), 0.0) // ignored: list order
+            } else {
+                (score(s, &read, &enemies), adjustment(s, &enemies))
+            };
+            candidates.push(Candidate {
+                champion_id: cid,
+                unavailable,
+                rating: sc.0 - adjust,
+                adjust,
+                score: sc.0,
+                tie_break: sc.1,
+            });
+            if unavailable.is_some() {
+                continue;
+            }
+            // Strictly higher only: on a tie the earlier champion in the pool stays.
+            if best.is_none_or(|(_, b)| sc.0 > b.0 || (sc.0 == b.0 && sc.1 > b.1)) {
+                best = Some((cid, sc));
+            }
+        }
+        Evaluation {
+            read,
+            candidates,
+            pick: best.map(|(cid, _)| cid),
+            ignored: conditions.is_empty(),
+        }
+    }
 }
 
 #[async_trait::async_trait]
 impl PickingStrategy for DraftPickStrategy {
     async fn decide(&self, req: &BanPickRequest) -> Decision {
-        let pool = self.prefs.get_for_role(&req.role).await;
-        let free: Vec<i32> = pool.into_iter().filter(|&c| req.is_free(c)).collect();
-        if free.is_empty() {
+        let e = self.evaluate(req).await;
+        for c in &e.candidates {
+            info!(
+                "[DraftPickStrategy] champion_id={} score={:.0} (rating {:.0}, adjust {:.0}, tie-break {:.0}){}",
+                c.champion_id,
+                c.score,
+                c.rating,
+                c.adjust,
+                c.tie_break,
+                c.unavailable.map(|u| format!(" {u:?}")).unwrap_or_default()
+            );
+        }
+        let Some(cid) = e.pick else {
             warn!("[DraftPickStrategy] No free champion for role={}", req.role);
             return no_decision();
-        }
-
-        let signals = self.signals(req).await;
-        let support = our_support(req);
-        let conditions = self.conditions.get_for_role(&req.role).await;
-
-        let mut best: Option<(i32, f64)> = None;
-        for cid in free {
-            let score = conditions
-                .get(&cid)
-                .map(|c| c.score(&signals, &req.their_team, support))
-                .unwrap_or(0.0);
-            info!("[DraftPickStrategy] champion_id={cid} score={score}");
-            // Strictly higher only: on a tie the earlier champion in the pool stays.
-            if best.is_none_or(|(_, b)| score > b) {
-                best = Some((cid, score));
-            }
-        }
-
-        let (cid, score) = best.expect("free is not empty");
+        };
         info!(
-            "[DraftPickStrategy] ✔ {signals:?} support={support:?} enemies={:?} -> champion_id={cid} (score {score})",
-            req.their_team
+            "[DraftPickStrategy] support={:?} -> champion_id={cid}",
+            e.read
         );
         choose(cid)
     }
@@ -458,59 +515,74 @@ impl PickingStrategy for DraftPickStrategy {
 mod tests {
     use super::*;
     use crate::application::features::auto_pick_ban::ban_pick_request::Ally;
+    use crate::application::features::auto_pick_ban::support_intel::Known;
     use crate::domain::champ_select::traits::Traits;
 
     const MF: i32 = 21;
     const ASHE: i32 = 22;
     const YUNARA: i32 = 804;
+    const TRIST: i32 = 18;
 
     const LEONA: i32 = 89;
-    const SORAKA: i32 = 16;
-    const SION: i32 = 14;
+    const LULU: i32 = 117;
+    const BRAUM: i32 = 201;
+    const LUX: i32 = 99;
     const ZED: i32 = 238;
     const CAMILLE: i32 = 164;
-    const MALPHITE: i32 = 54;
     const ORNN: i32 = 516;
-    const JINX: i32 = 222;
-    const EZREAL: i32 = 81;
     const DRAVEN: i32 = 119;
-    const BRAUM: i32 = 201;
-    const BRAND: i32 = 63;
-    const LULU: i32 = 117;
+    const EZREAL: i32 = 81;
+
+    const NAMES: &[(&str, i32)] = &[
+        ("Miss Fortune", MF),
+        ("Ashe", ASHE),
+        ("Yunara", YUNARA),
+        ("Tristana", TRIST),
+        ("Leona", LEONA),
+        ("Lulu", LULU),
+        ("Braum", BRAUM),
+        ("Lux", LUX),
+        ("Draven", DRAVEN),
+        ("Ezreal", EZREAL),
+    ];
+
+    struct FakeResolver;
+
+    #[async_trait::async_trait]
+    impl ChampionResolverPort for FakeResolver {
+        async fn refresh_cache(&self) {}
+        async fn resolve_id(&self, name: &str) -> Option<i32> {
+            NAMES.iter().find(|(n, _)| *n == name).map(|(_, id)| *id)
+        }
+        async fn resolve_name(&self, id: i32) -> Option<String> {
+            NAMES
+                .iter()
+                .find(|(_, i)| *i == id)
+                .map(|(n, _)| n.to_string())
+        }
+    }
 
     struct FakeTraits;
 
     #[async_trait::async_trait]
     impl ChampionTraitsPort for FakeTraits {
         async fn traits(&self, id: i32) -> Traits {
-            let t = |cc, dive, frontline, tank| Traits {
-                cc,
-                dive,
-                frontline,
-                tank,
-                ..Default::default()
-            };
-            let engage = Traits {
-                support: true,
-                engage: true,
-                ..t(true, false, true, true)
-            };
             match id {
-                LEONA | BRAUM => engage,
-                SORAKA | LULU => Traits {
-                    support: true,
+                ZED | CAMILLE => Traits {
+                    dive: true,
                     ..Default::default()
                 },
-                SION | ORNN => t(true, false, true, true),
-                MALPHITE => t(true, true, true, true),
-                ZED => t(false, true, false, false),
-                CAMILLE => t(false, true, true, false),
-                BRAND => Traits {
-                    support: true,
-                    ..t(true, false, false, false)
+                ORNN => Traits {
+                    tank: true,
+                    frontline: true,
+                    ..Default::default()
                 },
-                JINX | EZREAL | DRAVEN => Traits {
+                DRAVEN | EZREAL => Traits {
                     marksman: true,
+                    ..Default::default()
+                },
+                LEONA | LULU | BRAUM | LUX => Traits {
+                    support: true,
                     ..Default::default()
                 },
                 _ => Traits::default(),
@@ -518,11 +590,52 @@ mod tests {
         }
     }
 
-    async fn strategy() -> DraftPickStrategy {
+    fn rating(base: f64, engage: f64, enchanter: f64, other: f64) -> Rating {
+        Rating {
+            base,
+            pillars: HashMap::from([
+                ("engage".to_string(), engage - base),
+                ("enchanter".to_string(), enchanter - base),
+                ("other".to_string(), other - base),
+            ]),
+            ..Default::default()
+        }
+    }
+
+    /// The proposal's examples: MF S with engage, unrated otherwise; Ashe C/S/A; Yunara A/S/F
+    /// with Braum S by name; Tristana A/B/B.
+    fn knowledge() -> ConditionNames {
+        let mut mf = Rating {
+            base: 1700.0,
+            pillars: HashMap::from([("engage".to_string(), 300.0)]),
+            enemy_dive: -30.0,
+            ..Default::default()
+        };
+        mf.vs.insert("Draven".into(), -90.0);
+        mf.vs.insert("Ezreal".into(), 60.0);
+        let mut yunara = rating(1700.0, 1850.0, 2000.0, 1250.0);
+        yunara.supports.insert("Braum".into(), 300.0);
+        yunara.enemy_tanks = 30.0;
+        HashMap::from([(
+            "bottom".to_string(),
+            HashMap::from([
+                ("Miss Fortune".to_string(), mf),
+                ("Ashe".to_string(), rating(1800.0, 1550.0, 2000.0, 1850.0)),
+                ("Yunara".to_string(), yunara),
+                (
+                    "Tristana".to_string(),
+                    rating(1750.0, 1850.0, 1700.0, 1700.0),
+                ),
+            ]),
+        )])
+    }
+
+    async fn strategy(pool: Vec<i32>) -> DraftPickStrategy {
         let prefs = Arc::new(ChampionPreferences::new());
-        prefs.set_for_role("bottom", vec![MF, ASHE, YUNARA]).await;
+        prefs.set_for_role("bottom", pool).await;
         let conds = Arc::new(PickConditions::new());
-        conds.use_defaults(Arc::new(FakeResolver)).await;
+        let resolver: Arc<dyn ChampionResolverPort> = Arc::new(FakeResolver);
+        conds.load(knowledge(), &resolver, false).await;
         DraftPickStrategy::new(prefs, conds, Arc::new(FakeTraits))
     }
 
@@ -533,10 +646,9 @@ mod tests {
         }
     }
 
-    fn request(allies: Vec<Ally>, their_team: Vec<i32>, banned: Vec<i32>) -> BanPickRequest {
+    fn request(allies: Vec<Ally>, their_team: Vec<i32>) -> BanPickRequest {
         BanPickRequest {
             role: "bottom".into(),
-            banned,
             their_team,
             allies,
             queue_id: 420,
@@ -544,224 +656,220 @@ mod tests {
         }
     }
 
-    async fn pick(r: BanPickRequest) -> i32 {
-        strategy().await.decide(&r).await.champion_id()
+    async fn pick(pool: Vec<i32>, r: BanPickRequest) -> i32 {
+        strategy(pool).await.decide(&r).await.champion_id()
     }
 
     #[tokio::test]
-    async fn empty_draft_picks_the_safe_blind_pick() {
-        assert_eq!(pick(request(vec![], vec![], vec![])).await, ASHE);
+    async fn an_engage_support_outweighs_enemy_dive() {
+        // today's logic picked Ashe here: two divers outvoted Leona
+        let r = request(vec![ally("utility", LEONA)], vec![ZED, CAMILLE]);
+        assert_eq!(pick(vec![MF, ASHE], r).await, MF);
     }
 
     #[tokio::test]
-    async fn blind_ends_once_an_enemy_marksman_locks_in() {
-        let s = strategy().await;
-        let sig = s.signals(&request(vec![], vec![ZED], vec![])).await;
-        assert_eq!(sig.blind, 1.0);
-        let sig = s.signals(&request(vec![], vec![ZED, JINX], vec![])).await;
-        assert_eq!(sig.blind, 0.0);
+    async fn an_enchanter_goes_ashe() {
+        let r = request(vec![ally("utility", LULU)], vec![]);
+        assert_eq!(pick(vec![MF, ASHE], r).await, ASHE);
     }
 
     #[tokio::test]
-    async fn miss_fortune_counter_picks_an_easy_lane() {
-        assert_eq!(pick(request(vec![], vec![EZREAL], vec![])).await, MF);
+    async fn a_mage_goes_ashe() {
+        let r = request(vec![ally("utility", LUX)], vec![]);
+        assert_eq!(pick(vec![MF, ASHE], r).await, ASHE);
     }
 
     #[tokio::test]
-    async fn miss_fortune_stays_out_of_a_hard_lane() {
-        // Draven cancels her ult: Ashe and Yunara tie at 0, Ashe is higher in the list.
-        assert_eq!(pick(request(vec![], vec![DRAVEN], vec![])).await, ASHE);
+    async fn the_pool_filters_the_best_rated() {
+        let r = request(vec![ally("utility", LEONA)], vec![]);
+        assert_eq!(pick(vec![MF, ASHE, TRIST], r.clone()).await, MF);
+        assert_eq!(pick(vec![ASHE, TRIST], r).await, TRIST);
     }
 
     #[tokio::test]
-    async fn yunara_scores_by_her_support() {
-        let s = strategy().await;
-        let yunara = &s.conditions.get_for_role("bottom").await[&YUNARA];
-        let sig = DraftSignals::default();
-        assert_eq!(yunara.score(&sig, &[], Some(BRAUM)), 2.0);
-        assert_eq!(yunara.score(&sig, &[], Some(BRAND)), -2.0);
-        assert_eq!(yunara.score(&sig, &[], None), 0.0);
+    async fn an_unknown_support_goes_to_the_best_worst_case() {
+        assert_eq!(pick(vec![MF, ASHE], request(vec![], vec![])).await, ASHE);
     }
 
     #[tokio::test]
-    async fn lane_types_narrow_as_supports_lock_in() {
-        let s = strategy().await;
-        assert!(s
-            .signals(&request(vec![], vec![], vec![]))
-            .await
-            .lanes()
-            .is_empty());
-        let sig = s.signals(&request(vec![], vec![LEONA], vec![])).await;
-        assert_eq!(sig.lanes(), vec!["ranged-melee", "melee-melee"]);
-        let sig = s
-            .signals(&request(vec![ally("utility", SORAKA)], vec![LEONA], vec![]))
-            .await;
-        assert_eq!(sig.lanes(), vec!["ranged-melee"]);
-        let sig = s
-            .signals(&request(vec![ally("utility", BRAUM)], vec![SORAKA], vec![]))
-            .await;
-        assert_eq!(sig.lanes(), vec!["melee-ranged"]);
+    async fn an_unsure_guess_is_treated_as_unknown() {
+        // 60% engage, 40% enchanter: not sure enough to pick MF
+        let mut r = request(vec![], vec![]);
+        r.support_history = vec![(LEONA, 6), (LULU, 4)];
+        assert_eq!(pick(vec![MF, ASHE], r).await, ASHE);
     }
 
     #[tokio::test]
-    async fn ranged_vs_engage_favours_the_short_trader() {
-        let s = strategy().await;
+    async fn a_sure_guess_counts_as_known() {
+        let mut r = request(vec![], vec![]);
+        r.support_history = vec![(LEONA, 9), (LULU, 1)];
+        assert_eq!(pick(vec![MF, ASHE], r).await, MF);
+    }
+
+    #[tokio::test]
+    async fn a_predicted_support_is_not_their_hover() {
+        let mut r = request(vec![ally("utility", LEONA)], vec![]);
+        r.predicted.insert("utility".into());
+        assert_eq!(pick(vec![MF, ASHE], r).await, ASHE);
+    }
+
+    #[tokio::test]
+    async fn the_players_override_beats_the_hover() {
+        let mut r = request(vec![ally("utility", LEONA)], vec![]);
+        r.support_said = Some(Known {
+            pillar: Pillar::Enchanter,
+            source: Source::Manual,
+        });
+        assert_eq!(pick(vec![MF, ASHE], r).await, ASHE);
+    }
+
+    #[tokio::test]
+    async fn chat_counts_when_there_is_no_hover() {
+        let said = Some(Known {
+            pillar: Pillar::Engage,
+            source: Source::Chat,
+        });
+        let mut r = request(vec![], vec![]);
+        r.support_said = said;
+        assert_eq!(pick(vec![MF, ASHE], r).await, MF);
+        // their hover is newer information than what they typed
+        let mut r = request(vec![ally("utility", LULU)], vec![]);
+        r.support_said = said;
+        assert_eq!(pick(vec![MF, ASHE], r).await, ASHE);
+    }
+
+    #[tokio::test]
+    async fn a_named_support_beats_its_pillar() {
+        let s = strategy(vec![YUNARA, ASHE]).await;
         let c = s.conditions.get_for_role("bottom").await;
-        let sig = DraftSignals {
-            ally_engage: Some(false),
-            enemy_engage: Some(true),
-            ..Default::default()
-        };
-        assert!(c[&MF].score(&sig, &[], None) > c[&ASHE].score(&sig, &[], None));
-        // Soraka into Leona: Miss Fortune (Yunara ties, lower in the list).
-        let r = request(vec![ally("utility", SORAKA)], vec![LEONA], vec![]);
-        assert_eq!(pick(r).await, MF);
-    }
-
-    #[tokio::test]
-    async fn engage_vs_ranged_favours_the_extended_trader() {
-        // Braum into Soraka: stay healthy, then all in behind Braum.
-        let r = request(vec![ally("utility", BRAUM)], vec![SORAKA], vec![]);
-        assert_eq!(pick(r).await, ASHE);
-    }
-
-    #[tokio::test]
-    async fn the_support_counts_only_when_we_are_not_it() {
-        let mut r = request(vec![ally("utility", BRAUM)], vec![], vec![]);
-        assert_eq!(our_support(&r), Some(BRAUM));
-        r.role = "utility".into();
-        assert_eq!(our_support(&r), None);
-    }
-
-    #[tokio::test]
-    async fn cc_support_and_frontline_keep_miss_fortune() {
-        let r = request(
-            vec![ally("utility", LEONA), ally("top", SION)],
-            vec![ZED, JINX],
-            vec![],
+        assert_eq!(
+            c[&YUNARA].with_support(Pillar::Enchanter, Some(BRAUM)),
+            2000.0
         );
-        // Ashe ties with her engage-lane bonus; Miss Fortune is higher in the list.
-        assert_eq!(pick(r).await, MF);
+        assert_eq!(
+            c[&YUNARA].with_support(Pillar::Enchanter, Some(LULU)),
+            2000.0
+        );
+        assert_eq!(c[&YUNARA].with_support(Pillar::Other, Some(LUX)), 1250.0);
     }
 
     #[tokio::test]
-    async fn heavy_dive_without_cc_support_goes_ashe() {
-        let r = request(vec![ally("utility", SORAKA)], vec![ZED, CAMILLE], vec![]);
-        assert_eq!(pick(r).await, ASHE);
-    }
-
-    #[tokio::test]
-    async fn enemy_tanks_go_yunara() {
-        let r = request(vec![], vec![ORNN, MALPHITE], vec![]);
-        assert_eq!(pick(r).await, YUNARA);
-    }
-
-    #[tokio::test]
-    async fn a_cc_jungler_is_not_a_cc_support() {
-        let s = strategy().await;
-        let sig = s
-            .signals(&request(vec![ally("jungle", LEONA)], vec![], vec![]))
+    async fn adjustments_are_capped() {
+        // Draven -90 and two divers -60: capped at -100, MF still beats Ashe's C with Leona
+        let r = request(vec![ally("utility", LEONA)], vec![DRAVEN, ZED, CAMILLE]);
+        assert_eq!(pick(vec![MF, ASHE], r).await, MF);
+        let s = strategy(vec![MF]).await;
+        let c = s.conditions.get_for_role("bottom").await;
+        let e = s
+            .enemies(&request(vec![], vec![DRAVEN, ZED, CAMILLE]))
             .await;
-        assert_eq!(sig.ally_cc_support, 0.0);
-        assert_eq!(sig.ally_frontline, 1.0);
+        assert_eq!(adjustment(&c[&MF], &e), -ADJUST_CAP);
     }
 
     #[tokio::test]
-    async fn the_best_scoring_champion_is_skipped_when_taken() {
-        // Tanks favour Yunara, but she's banned; they count against MF, so Ashe.
-        let r = request(vec![], vec![ORNN, MALPHITE], vec![YUNARA]);
-        assert_eq!(pick(r).await, ASHE);
+    async fn matchups_count_only_the_enemy_bot_lane() {
+        let s = strategy(vec![MF]).await;
+        let e = s.enemies(&request(vec![], vec![ZED, EZREAL, ORNN])).await;
+        assert_eq!(e.lane, vec![EZREAL]);
+        assert_eq!(e.dive, 1.0);
+        assert_eq!(e.tanks, 1.0);
     }
 
     #[tokio::test]
-    async fn ignored_conditions_pick_in_list_order() {
-        let s = strategy().await;
+    async fn ignored_ratings_pick_in_list_order() {
+        let s = strategy(vec![MF, ASHE]).await;
         s.conditions.set_ignored(true);
-        let r = request(vec![], vec![ORNN, MALPHITE], vec![]);
+        let r = request(vec![ally("utility", LULU)], vec![]);
         assert_eq!(s.decide(&r).await.champion_id(), MF);
-        s.conditions.set_ignored(false);
-        assert_eq!(s.decide(&r).await.champion_id(), YUNARA);
     }
 
     #[tokio::test]
-    async fn champion_without_conditions_scores_zero() {
-        let w = Weights::default();
-        let s = DraftSignals {
-            enemy_dive: 3.0,
-            ..Default::default()
-        };
-        assert_eq!(w.score(&s), 0.0);
+    async fn unrated_champions_rate_unrated_everywhere() {
+        let r = request(vec![ally("utility", LULU)], vec![]);
+        // 999 has no rating: 1500 against MF's unrated 1500, pool order decides
+        assert_eq!(pick(vec![999, MF], r).await, 999);
     }
 
     #[tokio::test]
-    async fn skips_champions_the_player_does_not_own() {
-        let r = BanPickRequest {
-            pickable: Some([ASHE, YUNARA].into_iter().collect()),
-            ..request(vec![], vec![], vec![])
-        };
-        assert_eq!(pick(r).await, ASHE);
+    async fn the_support_themselves_reads_unknown() {
+        let s = strategy(vec![MF]).await;
+        let mut r = request(vec![ally("utility", LEONA)], vec![]);
+        r.role = "utility".into();
+        assert_eq!(s.support_read(&r).await, SupportRead::Unknown);
     }
 
     #[tokio::test]
     async fn nothing_free_is_no_decision() {
-        let r = request(vec![], vec![], vec![MF, ASHE, YUNARA]);
-        assert!(!strategy().await.decide(&r).await.has_choice());
-    }
-
-    struct FakeResolver;
-
-    #[async_trait::async_trait]
-    impl ChampionResolverPort for FakeResolver {
-        async fn refresh_cache(&self) {}
-        async fn resolve_id(&self, name: &str) -> Option<i32> {
-            match name {
-                "Miss Fortune" => Some(MF),
-                "Ashe" => Some(ASHE),
-                "Yunara" => Some(YUNARA),
-                "Jinx" => Some(JINX),
-                "Ezreal" => Some(EZREAL),
-                "Draven" => Some(DRAVEN),
-                "Braum" => Some(BRAUM),
-                "Brand" => Some(BRAND),
-                _ => None,
-            }
-        }
-        async fn resolve_name(&self, _: i32) -> Option<String> {
-            None
-        }
+        let mut r = request(vec![], vec![]);
+        r.banned = vec![MF, ASHE];
+        assert!(!strategy(vec![MF, ASHE]).await.decide(&r).await.has_choice());
     }
 
     #[tokio::test]
-    async fn defaults_cover_the_bottom_pool() {
-        let c = PickConditions::new();
-        c.use_defaults(Arc::new(FakeResolver)).await;
-        let bottom = c.get_for_role("bottom").await;
-        assert_eq!(bottom.len(), 3);
-        assert_eq!(bottom[&YUNARA].weights.enemy_tanks, 2.0);
-        assert_eq!(bottom[&MF].vs[&DRAVEN], -3.0);
-    }
-
-    #[tokio::test]
-    async fn defaults_never_replace_conditions_from_settings() {
+    async fn settings_replace_single_champions() {
         let c = PickConditions::new();
         let mine: ConditionNames = HashMap::from([(
             "bottom".to_string(),
-            HashMap::from([("Ashe".to_string(), Weights::default())]),
+            HashMap::from([("Ashe".to_string(), rating(1000.0, 1000.0, 1000.0, 1000.0))]),
         )]);
         c.resolve_from_names(mine, Arc::new(FakeResolver)).await;
         c.use_defaults(Arc::new(FakeResolver)).await;
-        assert_eq!(c.get_for_role("bottom").await.len(), 1);
+        let bottom = c.get_for_role("bottom").await;
+        assert_eq!(bottom[&ASHE].rating.base, 1000.0);
+    }
+
+    #[tokio::test]
+    async fn the_bundled_ratings_pick_as_proposed() {
+        let prefs = Arc::new(ChampionPreferences::new());
+        prefs.set_for_role("bottom", vec![MF, ASHE]).await;
+        let conds = Arc::new(PickConditions::new());
+        conds.use_defaults(Arc::new(FakeResolver)).await;
+        let s = DraftPickStrategy::new(prefs, conds, Arc::new(FakeTraits));
+        let pick = |r: BanPickRequest| {
+            let s = &s;
+            async move { s.decide(&r).await.champion_id() }
+        };
+        // engage: MF, even into two divers; enchanter and mages: Ashe; unknown: Ashe
+        let leona = request(vec![ally("utility", LEONA)], vec![ZED, CAMILLE]);
+        assert_eq!(pick(leona).await, MF);
+        assert_eq!(
+            pick(request(vec![ally("utility", LULU)], vec![])).await,
+            ASHE
+        );
+        assert_eq!(
+            pick(request(vec![ally("utility", LUX)], vec![])).await,
+            ASHE
+        );
+        assert_eq!(pick(request(vec![], vec![])).await, ASHE);
+    }
+
+    #[tokio::test]
+    async fn evaluate_lists_the_whole_pool_and_marks_who_cant_be_picked() {
+        let prefs = Arc::new(ChampionPreferences::new());
+        prefs.set_for_role("bottom", vec![MF, ASHE]).await;
+        let conds = Arc::new(PickConditions::new());
+        conds.use_defaults(Arc::new(FakeResolver)).await;
+        let s = DraftPickStrategy::new(prefs, conds, Arc::new(FakeTraits));
+        let mut r = request(vec![ally("utility", LEONA)], vec![]);
+        r.banned = vec![MF];
+        let e = s.evaluate(&r).await;
+        let ids: Vec<i32> = e.candidates.iter().map(|c| c.champion_id).collect();
+        assert_eq!(ids, vec![MF, ASHE]);
+        assert_eq!(e.candidates[0].unavailable, Some(Unavailable::Banned));
+        assert!(e.candidates[0].score > e.candidates[1].score); // still scored
+        assert_eq!(e.pick, Some(ASHE));
+        let ashe = &e.candidates[1];
+        assert_eq!(ashe.score, ashe.rating + ashe.adjust);
     }
 
     #[test]
-    fn weights_read_from_settings_with_missing_ones_zero() {
-        let w: Weights = serde_json::from_value(serde_json::json!({ "enemyTanks": 2 })).unwrap();
-        assert_eq!(
-            w,
-            Weights {
-                enemy_tanks: 2.0,
-                ..Default::default()
-            }
-        );
+    fn the_bundled_knowledge_parses() {
+        let d = default_conditions();
+        assert!(d.contains_key("bottom"));
+    }
+
+    #[test]
+    fn a_missing_pillar_is_unrated() {
+        assert_eq!(Rating::default().with(Pillar::Engage), UNRATED);
     }
 }

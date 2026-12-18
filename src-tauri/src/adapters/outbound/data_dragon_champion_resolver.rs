@@ -16,6 +16,14 @@ struct ChampionJsonData {
     name: String,
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(default)]
+    stats: Option<ChampionStats>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChampionStats {
+    #[serde(default)]
+    attackrange: f64,
 }
 
 /// Champion (name, id) pairs, cached after the first lookup.
@@ -29,6 +37,8 @@ pub struct DataDragonChampionResolver {
     champions_cache: Arc<RwLock<Option<ChampionList>>>,
     /// Champion id -> Data Dragon tags, filled with the champion list.
     tags: Arc<RwLock<HashMap<i32, Vec<String>>>>,
+    /// Champion id -> base attack range, filled with the champion list.
+    ranges: Arc<RwLock<HashMap<i32, u32>>>,
 }
 
 impl Clone for DataDragonChampionResolver {
@@ -40,6 +50,7 @@ impl Clone for DataDragonChampionResolver {
             id_to_name: Arc::clone(&self.id_to_name),
             champions_cache: Arc::clone(&self.champions_cache),
             tags: Arc::clone(&self.tags),
+            ranges: Arc::clone(&self.ranges),
         }
     }
 }
@@ -53,6 +64,7 @@ impl DataDragonChampionResolver {
             id_to_name: Arc::new(RwLock::new(HashMap::new())),
             champions_cache: Arc::new(RwLock::new(None)),
             tags: Arc::new(RwLock::new(HashMap::new())),
+            ranges: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -97,6 +109,7 @@ impl DataDragonChampionResolver {
 
         let mut output = Vec::new();
         let mut tags = HashMap::new();
+        let mut ranges = HashMap::new();
 
         let Some(map) = json.get("data").and_then(|v| v.as_object()) else {
             info!("⚠️ champions.json missing `data` field");
@@ -120,10 +133,14 @@ impl DataDragonChampionResolver {
                 }
             };
 
+            if let Some(r) = parsed.stats.as_ref().map(|s| s.attackrange.round() as u32) {
+                ranges.insert(id, r);
+            }
             tags.insert(id, parsed.tags);
             output.push((parsed.name, id));
         }
         *self.tags.write().await = tags;
+        *self.ranges.write().await = ranges;
 
         let mut guard = self.champions_cache.write().await;
         *guard = Some(output.clone());
@@ -192,6 +209,14 @@ impl ChampionTraitsPort for DataDragonChampionResolver {
             .cloned()
             .unwrap_or_default();
         let name = self.resolve_name(champ_id).await.unwrap_or_default();
-        classify(&name, &tags)
+        let mut t = classify(&name, &tags);
+        t.attack_range = self
+            .ranges
+            .read()
+            .await
+            .get(&champ_id)
+            .copied()
+            .unwrap_or(0);
+        t
     }
 }

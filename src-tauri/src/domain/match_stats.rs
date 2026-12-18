@@ -234,6 +234,13 @@ pub fn positions_from_live_players(players: &[Value]) -> HashMap<String, String>
         .collect()
 }
 
+/// Whether the end-of-game stats block (`/lol-end-of-game/v1/eog-stats-block`) is of a
+/// remake (an early surrender). None until the block says.
+pub fn eog_is_remake(eog: &Value) -> Option<bool> {
+    eog.get("gameEndedInEarlySurrender")
+        .and_then(Value::as_bool)
+}
+
 /// Positions from the end-of-game stats block (`/lol-end-of-game/v1/eog-stats-block`), by puuid.
 pub fn positions_from_eog(block: &Value) -> HashMap<String, String> {
     let mut out = HashMap::new();
@@ -469,6 +476,20 @@ pub fn record_from_game(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn remakes_from_end_of_game_stats() {
+        let flag = |v: Value| eog_is_remake(&v);
+        assert_eq!(
+            flag(json!({ "gameEndedInEarlySurrender": true })),
+            Some(true)
+        );
+        assert_eq!(
+            flag(json!({ "gameEndedInEarlySurrender": false })),
+            Some(false)
+        );
+        assert_eq!(flag(json!({ "gameLength": 212 })), None);
+    }
 
     fn p(
         id: i64,

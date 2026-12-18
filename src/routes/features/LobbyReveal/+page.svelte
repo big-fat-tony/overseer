@@ -2,11 +2,14 @@
     import { onMount, onDestroy } from "svelte"
     import { listen } from "@tauri-apps/api/event"
     import { openUrl } from "@tauri-apps/plugin-opener"
-    import { lobbyRevealCurrent, lobbyRevealRefresh, listChampions, enableFeature } from "$lib/commands.js"
+    import { lobbyRevealCurrent, lobbyRevealRefresh, listChampions, enableFeature, champSelectCurrent, supportPillarLists } from "$lib/commands.js"
+    import ChampSelectBoard from "$lib/components/champSelect/ChampSelectBoard.svelte"
     import { features } from "$lib/stores/features.js"
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
     import { tileUrl } from "$lib/championArt.js"
     import PageHead from "$lib/components/PageHead.svelte"
+    import SupportOverride from "$lib/components/SupportOverride.svelte"
+    import PickPreview from "$lib/components/PickPreview.svelte"
     import {
         UserSearch, RotateCw, ExternalLink, TriangleAlert, Power, Users, CircleX, Info,
     } from "@lucide/svelte"
@@ -19,8 +22,14 @@
     let refreshing = false
     /** @type {Map<number, string>} */
     let champions = new Map()
+    /** @type {any} the trimmed champ select session: teams, bans, actions, timer */
+    let board = null
+    /** @type {[string, string][]} */
+    let pillarLists = []
     /** @type {(() => void) | null} */
     let unlisten = null
+    /** @type {(() => void) | null} */
+    let unlistenBoard = null
 
     onMount(async () => {
         features.refresh()
@@ -28,10 +37,26 @@
             lobby = e.payload
             refreshing = false
         })
+        let boardEvent = false
+        unlistenBoard = await listen("champ-select", (e) => {
+            board = e.payload
+            boardEvent = true
+        })
+        try {
+            const current = await champSelectCurrent()
+            if (!boardEvent) board = current
+        } catch {
+            // no board yet: the layout shows empty slots
+        }
         try {
             lobby = await lobbyRevealCurrent()
         } finally {
             loaded = true
+        }
+        try {
+            pillarLists = await supportPillarLists()
+        } catch {
+            // a likely support then reads "other"
         }
         try {
             champions = new Map((await listChampions()).map(([name, id]) => [id, name]))
@@ -39,7 +64,10 @@
             // names only: the tiles stay blank
         }
     })
-    onDestroy(() => unlisten?.())
+    onDestroy(() => {
+        unlisten?.()
+        unlistenBoard?.()
+    })
 
     async function refresh() {
         refreshing = true
@@ -49,7 +77,7 @@
     }
 
     $: on = $features.find((/** @type {any} */ f) => f.id === "LobbyReveal")?.enabled
-    $: players = lobby?.players ?? []
+    $: players = [...(lobby?.players ?? [])].sort((a, b) => slotOrder(a) - slotOrder(b))
     $: riotIds = players.map((/** @type {any} */ p) => `${p.gameName}#${p.tagLine}`)
     $: opgg = lobby?.region
         ? `https://www.op.gg/multisearch/${lobby.region}?summoners=${riotIds.map(encodeURIComponent).join("%2C")}`
@@ -64,6 +92,10 @@
         CHALLENGER: "Challenger",
     })
     const DIVISIONS = /** @type {Record<string, string>} */ ({ I: "1", II: "2", III: "3", IV: "4" })
+    // the role champ select gave them, top to support, when known; unknown ones last
+    const ORDER = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"]
+    /** @param {any} p */
+    const slotOrder = (p) => (p.position ? ORDER.indexOf(p.position.toUpperCase()) : 9)
     const ROLES = /** @type {Record<string, string>} */ ({
         TOP: "Top", JUNGLE: "Jungle", MIDDLE: "Mid", BOTTOM: "Bot", UTILITY: "Support",
     })
@@ -84,8 +116,8 @@
 </script>
 
 <div class="page">
-    <PageHead icon={UserSearch} title="Lobby reveal" feature="LobbyReveal"
-              sub="Who's in champ select with you, ranked included: rank, recent form and mains.">
+    <PageHead icon={UserSearch} title="Champion select" feature="LobbyReveal"
+              sub="What you would pick right now, and who is in champ select with you.">
         <svelte:fragment slot="actions">
             {#if players.length && lobby?.region}
                 <button class="btn btn-ghost" on:click={() => openUrl(opgg)}>
@@ -104,16 +136,21 @@
     {#if on === false}
         <div class="notice warn">
             <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
-            <span class="notice-text">Lobby reveal is off, so champ select isn't looked up by itself.</span>
+            <span class="notice-text">Champion select is off, so champ select isn't looked up by itself.</span>
             <button class="btn btn-sm" on:click={async () => { await enableFeature("LobbyReveal"); await features.refresh() }}>
                 <Power size={14} strokeWidth={2} aria-hidden="true" />Turn on
             </button>
         </div>
     {/if}
 
+    <ChampSelectBoard {board} players={lobby?.players ?? []} {champions} {pillarLists}>
+        <PickPreview {champions} />
+        <SupportOverride />
+    </ChampSelectBoard>
+
     <section class="section">
         <div class="section-head">
-            <h3>{lobby?.active ? "Champ select now" : "Last champ select"}</h3>
+            <h3>Team details</h3>
             {#if lobby?.at}<span class="muted small">{new Date(lobby.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>{/if}
         </div>
         {#if !loaded}
@@ -132,6 +169,7 @@
                 <thead>
                     <tr>
                         <th>Player</th>
+                        <th>Role</th>
                         <th>Rank</th>
                         <th class="num">Season</th>
                         <th>Last games</th>
@@ -152,6 +190,14 @@
                                 </div>
                                 {#if r?.lastPlayed}<span class="muted small">Last played {ago(r.lastPlayed)}</span>{/if}
                             </td>
+                            <td class="nowrap">
+                                {#if p.position}
+                                    <span class="strong">{ROLES[p.position.toUpperCase()] ?? p.position}</span>
+                                    {#if !p.positionSure}<span class="muted small" title="Ranked hides who is in which slot: this is the best match by their recent champions and roles."> likely</span>{/if}
+                                {:else}
+                                    <span class="muted">–</span>
+                                {/if}
+                            </td>
                             {#if !p.loaded}
                                 <td colspan="7"><div class="skeleton" style="height: 18px"></div></td>
                             {:else}
@@ -165,7 +211,10 @@
                                     {/if}
                                 </td>
                                 <td class="num nowrap">
-                                    {#if p.rank && p.rank.wins + p.rank.losses}
+                                    {#if p.rank && !p.isMe && !p.rank.losses && p.rank.wins}
+                                        <!-- the client gives other players' wins but not their losses -->
+                                        <span class="muted small" title="The client doesn't show other players' losses">{p.rank.wins}W</span>
+                                    {:else if p.rank && p.rank.wins + p.rank.losses}
                                         <span class="strong">{pct(p.rank.wins, p.rank.wins + p.rank.losses)}%</span>
                                         <span class="muted small">{p.rank.wins}W {p.rank.losses}L</span>
                                     {:else}

@@ -53,7 +53,7 @@
         MatchStats: "Saves every game's stats and timeline for review",
         MatchReady: "Accepts the match when the queue pops",
         DodgeTimer: "Tracks dodge penalties per account",
-        LobbyReveal: "Names your champ select team, ranked too, with rank and recent form",
+        LobbyReveal: "Shows your running pick and your champ select team, with rank and recent form",
         AutoPickBan: "Picks and bans from your champion pool in champ select",
         RunePicker: "Sets your rune page for the champion you lock in",
         ItemSets: "Pushes your item sets to the client",

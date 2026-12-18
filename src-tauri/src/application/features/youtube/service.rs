@@ -845,15 +845,20 @@ impl YouTubeService {
         Ok(done)
     }
 
-    /// A recording's game is ranked, or its queue is not known (so it is not held back).
-    async fn ranked_or_unknown(&self, file: &str) -> bool {
+    /// Why a newly saved game isn't queued on its own: with "ranked only", a game known not to
+    /// be ranked (an unknown queue is not held back). None to queue it.
+    async fn auto_skip(&self, file: &str) -> Option<&'static str> {
         let p = PathBuf::from(file);
         let mut info = tokio::task::spawn_blocking(move || describe_recording(&p))
             .await
             .unwrap_or_default();
+        // remakes are queued: whether one is uploaded waits for its LP change (see `prepare`)
         self.enrich(&mut info, &self.history(), &mut HashMap::new())
             .await;
-        enrich::is_ranked(&info) != Some(false)
+        if self.config().ranked_only && enrich::is_ranked(&info) == Some(false) {
+            return Some("not a ranked game");
+        }
+        None
     }
 
     /// Upload a finished video again as a new video, with the current privacy setting.
@@ -1199,8 +1204,8 @@ impl YouTubeService {
             if last != seen {
                 seen = last.clone();
                 if let (true, Some(file)) = (self.config().auto_upload, last) {
-                    if self.config().ranked_only && !self.ranked_or_unknown(&file).await {
-                        log::info!("youtube: not queued {file}: not a ranked game");
+                    if let Some(why) = self.auto_skip(&file).await {
+                        log::info!("youtube: not queued {file}: {why}");
                     } else {
                         match self.enqueue(&file) {
                             Ok(r) => log::info!("youtube: {file}: {r:?}"),
@@ -1330,6 +1335,13 @@ impl YouTubeService {
                 }
             }
             self.edit_book(|b| b.defer(path, "Waiting for the game's LP change", now() + 20));
+            return None;
+        }
+
+        // A remake is only worth a video when it cost LP (you were the one who left).
+        if info.result.as_deref() == Some("Remake") && info.lp_delta.unwrap_or(0) == 0 {
+            log::info!("youtube: {path} is a remake that cost no LP: not uploaded");
+            self.remove(path);
             return None;
         }
 

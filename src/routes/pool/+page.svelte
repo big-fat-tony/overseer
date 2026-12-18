@@ -1,11 +1,12 @@
 <script>
     // Champion pool: one card per pool champion with your record on it, and how the pool covers
-    // the four lane types.
+    // the three kinds of support (engage, enchanter, other).
     import { onMount } from "svelte"
     import PageHead from "$lib/components/PageHead.svelte"
     import { splashUrl } from "$lib/championArt.js"
-    import { TRADE_STYLE } from "$lib/pool/lanes.js"
-    import { loadPool, gamesOn, recordOf, coverage, championSlug, pct, signed, POOL_ROLE } from "$lib/pool/pool.js"
+    import { TRADE_STYLE } from "$lib/pool/trade.js"
+    import { loadPool, gamesOn, recordOf, championSlug, pct, POOL_ROLE } from "$lib/pool/pool.js"
+    import { pillarCoverage, pickWhenUnknown, worstCase, tierOf, COVERED } from "$lib/pool/ratings.js"
     import { Users, Swords, Trophy, TriangleAlert, ArrowRight, Info, ChevronRight, SlidersHorizontal } from "@lucide/svelte"
 
     /** @type {Awaited<ReturnType<typeof loadPool>> | null} */
@@ -21,13 +22,16 @@
     function cardsOf(/** @type {NonNullable<typeof data>} */ d) {
         return d.pool.map((/** @type {string} */ name) => ({ name, record: recordOf(gamesOn(d.records, d.names, name)) }))
     }
-    $: grid = data ? coverage(pool, data.laneScores) : []
-    $: gaps = grid.filter((l) => l.gap).length
+    $: grid = data ? pillarCoverage(pool, data.ratings) : []
+    $: gaps = grid.filter((p) => p.gap).length
+    $: unknown = data ? pickWhenUnknown(pool, data.ratings) : null
+    $: worst = data ? pool.map((/** @type {string} */ champion) => ({ champion, ...worstCase(data?.ratings[champion]) })) : []
+    const rated = (/** @type {number | null} */ v) => (v == null ? "–" : `${tierOf(v)} ${v}`)
 </script>
 
 <div class="page">
     <PageHead icon={Users} title="Champion pool"
-              sub="Your bot lane picks: how you do on each and which lanes they cover." />
+              sub="Your bot lane picks: how you do on each and which supports they cover." />
 
     {#if !data}
         <div class="cards">
@@ -83,50 +87,65 @@
 
         <section class="section">
             <div class="section-head">
-                <h3>Lane coverage</h3>
+                <h3>Support coverage</h3>
                 <span class="muted small">
-                    {#if gaps}<span class="gap-count"><TriangleAlert size={14} aria-hidden="true" />{gaps} gap{gaps === 1 ? "" : "s"}</span>{:else}Every lane type covered{/if}
+                    {#if gaps}<span class="gap-count"><TriangleAlert size={14} aria-hidden="true" />{gaps} gap{gaps === 1 ? "" : "s"}</span>{:else}Every kind of support covered{/if}
                 </span>
             </div>
             <p class="hint">
                 <SlidersHorizontal size={14} aria-hidden="true" />
                 <span>
-                    Lane scores from
-                    {#if data.laneSource === "settings"}your draft conditions{:else}the built-in draft conditions{/if}
-                    (our support vs theirs). Edit them on <a href="/features/AutoPickBan/{POOL_ROLE}">bottom picks</a>.
+                    Rating with each kind of support; a gap has nobody at B ({COVERED}) or better.
+                    {#if data.edited.length}{data.edited.length} edited, the rest{:else}All{/if}
+                    {data.hasDefaults ? "from the built-in ratings" : "unrated (built-in ratings didn't load)"}.
+                    Edit them on <a href="/features/AutoPickBan/{POOL_ROLE}">bottom picks</a>.
                 </span>
             </p>
             <div class="table-wrap">
                 <table class="table coverage">
                     <thead>
                         <tr>
-                            <th>Lane type</th>
+                            <th>Our support</th>
                             {#each pool as name}<th class="num">{name}</th>{/each}
-                            <th>Best pick</th>
+                            <th>Picked</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {#each grid as lane (lane.key)}
-                            <tr class:gap={lane.gap}>
+                        {#each grid as pillar (pillar.key)}
+                            <tr class:gap={pillar.gap}>
                                 <td>
-                                    <span class="lane-label">{lane.label}</span>
-                                    <span class="muted small">{lane.hint}</span>
+                                    <span class="lane-label">{pillar.label}</span>
+                                    <span class="muted small">{pillar.hint}</span>
                                 </td>
-                                {#each lane.scores as s}
-                                    {@const best = lane.best.includes(s.champion)}
-                                    <td class="num" class:pos={s.value > 0} class:neg={s.value < 0} class:best>
-                                        {#if best}<Trophy size={14} aria-label="Best" />{/if}{signed(s.value)}
+                                {#each pillar.scores as s}
+                                    {@const best = s.champion === pillar.best}
+                                    <td class="num" class:best class:low={s.value < COVERED}>
+                                        {#if best}<Trophy size={14} aria-label="Picked" />{/if}{rated(s.value)}
                                     </td>
                                 {/each}
                                 <td>
-                                    {#if lane.gap}
+                                    {#if pillar.gap}
                                         <span class="badge warn"><TriangleAlert size={12} aria-hidden="true" />Gap</span>
+                                        <span class="muted small">{pillar.best} at {rated(pillar.value)}</span>
                                     {:else}
-                                        {lane.best.join(", ")}
+                                        {pillar.best}
                                     {/if}
                                 </td>
                             </tr>
                         {/each}
+                        <tr class="unknown">
+                            <td>
+                                <span class="lane-label">Unknown</span>
+                                <span class="muted small">best worst case</span>
+                            </td>
+                            {#each worst as w}
+                                {@const best = w.champion === unknown?.champion}
+                                <td class="num" class:best class:low={w.value < COVERED}>
+                                    {#if best}<Trophy size={14} aria-label="Picked" />{/if}{rated(w.value)}
+                                </td>
+                            {/each}
+                            <td>{unknown?.champion ?? "–"}</td>
+                        </tr>
                     </tbody>
                 </table>
             </div>
@@ -228,6 +247,14 @@
     .coverage td.best :global(svg) {
         vertical-align: -2px;
         margin-right: 6px;
+    }
+
+    .coverage td.low {
+        color: var(--text-muted);
+    }
+
+    .coverage tr.unknown td {
+        border-top: 1px solid var(--border-strong);
     }
 
     .coverage tr.gap td:first-child {

@@ -3,13 +3,13 @@
 //! from what champ select showed; once the game runs, one panel on the left edge, from the
 //! game's own player list.
 
-use super::notes::{HudCards, HudNotes};
+use super::notes::{ChampRange, HudCards, HudNotes, RangeDuel};
 use crate::adapters::outbound::live_client_api::LiveClientApi;
 use crate::domain::ports::{ChampionResolverPort, ChampionTraitsPort};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{
@@ -147,6 +147,10 @@ pub struct HudService {
     draft: Mutex<Option<DraftLane>>,
     /// The game the HUD is showing; 0 for none. A new game or the end of one stops its task.
     game: AtomicI64,
+    /// Champ select's matchup cards are up (no game yet).
+    in_draft: AtomicBool,
+    /// Bumped on each draft change, so an older lookup doesn't show over a newer one.
+    draft_generation: AtomicU64,
 }
 
 impl HudService {
@@ -165,6 +169,8 @@ impl HudService {
             current: Mutex::new(None),
             draft: Mutex::new(None),
             game: AtomicI64::new(0),
+            in_draft: AtomicBool::new(false),
+            draft_generation: AtomicU64::new(0),
         })
     }
 
@@ -208,10 +214,45 @@ impl HudService {
         self.current.lock().unwrap().clone()
     }
 
-    pub fn on_champ_select(&self, session: &Value) {
-        if let Some(d) = draft_lane(session) {
-            *self.draft.lock().unwrap() = Some(d);
+    /// Keeps the draft for the loading screen, and shows its matchup cards in the panel already
+    /// during champ select, updated as picks come in.
+    pub fn on_champ_select(self: &Arc<Self>, session: &Value) {
+        let Some(d) = draft_lane(session) else {
+            return;
+        };
+        {
+            let mut draft = self.draft.lock().unwrap();
+            if draft.as_ref() == Some(&d) {
+                return;
+            }
+            *draft = Some(d);
         }
+        if self.game.load(Ordering::SeqCst) != 0 {
+            return;
+        }
+        let generation = self.draft_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let cards = me.draft_cards(&me.notes()).await;
+            // a newer pick, or the game, took over meanwhile
+            if me.draft_generation.load(Ordering::SeqCst) != generation
+                || me.game.load(Ordering::SeqCst) != 0
+            {
+                return;
+            }
+            match cards {
+                // the loading screen's view: the matchup and the game plan
+                Some(cards) if cards.has_any() => {
+                    me.in_draft.store(true, Ordering::SeqCst);
+                    me.show(cards);
+                }
+                _ => {
+                    if me.in_draft.swap(false, Ordering::SeqCst) {
+                        me.hide();
+                    }
+                }
+            }
+        });
     }
 
     pub fn on_gameflow_session(self: &Arc<Self>, session: &Value) {
@@ -224,6 +265,7 @@ impl HudService {
 
         match phase {
             "GameStart" | "InProgress" if game_id != 0 => {
+                self.in_draft.store(false, Ordering::SeqCst);
                 if self.game.swap(game_id, Ordering::SeqCst) == game_id {
                     return;
                 }
@@ -233,7 +275,10 @@ impl HudService {
             "GameStart" | "InProgress" => {}
             "ChampSelect" => {}
             _ => {
-                if self.game.swap(0, Ordering::SeqCst) != 0 {
+                // the game ended, or champ select did without a game (a dodge)
+                let drafting = self.in_draft.swap(false, Ordering::SeqCst);
+                if self.game.swap(0, Ordering::SeqCst) != 0 || drafting {
+                    *self.draft.lock().unwrap() = None;
                     self.hide();
                 }
             }
@@ -259,9 +304,13 @@ impl HudService {
 
         let mut adc = String::new();
         let mut support = String::new();
+        let mut enemy_marksman = String::new();
         for &id in &draft.enemies {
             let n = name(id).await;
             let marksman = self.traits.traits(id).await.marksman;
+            if enemy_marksman.is_empty() && marksman {
+                enemy_marksman = n.clone();
+            }
             if adc.is_empty() && marksman && notes.has_enemy_adc(&n) {
                 adc = n;
             } else if support.is_empty() && !marksman && notes.has_enemy_support(&n) {
@@ -270,7 +319,38 @@ impl HudService {
         }
         let mut cards = notes.cards(&own, &ally, &adc, &support);
         cards.phase = "loading".into();
+        cards.range = self.range_duel(&own, &enemy_marksman).await;
         Some(cards)
+    }
+
+    /// Our attack range and the enemy marksman's, when we play a marksman.
+    async fn range_duel(&self, own: &str, enemy: &str) -> Option<RangeDuel> {
+        let range_of = |name: &str| {
+            let name = name.to_string();
+            async move {
+                if name.is_empty() {
+                    return None;
+                }
+                let id = self.resolver.resolve_id(&name).await?;
+                let t = self.traits.traits(id).await;
+                (t.attack_range > 0).then_some((t, name))
+            }
+        };
+        let (own_traits, own) = range_of(own).await?;
+        if !own_traits.marksman {
+            return None;
+        }
+        let enemy = range_of(enemy).await.map(|(t, champion)| ChampRange {
+            champion,
+            range: t.attack_range,
+        });
+        Some(RangeDuel {
+            own: ChampRange {
+                champion: own,
+                range: own_traits.attack_range,
+            },
+            enemy,
+        })
     }
 
     async fn follow_game(self: Arc<Self>, game_id: i64) {
@@ -279,7 +359,7 @@ impl HudService {
 
         if let Some(cards) = self.draft_cards(&notes).await {
             if cards.has_any() && still_on() {
-                self.show_boxes(cards);
+                self.show(cards);
             }
         }
 
@@ -305,13 +385,14 @@ impl HudService {
             &lane.enemy_adc,
             &lane.enemy_support,
         );
+        cards.range = self.range_duel(&lane.own, &lane.enemy_adc).await;
         if !cards.has_any() {
             log::info!("HUD: no notes for this game");
             self.hide();
             return;
         }
-        // Still on the loading screen until the game clock runs: keep the boxes up (with the
-        // lane as the game names it), and only then move to the side panel.
+        // Still on the loading screen until the game clock runs: show the loading cards in the
+        // side panel (with the lane as the game names it), then the lane ones.
         // During loading the Live Client's clock stands still (often well above 0); it runs
         // once the game does.
         let mut boxes_fixed = false;
@@ -326,7 +407,7 @@ impl HudService {
             if !boxes_fixed {
                 let mut loading = cards.clone();
                 loading.phase = "loading".into();
-                self.show_boxes(loading);
+                self.show(loading);
                 boxes_fixed = true;
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -350,7 +431,7 @@ impl HudService {
         }
     }
 
-    /// Shows a made-up game from the settings page. `phase` "loading" shows the boxes.
+    /// Shows a made-up game from the settings page, in the side panel.
     pub fn dry_run(
         self: &Arc<Self>,
         own: &str,
@@ -363,26 +444,33 @@ impl HudService {
             .notes()
             .cards(own, ally_support, enemy_adc, enemy_support);
         cards.dry_run = true;
-        if phase == "loading" {
-            cards.phase = "loading".into();
-            self.show_boxes(cards);
-        } else if phase == "game" {
-            // The loading screen, then the game: the boxes move into the panel, as in a game.
-            cards.phase = "loading".into();
-            self.show_boxes(cards.clone());
-            let me = self.clone();
-            tauri::async_runtime::spawn(async move {
+        let (me, own, enemy_adc, phase) = (
+            self.clone(),
+            own.to_string(),
+            enemy_adc.to_string(),
+            phase.to_string(),
+        );
+        // the ranges come from Data Dragon, so after a lookup
+        tauri::async_runtime::spawn(async move {
+            cards.range = me.range_duel(&own, &enemy_adc).await;
+            if phase == "loading" {
+                cards.phase = "loading".into();
+                me.show(cards);
+            } else if phase == "game" {
+                // The loading screen, then the game, as in a game.
+                cards.phase = "loading".into();
+                me.show(cards.clone());
                 tokio::time::sleep(DRY_RUN_LOADING).await;
                 // unless hidden or replaced by another dry run meanwhile
                 if me.current().as_ref() == Some(&cards) {
                     cards.phase = "lane".into();
                     me.show(cards);
                 }
-            });
-        } else {
-            cards.phase = if phase == "mid" { "mid" } else { "lane" }.into();
-            self.show(cards);
-        }
+            } else {
+                cards.phase = if phase == "mid" { "mid" } else { "lane" }.into();
+                me.show(cards);
+            }
+        });
     }
 
     fn box_label(card: &str) -> String {

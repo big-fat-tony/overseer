@@ -4,6 +4,7 @@ pub mod domain;
 
 use crate::application::dev_flag::DevFlag;
 use crate::application::dodge_commands::*;
+use crate::application::features::auto_pick_ban::pick_preview::PickPreview;
 use crate::application::features::dodge_timer::service::DodgeTimerService;
 use crate::application::features::hud::service::HudService;
 use crate::application::features::lobby_reveal::service::LobbyRevealService;
@@ -17,6 +18,7 @@ use crate::application::lobby_reveal_commands::*;
 use crate::application::match_stats_commands::*;
 use crate::application::recorder_commands::*;
 use crate::application::review_commands::*;
+use crate::application::support_pillar_commands::*;
 use crate::application::tauri_commands::*;
 use crate::application::youtube_commands::*;
 use crate::domain::feature_manager::FeatureManager;
@@ -172,6 +174,9 @@ fn setup_services(
     let lobby_reveal =
         LobbyRevealService::new(app.handle().clone(), lcu_api.clone(), riot_client_api);
 
+    let pick_preview =
+        PickPreview::new(app.handle().clone(), lcu_api.clone(), lobby_reveal.clone());
+
     let registry = FeatureRegistry::new(
         league_pub.clone(),
         ingame_pub.clone(),
@@ -188,6 +193,7 @@ fn setup_services(
         hud.clone(),
         review.clone(),
         lobby_reveal.clone(),
+        pick_preview.clone(),
     );
 
     let feature_manager = Arc::new(FeatureManager::new(registry, store.clone()));
@@ -208,6 +214,7 @@ fn setup_services(
     app.manage(hud);
     app.manage(review);
     app.manage(lobby_reveal);
+    app.manage(pick_preview);
     app.manage(ItemCatalog::new(dd_api_for_items));
 
     Ok(())
@@ -291,7 +298,12 @@ pub fn run() {
             review_save,
             review_set_objective,
             lobby_reveal_current,
-            lobby_reveal_refresh
+            lobby_reveal_refresh,
+            champ_select_current,
+            set_support_pillar,
+            get_support_pillar,
+            pick_preview_current,
+            support_pillar_lists
         ])
         .setup(move |app| setup_services(app, league_pub, ingame_pub))
         .build(tauri::generate_context!())

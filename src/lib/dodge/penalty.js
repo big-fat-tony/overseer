@@ -1,8 +1,8 @@
 // Riot's queue-dodge penalty, worked out from an account's dodges (Riot support, "Queue
 // Dodging"): the 1st dodge locks the queue for 6 min and costs 5 LP, the 2nd 30 min and
-// 15 LP, the 3rd and later 12 h and 15 LP. Each dodge adds 24 h to a timer and moves the
-// account up a level; the level drops by one for every 24 h of it that runs out. LP is only
-// lost in ranked queues. In Master and above a dodge costs more (and counts as a loss).
+// 15 LP, the 3rd and later 12 h and 15 LP. A dodge within 24 h of the last one moves the
+// account up a level; 24 h after the last dodge it's clean again. LP is only lost in ranked
+// queues. In Master and above a dodge costs more (and counts as a loss).
 
 export const HOUR = 3600 * 1000
 export const DAY = 24 * HOUR
@@ -21,38 +21,37 @@ export const penaltyFor = (level) => LEVELS[Math.min(Math.max(level, 1), LEVELS.
  * @typedef {Dodge & { level: number, lockoutEnd: number, lp: number }} CountedDodge
  */
 
-/** Each dodge with the level it was at, its lockout and LP; and when the timer ends. */
+/** Each dodge with the level it was at, its lockout and LP; and when the account is clean
+ * (24 h after the last dodge). */
 export function replay(/** @type {Dodge[]} */ dodges) {
     let timerEnd = 0
+    let level = 0
     /** @type {CountedDodge[]} */
     const counted = []
     for (const d of [...dodges].sort((a, b) => a.at - b.at)) {
-        const remaining = Math.max(0, timerEnd - d.at)
-        const level = Math.ceil(remaining / DAY) + 1
+        level = d.at < timerEnd ? level + 1 : 1
         const p = penaltyFor(level)
         // the client's own lockout, when overseer read it, beats the rule
         const lockoutMs = d.lockoutS ? d.lockoutS * 1000 : p.lockoutMin * 60000
         counted.push({ ...d, level, lockoutEnd: d.at + lockoutMs, lp: RANKED_QUEUES.has(d.queueId ?? 420) ? p.lp : 0 })
-        timerEnd = d.at + remaining + DAY
+        timerEnd = d.at + DAY
     }
     return { counted, timerEnd }
 }
 
 /**
  * Where an account stands at `now`.
- * @returns {{ level: number, dropsAt: number|null, cleanAt: number|null, lockedUntil: number|null,
+ * @returns {{ level: number, cleanAt: number|null, lockedUntil: number|null,
  *   next: {lockoutMin:number, lp:number}, nextLevel: number, lastDay: { count: number, lp: number },
  *   counted: CountedDodge[] }}
  */
 export function dodgeStatus(/** @type {Dodge[]} */ dodges, now = Date.now()) {
     const { counted, timerEnd } = replay(dodges)
-    const remaining = Math.max(0, timerEnd - now)
-    const level = Math.ceil(remaining / DAY)
     const last = counted.at(-1)
+    const level = last && now < timerEnd ? last.level : 0
     const recent = counted.filter((d) => d.at > now - DAY)
     return {
         level,
-        dropsAt: level ? timerEnd - (level - 1) * DAY : null,
         cleanAt: level ? timerEnd : null,
         lockedUntil: last && last.lockoutEnd > now ? last.lockoutEnd : null,
         nextLevel: level + 1,

@@ -1,0 +1,634 @@
+{
+  "_doc": "Marksman ratings for Overseer's support-first pick logic, built from the WTL wiki (docs/wtl-wiki). Each champion's rating with a support is base + offset: a named support's offset under 'supports' if a guide rates that support, else the offset of its pillar (engage, enchanter, other). Pillar ratings come from tier points S 2000, A 1850, B 1700, C 1550, E 1400, F 1250, with 1500 where no source places the champion; base is the mean of the three pillar ratings rounded to 10, and each offset is pillar rating minus base. 'vs' adds points per enemy bot laner (slight edge +-30, clear +-60, hard counter +-90; positive is good for us), taken from the champion's own tier list or mirrored from the opponent's when only the opponent's guide rates the lane. enemyDive and enemyTanks add points per enemy diver or tank.",
+  "champions": {
+    "Miss Fortune": {
+      "base": 1670,
+      "pillars": {
+        "engage": 330,
+        "enchanter": -170,
+        "other": -170
+      },
+      "supports": {},
+      "vs": {
+        "Aphelios": 30,
+        "Ashe": -90,
+        "Caitlyn": 30,
+        "Corki": -30,
+        "Draven": -90,
+        "Ezreal": 60,
+        "Jhin": 30,
+        "Jinx": 30,
+        "Kai'Sa": 30,
+        "Kalista": -90,
+        "Kog'Maw": -30,
+        "Lucian": 30,
+        "Pyke": -60,
+        "Samira": -30,
+        "Senna": 30,
+        "Seraphine": -90,
+        "Sivir": -30,
+        "Smolder": 60,
+        "Tristana": -90,
+        "Twitch": 60,
+        "Varus": -30,
+        "Vayne": 60,
+        "Xayah": 60,
+        "Yunara": 30,
+        "Zeri": -30
+      },
+      "enemyDive": -30,
+      "enemyTanks": -15,
+      "sources": [
+        "mf_drafting",
+        "mf_tierlist",
+        "mf_matchupframework",
+        "leona_drafting",
+        "support-classes"
+      ]
+    },
+    "Ashe": {
+      "base": 1800,
+      "pillars": {
+        "engage": -250,
+        "enchanter": 200,
+        "other": 50
+      },
+      "supports": {},
+      "vs": {
+        "Miss Fortune": 90,
+        "Sivir": 60,
+        "Tristana": 30,
+        "Varus": -60,
+        "Xayah": 90
+      },
+      "enemyDive": 0,
+      "enemyTanks": 0,
+      "sources": [
+        "ashe_identity",
+        "support-classes",
+        "mf_tierlist",
+        "tristana",
+        "jhin_tierlist",
+        "sivir_tierlist",
+        "xayah_tierlist",
+        "smolder_tierlist",
+        "varus_tierlist"
+      ]
+    },
+    "Yunara": {
+      "base": 1700,
+      "pillars": {
+        "engage": 150,
+        "enchanter": 300,
+        "other": -450
+      },
+      "supports": {
+        "Nami": 150,
+        "Renata Glasc": 150,
+        "Zilean": 150,
+        "Milio": 150,
+        "Karma": 0,
+        "Thresh": 0,
+        "Maokai": 0,
+        "Janna": 0,
+        "Sona": 0,
+        "Seraphine": 0,
+        "Soraka": 0,
+        "Taric": 0,
+        "Alistar": -150,
+        "Pantheon": -150,
+        "Poppy": -150,
+        "Neeko": -150,
+        "Yuumi": -150,
+        "Morgana": -150
+      },
+      "vs": {
+        "Aphelios": -60,
+        "Caitlyn": -60,
+        "Corki": 30,
+        "Janna": -30,
+        "Karma": -30,
+        "Lucian": 30,
+        "Malzahar": 60,
+        "Miss Fortune": -30,
+        "Sivir": 30,
+        "Smolder": -60,
+        "Sona": -30,
+        "Tristana": -30,
+        "Vayne": -30,
+        "Xayah": -60
+      },
+      "enemyDive": 0,
+      "enemyTanks": 30,
+      "sources": [
+        "yun_identity",
+        "yunara_support_tierlist_v2",
+        "yun_losing",
+        "yun_mages",
+        "yun_shorttrade",
+        "support-classes",
+        "sivir_tierlist",
+        "xayah_tierlist",
+        "smolder_tierlist"
+      ]
+    },
+    "Tristana": {
+      "base": 1750,
+      "pillars": {
+        "engage": 100,
+        "enchanter": -50,
+        "other": -50
+      },
+      "supports": {
+        "Leona": 250,
+        "Nautilus": 250,
+        "Bard": -350,
+        "Ziggs": -500
+      },
+      "vs": {
+        "Aphelios": 30,
+        "Ashe": -30,
+        "Blitzcrank": -30,
+        "Caitlyn": 30,
+        "Corki": 30,
+        "Draven": -60,
+        "Ezreal": -30,
+        "Fizz": -30,
+        "Jhin": 60,
+        "Maokai": -30,
+        "Mel": -30,
+        "Miss Fortune": 60,
+        "Nautilus": -30,
+        "Pyke": -30,
+        "Varus": 60,
+        "Vayne": 30,
+        "Xayah": -30,
+        "Xerath": -30,
+        "Yunara": 30,
+        "Zeri": 60
+      },
+      "enemyDive": 0,
+      "enemyTanks": 0,
+      "sources": [
+        "tristana-full-guide",
+        "trist_vod_ziggs-vs-ezreal-yuumi_sep-10th",
+        "trist_vod_chogath-vs-aphelios-illaoi_nov-8th",
+        "trist_vod_leona-vs-jhin-morgana_nov-11th",
+        "trist_vod_milio-vs-kaisa-annie_feb-25th",
+        "trist_vod_senna-vs-yunara-tahm-kench_sep-24th",
+        "trist_lane_janna-vs-yunara-alistar",
+        "leona_drafting",
+        "bard_identity",
+        "support-classes",
+        "smolder_tierlist"
+      ]
+    },
+    "Kai'Sa": {
+      "base": 1750,
+      "pillars": {
+        "engage": 250,
+        "enchanter": -50,
+        "other": -200
+      },
+      "supports": {
+        "Bard": -350
+      },
+      "vs": {
+        "Ezreal": -60,
+        "Karma": -30,
+        "Kennen": -30,
+        "Miss Fortune": -30,
+        "Smolder": -60,
+        "Varus": -30,
+        "Xayah": -60
+      },
+      "enemyDive": 0,
+      "enemyTanks": 15,
+      "sources": [
+        "kaisa_identity",
+        "bard_identity",
+        "adc_drafting_tonirel",
+        "support-classes",
+        "mf_tierlist",
+        "jhin_tierlist",
+        "xayah_tierlist",
+        "smolder_tierlist",
+        "varus_tierlist",
+        "kennen_lane_example_2"
+      ]
+    },
+    "Lucian": {
+      "base": 1780,
+      "pillars": {
+        "engage": 70,
+        "enchanter": 220,
+        "other": -280
+      },
+      "supports": {},
+      "vs": {
+        "Draven": -60,
+        "Jhin": -30,
+        "Kalista": -60,
+        "Karma": -30,
+        "Miss Fortune": -30,
+        "Smolder": -30,
+        "Vel'Koz": -60,
+        "Xayah": -30,
+        "Xerath": -60,
+        "Yunara": -30
+      },
+      "enemyDive": 0,
+      "enemyTanks": 0,
+      "sources": [
+        "lucian_identity",
+        "support-classes",
+        "mf_tierlist",
+        "yunara",
+        "jhin_tierlist",
+        "xayah_tierlist",
+        "smolder_tierlist",
+        "varus_tierlist"
+      ]
+    },
+    "Ezreal": {
+      "base": 1750,
+      "pillars": {
+        "engage": 100,
+        "enchanter": -200,
+        "other": 100
+      },
+      "supports": {},
+      "vs": {
+        "Jhin": -60,
+        "Kai'Sa": 60,
+        "Kennen": 60,
+        "Miss Fortune": -60,
+        "Sivir": -30,
+        "Smolder": -30,
+        "Tristana": 30,
+        "Varus": -30,
+        "Xayah": -30
+      },
+      "enemyDive": 0,
+      "enemyTanks": -15,
+      "sources": [
+        "ezreal_identity",
+        "support-classes",
+        "mf_tierlist",
+        "tristana",
+        "kaisa_identity",
+        "jhin_tierlist",
+        "sivir_tierlist",
+        "xayah_tierlist",
+        "smolder_tierlist",
+        "varus_tierlist",
+        "kennen_lane_example_2"
+      ]
+    },
+    "Jhin": {
+      "base": 1570,
+      "pillars": {
+        "engage": 130,
+        "enchanter": -70,
+        "other": -70
+      },
+      "supports": {},
+      "vs": {
+        "Aphelios": 30,
+        "Caitlyn": 60,
+        "Ezreal": 60,
+        "Kog'Maw": -60,
+        "Lucian": 30,
+        "Miss Fortune": 60,
+        "Senna": 30,
+        "Sivir": 30,
+        "Tristana": -60,
+        "Varus": 30,
+        "Vayne": 30,
+        "Xayah": 30
+      },
+      "enemyDive": -15,
+      "enemyTanks": 0,
+      "sources": [
+        "jhin_identity",
+        "jhin_tierlist",
+        "support-classes",
+        "smolder_tierlist"
+      ]
+    },
+    "Kalista": {
+      "base": 1570,
+      "pillars": {
+        "engage": 130,
+        "enchanter": -70,
+        "other": -70
+      },
+      "supports": {
+        "Bard": -170
+      },
+      "vs": {
+        "Lucian": 60,
+        "Miss Fortune": 90,
+        "Sivir": 30,
+        "Smolder": -30
+      },
+      "enemyDive": 0,
+      "enemyTanks": 0,
+      "sources": [
+        "kalista_identity",
+        "leona_drafting",
+        "bard_identity",
+        "support-classes",
+        "mf_tierlist",
+        "lucian_identity",
+        "jhin_tierlist",
+        "sivir_tierlist",
+        "xayah_tierlist",
+        "smolder_tierlist",
+        "varus_tierlist"
+      ]
+    },
+    "Jinx": {
+      "base": 1680,
+      "pillars": {
+        "engage": 20,
+        "enchanter": 170,
+        "other": -180
+      },
+      "supports": {},
+      "vs": {
+        "Miss Fortune": -30,
+        "Varus": 60,
+        "Xayah": 90
+      },
+      "enemyDive": 0,
+      "enemyTanks": 0,
+      "sources": [
+        "jinx_following_support",
+        "adc_drafting_tonirel",
+        "support-classes",
+        "mf_tierlist",
+        "jhin_tierlist",
+        "xayah_tierlist",
+        "smolder_tierlist",
+        "varus_tierlist"
+      ]
+    },
+    "Caitlyn": {
+      "base": 1800,
+      "pillars": {
+        "engage": -250,
+        "enchanter": 200,
+        "other": 50
+      },
+      "supports": {
+        "Lux": 200,
+        "Morgana": 200,
+        "Janna": 50,
+        "Karma": 50,
+        "Sona": -100,
+        "Senna": -100,
+        "Seraphine": -100,
+        "Renata Glasc": -100,
+        "Swain": -250,
+        "Tahm Kench": -250,
+        "Lulu": -400,
+        "Leona": -400,
+        "Pantheon": -550,
+        "Rell": -550,
+        "Yuumi": -550
+      },
+      "vs": {
+        "Jhin": -60,
+        "Miss Fortune": -30,
+        "Tristana": -30,
+        "Varus": -60,
+        "Yunara": 60
+      },
+      "enemyDive": -15,
+      "enemyTanks": 0,
+      "sources": [
+        "cait_support_synergy",
+        "caitlyn_identity",
+        "support-classes",
+        "mf_tierlist",
+        "yunara",
+        "tristana",
+        "jhin_tierlist",
+        "xayah_tierlist",
+        "smolder_tierlist",
+        "varus_tierlist"
+      ]
+    },
+    "Twitch": {
+      "base": 1670,
+      "pillars": {
+        "engage": -170,
+        "enchanter": 330,
+        "other": -170
+      },
+      "supports": {},
+      "vs": {
+        "Karma": -30,
+        "Miss Fortune": -60,
+        "Smolder": 90,
+        "Varus": -60,
+        "Xayah": -30
+      },
+      "enemyDive": 0,
+      "enemyTanks": -15,
+      "sources": [
+        "twitch_identity",
+        "support-classes",
+        "mf_tierlist",
+        "jhin_tierlist",
+        "xayah_tierlist",
+        "smolder_tierlist"
+      ]
+    },
+    "Sivir": {
+      "base": 1620,
+      "pillars": {
+        "engage": -120,
+        "enchanter": 230,
+        "other": -120
+      },
+      "supports": {},
+      "vs": {
+        "Aphelios": -60,
+        "Ashe": -60,
+        "Corki": 30,
+        "Draven": -30,
+        "Ezreal": 30,
+        "Jhin": -30,
+        "Kalista": -30,
+        "Miss Fortune": 30,
+        "Nautilus": 30,
+        "Varus": 30,
+        "Xayah": -60,
+        "Yunara": -30
+      },
+      "enemyDive": 0,
+      "enemyTanks": 0,
+      "sources": [
+        "sivir_drafting",
+        "sivir_tierlist",
+        "support-classes",
+        "mf_tierlist",
+        "jhin_tierlist",
+        "xayah_tierlist",
+        "smolder_tierlist"
+      ]
+    },
+    "Aphelios": {
+      "base": 1500,
+      "pillars": {
+        "engage": 0,
+        "enchanter": 0,
+        "other": 0
+      },
+      "supports": {},
+      "vs": {
+        "Jhin": -30,
+        "Miss Fortune": -30,
+        "Sivir": 60,
+        "Tristana": -30,
+        "Varus": -60,
+        "Xayah": 90,
+        "Yunara": 60
+      },
+      "enemyDive": 0,
+      "enemyTanks": 0,
+      "sources": [
+        "aphelios_identity",
+        "mf_tierlist",
+        "yunara",
+        "tristana",
+        "jhin_tierlist",
+        "sivir_tierlist",
+        "xayah_tierlist",
+        "smolder_tierlist",
+        "varus_tierlist"
+      ]
+    },
+    "Xayah": {
+      "base": 1500,
+      "pillars": {
+        "engage": 0,
+        "enchanter": 0,
+        "other": 0
+      },
+      "supports": {},
+      "vs": {
+        "Aphelios": -90,
+        "Ashe": -90,
+        "Corki": 60,
+        "Ezreal": 30,
+        "Jinx": -90,
+        "Kai'Sa": 60,
+        "Kog'Maw": -60,
+        "Lucian": 30,
+        "Nilah": 60,
+        "Senna": -60,
+        "Sivir": 60,
+        "Smolder": 60,
+        "Tristana": 30,
+        "Twitch": 30,
+        "Vayne": 60,
+        "Vel'Koz": -60,
+        "Yunara": 60
+      },
+      "enemyDive": 0,
+      "enemyTanks": 0,
+      "sources": [
+        "xayah_tierlist"
+      ]
+    },
+    "Smolder": {
+      "base": 1500,
+      "pillars": {
+        "engage": 0,
+        "enchanter": 0,
+        "other": 0
+      },
+      "supports": {},
+      "vs": {
+        "Corki": 60,
+        "Draven": -30,
+        "Ezreal": 30,
+        "Kai'Sa": 60,
+        "Kalista": 30,
+        "Karthus": -90,
+        "Kog'Maw": -90,
+        "Lucian": 30,
+        "Lux": -90,
+        "Nilah": 60,
+        "Seraphine": -90,
+        "Twitch": -90,
+        "Vayne": 30,
+        "Xayah": 30,
+        "Yunara": 60,
+        "Zeri": 60,
+        "Ziggs": -90
+      },
+      "enemyDive": 0,
+      "enemyTanks": 0,
+      "sources": [
+        "smolder_tierlist"
+      ]
+    },
+    "Varus": {
+      "base": 1500,
+      "pillars": {
+        "engage": 0,
+        "enchanter": 0,
+        "other": 0
+      },
+      "supports": {},
+      "vs": {
+        "Aphelios": 60,
+        "Ashe": 60,
+        "Caitlyn": 60,
+        "Corki": -60,
+        "Ezreal": 30,
+        "Jhin": -30,
+        "Jinx": -60,
+        "Kai'Sa": 30,
+        "Kog'Maw": -60,
+        "Senna": 30,
+        "Seraphine": -60,
+        "Sivir": -60,
+        "Smolder": 30,
+        "Tristana": -60,
+        "Vayne": 30,
+        "Xayah": 30
+      },
+      "enemyDive": 0,
+      "enemyTanks": 0,
+      "sources": [
+        "varus_tierlist",
+        "jhin_tierlist"
+      ]
+    },
+    "Kennen": {
+      "base": 1500,
+      "pillars": {
+        "engage": 0,
+        "enchanter": 0,
+        "other": 0
+      },
+      "supports": {},
+      "vs": {
+        "Ezreal": -60,
+        "Kai'Sa": 30
+      },
+      "enemyDive": 0,
+      "enemyTanks": 0,
+      "sources": [
+        "kennen_identity",
+        "kennen_lane_example_1",
+        "kennen_lane_example_2"
+      ]
+    }
+  }
+}

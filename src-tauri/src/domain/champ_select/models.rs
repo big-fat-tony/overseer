@@ -29,6 +29,12 @@ pub struct CsPlayer {
     /// The champion this player declared (hovered) but hasn't locked in; 0 when none.
     #[serde(default)]
     pub championPickIntent: i64,
+    /// Empty when the client hides who is in the cell (ranked).
+    #[serde(default)]
+    pub puuid: String,
+    /// Set when the puuid is hidden: the id the champ select chat names this player by.
+    #[serde(default)]
+    pub obfuscatedPuuid: String,
 }
 
 #[allow(non_snake_case)]

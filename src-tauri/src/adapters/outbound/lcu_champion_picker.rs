@@ -8,11 +8,20 @@ use crate::domain::ports::{LcuApiPort, PickerPort, PickingStrategy};
 pub struct ChampionPicker<S> {
     api: Arc<dyn LcuApiPort>,
     strategy: Arc<S>,
+    predictor: Arc<dyn crate::domain::ports::AllyPredictionPort>,
 }
 
 impl<S> ChampionPicker<S> {
-    pub fn new(api: Arc<dyn LcuApiPort>, strategy: Arc<S>) -> Self {
-        Self { api, strategy }
+    pub fn new(
+        api: Arc<dyn LcuApiPort>,
+        strategy: Arc<S>,
+        predictor: Arc<dyn crate::domain::ports::AllyPredictionPort>,
+    ) -> Self {
+        Self {
+            api,
+            strategy,
+            predictor,
+        }
     }
 }
 
@@ -23,6 +32,8 @@ where
 {
     async fn pick(&self, session: &ChampSelectSessionPayload, action: &CsAction, role: &str) {
         let req = BanPickRequest::from_session(session, role)
+            .with_predicted(session, self.predictor.as_ref())
+            .with_support_said()
             .with_pickable(self.api.as_ref())
             .await;
         info!("{:?}", req);

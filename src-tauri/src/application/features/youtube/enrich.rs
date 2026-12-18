@@ -56,7 +56,6 @@ pub fn is_ranked(info: &GameInfo) -> Option<bool> {
 pub fn lp_pending(rec: &MatchRecord) -> bool {
     rec.lp.is_none()
         && rec.placement.is_none()
-        && !rec.remake
         && rec.source == "live"
         && ranked_queue_type(rec.queue_id).is_some()
 }
@@ -102,7 +101,9 @@ pub fn apply(
     if info.queue_id.is_none() {
         info.queue_id = Some(rec.queue_id);
     }
-    if info.result.is_none() && !rec.remake {
+    if rec.remake {
+        info.result = Some("Remake".into());
+    } else if info.result.is_none() {
         info.result = Some(if rec.win { "Win" } else { "Lose" }.into());
     }
     let n = |x: i64| u32::try_from(x).ok();
@@ -345,11 +346,15 @@ mod tests {
     }
 
     #[test]
-    fn remakes_get_no_result() {
+    fn remakes_say_remake_and_wait_for_their_lp() {
         let mut info = GameInfo::default();
         let mut r = record(0, 200, false);
         r.remake = true;
         apply(&mut info, &r, None, None);
-        assert_eq!(info.result, None);
+        assert_eq!(info.result.as_deref(), Some("Remake"));
+        // whether it cost LP decides whether it's uploaded
+        r.source = "live".into();
+        r.queue_id = 420;
+        assert!(lp_pending(&r));
     }
 }

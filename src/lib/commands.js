@@ -183,6 +183,11 @@ export function lobbyRevealRefresh() {
     return invoke("lobby_reveal_refresh");
 }
 
+/** The last champ select session, trimmed: teams, bans, actions, timer. Updates: `champ-select`. */
+export function champSelectCurrent() {
+    return invoke("champ_select_current");
+}
+
 export function openLogFolder() {
     return invoke("open_log_folder");
 }
@@ -235,4 +240,9 @@ export function reviewSave(review) {
 /** `objective`: { text, untilMin, setAt } or null to clear it. */
 export function reviewSetObjective(objective) {
     return invoke("review_set_objective", { objective });
+}
+
+/** Supports each pillar lists by name, as [name, "engage" | "enchanter"][]; others are "other". */
+export function supportPillarLists() {
+    return invoke("support_pillar_lists")
 }

@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pick logic: support first</title>
+<style>
+  :root {
+    --ink: #1d2230; --muted: #5d6577; --line: #e3e6ee; --bg: #ffffff; --panel: #f6f7fa;
+    --accent: #2f5bd3; --good: #1f8a5b; --bad: #c2453b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.55 "Segoe UI", system-ui, -apple-system, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 40px 28px 64px; }
+  h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); font-size: 16px; margin: 0 0 28px; max-width: 780px; }
+  h2 { font-size: 18px; margin: 36px 0 12px; padding-top: 18px; border-top: 1px solid var(--line); }
+  h3 { font-size: 15px; margin: 18px 0 6px; }
+  p { margin: 8px 0; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 780px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card h3 { margin-top: 0; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px;
+         background: #e8edfb; color: var(--accent); margin-right: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12.5px; text-transform: uppercase; letter-spacing: .03em; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .win { font-weight: 700; color: var(--good); }
+  .lose { color: var(--muted); }
+  .flow { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; margin: 10px 0 4px; }
+  .step { flex: 1 1 170px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .step b { display: block; font-size: 12px; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; }
+  .arrow { align-self: center; color: var(--muted); font-size: 18px; }
+  .note { color: var(--muted); font-size: 13.5px; }
+  code { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Pick logic: support first</h1>
+<p class="lede">How Overseer picks your bot-lane champion. Proposed and built on 2026-12-18, with your changes: one
+base rating with an offset per support type, the safest champion when the support is unclear, waiting for the support,
+reading their chat, a manual override, and asking them to swap pick order.</p>
+
+<h2>1. Why it changed</h2>
+<div class="grid2">
+  <div>
+    <p>The old pick added up about ten bonuses of the same size (±1 or ±2): support CC, frontline, lane type, named
+    support, enemy dive, enemy tanks, a matchup against <i>every</i> locked enemy, and blind pick. Your support was one or
+    two of these, so the enemy comp could outvote it. Only 4 champions had any data, and it was written into the code.</p>
+  </div>
+  <div class="card">
+    <h3>Example: the support got outvoted</h3>
+    <p>Our support locks <b>Leona</b>; the enemy has Zed and Camille. Old scores: MF <b>−1</b> (+2 CC, +1 frontline,
+    −4 two divers), Ashe <b>3.5</b>. Ashe was picked, though the coaching rates MF the best marksman with Leona (S) and
+    Ashe one of the worst (C). The new logic picks MF.</p>
+  </div>
+</div>
+
+<h2>2. How it works now</h2>
+<div class="flow">
+  <div class="step"><b>1. Support's pillar</b>Engage, Enchanter or Other, from the surest source we have.</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>2. Rating</b>Base + that pillar's offset (or a named support's offset).</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>3. Small adjustments</b>Enemy bot lane and comp, capped at ±100 together.</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>4. Your pool filters</b>Best-rated free champion in your pool; pool order breaks ties.</div>
+</div>
+
+<div class="grid3" style="margin-top:14px">
+  <div class="card">
+    <h3>Pillars</h3>
+    <p><span class="tag">Engage</span> Leona, Nautilus, Rell, Alistar, Thresh, Blitzcrank, Pyke, Rakan, Maokai, Poppy</p>
+    <p><span class="tag">Enchanter</span> Lulu, Milio, Nami, Janna, Soraka, Yuumi, Karma, Sona, Renata, Braum</p>
+    <p><span class="tag">Other</span> everyone else: mages, poke, roamers (Lux, Xerath, Vel'Koz, Brand, Zyra, Ziggs, Senna, Bard, &hellip;)</p>
+  </div>
+  <div class="card">
+    <h3>One base, offsets per support type</h3>
+    <p>Ashe: base <b>1800</b>; engage <b>−250</b> (1550, C), enchanter <b>+200</b> (2000, S), other <b>+50</b> (1850, A).</p>
+    <p>A support a guide names gets its own offset, which replaces the pillar's: Tristana with Ziggs −500 (F), Caitlyn with Leona −400 (E).</p>
+    <table>
+      <tr><td>S</td><td class="num">2000</td><td>A</td><td class="num">1850</td><td>B</td><td class="num">1700</td></tr>
+      <tr><td>C</td><td class="num">1550</td><td>E</td><td class="num">1400</td><td>F</td><td class="num">1250</td></tr>
+    </table>
+    <p class="note">No tier for a support type: 1500.</p>
+  </div>
+  <div class="card">
+    <h3>Adjustments, capped</h3>
+    <p>Matchups count only the enemy marksman and support (not a mid Yasuo). Dive and tanks add points per enemy.
+    Together they're capped at <b>±100</b>, two thirds of a tier, so the support always speaks first.</p>
+  </div>
+</div>
+
+<h3>Knowledge and pool are separate</h3>
+<p>The ratings cover 18 marksmen today, built from the coaching wiki into <code>pick_knowledge.json</code>, and grow as
+more is ingested. Your pool page only filters. Ratings you edit in Overseer replace a champion's defaults, and only that
+champion's.</p>
+
+<h2>3. Where the support's pillar comes from</h2>
+<table>
+  <tr><th>Source, most trusted first</th><th>Effect</th></tr>
+  <tr><td><b>Your override</b> on the Lobby reveal page ("Our support plays": Engage / Enchanter / Other)</td><td>Beats everything, for this champ select.</td></tr>
+  <tr><td><b>Their hover or lock</b></td><td>The pillar of their champion, and their champion's own offset if a guide names it.</td></tr>
+  <tr><td><b>Their chat</b>: champion names and nicknames ("naut", "blitz", "raka", "tk"), else words like "enchanter", "engage", "mage", "peel"; negations ("not engage") and questions back ("engage or enchanter?") are ignored</td><td>Read every second during champ select; the newest message that says something counts.</td></tr>
+  <tr><td><b>Their recent games</b> (lobby reveal)</td><td>Counts as known only when one pillar is at least 75% of their games.</td></tr>
+</table>
+
+<h2>4. When it's unclear: the safest champion</h2>
+<div class="grid2">
+  <div>
+    <p>If nothing above settles it, or their games are split (say 60% engage, 40% enchanter), Overseer doesn't
+    average. It picks the champion whose <b>worst case is best</b> across the pillars the support might play (those with
+    at least 20% of their games; all three when nothing is known).</p>
+    <p>That's Ashe: her worst is C (1550), while MF's worst is 1500 (no tier with enchanters or mages).</p>
+  </div>
+  <div class="card">
+    <h3>60% engage, 40% enchanter</h3>
+    <table>
+      <tr><td>Ashe</td><td>worst of 1550, 2000</td><td class="num win">1550</td></tr>
+      <tr><td>MF</td><td>worst of 2000, 1500</td><td class="num lose">1500</td></tr>
+    </table>
+    <p class="note">At 90% engage the guess counts as known, and MF (2000) is picked.</p>
+  </div>
+</div>
+
+<h2>5. Timing: wait for the support</h2>
+<ul>
+  <li><b>Pick-order swap.</b> If the support picks after you and hasn't shown their champion, Overseer asks them once
+  to swap pick order, so you pick after them.</li>
+  <li><b>Waiting.</b> On your pick turn, while the support's pillar is unknown, Overseer waits: until they hover, say
+  it in chat, or you set it, and at the latest until 2 seconds before the timer ends. Then it picks the safest champion.</li>
+  <li>The "hover your pick" ask in chat and the late lock on your secondary role stay as before.</li>
+</ul>
+
+<h2>6. Choices made along the way</h2>
+<ul>
+  <li><b>Chat:</b> a nickname table plus keywords, not embeddings or a local model. Embeddings would miss "blitz" or
+  "naut"; the table catches both and costs nothing.</li>
+  <li><b>Not rated = 1500, not 1600</b> as first proposed, so that a champion with no tier for a support type never
+  looks safer than one rated C. That's what makes Ashe the safe pick.</li>
+  <li><b>Learning from your games</b> (real Elo) is left for later: too few games per pairing for now.</li>
+  <li><b>Still open:</b> whether a hover you set yourself should be left alone.</li>
+</ul>
+
+</main>
+</body>
+</html>

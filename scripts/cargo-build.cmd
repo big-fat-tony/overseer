@@ -24,7 +24,8 @@ where ninja >nul 2>&1 || goto cpu
 set "PATH=%CUDA_PATH%\bin;%ProgramFiles%\CMake\bin;%ProgramFiles%\LLVM\bin;%PATH%"
 if not defined LIBCLANG_PATH set "LIBCLANG_PATH=%ProgramFiles%\LLVM\bin"
 set "CMAKE_GENERATOR=Ninja"
-if not defined CMAKE_CUDA_ARCHITECTURES set "CMAKE_CUDA_ARCHITECTURES=native"
+rem always the same value: a different one makes CMake recompile every CUDA object (minutes)
+set "CMAKE_CUDA_ARCHITECTURES=native"
 echo Building with Whisper on the GPU (CUDA at %CUDA_PATH%)
 cargo build --features whisper-cuda %*
 exit /b %errorlevel%

@@ -1,3 +1,9 @@
 [unstable]
 # libobs-recorder ships its recorder process as a binary artifact dependency
 bindeps = true
+
+[env]
+# bindgen (used by whisper-rs-sys) reruns when LIBCLANG_PATH changes, which rebuilds Whisper's
+# build script. scripts/cargo-build.cmd sets it and a plain Git Bash shell doesn't, so pin it here
+# for every build that shares this target folder. A value already in the environment wins.
+LIBCLANG_PATH = "C:\\Program Files\\LLVM\\bin"

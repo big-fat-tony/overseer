@@ -16,7 +16,7 @@
     import {
         House, Clapperboard, ChartColumn, CircleCheckBig, Timer, Swords, Hexagon, Backpack,
         ScanEye, CircleDot, Upload, LayoutGrid, ScrollText, SquareTerminal, Circle, NotebookPen,
-        Users,
+        Users, UserSearch,
     } from '@lucide/svelte'
     import '@fontsource/barlow/latin-400.css'
     import '@fontsource/barlow/latin-500.css'
@@ -31,6 +31,7 @@
     const NAV_ICONS = {
         House, Clapperboard, ChartColumn, CircleCheckBig, Timer, Swords, Hexagon, Backpack,
         ScanEye, CircleDot, Upload, LayoutGrid, ScrollText, SquareTerminal, NotebookPen, Users,
+        UserSearch,
     }
 
     let v = null

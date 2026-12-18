@@ -22,6 +22,8 @@ use crate::application::features::hud::service::HudService;
 use crate::application::features::ingame_log::feature::IngameEventLogFeature;
 use crate::application::features::item_sets::feature::ItemSetsFeature;
 use crate::application::features::league_log::feature::LeagueEventLogFeature;
+use crate::application::features::lobby_reveal::feature::LobbyRevealFeature;
+use crate::application::features::lobby_reveal::service::LobbyRevealService;
 use crate::application::features::match_ready::feature::MatchReadyFeature;
 use crate::application::features::match_stats::feature::MatchStatsFeature;
 use crate::application::features::match_stats::service::MatchStatsService;
@@ -62,6 +64,7 @@ impl FeatureRegistry {
         dodge_timer: Arc<DodgeTimerService>,
         hud: Arc<HudService>,
         review: Arc<ReviewService>,
+        lobby_reveal: Arc<LobbyRevealService>,
     ) -> Self {
         let mut map = HashMap::<FeatureId, Arc<dyn Feature>>::new();
 
@@ -82,6 +85,7 @@ impl FeatureRegistry {
         let ban_strategy = Arc::new(PriorityBanStrategy::new(
             ban_prefs.clone(),
             pick_strategy.clone(),
+            pick_prefs.clone(),
         ));
 
         let hoverer: Arc<dyn HovererPort> =
@@ -178,6 +182,11 @@ impl FeatureRegistry {
         map.insert(
             FeatureId::Review,
             Arc::new(ReviewFeature::new(league_pub.clone(), review)),
+        );
+
+        map.insert(
+            FeatureId::LobbyReveal,
+            Arc::new(LobbyRevealFeature::new(league_pub.clone(), lobby_reveal)),
         );
 
         Self { map }

@@ -1,4 +1,5 @@
 use crate::application::features::auto_pick_ban::ban_pick_request::BanPickRequest;
+use crate::application::features::auto_pick_ban::champion_preferences::ChampionPreferences;
 use crate::domain::champ_select::ban_preferences::BanPreferences;
 use crate::domain::champ_select::decision::{choose, no_decision, Decision};
 use crate::domain::ports::{BanStrategy, PickingStrategy};
@@ -6,15 +7,22 @@ use async_trait::async_trait;
 use log::{info, warn};
 use std::sync::Arc;
 
-/// Bans for the champion the player is going to play first, then the role's bans.
+/// Bans for the champion the player is going to play first, then the role's bans. Never a
+/// champion of the player's own pool for the role: it is the fallback if the planned pick is
+/// taken, and banning it would do the enemy's snipe for them.
 pub struct PriorityBanStrategy {
     prefs: Arc<BanPreferences>,
     picks: Arc<dyn PickingStrategy>,
+    pool: Arc<ChampionPreferences>,
 }
 
 impl PriorityBanStrategy {
-    pub fn new(prefs: Arc<BanPreferences>, picks: Arc<dyn PickingStrategy>) -> Self {
-        Self { prefs, picks }
+    pub fn new(
+        prefs: Arc<BanPreferences>,
+        picks: Arc<dyn PickingStrategy>,
+        pool: Arc<ChampionPreferences>,
+    ) -> Self {
+        Self { prefs, picks, pool }
     }
 
     /// The hovered champion, or else the one the pick strategy would pick now.
@@ -48,9 +56,15 @@ impl BanStrategy for PriorityBanStrategy {
             request.role, planned, candidates
         );
 
+        let pool = self.pool.get_for_role(&request.role).await;
         for cid in candidates {
             if Some(cid) == planned {
                 info!("[PriorityBanStrategy] Skipping {cid} (our own pick)");
+                continue;
+            }
+
+            if pool.contains(&cid) {
+                info!("[PriorityBanStrategy] Skipping {cid} (in our pool)");
                 continue;
             }
 
@@ -130,9 +144,12 @@ mod tests {
         let bans = Arc::new(BanPreferences::new());
         bans.set_for_role("bottom", vec![MF, KALISTA]).await;
         bans.set_for_pick("bottom", YUNARA, vec![DRAVEN]).await;
-        let picks =
-            DraftPickStrategy::new(picks, Arc::new(PickConditions::new()), Arc::new(NoTraits));
-        PriorityBanStrategy::new(bans, Arc::new(picks))
+        let strategy = DraftPickStrategy::new(
+            picks.clone(),
+            Arc::new(PickConditions::new()),
+            Arc::new(NoTraits),
+        );
+        PriorityBanStrategy::new(bans, Arc::new(strategy), picks)
     }
 
     #[tokio::test]
@@ -148,6 +165,15 @@ mod tests {
     async fn pick_without_its_own_bans_uses_role_bans() {
         let d = strategy().await.decide(&request(Some(ASHE), vec![])).await;
         assert_eq!(d.champion_id(), MF);
+    }
+
+    #[tokio::test]
+    async fn never_bans_a_champion_from_our_pool() {
+        // MF in the pool: playing Ashe, the role's MF ban is skipped for Kalista
+        let s = strategy().await;
+        s.pool.set_for_role("bottom", vec![MF, ASHE, YUNARA]).await;
+        let d = s.decide(&request(Some(ASHE), vec![])).await;
+        assert_eq!(d.champion_id(), KALISTA);
     }
 
     #[tokio::test]

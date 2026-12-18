@@ -175,6 +175,14 @@ export function dodgeTimerRemove(puuid, at) {
     return invoke("dodge_timer_remove", { puuid, at });
 }
 
+export function lobbyRevealCurrent() {
+    return invoke("lobby_reveal_current");
+}
+
+export function lobbyRevealRefresh() {
+    return invoke("lobby_reveal_refresh");
+}
+
 export function openLogFolder() {
     return invoke("open_log_folder");
 }

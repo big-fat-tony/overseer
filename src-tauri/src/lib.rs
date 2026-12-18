@@ -6,12 +6,14 @@ use crate::application::dev_flag::DevFlag;
 use crate::application::dodge_commands::*;
 use crate::application::features::dodge_timer::service::DodgeTimerService;
 use crate::application::features::hud::service::HudService;
+use crate::application::features::lobby_reveal::service::LobbyRevealService;
 use crate::application::features::match_stats::service::MatchStatsService;
 use crate::application::features::recorder::status::RecorderStatus;
 use crate::application::features::review::service::ReviewService;
 use crate::application::features::youtube::service::YouTubeService;
 use crate::application::hud_commands::*;
 use crate::application::league_lifetime_manager::LeagueLifetimeManager;
+use crate::application::lobby_reveal_commands::*;
 use crate::application::match_stats_commands::*;
 use crate::application::recorder_commands::*;
 use crate::application::review_commands::*;
@@ -37,6 +39,7 @@ use crate::adapters::outbound::data_dragon_api::DataDragonApiAdapter;
 use crate::adapters::outbound::data_dragon_champion_resolver::DataDragonChampionResolver;
 use crate::adapters::outbound::jsonl_log_writer::JsonlLogWriter;
 use crate::adapters::outbound::lcu_api::LcuApiAdapter;
+use crate::adapters::outbound::league_lockfile_reader::LeagueLockfileReader;
 use crate::adapters::outbound::tauri_log_publisher::TauriLogPublisherAdapter;
 
 use crate::adapters::inbound::league_lockfile_provider::LeagueLockfileProvider;
@@ -158,6 +161,17 @@ fn setup_services(
         app.path().app_data_dir()?.join("reviews.json"),
     );
 
+    // The Riot Client's own API, for the champ select chat room's members.
+    let riot_client_lockfile = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default()
+        .join("Riot Games/Riot Client/Config/lockfile");
+    let riot_client_api = Arc::new(LcuApiAdapter::new(Arc::new(LeagueLockfileReader::new(
+        Some(riot_client_lockfile),
+    )))?);
+    let lobby_reveal =
+        LobbyRevealService::new(app.handle().clone(), lcu_api.clone(), riot_client_api);
+
     let registry = FeatureRegistry::new(
         league_pub.clone(),
         ingame_pub.clone(),
@@ -173,6 +187,7 @@ fn setup_services(
         dodge_timer.clone(),
         hud.clone(),
         review.clone(),
+        lobby_reveal.clone(),
     );
 
     let feature_manager = Arc::new(FeatureManager::new(registry, store.clone()));
@@ -192,6 +207,7 @@ fn setup_services(
     app.manage(dodge_timer);
     app.manage(hud);
     app.manage(review);
+    app.manage(lobby_reveal);
     app.manage(ItemCatalog::new(dd_api_for_items));
 
     Ok(())
@@ -273,7 +289,9 @@ pub fn run() {
             hud_set_panel_place,
             review_book,
             review_save,
-            review_set_objective
+            review_set_objective,
+            lobby_reveal_current,
+            lobby_reveal_refresh
         ])
         .setup(move |app| setup_services(app, league_pub, ingame_pub))
         .build(tauri::generate_context!())

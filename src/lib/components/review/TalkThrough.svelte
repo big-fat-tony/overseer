@@ -8,7 +8,7 @@
     import { listen } from "@tauri-apps/api/event"
     import { Mic, MicOff, LoaderCircle, CircleX } from "@lucide/svelte"
     import { reviewSpeechTranscribe } from "$lib/commands.js"
-    import { placeSaid } from "$lib/review/dictate.js"
+    import { placeSaid, mergeSaid } from "$lib/review/dictate.js"
     import { Utterances, toPcm16 } from "$lib/review/utterances.js"
 
     /** the video second the game starts at */
@@ -107,7 +107,7 @@
         queue = queue.then(async () => {
             try {
                 const segments = await reviewSpeechTranscribe(toPcm16(u.samples), names)
-                const lines = placeSaid(segments, u.startWallMs, reports, gameStartS)
+                const lines = mergeSaid(placeSaid(segments, u.startWallMs, reports, gameStartS))
                 if (lines.length) await onSaid(lines)
                 error = ""
             } catch (e) {
@@ -138,13 +138,13 @@
         </button>
     </div>
     <p class="muted small">
-        Say what you see while you watch. Each sentence goes to the second you were watching, and the review fills itself in.
+        Say what you see while you watch. Each sentence goes to the second you were watching, and a while after you stop talking, Claude writes it up as the review.
     </p>
     <div class="status small" role="status">
         {#if error}
             <span class="err"><CircleX size={14} aria-hidden="true" /> {error}</span>
         {:else if waiting || filling}
-            <span><LoaderCircle size={14} class="spin" aria-hidden="true" /> {waiting ? "Writing down what you said" : "Filling in the review"}…</span>
+            <span><LoaderCircle size={14} class="spin" aria-hidden="true" /> {waiting ? "Writing down what you said" : "Writing up the review"}…</span>
         {:else if speaking}
             <span class="hearing"><Mic size={14} aria-hidden="true" /> Hearing you…</span>
         {:else if listening}

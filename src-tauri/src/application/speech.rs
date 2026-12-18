@@ -1,6 +1,6 @@
-//! Speech to text on this PC: Whisper (whisper.cpp, small English model), on the GPU when
-//! Overseer is built with `whisper-cuda`, else on the CPU. The model lives in the app's data
-//! folder, `whisper/ggml-small.en.bin`, and is loaded on first use.
+//! Speech to text on this PC: Whisper (whisper.cpp), on the GPU when Overseer is built with
+//! `whisper-cuda`, else on the CPU. The model lives in the app's data folder, `whisper/`: the
+//! first of `MODEL_FILES` that is there, loaded on first use.
 
 use serde::Serialize;
 use std::path::PathBuf;
@@ -8,7 +8,9 @@ use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
-pub const MODEL_FILE: &str = "ggml-small.en.bin";
+/// Best first: large-v3-turbo hears game words and champion names far better; small.en is the
+/// fallback (a third of the size, fine on a CPU).
+pub const MODEL_FILES: [&str; 2] = ["ggml-large-v3-turbo.bin", "ggml-small.en.bin"];
 /// What Whisper takes: mono, 16 kHz.
 pub const SAMPLE_RATE: usize = 16_000;
 
@@ -24,7 +26,9 @@ static MODEL: OnceLock<Mutex<Option<WhisperContext>>> = OnceLock::new();
 
 fn model_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    Ok(dir.join("whisper").join(MODEL_FILE))
+    let dir = dir.join("whisper");
+    let found = MODEL_FILES.iter().map(|f| dir.join(f)).find(|p| p.exists());
+    Ok(found.unwrap_or_else(|| dir.join(MODEL_FILES[0])))
 }
 
 /// 16-bit little-endian PCM bytes as Whisper's samples.
@@ -177,12 +181,16 @@ mod tests {
         let model = PathBuf::from(appdata)
             .join("bigfatlp.overseer")
             .join("whisper")
-            .join(MODEL_FILE);
+            .join(MODEL_FILES[0]);
         let wav = std::fs::read(std::env::temp_dir().join("overseer-speech-test.wav")).unwrap();
         let samples = pcm16_to_f32(&wav[44..]);
         let t = std::time::Instant::now();
-        let segs =
-            transcribe_with(&model, &samples, "Miss Fortune, Leona, tri bush, gank").unwrap();
+        let segs = transcribe_with(
+            &model,
+            &samples,
+            "Ashe, Thresh, Caitlyn, Miss Fortune, tri bush, gank, flash",
+        )
+        .unwrap();
         let first = t.elapsed();
         let t = std::time::Instant::now();
         transcribe_with(&model, &samples, "").unwrap();

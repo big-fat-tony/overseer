@@ -19,16 +19,16 @@ function feed(u, frames) {
 describe("utterances", () => {
     it("cuts speech at a pause, with a little audio from before it", () => {
         const u = new Utterances(RATE)
-        const out = feed(u, [...Array(10).fill(0).map(quiet), ...Array(8).fill(0).map(loud), ...Array(12).fill(0).map(quiet)])
+        const out = feed(u, [...Array(10).fill(0).map(quiet), ...Array(8).fill(0).map(loud), ...Array(17).fill(0).map(quiet)])
         expect(out).toHaveLength(1)
         expect(out[0].startWallMs).toBe(600) // 400 ms before the first loud frame at 1000
-        // 4 preroll + 8 speech + 10 quiet frames (the pause that ended it)
-        expect(out[0].samples.length).toBe(22 * FRAME)
+        // 4 preroll + 8 speech + 15 quiet frames (the pause that ended it)
+        expect(out[0].samples.length).toBe(27 * FRAME)
     })
 
     it("ignores noise and clicks", () => {
         const u = new Utterances(RATE)
-        expect(feed(u, [loud(), ...Array(15).fill(0).map(quiet)])).toHaveLength(0)
+        expect(feed(u, [loud(), ...Array(20).fill(0).map(quiet)])).toHaveLength(0)
         expect(feed(u, Array(30).fill(0).map(quiet))).toHaveLength(0)
     })
 

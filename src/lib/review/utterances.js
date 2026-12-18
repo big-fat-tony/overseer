@@ -4,7 +4,7 @@
 // the start of the first word isn't clipped.
 
 export const VOICE_RMS = 0.015
-export const PAUSE_MS = 1000
+export const PAUSE_MS = 1500
 export const MAX_MS = 25000
 export const PREROLL_MS = 400
 /** shorter than this is a cough or a click, not speech */

@@ -9,8 +9,8 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
-/// Long enough for Sonnet on a few minutes of talk; past this something is wrong.
-const CLAUDE_TIMEOUT: Duration = Duration::from_secs(180);
+/// Long enough for Sonnet on a long talk with a few wiki searches; past this something is wrong.
+const CLAUDE_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// The Claude CLI: on PATH, else where its installer puts it.
 fn claude_exe() -> PathBuf {
@@ -39,8 +39,9 @@ fn answer_text(stdout: &str) -> Result<String, String> {
         .ok_or_else(|| "Claude's answer was empty".to_string())
 }
 
-/// Sends `prompt` to Claude Sonnet, no tools, in a scratch folder (so no project instructions
-/// apply), and returns its answer text.
+/// Sends `prompt` to Claude Sonnet in a scratch folder (so no project instructions apply) and
+/// returns its answer text. Its only tool is the coaching wiki's search: `qmd search` and
+/// `qmd get` in the shell, every other command refused.
 #[tauri::command]
 pub async fn review_dictate_fill(prompt: String) -> Result<String, String> {
     let dir = std::env::temp_dir().join("overseer-review-dictate");
@@ -53,7 +54,10 @@ pub async fn review_dictate_fill(prompt: String) -> Result<String, String> {
         "--output-format",
         "json",
         "--tools",
-        "",
+        "Bash",
+        "--allowedTools",
+        "Bash(qmd search:*)",
+        "Bash(qmd get:*)",
         "--no-session-persistence",
         "--strict-mcp-config",
     ])

@@ -21,7 +21,7 @@ describe("dictate", () => {
     it("asks for the method's questions and names the deaths", () => {
         const p = buildPrompt({ said: "I died to a gank", review: review(), me: "Ashe", opp: "Caitlyn", deaths: [{ tMs: 252000 }], gameMs: 1800000 })
         expect(p).toContain('"next": "What do I do differently next time?"')
-        expect(p).toContain("Their deaths: 4:12")
+        expect(p).toContain("The player's deaths: 4:12")
         expect(p).toContain("I died to a gank")
     })
 
@@ -30,7 +30,7 @@ describe("dictate", () => {
         expect(() => parseFill("sorry")).toThrow()
     })
 
-    it("fills the nearby moment and adds new ones, keeping what was written", () => {
+    it("writes into the player's moments without replacing what they wrote", () => {
         const r = review({ bookmark: "Track the jungler." })
         r.moments[0].answers.why = "Overstayed."
         const out = applyFill(
@@ -42,16 +42,52 @@ describe("dictate", () => {
                     { time: "never", answers: {} },
                 ],
                 bookmark: "Ward tri before level 3.",
+                objectiveNotes: "Respected Thresh's Q once.",
             },
             empty,
         )
         expect(out.moments).toHaveLength(2)
         expect(out.moments[0].title).toBe("Ganked bot")
-        expect(out.moments[0].answers.why).toBe("Overstayed. No ward in tri.")
+        expect(out.moments[0].answers.why).toBe("Overstayed.") // theirs
         expect(out.moments[0].answers.next).toBe("Ward tri at 3:00")
         expect(out.moments[1].tMs).toBe(900000)
-        expect(out.bookmark).toBe("Track the jungler. Ward tri before level 3.")
+        expect(out.bookmark).toBe("Track the jungler.")
+        expect(out.objectiveNotes).toBe("Respected Thresh's Q once.")
         expect(r.moments[0].answers.next).toBeUndefined() // the original is untouched
+    })
+
+    it("replaces the last write-up, but not what the player changed in it", () => {
+        const first = applyFill(
+            review(),
+            {
+                moments: [
+                    { time: "2:14", title: "Q from fresh", answers: { why: "fresh flashes" } },
+                    { time: "9:00", title: "Bad recall", answers: { why: "No vision" } },
+                    { time: "4:12", title: "Died to Thresh", answers: { next: "Respect flash" } },
+                ],
+                objectiveNotes: "Q from fresh",
+            },
+            empty,
+        )
+        // the player fixes the 9:00 moment themself
+        first.moments.find((/** @type {any} */ m) => m.tMs === 540000).answers.why = "No vision, and I was low."
+        const second = applyFill(
+            first,
+            {
+                moments: [
+                    { time: "2:14", title: "Thresh flash-hook", answers: { why: "Thresh flashed into range and hooked me." } },
+                    { time: "4:12", title: "Died to Thresh", answers: { next: "Stay out of flash-hook range." } },
+                ],
+                objectiveNotes: "I didn't respect Thresh's Q.",
+            },
+            empty,
+        )
+        expect(second.moments.map((/** @type {any} */ m) => m.title)).toEqual(["Thresh flash-hook", "Died to Thresh", "Bad recall"])
+        expect(second.moments[0].answers.why).toBe("Thresh flashed into range and hooked me.")
+        expect(second.moments[1].answers.next).toBe("Stay out of flash-hook range.")
+        expect(second.moments[2].answers.why).toBe("No vision, and I was low.")
+        expect(second.moments[2].talk).toBeUndefined() // the player's now
+        expect(second.objectiveNotes).toBe("I didn't respect Thresh's Q.")
     })
 
     it("keeps only known feelings and tags", () => {
@@ -65,7 +101,7 @@ describe("dictate", () => {
     })
 })
 
-import { videoAt, placeSaid, saidText } from "./dictate.js"
+import { videoAt, placeSaid, saidText, mergeSaid } from "./dictate.js"
 
 describe("placing what was said", () => {
     const reports = [
@@ -93,5 +129,20 @@ describe("placing what was said", () => {
             { tMs: 261000, text: "Here we lost the fight" },
         ])
         expect(saidText(lines)).toBe("[1:02] I should have warded tri.\n[4:21] Here we lost the fight")
+    })
+
+    it("joins the pieces of one thought, not what's said about another moment", () => {
+        const lines = [
+            { tMs: 134000, text: "he flashes" },
+            { tMs: 134000, text: "and then he uses the root," },
+            { tMs: 136000, text: "so I get trapped." },
+            { tMs: 131000, text: "Back here, Thresh's Q." }, // rewound
+            { tMs: 200000, text: "Later." },
+        ]
+        expect(mergeSaid(lines)).toEqual([
+            { tMs: 134000, text: "he flashes and then he uses the root, so I get trapped." },
+            { tMs: 131000, text: "Back here, Thresh's Q." },
+            { tMs: 200000, text: "Later." },
+        ])
     })
 })

@@ -290,34 +290,46 @@
         return moment.id
     }
 
-    // Talking it through: each batch of sentences the player says goes to Claude with the game
-    // and the method's questions, and the answer is merged into the review (nothing written is
-    // replaced). One fill at a time, in order; the last one can be undone.
+    // Talking it through: what the player says is kept as it was heard (review.spoken), and a
+    // while after they stop talking Claude writes all of it up into the review (replacing its
+    // last write-up, never what the player wrote). One write-up at a time; talk that comes in
+    // meanwhile gets another. The last one can be undone.
+    const WRITE_UP_AFTER_MS = 20000
     let filling = false
     let fillError = ""
-    /** @type {any} the review as it was before the last fill */
+    /** @type {any} the review as it was before the last write-up */
     let beforeFill = null
-    let fills = Promise.resolve()
-    // primes Whisper's spelling: this game's lane, and the words a bot laner says
-    $: champNames = [me, opp, "League of Legends", "ADC", "support", "jungler", "gank", "wave", "freeze", "crash", "recall", "trade", "all-in", "dragon", "grubs", "herald", "tri bush", "flash"]
-        .filter(Boolean).join(", ")
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let writeUpTimer = null
+    let writeUpAgain = false
+    // the champions, for the write-up (Whisper gets them too)
+    $: roster = [
+        ...(video?.info?.allies ?? []).map((p) => `${p.champion} (ally ${String(p.position ?? "").toLowerCase()})`),
+        ...(video?.info?.enemies ?? []).map((p) => `${p.champion} (enemy ${String(p.position ?? "").toLowerCase()})`),
+    ].filter((x) => !x.startsWith(" ")).join(", ")
 
     async function onSaid(/** @type {{ tMs: number | null, text: string }[]} */ lines) {
         if (!review || done) return
         review.spoken = [...(review.spoken ?? []), ...lines]
         changed()
-        fills = fills.then(() => fillFrom(lines))
-        return fills
+        if (writeUpTimer) clearTimeout(writeUpTimer)
+        writeUpTimer = setTimeout(writeUp, WRITE_UP_AFTER_MS)
     }
 
-    async function fillFrom(/** @type {{ tMs: number | null, text: string }[]} */ lines) {
-        if (!review || done) return
+    async function writeUp() {
+        writeUpTimer = null
+        if (!review || done || !review.spoken?.length) return
+        if (filling) {
+            writeUpAgain = true
+            return
+        }
         filling = true
         try {
-            const prompt = buildPrompt({ said: saidText(lines), review, me, opp, deaths, gameMs, objective })
+            const prompt = buildPrompt({ said: saidText(review.spoken), review, me, opp, roster, deaths, gameMs, objective })
             const fill = parseFill(await reviewDictateFill(prompt))
             const before = structuredClone(review)
-            review = applyFill(review, fill, newMoment)
+            // talk that came in while Claude wrote stays in
+            review = { ...applyFill(review, fill, newMoment), spoken: review.spoken }
             beforeFill = before
             fillError = ""
             changed()
@@ -326,7 +338,13 @@
         } finally {
             filling = false
         }
+        if (writeUpAgain) {
+            writeUpAgain = false
+            writeUp()
+        }
     }
+
+    onDestroy(() => { if (writeUpTimer) clearTimeout(writeUpTimer) })
 
     function undoFill() {
         if (!beforeFill) return
@@ -567,9 +585,9 @@
         <TalkThrough active={!done} said={review.spoken ?? []} names={champNames} gameStartS={video?.info?.gameStartS ?? 0} {onSaid} {filling} />
         {#if fillError || beforeFill}
             <div class="fill-bar small">
-                {#if fillError}<span class="err">Couldn't fill the review in: {fillError}</span>{/if}
+                {#if fillError}<span class="err">Couldn't write the review up: {fillError}</span>{/if}
                 {#if beforeFill && !done}
-                    <button class="btn btn-ghost btn-sm" on:click={undoFill}><Undo2 size={14} aria-hidden="true" /> Undo the last fill</button>
+                    <button class="btn btn-ghost btn-sm" on:click={undoFill}><Undo2 size={14} aria-hidden="true" /> Undo the last write-up</button>
                 {/if}
             </div>
         {/if}

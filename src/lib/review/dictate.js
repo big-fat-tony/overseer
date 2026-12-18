@@ -22,10 +22,31 @@ export function parseClock(/** @type {any} */ t) {
 }
 
 /**
- * The prompt for Claude: the whole talk so far, the game, and what the player wrote themself.
- * @param {{ said: string, review: any, me: string, opp: string, roster?: string, deaths: {tMs: number}[], gameMs: number, objective?: any }} a
+ * The player's score through the game, from the match timeline: one line per kill, death and
+ * assist with the score after it ("[4:12] death, now 1/1/0"), then the final score.
+ * @param {any} game a stored game ({ timeline: { events }, me: { kills, deaths, assists } })
  */
-export function buildPrompt({ said, review, me, opp, roster = "", deaths, gameMs, objective }) {
+export function scoreText(game) {
+    const events = (game?.timeline?.events ?? [])
+        .filter((/** @type {any} */ e) => e.subject === "me" && ["kill", "death", "assist"].includes(e.kind))
+        .sort((/** @type {any} */ a, /** @type {any} */ b) => a.tMs - b.tMs)
+    let k = 0, d = 0, a = 0
+    const lines = events.map((/** @type {any} */ e) => {
+        if (e.kind === "kill") k++
+        else if (e.kind === "death") d++
+        else a++
+        return `[${clock(e.tMs)}] ${e.kind}, now ${k}/${d}/${a}`
+    })
+    const me = game?.me
+    if (me && [me.kills, me.deaths, me.assists].every((n) => typeof n === "number")) lines.push(`Final: ${me.kills}/${me.deaths}/${me.assists}`)
+    return lines.join("\n")
+}
+
+/**
+ * The prompt for Claude: the whole talk so far, the game, and what the player wrote themself.
+ * @param {{ said: string, review: any, me: string, opp: string, roster?: string, score?: string, deaths: {tMs: number}[], gameMs: number, objective?: any }} a
+ */
+export function buildPrompt({ said, review, me, opp, roster = "", score = "", deaths, gameMs, objective }) {
     const method = methodById(review.method)
     const answerKeys = method.questions.map((q) => `"${q.key}": "${q.label}"`).join(", ")
     const extra = []
@@ -63,6 +84,7 @@ export function buildPrompt({ said, review, me, opp, roster = "", deaths, gameMs
         `Game: the player was ${me || "unknown"}${opp ? ` against ${opp}` : ""}, ${clock(gameMs)} long.`,
         roster ? `Champions in the game: ${roster}.` : "",
         `The player's deaths: ${deaths.length ? deaths.map((d) => clock(d.tMs)).join(", ") : "none"}.`,
+        score ? "The player's score (kills/deaths/assists) through the game, from the match record. Numbers the player says are often misheard: when they mention their score, use the score at that time from here.\n" + score : "",
         objective ? `Learning objective: ${objective.label ?? objective.title ?? JSON.stringify(objective)}.` : "",
         `Review method: ${method.label}. Its questions for each moment: ${method.questions.map((q) => q.label).join(" / ")}`,
         "Moments the player wrote themself (add to these by using their time; don't repeat what they wrote):",

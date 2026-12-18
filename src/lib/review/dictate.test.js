@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { buildPrompt, parseFill, applyFill, parseClock } from "./dictate.js"
+import { buildPrompt, parseFill, applyFill, parseClock, scoreText } from "./dictate.js"
 
 const empty = ({ tMs, title }) => ({ id: `m${tMs}`, tMs, title, answers: {}, feelings: [], justified: null, tags: [] })
 
@@ -23,6 +23,23 @@ describe("dictate", () => {
         expect(p).toContain('"next": "What do I do differently next time?"')
         expect(p).toContain("The player's deaths: 4:12")
         expect(p).toContain("I died to a gank")
+    })
+
+    it("gives the score at each kill, death and assist", () => {
+        const game = {
+            me: { kills: 2, deaths: 1, assists: 1 },
+            timeline: { events: [
+                { tMs: 250000, kind: "death", subject: "me" },
+                { tMs: 130000, kind: "kill", subject: "me" },
+                { tMs: 300000, kind: "kill", subject: "opp" },
+                { tMs: 400000, kind: "assist", subject: "me" },
+                { tMs: 500000, kind: "kill", subject: "me" },
+                { tMs: 600000, kind: "dragon", subject: "ally" },
+            ] },
+        }
+        expect(scoreText(game)).toBe("[2:10] kill, now 1/0/0\n[4:10] death, now 1/1/0\n[6:40] assist, now 1/1/1\n[8:20] kill, now 2/1/1\nFinal: 2/1/1")
+        const p = buildPrompt({ said: "x", review: review(), me: "Ashe", opp: "", score: scoreText(game), deaths: [], gameMs: 1800000 })
+        expect(p).toContain("[4:10] death, now 1/1/0")
     })
 
     it("takes the JSON out of a wrapped answer", () => {

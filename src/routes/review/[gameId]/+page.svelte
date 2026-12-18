@@ -23,7 +23,7 @@
     import { getFeatureSettings } from "$lib/commands.js"
     import { youtubeAddReview, reviewDictateFill } from "$lib/commands.js"
     import TalkThrough from "$lib/components/review/TalkThrough.svelte"
-    import { buildPrompt, parseFill, applyFill, saidText } from "$lib/review/dictate.js"
+    import { buildPrompt, parseFill, applyFill, saidText, scoreText } from "$lib/review/dictate.js"
     import { openUrl } from "@tauri-apps/plugin-opener"
     import { listen } from "@tauri-apps/api/event"
     import {
@@ -302,7 +302,10 @@
     /** @type {ReturnType<typeof setTimeout> | null} */
     let writeUpTimer = null
     let writeUpAgain = false
-    // the champions, for the write-up (Whisper gets them too)
+    // primes Whisper's spelling: the game's champions, and the words a bot laner says
+    $: champNames = [me, opp, ...[...(video?.info?.allies ?? []), ...(video?.info?.enemies ?? [])].map((p) => p.champion), "League of Legends", "ADC", "support", "jungler", "gank", "wave", "freeze", "crash", "recall", "trade", "all-in", "dragon", "grubs", "herald", "tri bush", "flash"]
+        .filter(Boolean).join(", ")
+    // the champions, for the write-up
     $: roster = [
         ...(video?.info?.allies ?? []).map((p) => `${p.champion} (ally ${String(p.position ?? "").toLowerCase()})`),
         ...(video?.info?.enemies ?? []).map((p) => `${p.champion} (enemy ${String(p.position ?? "").toLowerCase()})`),
@@ -325,7 +328,7 @@
         }
         filling = true
         try {
-            const prompt = buildPrompt({ said: saidText(review.spoken), review, me, opp, roster, deaths, gameMs, objective })
+            const prompt = buildPrompt({ said: saidText(review.spoken), review, me, opp, roster, score: scoreText(game), deaths, gameMs, objective })
             const fill = parseFill(await reviewDictateFill(prompt))
             const before = structuredClone(review)
             // talk that came in while Claude wrote stays in

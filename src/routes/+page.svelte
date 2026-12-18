@@ -130,7 +130,7 @@
                         </div>
                         <div class="cluster">
                             <span class="chip">{kda(last.me)} KDA</span>
-                            <span class="chip">{last.me.cs} CS</span>
+                            <span class="chip" title="{last.me.cs} CS in {Math.round(last.durationS / 60)} min">{last.durationS > 0 ? `${(last.me.cs / (last.durationS / 60)).toFixed(1)} CS/min` : `${last.me.cs} CS`}</span>
                             {#if last.lp}
                                 <span class="chip" class:win={last.lp.delta > 0} class:loss={last.lp.delta < 0}>
                                     {last.lp.delta > 0 ? "+" : ""}{last.lp.delta} LP

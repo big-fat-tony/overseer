@@ -246,3 +246,18 @@ export function reviewSetObjective(objective) {
 export function supportPillarLists() {
     return invoke("support_pillar_lists")
 }
+
+/** This champ select's bot lane matchup so far (notes cards and `lane`); null outside one. */
+export function hudMatchup() {
+    return invoke("hud_matchup");
+}
+
+/** Whether the HUD notes stay up in game (side panel), or only on the loading screen. */
+export function hudInGamePanel() {
+    return invoke("hud_in_game_panel");
+}
+
+/** @param {boolean} on */
+export function hudSetInGamePanel(on) {
+    return invoke("hud_set_in_game_panel", { on });
+}

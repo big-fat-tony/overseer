@@ -1,15 +1,15 @@
-//! Shows the HUD while a game runs: notes for your champion, your support and the enemy bot
-//! lane. During the loading screen they are separate boxes across the middle of the screen,
-//! from what champ select showed; once the game runs, one panel on the left edge, from the
-//! game's own player list.
+//! The bot lane matchup: notes for your champion, your support and the enemy bot lane, with
+//! everyone's attack range. In champ select it builds up pick by pick on the Champion select
+//! page (the `matchup` event); during the loading screen it shows as boxes across the middle of
+//! the screen; once the game runs, as a side panel only if the player turned that on.
 
-use super::notes::{ChampRange, HudCards, HudNotes, RangeDuel};
+use super::notes::{HudCards, HudNotes, Lane, LanePick};
 use crate::adapters::outbound::live_client_api::LiveClientApi;
 use crate::domain::ports::{ChampionResolverPort, ChampionTraitsPort};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{
@@ -18,6 +18,8 @@ use tauri::{
 };
 
 const LABEL: &str = "hud";
+/// The Champion select page's matchup, as picks lock.
+pub const MATCHUP_EVENT: &str = "matchup";
 const WIDTH: f64 = 330.0;
 const HEIGHT: f64 = 720.0;
 
@@ -51,14 +53,43 @@ pub struct DraftLane {
     pub enemies: Vec<i32>,
 }
 
-/// Reads our champion, our support and the enemy picks from a champ select session.
+/// Locked picks by cell: completed pick actions. None for a session without actions.
+fn locked_picks(session: &Value) -> Option<std::collections::HashMap<i64, i32>> {
+    let actions = session.get("actions")?.as_array()?;
+    Some(
+        actions
+            .iter()
+            .flat_map(|turn| turn.as_array().cloned().unwrap_or_default())
+            .filter(|a| a.get("type").and_then(Value::as_str) == Some("pick"))
+            .filter(|a| a.get("completed").and_then(Value::as_bool) == Some(true))
+            .filter_map(|a| {
+                let cell = a.get("actorCellId").and_then(Value::as_i64)?;
+                let champ = a
+                    .get("championId")
+                    .and_then(Value::as_i64)
+                    .filter(|&c| c > 0)?;
+                Some((cell, champ as i32))
+            })
+            .collect(),
+    )
+}
+
+/// Reads our champion, our support and the enemy picks from a champ select session: locked
+/// picks only, so a hover doesn't come and go. Without actions (a trimmed session), the
+/// champions the cells show.
 pub fn draft_lane(session: &Value) -> Option<DraftLane> {
     let me = session.get("localPlayerCellId").and_then(Value::as_i64)?;
+    let locked = locked_picks(session);
     let id = |p: &Value| {
-        let get = |k: &str| p.get(k).and_then(Value::as_i64).filter(|&v| v > 0);
-        get("championId")
-            .or_else(|| get("championPickIntent"))
-            .unwrap_or(0) as i32
+        let cell = p.get("cellId").and_then(Value::as_i64).unwrap_or(-1);
+        match &locked {
+            Some(l) => l.get(&cell).copied().unwrap_or(0),
+            None => p
+                .get("championId")
+                .and_then(Value::as_i64)
+                .filter(|&v| v > 0)
+                .unwrap_or(0) as i32,
+        }
     };
     let team = |k: &str| {
         session
@@ -81,7 +112,7 @@ pub fn draft_lane(session: &Value) -> Option<DraftLane> {
         .unwrap_or(0);
     let enemies = team("theirTeam")
         .iter()
-        .map(|p| p.get("championId").and_then(Value::as_i64).unwrap_or(0) as i32)
+        .map(id)
         .filter(|&c| c > 0)
         .collect();
     Some(DraftLane {
@@ -134,6 +165,9 @@ pub struct PanelPlace {
 struct HudLayout {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     panel: Option<PanelPlace>,
+    /// Keep the notes up once the game runs, in the side panel. Off: loading screen only.
+    #[serde(default)]
+    in_game: bool,
 }
 
 pub struct HudService {
@@ -147,8 +181,8 @@ pub struct HudService {
     draft: Mutex<Option<DraftLane>>,
     /// The game the HUD is showing; 0 for none. A new game or the end of one stops its task.
     game: AtomicI64,
-    /// Champ select's matchup cards are up (no game yet).
-    in_draft: AtomicBool,
+    /// Champ select's matchup so far, for the Champion select page.
+    matchup: Mutex<Option<HudCards>>,
     /// Bumped on each draft change, so an older lookup doesn't show over a newer one.
     draft_generation: AtomicU64,
 }
@@ -169,7 +203,7 @@ impl HudService {
             current: Mutex::new(None),
             draft: Mutex::new(None),
             game: AtomicI64::new(0),
-            in_draft: AtomicBool::new(false),
+            matchup: Mutex::new(None),
             draft_generation: AtomicU64::new(0),
         })
     }
@@ -182,16 +216,39 @@ impl HudService {
         self.notes_path.with_file_name("hud-layout.json")
     }
 
+    fn layout(&self) -> HudLayout {
+        std::fs::read_to_string(self.layout_path())
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    fn save_layout(&self, layout: &HudLayout) -> anyhow::Result<()> {
+        std::fs::write(self.layout_path(), serde_json::to_string_pretty(layout)?)?;
+        Ok(())
+    }
+
     /// The panel's place, if the player chose one; else it goes on the left edge.
     pub fn panel_place(&self) -> Option<PanelPlace> {
-        let text = std::fs::read_to_string(self.layout_path()).ok()?;
-        serde_json::from_str::<HudLayout>(&text).ok()?.panel
+        self.layout().panel
+    }
+
+    /// Whether the notes stay up in game (the side panel), or only on the loading screen.
+    pub fn in_game_panel(&self) -> bool {
+        self.layout().in_game
+    }
+
+    pub fn set_in_game_panel(&self, on: bool) -> anyhow::Result<()> {
+        let mut layout = self.layout();
+        layout.in_game = on;
+        self.save_layout(&layout)
     }
 
     pub fn set_panel_place(&self, place: Option<PanelPlace>) -> anyhow::Result<()> {
         let place = place.filter(|p| p.width >= 200 && p.height >= 200);
-        let text = serde_json::to_string_pretty(&HudLayout { panel: place })?;
-        std::fs::write(self.layout_path(), text)?;
+        let mut layout = self.layout();
+        layout.panel = place;
+        self.save_layout(&layout)?;
         // An open panel moves at once.
         if let Some(w) = self.app.get_webview_window(LABEL) {
             match place {
@@ -214,8 +271,18 @@ impl HudService {
         self.current.lock().unwrap().clone()
     }
 
-    /// Keeps the draft for the loading screen, and shows its matchup cards in the panel already
-    /// during champ select, updated as picks come in.
+    /// The matchup so far in this champ select (None outside one).
+    pub fn matchup(&self) -> Option<HudCards> {
+        self.matchup.lock().unwrap().clone()
+    }
+
+    fn set_matchup(&self, cards: Option<HudCards>) {
+        *self.matchup.lock().unwrap() = cards.clone();
+        let _ = self.app.emit(MATCHUP_EVENT, cards);
+    }
+
+    /// Keeps the draft for the loading screen, and sends the Champion select page the matchup
+    /// as it builds up: a box for each bot lane pick once it is locked.
     pub fn on_champ_select(self: &Arc<Self>, session: &Value) {
         let Some(d) = draft_lane(session) else {
             return;
@@ -227,32 +294,26 @@ impl HudService {
             }
             *draft = Some(d);
         }
-        if self.game.load(Ordering::SeqCst) != 0 {
-            return;
-        }
         let generation = self.draft_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
             let cards = me.draft_cards(&me.notes()).await;
-            // a newer pick, or the game, took over meanwhile
-            if me.draft_generation.load(Ordering::SeqCst) != generation
-                || me.game.load(Ordering::SeqCst) != 0
-            {
-                return;
-            }
-            match cards {
-                // the loading screen's view: the matchup and the game plan
-                Some(cards) if cards.has_any() => {
-                    me.in_draft.store(true, Ordering::SeqCst);
-                    me.show(cards);
-                }
-                _ => {
-                    if me.in_draft.swap(false, Ordering::SeqCst) {
-                        me.hide();
-                    }
-                }
+            // a newer pick came in meanwhile
+            if me.draft_generation.load(Ordering::SeqCst) == generation {
+                me.set_matchup(cards);
             }
         });
+    }
+
+    /// Champ select is over and no game came of it, or a new queue starts: the matchup goes.
+    pub fn on_phase(&self, phase: &str) {
+        if matches!(phase, "None" | "Lobby" | "Matchmaking" | "ReadyCheck")
+            && self.matchup().is_some()
+        {
+            self.draft_generation.fetch_add(1, Ordering::SeqCst);
+            *self.draft.lock().unwrap() = None;
+            self.set_matchup(None);
+        }
     }
 
     pub fn on_gameflow_session(self: &Arc<Self>, session: &Value) {
@@ -265,7 +326,6 @@ impl HudService {
 
         match phase {
             "GameStart" | "InProgress" if game_id != 0 => {
-                self.in_draft.store(false, Ordering::SeqCst);
                 if self.game.swap(game_id, Ordering::SeqCst) == game_id {
                     return;
                 }
@@ -275,9 +335,8 @@ impl HudService {
             "GameStart" | "InProgress" => {}
             "ChampSelect" => {}
             _ => {
-                // the game ended, or champ select did without a game (a dodge)
-                let drafting = self.in_draft.swap(false, Ordering::SeqCst);
-                if self.game.swap(0, Ordering::SeqCst) != 0 || drafting {
+                // the game ended
+                if self.game.swap(0, Ordering::SeqCst) != 0 {
                     *self.draft.lock().unwrap() = None;
                     self.hide();
                 }
@@ -285,8 +344,9 @@ impl HudService {
         }
     }
 
-    /// The loading screen's cards, from champ select. Enemy positions aren't shown there, so
-    /// the ADC is the enemy marksman with notes, and the support an enemy with support notes.
+    /// The matchup from champ select. Enemy positions aren't shown there, so the ADC is the
+    /// enemy marksman (one with notes first), and the support an enemy with support notes, else
+    /// one tagged Support.
     async fn draft_cards(&self, notes: &HudNotes) -> Option<HudCards> {
         let draft = self.draft.lock().unwrap().clone()?;
         let name = |id: i32| {
@@ -302,55 +362,48 @@ impl HudService {
         let own = name(draft.own).await;
         let ally = name(draft.ally_support).await;
 
-        let mut adc = String::new();
-        let mut support = String::new();
-        let mut enemy_marksman = String::new();
+        let mut enemies = Vec::new();
         for &id in &draft.enemies {
-            let n = name(id).await;
-            let marksman = self.traits.traits(id).await.marksman;
-            if enemy_marksman.is_empty() && marksman {
-                enemy_marksman = n.clone();
-            }
-            if adc.is_empty() && marksman && notes.has_enemy_adc(&n) {
-                adc = n;
-            } else if support.is_empty() && !marksman && notes.has_enemy_support(&n) {
-                support = n;
-            }
+            enemies.push((name(id).await, self.traits.traits(id).await));
         }
+        let marksmen = || enemies.iter().filter(|(_, t)| t.marksman);
+        let adc = marksmen()
+            .find(|(n, _)| notes.has_enemy_adc(n))
+            .or_else(|| marksmen().next())
+            .map(|(n, _)| n.clone())
+            .unwrap_or_default();
+        let others = || enemies.iter().filter(|(n, t)| !t.marksman && *n != adc);
+        let support = others()
+            .find(|(n, _)| notes.has_enemy_support(n))
+            .or_else(|| others().find(|(_, t)| t.support))
+            .map(|(n, _)| n.clone())
+            .unwrap_or_default();
+
         let mut cards = notes.cards(&own, &ally, &adc, &support);
         cards.phase = "loading".into();
-        cards.range = self.range_duel(&own, &enemy_marksman).await;
+        cards.lane = self.lane(&own, &ally, &adc, &support).await;
         Some(cards)
     }
 
-    /// Our attack range and the enemy marksman's, when we play a marksman.
-    async fn range_duel(&self, own: &str, enemy: &str) -> Option<RangeDuel> {
-        let range_of = |name: &str| {
-            let name = name.to_string();
-            async move {
-                if name.is_empty() {
-                    return None;
-                }
-                let id = self.resolver.resolve_id(&name).await?;
-                let t = self.traits.traits(id).await;
-                (t.attack_range > 0).then_some((t, name))
-            }
-        };
-        let (own_traits, own) = range_of(own).await?;
-        if !own_traits.marksman {
+    /// One pick's range and kind, by champion name.
+    async fn lane_pick(&self, name: &str) -> Option<LanePick> {
+        if name.is_empty() {
             return None;
         }
-        let enemy = range_of(enemy).await.map(|(t, champion)| ChampRange {
-            champion,
-            range: t.attack_range,
-        });
-        Some(RangeDuel {
-            own: ChampRange {
-                champion: own,
-                range: own_traits.attack_range,
-            },
-            enemy,
-        })
+        let id = self.resolver.resolve_id(name).await?;
+        let t = self.traits.traits(id).await;
+        (t.attack_range > 0).then(|| LanePick::new(name, t.attack_range, t.marksman))
+    }
+
+    /// The bot lane's picks so far; None when none is known.
+    async fn lane(&self, own: &str, ally: &str, adc: &str, support: &str) -> Option<Lane> {
+        let lane = Lane {
+            own: self.lane_pick(own).await,
+            ally_support: self.lane_pick(ally).await,
+            enemy_adc: self.lane_pick(adc).await,
+            enemy_support: self.lane_pick(support).await,
+        };
+        (!lane.is_empty()).then_some(lane)
     }
 
     async fn follow_game(self: Arc<Self>, game_id: i64) {
@@ -385,7 +438,14 @@ impl HudService {
             &lane.enemy_adc,
             &lane.enemy_support,
         );
-        cards.range = self.range_duel(&lane.own, &lane.enemy_adc).await;
+        cards.lane = self
+            .lane(
+                &lane.own,
+                &lane.ally_support,
+                &lane.enemy_adc,
+                &lane.enemy_support,
+            )
+            .await;
         if !cards.has_any() {
             log::info!("HUD: no notes for this game");
             self.hide();
@@ -413,6 +473,11 @@ impl HudService {
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
         if !still_on() {
+            return;
+        }
+        if !self.in_game_panel() {
+            log::info!("HUD: game {game_id}: the game clock runs, notes off until next time");
+            self.hide();
             return;
         }
         log::info!("HUD: game {game_id}: the game clock runs, side panel");
@@ -444,15 +509,13 @@ impl HudService {
             .notes()
             .cards(own, ally_support, enemy_adc, enemy_support);
         cards.dry_run = true;
-        let (me, own, enemy_adc, phase) = (
-            self.clone(),
-            own.to_string(),
-            enemy_adc.to_string(),
-            phase.to_string(),
-        );
+        let me = self.clone();
+        let picks = [own, ally_support, enemy_adc, enemy_support].map(str::to_string);
+        let phase = phase.to_string();
         // the ranges come from Data Dragon, so after a lookup
         tauri::async_runtime::spawn(async move {
-            cards.range = me.range_duel(&own, &enemy_adc).await;
+            let [own, ally, adc, support] = &picks;
+            cards.lane = me.lane(own, ally, adc, support).await;
             if phase == "loading" {
                 cards.phase = "loading".into();
                 me.show(cards);
@@ -655,6 +718,7 @@ mod tests {
 
     #[test]
     fn reads_the_draft_from_champ_select() {
+        // without actions: the champions the cells show
         let session = json!({
             "localPlayerCellId": 3,
             "myTeam": [
@@ -672,8 +736,37 @@ mod tests {
             draft_lane(&session),
             Some(DraftLane {
                 own: 21,
-                ally_support: 89,
+                ally_support: 0,
                 enemies: vec![222, 117],
+            })
+        );
+    }
+
+    #[test]
+    fn only_locked_picks_count() {
+        let session = json!({
+            "localPlayerCellId": 3,
+            "myTeam": [
+                { "cellId": 3, "championId": 22, "assignedPosition": "bottom" },
+                { "cellId": 4, "championId": 89, "assignedPosition": "utility" }
+            ],
+            "theirTeam": [
+                { "cellId": 5, "championId": 222 },
+                { "cellId": 7, "championId": 0 }
+            ],
+            "actions": [
+                [{ "actorCellId": 3, "championId": 22, "type": "pick", "completed": true }],
+                [{ "actorCellId": 4, "championId": 89, "type": "pick", "completed": false },
+                 { "actorCellId": 5, "championId": 222, "type": "pick", "completed": true }],
+                [{ "actorCellId": 7, "championId": 117, "type": "ban", "completed": true }]
+            ]
+        });
+        assert_eq!(
+            draft_lane(&session),
+            Some(DraftLane {
+                own: 22,
+                ally_support: 0,
+                enemies: vec![222],
             })
         );
     }

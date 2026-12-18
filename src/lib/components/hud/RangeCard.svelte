@@ -1,14 +1,16 @@
 <script>
     // Our auto-attack range against the enemy marksman's, in the HUD's own look: green for us,
     // red for them, the difference in the middle.
-    import { rangeGap } from "$lib/hud/range.js"
+    import { rangeGap } from "$lib/hud/lane.js"
 
-    /** @type {{ own: { champion: string, range: number }, enemy: { champion: string, range: number } | null }} */
-    export let range
+    /** the bot lane: `own` and, once locked, `enemyAdc` */
+    /** @type {any} */
+    export let lane
     /** fill a loading screen box */
     export let fill = false
 
-    $: gap = rangeGap(range)
+    $: range = { own: lane.own, enemy: lane.enemyAdc ?? null }
+    $: gap = rangeGap(range.own, range.enemy)
     // bars on a fixed scale, so 500 vs 650 looks like a real difference
     const MIN = 400
     const MAX = 700

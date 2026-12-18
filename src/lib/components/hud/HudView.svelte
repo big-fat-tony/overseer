@@ -41,8 +41,8 @@
             <div class="plan-slot"><PlanCard plan={cards.plan} /></div>
         {/if}
 
-        {#if cards.range && !only}
-            <div class="range-slot"><RangeCard range={cards.range} /></div>
+        {#if cards.lane?.own?.marksman && !only}
+            <div class="range-slot"><RangeCard lane={cards.lane} /></div>
         {/if}
 
         <div class="cards" class:grid={wide}>

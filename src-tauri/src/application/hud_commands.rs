@@ -64,3 +64,20 @@ pub async fn hud_set_panel_place(
 ) -> Result<(), String> {
     hud.set_panel_place(place).map_err(|e| format!("{e:#}"))
 }
+
+/// This champ select's bot lane matchup so far; None outside champ select.
+#[tauri::command]
+pub fn hud_matchup(hud: State<'_, Arc<HudService>>) -> Option<HudCards> {
+    hud.matchup()
+}
+
+/// Whether the notes stay up in game, in the side panel (else loading screen only).
+#[tauri::command]
+pub fn hud_in_game_panel(hud: State<'_, Arc<HudService>>) -> bool {
+    hud.in_game_panel()
+}
+
+#[tauri::command]
+pub fn hud_set_in_game_panel(on: bool, hud: State<'_, Arc<HudService>>) -> Result<(), String> {
+    hud.set_in_game_panel(on).map_err(|e| format!("{e:#}"))
+}

@@ -1,7 +1,7 @@
 <script>
     // Dev-only preview of the Champion select layout with a made-up lobby (no League needed).
     import ChampSelectBoard from "$lib/components/champSelect/ChampSelectBoard.svelte"
-    import RangeCard from "$lib/components/hud/RangeCard.svelte"
+    import MatchupBoard from "$lib/components/champSelect/MatchupBoard.svelte"
 
     const champions = new Map([
         [22, "Ashe"], [89, "Leona"], [64, "Lee Sin"], [103, "Ahri"], [24, "Jax"],
@@ -55,6 +55,18 @@
         { isMe: true, gameName: "Big Fat Tony", position: "BOTTOM", rank: rank("DIAMOND", "III"), recent: recent(5) },
         { isMe: false, gameName: "HookCity", position: "UTILITY", rank: rank("EMERALD", "III"), recent: recent(3) },
     ]
+
+    // the matchup partway: us, the enemy ADC and support locked, our support still to pick
+    const lanePick = (champion, range, marksman = false) => ({ champion, range, melee: range <= 325, marksman })
+    const matchup = {
+        own: { champion: "Ashe", lane: ["Slow them with every auto: walk them down", "Volley the wave and the ADC together", "Arrow to start the fight your support wants"], mid: [] },
+        allySupport: null,
+        enemyAdc: null,
+        enemySupport: { champion: "Leona", wants: ["Level 2 all-in", "You in E range"], playAround: ["Stay out of E range before level 2", "Walk behind your minions when she has E"] },
+        plan: null,
+        phase: "loading",
+        lane: { own: lanePick("Ashe", 600, true), allySupport: null, enemyAdc: lanePick("Caitlyn", 650, true), enemySupport: lanePick("Leona", 125) },
+    }
 </script>
 
 <div class="page">
@@ -64,8 +76,5 @@
             <p class="muted">(The live pick panel and the support override go here.)</p>
         </div>
     </ChampSelectBoard>
-    <div style="display:flex; gap:16px; padding:16px; width:660px">
-    <div style="width:310px"><RangeCard range={{ own: { champion: "Ashe", range: 600 }, enemy: { champion: "Twitch", range: 550 } }} /></div>
-    <div style="width:310px"><RangeCard range={{ own: { champion: "Miss Fortune", range: 550 }, enemy: { champion: "Caitlyn", range: 650 } }} /></div>
-</div>
+    <div style="margin-top: 24px"><MatchupBoard cards={matchup} /></div>
 </div>

@@ -6,6 +6,7 @@
     import { version } from '$lib/stores/version.js'
     import { NAV, isActive } from '$lib/nav.js'
     import { book, initReviewListener } from '$lib/stores/review.js'
+    import { initChampSelectNav } from '$lib/stores/champSelectNav.js'
     import '../app.css'
     import '../theme.css'
     import Breadcrumbs from '$lib/components/BreadCrumbs.svelte'
@@ -59,6 +60,7 @@
         setInterval(() => update.check(), 5 * 60 * 1000)
         version.load()
         initReviewListener()
+        initChampSelectNav()
     }
 
     $: path = $page.url.pathname

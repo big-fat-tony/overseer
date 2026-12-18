@@ -2,8 +2,9 @@
     import { onMount, onDestroy } from "svelte"
     import { listen } from "@tauri-apps/api/event"
     import { openUrl } from "@tauri-apps/plugin-opener"
-    import { lobbyRevealCurrent, lobbyRevealRefresh, listChampions, enableFeature, champSelectCurrent, supportPillarLists } from "$lib/commands.js"
+    import { lobbyRevealCurrent, lobbyRevealRefresh, listChampions, enableFeature, champSelectCurrent, supportPillarLists, hudMatchup } from "$lib/commands.js"
     import ChampSelectBoard from "$lib/components/champSelect/ChampSelectBoard.svelte"
+    import MatchupBoard from "$lib/components/champSelect/MatchupBoard.svelte"
     import { features } from "$lib/stores/features.js"
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
     import { tileUrl } from "$lib/championArt.js"
@@ -11,7 +12,7 @@
     import SupportOverride from "$lib/components/SupportOverride.svelte"
     import PickPreview from "$lib/components/PickPreview.svelte"
     import {
-        UserSearch, RotateCw, ExternalLink, TriangleAlert, Power, Users, CircleX, Info,
+        UserSearch, RotateCw, ExternalLink, TriangleAlert, Power, Users, CircleX, Info, ChevronRight,
     } from "@lucide/svelte"
 
     const { settings, saveSetting } = useFeatureSettings("LobbyReveal")
@@ -30,6 +31,10 @@
     let unlisten = null
     /** @type {(() => void) | null} */
     let unlistenBoard = null
+    /** @type {any} the bot lane matchup so far */
+    let matchup = null
+    /** @type {(() => void) | null} */
+    let unlistenMatchup = null
 
     onMount(async () => {
         features.refresh()
@@ -42,6 +47,12 @@
             board = e.payload
             boardEvent = true
         })
+        let matchupEvent = false
+        unlistenMatchup = await listen("matchup", (e) => {
+            matchup = e.payload
+            matchupEvent = true
+        })
+        hudMatchup().then((m) => { if (!matchupEvent) matchup = m }).catch(() => {})
         try {
             const current = await champSelectCurrent()
             if (!boardEvent) board = current
@@ -67,6 +78,7 @@
     onDestroy(() => {
         unlisten?.()
         unlistenBoard?.()
+        unlistenMatchup?.()
     })
 
     async function refresh() {
@@ -117,7 +129,7 @@
 
 <div class="page">
     <PageHead icon={UserSearch} title="Champion select" feature="LobbyReveal"
-              sub="What you would pick right now, and who is in champ select with you.">
+              sub="What you would pick right now, who is with you, and your bot lane matchup as picks lock.">
         <svelte:fragment slot="actions">
             {#if players.length && lobby?.region}
                 <button class="btn btn-ghost" on:click={() => openUrl(opgg)}>
@@ -148,11 +160,14 @@
         <SupportOverride />
     </ChampSelectBoard>
 
-    <section class="section">
-        <div class="section-head">
+    <MatchupBoard cards={matchup} />
+
+    <details class="section details">
+        <summary class="section-head">
+            <ChevronRight size={16} strokeWidth={2} aria-hidden="true" class="chev" />
             <h3>Team details</h3>
             {#if lobby?.at}<span class="muted small">{new Date(lobby.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>{/if}
-        </div>
+        </summary>
         {#if !loaded}
             <div class="skeleton" style="height: 220px"></div>
         {:else if !players.length}
@@ -264,7 +279,7 @@
                 </tbody>
             </table>
         {/if}
-    </section>
+    </details>
 
     <section class="section">
         <div class="section-head"><h3>Settings</h3></div>
@@ -286,7 +301,12 @@
 </div>
 
 <style>
-    .page { max-width: 1280px; }
+    .page { max-width: 1680px; }
+    .details summary { cursor: pointer; list-style: none; }
+    .details summary::-webkit-details-marker { display: none; }
+    .details :global(.chev) { align-self: center; transition: transform 0.15s; color: var(--text-muted); }
+    .details[open] :global(.chev) { transform: rotate(90deg); }
+    .details:not([open]) summary { margin-bottom: 0; }
     .notice { align-items: center; }
     .notice-text { flex: 1; }
     .section-head { display: flex; align-items: baseline; gap: var(--sp-3); }

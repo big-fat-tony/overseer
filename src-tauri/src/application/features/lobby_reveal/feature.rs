@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::application::features::auto_pick_ban::pick_preview::PickPreview;
+use crate::application::features::hud::service::HudService;
 use crate::application::features::lobby_reveal::service::LobbyRevealService;
 use crate::domain::events::{EventType, LeagueEvent};
 use crate::domain::feature::{Feature, FeatureId};
@@ -9,6 +10,8 @@ use crate::domain::ports::{LeagueEventPublisherPort, LeagueEventSubscriber};
 struct GameflowSubscriber {
     service: Arc<LobbyRevealService>,
     preview: Arc<PickPreview>,
+    /// The bot lane matchup, built up as picks lock.
+    hud: Arc<HudService>,
 }
 
 impl LeagueEventSubscriber for GameflowSubscriber {
@@ -19,11 +22,13 @@ impl LeagueEventSubscriber for GameflowSubscriber {
                 if phase != Some("ChampSelect") {
                     self.preview.clear();
                 }
+                self.hud.on_phase(phase.unwrap_or(""));
                 self.service.on_gameflow_session(&event.data)
             }
             EventType::ChampSelectSession => {
                 self.service.on_champ_select(&event.data);
                 self.preview.on_champ_select(&event.data);
+                self.hud.on_champ_select(&event.data);
             }
             _ => {}
         }
@@ -43,12 +48,14 @@ impl LobbyRevealFeature {
         league_pub: Arc<dyn LeagueEventPublisherPort>,
         service: Arc<LobbyRevealService>,
         preview: Arc<PickPreview>,
+        hud: Arc<HudService>,
     ) -> Self {
         Self {
             league_pub,
             subscriber: Arc::new(GameflowSubscriber {
                 service: service.clone(),
                 preview,
+                hud,
             }),
             service,
         }

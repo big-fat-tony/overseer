@@ -186,7 +186,7 @@ impl FeatureRegistry {
 
         map.insert(
             FeatureId::Hud,
-            Arc::new(HudFeature::new(league_pub.clone(), hud)),
+            Arc::new(HudFeature::new(league_pub.clone(), hud.clone())),
         );
 
         map.insert(
@@ -200,6 +200,7 @@ impl FeatureRegistry {
                 league_pub.clone(),
                 lobby_reveal,
                 pick_preview,
+                hud,
             )),
         );
 

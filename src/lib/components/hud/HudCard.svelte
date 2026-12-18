@@ -16,6 +16,10 @@
     export let delay = 0;
     /** Fills its window (a loading screen box) rather than sitting in the panel. */
     export let fill = false;
+    /** A short fact beside the badge, e.g. "Ranged · 600". */
+    export let tag = "";
+    /** Shown when there is nothing else to say. */
+    export let empty = "";
 
     const MAX = 3;
 </script>
@@ -26,7 +30,7 @@
 
     <div class="content">
         <header>
-            <span class="badge">{badge}</span>
+            <span class="top"><span class="badge">{badge}</span>{#if tag}<span class="tag">{tag}</span>{/if}</span>
             <h2>{champion}</h2>
         </header>
 
@@ -41,6 +45,10 @@
                     {#each wants.slice(0, MAX) as w}<span class="chip">{w}</span>{/each}
                 </div>
             </div>
+        {/if}
+
+        {#if empty && !headline && !wants.length && !actions.length}
+            <p class="empty">{empty}</p>
         {/if}
 
         {#if actions.length}
@@ -131,6 +139,27 @@
         display: flex;
         flex-direction: column;
         gap: 2px;
+    }
+
+    .top {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .tag {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        color: rgba(245, 241, 232, 0.85);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .empty {
+        margin: 0;
+        font-size: 12px;
+        font-style: italic;
+        color: rgba(245, 241, 232, 0.55);
     }
 
     .badge {

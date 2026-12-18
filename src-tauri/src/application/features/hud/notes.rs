@@ -136,30 +136,60 @@ pub struct HudCards {
     pub phase: String,
     /// Shown from the settings page, not by a game.
     pub dry_run: bool,
-    /// Our attack range against the enemy marksman's, when we play a marksman.
-    pub range: Option<RangeDuel>,
+    /// The bot lane's four picks as far as known: range, melee or ranged.
+    pub lane: Option<Lane>,
 }
 
-/// One champion's base attack range.
+/// One bot lane pick: its base attack range, and whether it fights in melee.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct ChampRange {
+pub struct LanePick {
     pub champion: String,
     pub range: u32,
+    /// Range 325 or less (Leona 125, Thresh 450 is ranged).
+    pub melee: bool,
+    pub marksman: bool,
 }
 
-/// Our attack range and the enemy marksman's (unknown until they lock one).
-#[derive(Debug, Clone, Serialize, PartialEq)]
+impl LanePick {
+    pub fn new(champion: &str, range: u32, marksman: bool) -> Self {
+        Self {
+            champion: champion.to_string(),
+            range,
+            melee: range <= MELEE_RANGE,
+            marksman,
+        }
+    }
+}
+
+/// Melee champions' attack range tops out here; ranged starts at 425 or so.
+pub const MELEE_RANGE: u32 = 325;
+
+/// The bot lane's picks, each once it is known.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct RangeDuel {
-    pub own: ChampRange,
-    pub enemy: Option<ChampRange>,
+pub struct Lane {
+    pub own: Option<LanePick>,
+    pub ally_support: Option<LanePick>,
+    pub enemy_adc: Option<LanePick>,
+    pub enemy_support: Option<LanePick>,
+}
+
+impl Lane {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+
+    /// We play a marksman: the HUD's range strip has something to say.
+    pub fn own_marksman(&self) -> bool {
+        self.own.as_ref().is_some_and(|o| o.marksman)
+    }
 }
 
 impl HudCards {
     /// Anything to show: a card, or the attack ranges.
     pub fn has_any(&self) -> bool {
-        self.range.is_some()
+        self.lane.as_ref().is_some_and(Lane::own_marksman)
             || ["own", "allySupport", "enemyAdc", "enemySupport"]
                 .iter()
                 .any(|c| self.has_card(c))
@@ -249,7 +279,7 @@ impl HudNotes {
             plan: None,
             phase: "lane".into(),
             dry_run: false,
-            range: None,
+            lane: None,
         };
         cards.plan = self.plan(&cards, ally_support, enemy_support);
         cards

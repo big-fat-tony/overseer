@@ -1,6 +1,6 @@
 <script>
     import { onMount } from "svelte";
-    import { hudNotesNames, hudDryRun, hudHide, hudPanelPlace, hudSetPanelPlace } from "$lib/commands.js";
+    import { hudNotesNames, hudDryRun, hudHide, hudPanelPlace, hudSetPanelPlace, hudInGamePanel, hudSetInGamePanel } from "$lib/commands.js";
     import PageHead from "$lib/components/PageHead.svelte";
     import { ScanEye, Eye, EyeOff, Info, CircleX, Save, RotateCcw, CircleCheck } from "@lucide/svelte";
 
@@ -17,6 +17,19 @@
     let custom = false;
     let place = { x: 40, y: 0, width: 1240, height: 1440 };
     let placeSaved = "";
+
+    // the notes stay up once the game runs; off: loading screen only
+    let inGame = false;
+
+    async function setInGame(/** @type {boolean} */ on) {
+        error = "";
+        try {
+            await hudSetInGamePanel(on);
+            inGame = on;
+        } catch (e) {
+            error = String(e);
+        }
+    }
 
     async function loadPlace() {
         const p = await hudPanelPlace();
@@ -40,6 +53,7 @@
 
     onMount(async () => {
         loadPlace().catch((e) => (error = String(e)));
+        hudInGamePanel().then((on) => (inGame = on)).catch(() => {});
         try {
             names = await hudNotesNames();
             own = names.own[0] ?? "";
@@ -65,16 +79,17 @@
 
 <div class="page narrow">
     <PageHead icon={ScanEye} title="HUD notes" feature="Hud"
-              sub="Matchup reminders in a panel on the left edge, from the loading screen to the end of the game." />
+              sub="Your bot lane matchup over the loading screen. In champ select it builds up on the Champion select page." />
 
     <section class="section">
         <div class="section-head"><h3>How it works</h3></div>
         <p class="body">
-            From the loading screen on, a panel shows reminders for your champion, how to play with
-            your support, and what the enemy ADC and support want and how to play around it: on the
-            left edge, or where you put it below. Lane notes
-            switch to mid game ones at 14:00, and the panel closes when the game ends. Clicks go
-            through it to the game.
+            In champ select, the <a href="/features/LobbyReveal">Champion select</a> page shows a box
+            for each bot laner as they lock: your champion, your support, the enemy ADC and support,
+            with their notes and attack range, and how the lane plays once both sides are known.
+            On the loading screen the same boxes show across the middle of the screen. They close
+            when the game starts, unless you keep them up in game below. Clicks go through them to
+            the game.
         </p>
         <div class="notice">
             <Info size={16} aria-hidden="true" />
@@ -88,8 +103,17 @@
     <section class="section">
         <div class="section-head">
             <h3>In-game panel</h3>
-            <span class="muted small">Where the notes go.</span>
+            <span class="muted small">Off by default: reading notes mid-fight costs more than it gives.</span>
         </div>
+        <div class="field">
+            <label class="check">
+                <input type="checkbox" class="switch" role="switch" checked={inGame}
+                       on:change={(e) => setInGame(e.currentTarget.checked)} />
+                <span>Keep the notes up once the game starts</span>
+            </label>
+            <span class="field-help">A panel on the left edge or where you put it, with lane notes until 14:00 and mid game ones after.</span>
+        </div>
+        {#if inGame}
         <div class="cluster">
             <label class="check"><input type="radio" bind:group={custom} value={false} /> Left edge of the game screen</label>
             <label class="check"><input type="radio" bind:group={custom} value={true} /> A place of my own</label>
@@ -114,6 +138,7 @@
         </div>
         {#if placeSaved}
             <div class="notice"><CircleCheck size={16} aria-hidden="true" /><span>{placeSaved} Try it with a dry run below, at "Laning".</span></div>
+        {/if}
         {/if}
     </section>
 

@@ -1,9 +1,9 @@
 <script>
     // Mistakes found in the timelines: how often each happens, whether it's going down, and
     // the moments in recent games, each a link to the video when the game was recorded.
-    import { Crosshair, Play } from "@lucide/svelte"
+    import { Crosshair, Play, TrendingUp, TrendingDown, MoveRight } from "@lucide/svelte"
     import LineChart from "./LineChart.svelte"
-    import { MISTAKES, mistakeReport } from "$lib/stats/mistakes.js"
+    import { MISTAKES, mistakeReport, csAt } from "$lib/stats/mistakes.js"
     import { rollingMean, linearFit, trendSeries, mean } from "$lib/stats/compute.js"
     import { C1, C2, C3, ROLLING, date, clock, signed } from "$lib/stats/format.js"
 
@@ -27,7 +27,14 @@
     $: fits = Object.fromEntries(kinds.map((k) => [k, linearFit(report.series[k])]))
     /** @type {number[]} */
     let values = []
-    $: values = report.series[selected] ?? []
+    // CS is shown as what it is (CS at 10 minutes, and at 5), not as "low CS" counts: higher
+    // is better there, the other way round from the mistakes
+    $: cs10 = games.map((g) => csAt(g, 10))
+    $: cs5 = games.map((g) => csAt(g, 5))
+    $: csFit = linearFit(cs10)
+    /** CS at 10 over the last games, per 10 games: up is good */
+    $: csTrend = csFit ? csFit.slope * 10 : 0
+    $: values = selected === "cs" ? cs10 : report.series[selected] ?? []
     $: series = [
         { name: "Each game", color: C1, kind: "dots", values },
         { name: `Average of last ${ROLLING}`, color: C2, kind: "line", values: rollingMean(values, ROLLING) },
@@ -62,6 +69,23 @@
     <div class="tiles mistakes">
         {#each kinds as k}
             {@const fit = fits[k]}
+            {#if k === "cs"}
+                <button class="tile pick" class:selected={selected === k} aria-pressed={selected === k}
+                        on:click={() => (selected = k)} title="Your average CS at 10 minutes, and at 5, over these games.">
+                    <span class="tile-label">CS at 10 min</span>
+                    <span class="tile-value">{mean(cs10)?.toFixed(0) ?? "–"}</span>
+                    <span class="tile-sub trend">
+                        at 5 min {mean(cs5)?.toFixed(0) ?? "–"} ·
+                        {#if !csFit || Math.abs(csTrend) < 0.5}
+                            <span class="trend"><MoveRight size={14} aria-hidden="true" /> steady</span>
+                        {:else if csTrend > 0}
+                            <span class="trend pos"><TrendingUp size={14} aria-hidden="true" /> up {csTrend.toFixed(1)} per 10 games</span>
+                        {:else}
+                            <span class="trend neg"><TrendingDown size={14} aria-hidden="true" /> down {Math.abs(csTrend).toFixed(1)} per 10 games</span>
+                        {/if}
+                    </span>
+                </button>
+            {:else}
             <button class="tile pick" class:selected={selected === k} aria-pressed={selected === k}
                     on:click={() => (selected = k)} title={MISTAKES[k].hint}>
                 <span class="tile-label">{MISTAKES[k].label}</span>
@@ -71,13 +95,20 @@
                     <span class:pos={fit && fit.slope < -0.005} class:neg={fit && fit.slope > 0.005}>{trendWord(fit)}</span>
                 </span>
             </button>
+            {/if}
         {/each}
     </div>
 
     <section class="section">
-        <div class="section-head"><h3>{MISTAKES[selected].label}</h3></div>
-        <p class="muted small">{MISTAKES[selected].hint} Average {mean(values)?.toFixed(2) ?? "–"} per game.</p>
-        <LineChart {series} yFormat={(v) => v.toFixed(1)} tooltipTitle={title} />
+        {#if selected === "cs"}
+            <div class="section-head"><h3>CS at 10 minutes</h3></div>
+            <p class="muted small">Your CS at 10:00 in each game; average {mean(cs10)?.toFixed(0) ?? "–"}. Games below your usual by more than 15% at {earlyEnd}:00 show as low CS in the games below.</p>
+            <LineChart {series} yFormat={(v) => v.toFixed(0)} tooltipTitle={title} />
+        {:else}
+            <div class="section-head"><h3>{MISTAKES[selected].label}</h3></div>
+            <p class="muted small">{MISTAKES[selected].hint} Average {mean(values)?.toFixed(2) ?? "–"} per game.</p>
+            <LineChart {series} yFormat={(v) => v.toFixed(1)} tooltipTitle={title} />
+        {/if}
     </section>
 
     <section class="section">
@@ -123,6 +154,7 @@
     .section > p {
         margin: 0;
     }
+    .trend { display: inline-flex; align-items: center; gap: 4px; }
     .mistakes {
         grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
     }

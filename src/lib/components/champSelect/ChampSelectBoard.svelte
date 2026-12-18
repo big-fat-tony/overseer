@@ -291,15 +291,16 @@
     .champ .sep { margin: 0 6px; color: var(--text-faint); font-weight: 400; }
     .champ .guess { color: var(--text-muted); font-style: italic; }
     .champ .none { color: var(--text-faint); }
-    .state.likely { color: var(--text-muted); }
     .who { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); min-width: 0; }
     .pname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
     .rank { color: var(--text-muted); white-space: nowrap; }
     .pips { display: inline-flex; gap: 2px; }
     .pips .pip { width: 4px; height: 10px; }
+    /* on top of the splash art: a dark pill so it reads on any picture */
     .state {
-        position: absolute; right: var(--sp-3); top: var(--sp-2); font-size: var(--fs-micro);
-        text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-faint);
+        position: absolute; right: var(--sp-2); top: var(--sp-2); font-size: var(--fs-micro);
+        text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; color: var(--text);
+        background: var(--surface-translucent); padding: 1px 6px; border-radius: var(--radius-sm);
     }
     .faint { color: var(--text-faint); }
     .slot.empty { background: var(--surface-2); border-style: dashed; box-shadow: none; }

@@ -151,7 +151,7 @@
     .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
     .cand {
         display: grid;
-        grid-template-columns: 32px minmax(140px, 1fr) minmax(80px, 200px) 88px 48px;
+        grid-template-columns: 32px minmax(0, 1fr) minmax(40px, 160px) auto minmax(0, auto);
         align-items: center;
         gap: var(--sp-3);
         padding: var(--sp-2) var(--sp-3);
@@ -171,12 +171,12 @@
         font-size: var(--fs-micro); font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em;
         color: var(--text-muted);
     }
-    .breakdown { font-size: var(--fs-sm); color: var(--text-muted); }
+    .breakdown { font-size: var(--fs-sm); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .bar { height: 6px; background: var(--surface-3); border-radius: var(--radius-full); overflow: hidden; }
     .bar span { display: block; height: 100%; background: var(--text-muted); }
     .is-pick .bar span { background: var(--accent); }
     .score { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--sp-2); }
     .tier { min-width: 26px; justify-content: center; font-weight: 700; }
     .num { font-weight: 600; }
-    .gap { text-align: right; font-size: var(--fs-sm); color: var(--text-muted); }
+    .gap { text-align: right; font-size: var(--fs-sm); color: var(--text-muted); white-space: nowrap; }
 </style>

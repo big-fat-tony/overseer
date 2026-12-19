@@ -11,9 +11,9 @@ use anyhow::{bail, Result};
 
 use super::super::swap::{BuiltWad, Stamp};
 
-/// Bumped when builds change (2: gear shown, defaults padded; 3-5: animations, gear data; 6: whole gears):
+/// Bumped when builds change (2: gear shown, defaults padded; 3-5: animations, gear data; 6: whole gears; 7: gears hide by name):
 /// older files are built anew.
-const MAGIC: &[u8; 8] = b"OVSKIN6\n";
+const MAGIC: &[u8; 8] = b"OVSKIN7\n";
 
 /// The file of one build: `<champion>-<skin>-<map>.bin` (map 0: none known), and for a gear
 /// other than the first `<champion>-<skin>g<gear>-<map>.bin`.

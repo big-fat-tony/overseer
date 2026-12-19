@@ -27,7 +27,7 @@ use regex::bytes::Regex;
 use super::super::swap::BuiltWad;
 use super::builder::Package;
 use super::chunks::aligned;
-use super::payload::{latin1, link_stub, pad_prop_exact, replace_prop_string_values};
+use super::payload::{from_latin1, latin1, link_stub, pad_prop_exact};
 use super::propbin::PropBin;
 use super::wad::{decompress, path_hash, read_slot, toc_of_file, Slot, Toc};
 
@@ -168,7 +168,11 @@ fn object_in(bins: &[Vec<u8>], path: u32) -> Option<Vec<u8>> {
 /// The gears of a skin (MVP Miss Fortune: a choice of three guns), in the game's order: each
 /// gear's object (`GearData`) and its name, the folder its effects are in (`Gear/Gun2025`), or
 /// "Base" (the first) or "Gear 2" when they name none. Empty for a skin without gear.
-fn gears_of(bins: &[Vec<u8>], skin_bin: &[u8]) -> Vec<(Vec<u8>, String)> {
+fn gears_of(
+    bins: &[Vec<u8>],
+    skin_bin: &[u8],
+    names: &HashMap<u32, String>,
+) -> Vec<(Vec<u8>, String)> {
     let folder = Regex::new(r"(?-u)/Gear/([A-Za-z0-9_]+)/").unwrap();
     let Some(links) = u32_list(skin_bin, "mGearSkinUpgrades", 0x84) else {
         return Vec::new();
@@ -186,12 +190,49 @@ fn gears_of(bins: &[Vec<u8>], skin_bin: &[u8]) -> Vec<(Vec<u8>, String)> {
                     let c = folder.captures(&e)?;
                     Some(String::from_utf8_lossy(&c[1]).into_owned())
                 })
+                .or_else(|| {
+                    let shown = u32_list(&gear, "mCharacterSubmeshesToShow", 0x11)?;
+                    shared_name(shown.iter().filter_map(|h| names.get(h)))
+                })
                 .unwrap_or_else(|| match i {
                     0 => "Base".into(),
                     _ => format!("Gear {}", i + 1),
                 });
             Some((gear, name))
         })
+        .collect()
+}
+
+/// What a gear's submeshes have in common, as its name: "Transform" for `Transform_Mat`,
+/// `TransformCape_Mat`...; None when they share too little.
+fn shared_name<'a>(mut names: impl Iterator<Item = &'a String>) -> Option<String> {
+    let first = names.next()?.trim_end_matches("_Mat").to_string();
+    let common = names.fold(first, |acc, n| {
+        acc.chars()
+            .zip(n.chars())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a)
+            .collect()
+    });
+    let common = common.trim_end_matches(['_', ' ']).to_string();
+    (common.len() >= 3).then_some(common)
+}
+
+/// Submesh name hash -> name, from the model (`.skn`) at `skn_path` in the champion's WAD.
+fn submesh_names(wad: &Path, toc: &Toc, skn_path: Option<String>) -> HashMap<u32, String> {
+    let re = Regex::new(r"(?-u)[A-Za-z][A-Za-z0-9_]{1,63}").unwrap();
+    let Some(skn) = skn_path
+        .and_then(|p| toc.get(&path_hash(&p.to_lowercase())))
+        .and_then(|slot| read_slot(wad, slot).ok())
+        .and_then(|c| decompress(&c).ok())
+    else {
+        return HashMap::new();
+    };
+    // the names are near the start, before the vertices
+    let head = &skn[..skn.len().min(64 * 1024)];
+    re.find_iter(head)
+        .map(|m| String::from_utf8_lossy(m.as_bytes()).into_owned())
+        .map(|n| (fnv1a_32(&n), n))
         .collect()
 }
 
@@ -209,7 +250,8 @@ pub fn skin_gears(final_dir: &Path, champion: &str, n: u32) -> Result<Vec<String
         return Ok(Vec::new());
     }
     let bins = skin_and_deps(&wad, &toc, &skin_n);
-    Ok(gears_of(&bins, &skin_n)
+    let names = submesh_names(&wad, &toc, string_field(&skin_n, "simpleSkin"));
+    Ok(gears_of(&bins, &skin_n, &names)
         .into_iter()
         .map(|(_, n)| n)
         .collect())
@@ -218,9 +260,14 @@ pub fn skin_gears(final_dir: &Path, champion: &str, n: u32) -> Result<Vec<String
 /// `bin` (skin 0 made from a skin with gears) with `gear` (a gear object, `GearData` in its
 /// `mGearData`) built in, as the game applies a gear: the gear's mesh properties (model,
 /// skeleton, texture...) over the skin's, its idle effects for the skin's when it overrides them,
-/// its effects in the skin's resource map, and no `SkinUpgradeData` left. The submeshes it shows
-/// are the caller's (the skin's `initialSubmeshToHide`, a string). Returns how many effects went in.
-fn gear_built_in(bin: &[u8], gear: &[u8]) -> Result<(Vec<u8>, usize)> {
+/// its effects in the skin's resource map, its submeshes shown and hidden in the skin's
+/// `initialSubmeshToHide` (`names`: submesh names by hash, as the model has them), and no
+/// `SkinUpgradeData` left. Returns how many effects went in.
+fn gear_built_in(
+    bin: &[u8],
+    gear: &[u8],
+    names: &HashMap<u32, String>,
+) -> Result<(Vec<u8>, usize)> {
     use super::fields::{field, hash_link_map, object, object_fields, struct_fields, struct_value};
     let h = fnv1a_32;
     let gf = object_fields(gear).ok_or_else(|| anyhow!("the gear does not parse"))?;
@@ -232,6 +279,31 @@ fn gear_built_in(bin: &[u8], gear: &[u8]) -> Result<(Vec<u8>, usize)> {
     let (_, df) = struct_fields(data_v).ok_or_else(|| anyhow!("mGearData does not parse"))?;
     let of = |name: &str| df.iter().find(|f| f.name == h(name));
     let mesh = of("skinMeshProperties");
+    let hashes = |name: &str| {
+        of(name)
+            .and_then(|f| u32_list(f.bytes(data_v), name, 0x11))
+            .unwrap_or_default()
+    };
+    let (shows, hides) = (
+        hashes("mCharacterSubmeshesToShow"),
+        hashes("mCharacterSubmeshesToHide"),
+    );
+    // the skin's hidden submeshes less the gear's shown ones, plus its hidden ones
+    let hidden_after = |hidden: &str| -> String {
+        let mut out: Vec<String> = hidden
+            .split(' ')
+            .filter(|n| !n.is_empty() && !shows.contains(&fnv1a_32(n)))
+            .map(str::to_string)
+            .collect();
+        for h in &hides {
+            if let Some(n) = names.get(h) {
+                if !out.iter().any(|o| fnv1a_32(o) == *h) {
+                    out.push(n.clone());
+                }
+            }
+        }
+        out.join(" ")
+    };
     let overrides_idle = of("EnableOverrideIdleEffects").is_some_and(|f| f.value(data_v) == [1]);
     let idle = of("OverrideIdleEffects").filter(|_| overrides_idle);
     let effects = of("mVFXResourceResolver")
@@ -263,8 +335,8 @@ fn gear_built_in(bin: &[u8], gear: &[u8]) -> Result<(Vec<u8>, usize)> {
                     continue;
                 }
                 if f.name == h("skinMeshProperties") && f.kind == 0x83 {
-                    if let (Some(m), Some((class, rf))) = (mesh, struct_fields(f.value(blob))) {
-                        let mv = m.value(data_v);
+                    if let Some((class, rf)) = struct_fields(f.value(blob)) {
+                        let mv = mesh.map(|m| m.value(data_v)).unwrap_or(&[]);
                         let (_, mf) = struct_fields(mv).unwrap_or((0, Vec::new()));
                         let rv = f.value(blob);
                         // the gear's mesh properties over the skin's; its hidden submeshes stay the
@@ -284,6 +356,21 @@ fn gear_built_in(bin: &[u8], gear: &[u8]) -> Result<(Vec<u8>, usize)> {
                             if !rf.iter().any(|r| r.name == g.name) {
                                 merged.push(g.bytes(mv).to_vec());
                             }
+                        }
+                        // the hidden submeshes, as a string property
+                        let key = h("initialSubmeshToHide");
+                        let before = rf
+                            .iter()
+                            .find(|r| r.name == key && r.kind == 0x10)
+                            .map(|r| from_latin1(&r.value(rv)[2..]))
+                            .unwrap_or_default();
+                        let after = latin1(&hidden_after(&before));
+                        let mut v = (after.len() as u16).to_le_bytes().to_vec();
+                        v.extend_from_slice(&after);
+                        let hide = field(key, 0x10, &v);
+                        match rf.iter().position(|r| r.name == key) {
+                            Some(i) => merged[i] = hide,
+                            None => merged.push(hide),
                         }
                         out.push(field(f.name, f.kind, &struct_value(class, &merged)));
                         continue;
@@ -345,23 +432,19 @@ fn with_gear(
         return bin;
     }
     let bins = skin_and_deps(wad, toc, skin_n);
-    let gears = gears_of(&bins, skin_n);
+    let names = submesh_names(wad, toc, string_field(skin_n, "simpleSkin"));
+    let gears = gears_of(&bins, skin_n, &names);
     let Some((chosen, name)) = gears.get(gear).or(gears.first()) else {
         log::warn!("[SKINS] {label}: its gears were not found; left as the game has them");
         return bin;
     };
     let shown = u32_list(chosen, "mCharacterSubmeshesToShow", 0x11).unwrap_or_default();
-    let out = gear_built_in(&bin, chosen).and_then(|(out, effects)| {
-        let Some(hidden) = string_field(&out, "initialSubmeshToHide") else {
-            return Ok((out, effects));
-        };
-        let kept: Vec<&str> = hidden
-            .split(' ')
-            .filter(|n| !n.is_empty() && !shown.contains(&fnv1a_32(n)))
-            .collect();
-        let replacements = HashMap::from([(hidden.clone(), kept.join(" "))]);
-        Ok((replace_prop_string_values(&out, &replacements)?, effects))
-    });
+    // a gear with its own model (Elementalist Lux's forms) names its own submeshes
+    let names = match string_field(chosen, "simpleSkin") {
+        Some(own) => submesh_names(wad, toc, Some(own)),
+        None => names,
+    };
+    let out = gear_built_in(&bin, chosen, &names);
     match out {
         Ok((out, effects)) => {
             log::info!(
@@ -848,6 +931,17 @@ mod tests {
                 .map(|(r, c)| (r.as_str(), c.len()))
                 .collect::<Vec<_>>()
         );
+        // High Noon Ashe: her gears named by the parts they show; the second hides her usual body
+        assert_eq!(
+            skin_gears(&final_dir, "Ashe", 17).unwrap(),
+            ["Base", "Transform"]
+        );
+        let pkg = skin_package(&final_dir, "Ashe", 17, 1).unwrap();
+        let (_, bin) = &pkg.files[&skin_bin_hash("Ashe", 0)];
+        let hidden = string_field(bin, "initialSubmeshToHide").unwrap();
+        println!("Ashe transform hides: {hidden}");
+        assert!(!hidden.split(' ').any(|n| n == "Transform_Mat"));
+        assert!(hidden.split(' ').any(|n| n == "Horse_Mat"));
         // Elementalist Lux: a gear is a whole form, her model and texture with it
         assert_eq!(skin_gears(&final_dir, "Lux", 7).unwrap()[3], "LuxFire");
         let pkg = skin_package(&final_dir, "Lux", 7, 3).unwrap();

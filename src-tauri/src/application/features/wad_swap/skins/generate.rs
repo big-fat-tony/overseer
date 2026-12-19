@@ -27,7 +27,7 @@ use regex::bytes::Regex;
 use super::super::swap::BuiltWad;
 use super::builder::Package;
 use super::chunks::aligned;
-use super::payload::{latin1, link_stub, pad_prop_exact};
+use super::payload::{latin1, link_stub, pad_prop_exact, replace_prop_string_values};
 use super::propbin::PropBin;
 use super::wad::{decompress, path_hash, read_slot, toc_of_file, Slot, Toc};
 
@@ -89,6 +89,73 @@ pub fn skin_as(bin: &[u8], character: &str, from: u32, to: u32) -> Result<Vec<u8
         out.dependencies.push(dep);
     }
     out.to_bytes()
+}
+
+/// The value of the first string property named `field` in `bin`, found by its name's hash.
+fn string_field(bin: &[u8], field: &str) -> Option<String> {
+    let h = fnv1a_32(field).to_le_bytes();
+    let at = bin.windows(4).position(|w| w == h)?;
+    if *bin.get(at + 4)? != 0x10 {
+        return None; // not a string
+    }
+    let len = u16::from_le_bytes([*bin.get(at + 5)?, *bin.get(at + 6)?]) as usize;
+    Some(String::from_utf8_lossy(bin.get(at + 7..at + 7 + len)?).into_owned())
+}
+
+/// Skins with gear (MVP skins: a choice of guns) hide every gear's submeshes at first and show
+/// the chosen gear's; the game is told no gear for skin 0, so all would stay hidden. The first
+/// gear's submeshes, as one of the skin's BINs lists them: a space-separated list of submeshes
+/// all hidden at first.
+fn first_gear(wad: &Path, toc: &Toc, skin_bin: &[u8], hidden: &[&str]) -> Option<Vec<String>> {
+    let list = Regex::new(r"(?-u)[A-Za-z0-9_]+(?: [A-Za-z0-9_]+)+").unwrap();
+    let deps = PropBin::parse(skin_bin).ok()?.dependencies;
+    let mut bins = vec![skin_bin.to_vec()];
+    for dep in deps {
+        let path = String::from_utf8_lossy(&dep).to_lowercase();
+        if let Some(slot) = toc.get(&path_hash(&path)) {
+            if let Ok(b) = read_slot(wad, slot).and_then(|c| decompress(&c)) {
+                bins.push(b);
+            }
+        }
+    }
+    // only skins with gear: their BINs have gear folders (`Skins/Skin69/Gear/Gun2025/...`)
+    if !bins.iter().any(|b| b.windows(6).any(|w| w == b"/Gear/")) {
+        return None;
+    }
+    bins.iter().find_map(|bin| {
+        list.find_iter(bin).find_map(|m| {
+            let names: Vec<&str> = std::str::from_utf8(m.as_bytes()).ok()?.split(' ').collect();
+            let gear = names.iter().all(|n| hidden.contains(n)) && names.len() < hidden.len();
+            gear.then(|| names.iter().map(|n| n.to_string()).collect())
+        })
+    })
+}
+
+/// `bin` (skin 0 made from skin N) showing the first gear's submeshes, when skin N has gear.
+fn with_first_gear(wad: &Path, toc: &Toc, skin_n: &[u8], bin: Vec<u8>, label: &str) -> Vec<u8> {
+    let Some(hidden) = string_field(&bin, "initialSubmeshToHide") else {
+        return bin;
+    };
+    let names: Vec<&str> = hidden.split(' ').filter(|n| !n.is_empty()).collect();
+    let Some(gear) = first_gear(wad, toc, skin_n, &names) else {
+        return bin;
+    };
+    let shown: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|n| !gear.iter().any(|g| g == n))
+        .collect();
+    let replacements = HashMap::from([(hidden.clone(), shown.join(" "))]);
+    match replace_prop_string_values(&bin, &replacements) {
+        Ok(out) => {
+            log::info!("[SKINS] {label}: showing gear {}", gear.join(" "));
+            out
+        }
+        Err(e) => {
+            log::warn!("[SKINS] {label}: its gear stays hidden: {e:#}");
+            bin
+        }
+    }
 }
 
 /// The champion's WAD under the game's DATA/FINAL, by its name as the game writes it
@@ -164,10 +231,9 @@ pub fn skin_package(final_dir: &Path, champion: &str, n: u32) -> Result<Package>
     let skin_n =
         read(&champion, n)?.ok_or_else(|| anyhow!("the game has no skin {n} of {champion}"))?;
     let mut files: HashMap<u64, (String, Vec<u8>)> = HashMap::new();
-    files.insert(
-        skin_bin_hash(&champion, 0),
-        (wad_name.clone(), skin0_from(&skin_n, &champion, n)?),
-    );
+    let skin0 = skin0_from(&skin_n, &champion, n)?;
+    let skin0 = with_first_gear(&wad, &toc, &skin_n, skin0, &format!("{champion} skin {n}"));
+    files.insert(skin_bin_hash(&champion, 0), (wad_name.clone(), skin0));
     for sub in sub_characters(&wad, &toc, &champion)? {
         let Some(sub_n) = read(&sub, n)? else {
             continue;
@@ -444,5 +510,22 @@ mod tests {
             "{} WADs: {skins} skins changed, {total_left} left",
             champions.len()
         );
+    }
+
+    /// MVP T1 Miss Fortune (skin 69) has gear: made skin 0, the first gear's guns show.
+    #[test]
+    #[ignore = "needs League installed"]
+    fn real_gear_skins_show_their_first_gear() {
+        let final_dir =
+            PathBuf::from("/Applications/League of Legends.app/Contents/LoL/Game/DATA/FINAL");
+        let pkg = skin_package(&final_dir, "MissFortune", 69).unwrap();
+        let (_, bin) = &pkg.files[&skin_bin_hash("MissFortune", 0)];
+        let hidden = string_field(bin, "initialSubmeshToHide").unwrap();
+        println!("hidden now: {hidden}");
+        assert!(!hidden.split(' ').any(|n| n == "A_Gun25"));
+        assert!(hidden.split(' ').any(|n| n == "A_Gun24"));
+        // a skin without gear is left as it is
+        let pkg = skin_package(&final_dir, "MissFortune", 1).unwrap();
+        assert!(!pkg.files.is_empty());
     }
 }

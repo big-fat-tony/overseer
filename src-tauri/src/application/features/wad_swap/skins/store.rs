@@ -11,7 +11,8 @@ use anyhow::{bail, Result};
 
 use super::super::swap::{BuiltWad, Stamp};
 
-const MAGIC: &[u8; 8] = b"OVSKIN1\n";
+/// Bumped when builds change (2: gear shown, defaults padded): older files are built anew.
+const MAGIC: &[u8; 8] = b"OVSKIN2\n";
 
 /// The file of one build: `<champion>-<skin>-<map>.bin` (map 0: none known).
 pub fn path_of(dir: &Path, champion: &str, skin: u32, map: Option<u32>) -> PathBuf {

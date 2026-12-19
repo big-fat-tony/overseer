@@ -183,6 +183,8 @@ struct Config {
     /// The skin to wear per champion, made from the game's own files: champion id -> skin id
     /// (champion id * 1000 + skin number, as the client numbers skins).
     skin_choices: HashMap<i64, i64>,
+    /// The other champions of a game in their default skins (for clarity); None: on.
+    others_default: Option<bool>,
     /// The League install folder (the one holding `Game`), set by hand; found when unset.
     game_dir: Option<PathBuf>,
     swap_delay_ms: Option<u64>,
@@ -211,6 +213,10 @@ pub struct WadSwapService {
     lcu: Arc<dyn LcuApiPort>,
     /// The champion this player has locked in champion select (0: none yet).
     my_champion: Mutex<i64>,
+    /// The other champions of this game known so far (allies and enemies), sorted.
+    others: Mutex<Vec<i64>>,
+    /// The WADs swapped in for the other champions' default skins: their copies go after the game.
+    others_wads: Mutex<Vec<String>>,
     /// Champion id -> its name as the game's files write it (MonkeyKing for Wukong).
     aliases: Mutex<HashMap<i64, String>>,
     /// Champion and skin names per patch, for when the client isn't running.
@@ -262,6 +268,8 @@ impl WadSwapService {
             state_path,
             lcu,
             my_champion: Mutex::new(0),
+            others: Mutex::new(Vec::new()),
+            others_wads: Mutex::new(Vec::new()),
             aliases: Mutex::new(HashMap::new()),
             config: Mutex::new(Config::default()),
             phase: Mutex::new(String::new()),
@@ -288,6 +296,9 @@ impl WadSwapService {
         if let Some(v) = path_setting(settings, "gameDir") {
             config.game_dir = v;
         }
+        if let Some(v) = settings.get("othersDefault").and_then(Value::as_bool) {
+            config.others_default = Some(v);
+        }
         if let Some(v) = settings.get("swapDelayMs").and_then(Value::as_u64) {
             config.swap_delay_ms = Some(v);
         }
@@ -307,10 +318,15 @@ impl WadSwapService {
         final_dir.is_dir().then(|| install_of(&final_dir))
     }
 
-    /// The swapper and the game's DATA/FINAL; None while no skin is chosen or no League found.
+    /// Whether there is anything to swap in: a chosen skin, or others in their default skins.
+    fn wanted(config: &Config) -> bool {
+        !config.skin_choices.is_empty() || config.others_default.unwrap_or(true)
+    }
+
+    /// The swapper and the game's DATA/FINAL; None while nothing is wanted or no League found.
     fn swapper(&self) -> Option<(Swapper, PathBuf)> {
         let config = self.config.lock().unwrap().clone();
-        if config.skin_choices.is_empty() {
+        if !Self::wanted(&config) {
             return None;
         }
         let final_dir = Self::final_dir(&config);
@@ -329,6 +345,32 @@ impl WadSwapService {
     fn restorer(&self) -> Swapper {
         let config = self.config.lock().unwrap().clone();
         Swapper::new(Self::final_dir(&config), self.state_path.clone())
+    }
+
+    /// Every skin of `champion` made its default skin (for another player's champion): the kept
+    /// build while the champion's WAD is unchanged, else built now and kept.
+    fn defaults_build(&self, final_dir: &Path, champion: &str) -> anyhow::Result<BuiltWad> {
+        let path = store::path_of(&self.built_dir, champion, 0, None);
+        if let Some(mut wads) = store::load(&path, final_dir) {
+            if let Some(wad) = wads.pop() {
+                return Ok(wad);
+            }
+        }
+        let started = Instant::now();
+        let (wad, changed, left) = generate::defaults(final_dir, champion)?;
+        log::info!(
+            "[SKINS] {champion}: {changed} skins made the default ({left} too small, left) in {:.1} s",
+            started.elapsed().as_secs_f32()
+        );
+        match store::read_set(final_dir, std::slice::from_ref(&wad.0)) {
+            Some(read) => {
+                if let Err(e) = store::save(&path, &read, std::slice::from_ref(&wad)) {
+                    log::warn!("[SKINS] {champion}'s defaults not kept: {e:#}");
+                }
+            }
+            None => log::warn!("[SKINS] {champion}'s defaults not kept: its WAD is gone"),
+        }
+        Ok(wad)
     }
 
     /// The build of one skin made from the game's files: the kept one while the game files it
@@ -440,7 +482,13 @@ impl WadSwapService {
         {
             let name = e.file_name().to_string_lossy().into_owned();
             if let Some(key) = store::parse_name(&name) {
-                if !wanted.contains(&key) {
+                // other champions' defaults stay while they match this patch's files
+                let keep = if key.1 == 0 {
+                    store::load(&e.path(), &final_dir).is_some()
+                } else {
+                    wanted.contains(&key)
+                };
+                if !keep {
                     let _ = std::fs::remove_file(e.path());
                 }
             }
@@ -572,18 +620,57 @@ impl WadSwapService {
             .and_then(|p| p.get("championId"))
             .and_then(Value::as_i64)
             .unwrap_or(0);
-        {
-            let mut mine = self.my_champion.lock().unwrap();
-            if *mine == champion || champion == 0 {
-                return;
+        let others: Vec<i64> = ["myTeam", "theirTeam"]
+            .iter()
+            .filter_map(|team| session.get(*team).and_then(Value::as_array))
+            .flatten()
+            .filter(|p| p.get("cellId").and_then(Value::as_i64) != Some(cell))
+            .filter_map(|p| p.get("championId").and_then(Value::as_i64))
+            .collect();
+        self.champions_seen(champion, others);
+    }
+
+    /// The champions of this game as now known: when this player's champion or the others
+    /// change, what goes in for the game is made anew.
+    fn champions_seen(self: &Arc<Self>, mine: i64, others: Vec<i64>) {
+        let mut others: Vec<i64> = others
+            .into_iter()
+            .filter(|c| *c > 0 && *c != mine)
+            .collect();
+        others.sort_unstable();
+        others.dedup();
+        let config = self.config.lock().unwrap().clone();
+        let mut changed = false;
+        if mine > 0 {
+            let mut m = self.my_champion.lock().unwrap();
+            if *m != mine {
+                *m = mine;
+                changed = !config.skin_choices.is_empty();
             }
-            *mine = champion;
         }
-        if self.config.lock().unwrap().skin_choices.is_empty() {
-            return;
+        if config.others_default.unwrap_or(true) {
+            let mut o = self.others.lock().unwrap();
+            if *o != others {
+                *o = others;
+                changed = true;
+            }
         }
-        let me = self.clone();
-        tokio::spawn(async move { me.swap_in_for_game().await });
+        if changed {
+            let me = self.clone();
+            tokio::spawn(async move { me.swap_in_for_game().await });
+        }
+    }
+
+    /// The champions of a starting game, from its gameflow session (in blind pick the enemies
+    /// are known only now).
+    fn game_champions(session: &Value) -> Vec<i64> {
+        ["teamOne", "teamTwo"]
+            .iter()
+            .filter_map(|team| session.pointer(&format!("/gameData/{team}")))
+            .filter_map(Value::as_array)
+            .flatten()
+            .filter_map(|p| p.get("championId").and_then(Value::as_i64))
+            .collect()
     }
 
     fn phase(&self) -> String {
@@ -617,9 +704,13 @@ impl WadSwapService {
         match phase.as_str() {
             "ChampSelect" => {
                 *self.my_champion.lock().unwrap() = 0;
+                self.others.lock().unwrap().clear();
                 tokio::spawn(async move { me.swap_in_for_game().await });
             }
             "GameStart" | "InProgress" => {
+                // enemies not seen in champion select (blind pick) go in now, if still in time
+                let mine = *self.my_champion.lock().unwrap();
+                self.champions_seen(mine, Self::game_champions(session));
                 tokio::spawn(async move { me.swap_out_when_loaded().await });
             }
             // The game crashed or the connection dropped: a WAD still swapped in stays for the
@@ -628,6 +719,7 @@ impl WadSwapService {
             _ => {
                 tokio::spawn(async move {
                     me.clone().put_originals_back(true).await;
+                    me.clone().forget_others_copies().await;
                     // no game: a good time to build the chosen skins for this patch
                     me.prebuild().await;
                 });
@@ -654,6 +746,17 @@ impl WadSwapService {
         } else {
             None
         };
+        let mut others = Vec::new();
+        if self.config.lock().unwrap().others_default.unwrap_or(true) {
+            let ids = self.others.lock().unwrap().clone();
+            for id in ids {
+                match self.alias(id).await {
+                    Some(a) if Some(&a) != champion.as_ref() => others.push(a),
+                    Some(_) => {} // the same champion as this player's (blind pick)
+                    None => log::warn!("[SKINS] No name for champion {id}: left in its skin"),
+                }
+            }
+        }
         let me = self.clone();
         let result = tokio::task::spawn_blocking(move || -> anyhow::Result<usize> {
             if game_running() {
@@ -662,9 +765,9 @@ impl WadSwapService {
             // Anything an earlier game left in goes first: the build reads the game's own files
             swapper.swap_out()?;
             let map_id = *me.map_id.lock().unwrap();
-            let built = match (champion, chosen) {
+            let mut built = match (&champion, chosen) {
                 (Some(champion), Some(n)) => {
-                    match me.chosen_skin_build(&final_dir, &champion, n, map_id) {
+                    match me.chosen_skin_build(&final_dir, champion, n, map_id) {
                         Ok(b) => b,
                         Err(e) => {
                             log::warn!("[SKINS] No skin for this game: {e:#}");
@@ -674,6 +777,18 @@ impl WadSwapService {
                 }
                 _ => Vec::new(), // no skin chosen for this champion
             };
+            let mut others_wads = Vec::new();
+            for other in &others {
+                match me.defaults_build(&final_dir, other) {
+                    Ok(wad) if !built.iter().any(|(r, _)| r.eq_ignore_ascii_case(&wad.0)) => {
+                        others_wads.push(wad.0.clone());
+                        built.push(wad);
+                    }
+                    Ok(_) => {}
+                    Err(e) => log::warn!("[SKINS] {other} stays in its skin: {e:#}"),
+                }
+            }
+            me.others_wads.lock().unwrap().extend(others_wads);
             let ready = swapper.prepare(&built)?;
             swapper.swap_in(&ready)?;
             Ok(ready.len())
@@ -782,6 +897,23 @@ impl WadSwapService {
                 return;
             }
             tokio::time::sleep(EXIT_POLL).await;
+        }
+    }
+
+    /// After a game: the copies of the other champions' WADs are deleted (they are other
+    /// champions next game), unless something is still swapped in.
+    async fn forget_others_copies(self: Arc<Self>) {
+        let rels = std::mem::take(&mut *self.others_wads.lock().unwrap());
+        if rels.is_empty() {
+            return;
+        }
+        let _busy = self.busy.lock().await;
+        let swapper = self.restorer();
+        let n = rels.len();
+        match tokio::task::spawn_blocking(move || swapper.forget_wads(&rels)).await {
+            Ok(Ok(())) => log::info!("[WAD SWAP] The other champions' {n} WAD copies are deleted"),
+            Ok(Err(e)) => log::warn!("[WAD SWAP] The other champions' WAD copies stay: {e:#}"),
+            Err(e) => log::warn!("[WAD SWAP] The other champions' WAD copies stay: {e}"),
         }
     }
 

@@ -8,6 +8,10 @@
 //! 0 loads the real skin N. A sub-character (Lulu's Pix, Nunu's snowball, Shaco's box) that has
 //! a skin N gets the same treatment at its own `skin0.bin`.
 //!
+//! The other way round, `defaults` makes every skin of a champion load skin 0: each `SkinN.bin`
+//! becomes skin 0's root objects renamed as skin N's, with `Skin0.bin` as a dependency, written
+//! into SkinN.bin's own slot. A few old skins have a slot too small for that and stay as they are.
+//!
 //! Checked against LeagueSkins packages (Ahri 103001, Lulu 117009, Nunu 20030, Shaco 35048): the
 //! same objects, renamed the same way. Skins that rewrite more than this (Kayn's forms change his
 //! animations, Rose's custom 999 skins bring their own files) are not made here.
@@ -18,7 +22,9 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Result};
 use regex::bytes::Regex;
 
+use super::super::swap::BuiltWad;
 use super::builder::Package;
+use super::chunks::aligned;
 use super::payload::latin1;
 use super::propbin::PropBin;
 use super::wad::{decompress, path_hash, read_slot, toc_of_file, Toc};
@@ -47,9 +53,15 @@ fn skin_bin_hash(character: &str, n: u32) -> u64 {
 
 /// The game's `SkinN.bin` of `character` made skin 0's, as a LeagueSkins package holds it.
 pub fn skin0_from(skin_n_bin: &[u8], character: &str, n: u32) -> Result<Vec<u8>> {
-    let src = PropBin::parse(skin_n_bin)?;
-    let (root, resources) = skin_roots(character, n);
-    let (root0, resources0) = skin_roots(character, 0);
+    skin_as(skin_n_bin, character, n, 0)
+}
+
+/// The game's `Skin<from>.bin` of `character` cut down to its root objects, renamed as skin
+/// `to`'s, with `Skin<from>.bin` as a dependency: loading skin `to` loads skin `from`.
+pub fn skin_as(bin: &[u8], character: &str, from: u32, to: u32) -> Result<Vec<u8>> {
+    let src = PropBin::parse(bin)?;
+    let (root, resources) = skin_roots(character, from);
+    let (root0, resources0) = skin_roots(character, to);
     let mut out = PropBin {
         version: src.version,
         dependencies: src.dependencies.clone(),
@@ -68,9 +80,9 @@ pub fn skin0_from(skin_n_bin: &[u8], character: &str, n: u32) -> Result<Vec<u8>>
         out.objects.push(blob);
     }
     if out.objects.is_empty() {
-        bail!("Skin{n}.bin of {character} has no root object for skin {n}");
+        bail!("Skin{from}.bin of {character} has no root object for skin {from}");
     }
-    let dep = latin1(&format!("DATA/Characters/{character}/Skins/Skin{n}.bin"));
+    let dep = latin1(&format!("DATA/Characters/{character}/Skins/Skin{from}.bin"));
     if !out.dependencies.contains(&dep) {
         out.dependencies.push(dep);
     }
@@ -168,9 +180,49 @@ pub fn skin_package(final_dir: &Path, champion: &str, n: u32) -> Result<Package>
     Ok(Package { champion, files })
 }
 
+/// Every skin of `champion` (and of its sub-characters) made to load skin 0, as the new chunks of
+/// its WAD: (path under DATA/FINAL, [(offset, bytes)]), and how many skins were changed and left.
+pub fn defaults(final_dir: &Path, champion: &str) -> Result<(BuiltWad, usize, usize)> {
+    let wad = champion_wad(final_dir, champion)?;
+    let toc = toc_of_file(&wad)?;
+    let wad_name = wad.file_name().unwrap().to_string_lossy().into_owned();
+    let champion = wad_name.split('.').next().unwrap_or(champion).to_string();
+    let mut characters = vec![champion.clone()];
+    characters.extend(sub_characters(&wad, &toc, &champion)?);
+    let (mut chunks, mut left) = (Vec::new(), 0);
+    for character in &characters {
+        let Some(slot0) = toc.get(&skin_bin_hash(character, 0)) else {
+            continue;
+        };
+        let skin0 = decompress(&read_slot(&wad, slot0)?)?;
+        for n in 1..1000 {
+            let ph = skin_bin_hash(character, n);
+            let Some(slot) = toc.get(&ph) else {
+                continue;
+            };
+            let fitted = skin_as(&skin0, character, 0, n)
+                .and_then(|bin| aligned(&bin, slot, &format!("{character}|default|{ph}"), 3));
+            match fitted {
+                Ok((data, _)) => chunks.push((slot.off as u64, data)),
+                Err(e) => {
+                    left += 1;
+                    log::debug!("[SKINS] {character} skin {n} stays as it is: {e:#}");
+                }
+            }
+        }
+    }
+    if chunks.is_empty() {
+        bail!("no skin of {champion} could be made its default");
+    }
+    chunks.sort_by_key(|(off, _)| *off);
+    let changed = chunks.len();
+    Ok(((format!("Champions/{wad_name}"), chunks), changed, left))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn object(path: u32, extra: &[u8]) -> Vec<u8> {
         let mut blob = path.to_le_bytes().to_vec();
@@ -231,5 +283,29 @@ mod tests {
         .to_bytes()
         .unwrap();
         assert!(skin0_from(&src, "Ahri", 1).is_err());
+    }
+
+    /// Against the League installed here: every skin of a few champions made their default.
+    /// `cargo test --lib real_defaults -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs League installed"]
+    fn real_defaults_change_nearly_every_skin() {
+        let final_dir =
+            PathBuf::from("/Applications/League of Legends.app/Contents/LoL/Game/DATA/FINAL");
+        for champ in ["Ashe", "Lux", "Lulu", "Yasuo", "MonkeyKing"] {
+            let started = std::time::Instant::now();
+            let ((rel, chunks), changed, left) = defaults(&final_dir, champ).unwrap();
+            let bytes: usize = chunks.iter().map(|(_, d)| d.len()).sum();
+            println!(
+                "{rel}: {changed} skins changed, {left} left, {} KB, {:.1} s",
+                bytes / 1024,
+                started.elapsed().as_secs_f32()
+            );
+            assert!(changed > left);
+            // each new chunk is exactly its slot's size and the slots don't overlap
+            assert!(chunks
+                .windows(2)
+                .all(|w| w[0].0 + w[0].1.len() as u64 <= w[1].0));
+        }
     }
 }

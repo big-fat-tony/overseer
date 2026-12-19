@@ -320,6 +320,26 @@ impl Swapper {
 
     /// Delete everything this keeps next to the game's files (the feature was turned off).
     /// Refused while a WAD still holds a patched file.
+    /// Delete the copies kept of the WADs in `rels` (other champions', after a game); refused
+    /// while any WAD is swapped in.
+    pub fn forget_wads(&self, rels: &[String]) -> Result<()> {
+        let mut state = self.load()?;
+        if !state.swapped_in.is_empty() {
+            bail!("a patched WAD is still in");
+        }
+        let final_dir = self.state_final_dir(&state);
+        for rel in rels {
+            let game = Self::game_path(&final_dir, rel);
+            for suffix in [ORIG, MODDED, TMP] {
+                let _ = fs::remove_file(with_suffix(&game, suffix));
+            }
+            state.originals.remove(rel);
+            state.modded.remove(rel);
+            state.built.remove(rel);
+        }
+        self.save(&state)
+    }
+
     pub fn forget(&self) -> Result<()> {
         let state = self.load()?;
         if !state.swapped_in.is_empty() {
@@ -597,6 +617,29 @@ mod tests {
         assert_eq!(
             read(s.final_dir.join("Champions/Ahri.wad.client")),
             "ahri original"
+        );
+    }
+
+    #[test]
+    fn forget_wads_removes_only_their_copies() {
+        let s = setup();
+        let ready = s.swapper.prepare(&skin()).unwrap();
+        s.swapper.swap_in(&ready).unwrap();
+        let annie = vec!["Champions/Annie.wad.client".to_string()];
+        assert!(s.swapper.forget_wads(&annie).is_err());
+        s.swapper.swap_out().unwrap();
+        s.swapper.forget_wads(&annie).unwrap();
+        let annie_game = s.final_dir.join("Champions/Annie.wad.client");
+        assert!(!with_suffix(&annie_game, ORIG).exists());
+        assert!(!with_suffix(&annie_game, MODDED).exists());
+        assert_eq!(read(annie_game), "annie original");
+        assert!(with_suffix(&s.final_dir.join("Global.wad.client"), ORIG).exists());
+        // and it is made again next time
+        let ready = s.swapper.prepare(&skin()).unwrap();
+        s.swapper.swap_in(&ready).unwrap();
+        assert_eq!(
+            read(s.final_dir.join("Champions/Annie.wad.client")),
+            "annie PATCHED!"
         );
     }
 

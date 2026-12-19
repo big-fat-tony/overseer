@@ -182,6 +182,18 @@
             {/if}
         </section>
 
+        <section class="section">
+            <div class="section-head"><h3>Other players</h3></div>
+            <div class="field">
+                <label class="check">
+                    <input type="checkbox" class="switch" role="switch" checked={$settings.othersDefault ?? true}
+                           on:change={(e) => saveSetting("othersDefault", e.currentTarget.checked)} />
+                    <span>Show every other champion in its default skin</span>
+                </label>
+                <span class="field-help">For clarity: allies and enemies look as they do without skins, so their abilities read the way you know them. A few old skins can't be changed and show as they are. In blind pick the enemies are only known as the game starts, so on a slow disk they may keep their skins.</span>
+            </div>
+        </section>
+
         <details class="advanced">
             <summary>Advanced</summary>
             <div class="field">

@@ -63,7 +63,7 @@
         YouTube: "Uploads recordings to your YouTube channel",
         LeagueLog: "Logs every client event, for debugging",
         IngameLog: "Logs the in-game API, for debugging",
-        WadSwap: "Puts the skin you chose in the champion pool into your games",
+        WadSwap: "Puts the skins you chose into your games, and shows everyone else in their default skins",
     }
 
     $: onCount = $features.filter((f) => f.enabled).length

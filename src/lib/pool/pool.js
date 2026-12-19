@@ -4,19 +4,36 @@ import {
     getFeatureSettings, defaultPickConditions, listMatchStats, listChampions, listRunePages, listItemBuilds,
     youtubeRecordings,
 } from "$lib/commands.js"
+import { writable } from "svelte/store"
 import { championKey } from "$lib/championArt.js"
 import { mergeRatings, savedRatings } from "./ratings.js"
 
-/** The pick list the pool is: AutoPickBan's bottom role. */
-export const POOL_ROLE = "bottom"
+/** The roles a pool can be for, as Pick & ban names them. */
+export const POOL_ROLES = ["top", "jungle", "mid", "bottom", "support"]
+/** Match Stats' position for each role. */
+const POSITION = { top: "TOP", jungle: "JUNGLE", mid: "MIDDLE", bottom: "BOTTOM", support: "UTILITY" }
+
+/** The role the pool pages show, remembered between runs. */
+export const poolRole = (() => {
+    let start = "bottom"
+    try {
+        const saved = localStorage.getItem("pool.role")
+        if (saved && POOL_ROLES.includes(saved)) start = saved
+    } catch {}
+    const store = writable(start)
+    store.subscribe((r) => {
+        try { localStorage.setItem("pool.role", r) } catch {}
+    })
+    return store
+})()
 /** Champions taken from Match Stats when the pick list is empty. */
 const PLAYED_POOL_SIZE = 3
 
 /**
- * Everything the pool pages read, loaded at once. Each source may fail on its own.
- * @param {{ withSetup?: boolean, withRecordings?: boolean }} [opts]
+ * Everything the pool pages read for one role, loaded at once. Each source may fail on its own.
+ * @param {{ role?: string, withSetup?: boolean, withRecordings?: boolean }} [opts]
  */
-export async function loadPool({ withSetup = false, withRecordings = false } = {}) {
+export async function loadPool({ role = "bottom", withSetup = false, withRecordings = false } = {}) {
     const [s, d, r, c, runes, items, videos] = await Promise.allSettled([
         getFeatureSettings("AutoPickBan"),
         defaultPickConditions(),
@@ -35,17 +52,18 @@ export async function loadPool({ withSetup = false, withRecordings = false } = {
         .filter((/** @type {any} */ g) => !g.remake)
         .sort((/** @type {any} */ a, /** @type {any} */ b) => b.playedAt - a.playedAt)
 
-    const picks = settings.pickPreferences?.[POOL_ROLE] ?? []
-    const pool = picks.length ? [...picks] : mostPlayed(records, names)
+    const picks = settings.pickPreferences?.[role] ?? []
+    const pool = picks.length ? [...picks] : mostPlayed(records, names, POSITION[role])
 
     // Ratings: saved champions replace their default entry, the rest keep the backend's defaults.
     const defaults = ok(d, null)
-    const saved = savedRatings(settings.pickConditions?.[POOL_ROLE])
-    const ratings = mergeRatings(defaults?.[POOL_ROLE], saved)
+    const saved = savedRatings(settings.pickConditions?.[role])
+    const ratings = mergeRatings(defaults?.[role], saved)
 
     return {
+        role,
         pool,
-        /** "picks": the bottom pick list; "played": most played bottom champions; "none". */
+        /** "picks": the role's pick list; "played": most played champions in the role; "none". */
         poolSource: picks.length ? "picks" : pool.length ? "played" : "none",
         /** Champion name -> Rating (defaults with the saved edits over them). */
         ratings,
@@ -62,12 +80,12 @@ export async function loadPool({ withSetup = false, withRecordings = false } = {
     }
 }
 
-/** The champions most played as bottom, most first. */
-function mostPlayed(/** @type {any[]} */ records, /** @type {Map<number, string>} */ names) {
+/** The champions most played in a position (Match Stats' "BOTTOM"), most first. */
+function mostPlayed(/** @type {any[]} */ records, /** @type {Map<number, string>} */ names, /** @type {string} */ position) {
     /** @type {Map<string, number>} */
     const counts = new Map()
     for (const g of records) {
-        if (g.position !== "BOTTOM") continue
+        if (g.position !== position) continue
         const name = names.get(g.me.championId)
         if (name) counts.set(name, (counts.get(name) ?? 0) + 1)
     }

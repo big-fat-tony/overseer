@@ -73,11 +73,8 @@
         colors.length > 1 ? `linear-gradient(135deg, ${colors[0]} 50%, ${colors[1]} 50%)` : colors[0] ?? "var(--surface-3)"
 </script>
 
-<section class="section">
-    <div class="section-head">
-        <h3>Skin</h3>
-        <span class="muted small">Put in for your games on {champion}, made from the game's own files.</span>
-    </div>
+<div class="side">
+    <span class="eyebrow">Skin</span>
 
     {#if $loaded && !enabled}
         <div class="notice warn">
@@ -94,7 +91,7 @@
     {:else if error}
         <div class="empty inline">
             <div class="empty-icon"><Shirt size={16} /></div>
-            <p>Couldn't list {champion}'s skins: {error}. Start the League client and come back.</p>
+            <span class="muted small">Couldn't list {champion}'s skins: {error}. Start the League client and come back.</span>
         </div>
     {:else}
         <div class="skins" role="radiogroup" aria-label="{champion}'s skin">
@@ -119,15 +116,21 @@
             {/each}
         </div>
     {/if}
-</section>
+</div>
 
 <style>
     .small {
         font-size: var(--fs-sm);
     }
+    .side {
+        display: flex;
+        flex-direction: column;
+        gap: var(--sp-2);
+        min-width: 0;
+    }
     .skins {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
         gap: var(--sp-4) var(--sp-3);
     }
     .card-skel {

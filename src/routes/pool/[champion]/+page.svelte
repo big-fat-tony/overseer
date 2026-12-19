@@ -10,7 +10,7 @@
     import { TRADE_STYLE } from "$lib/pool/trade.js"
     import { supportGuide } from "$lib/pool/supports.js"
     import {
-        loadPool, gamesOn, recordOf, supportRecords, championFromSlug, assignedTo, pickEntries, pct,
+        loadPool, gamesOn, recordOf, supportRecords, championFromSlug, assignedTo, pickEntries, pct, poolRole,
     } from "$lib/pool/pool.js"
     import { bestWorstPillars, tierOf } from "$lib/pool/ratings.js"
     import {
@@ -24,7 +24,11 @@
     let playing = null
 
     // load once; the slug can change without a remount (pool card to pool card)
-    loadPool({ withSetup: true, withRecordings: true }).then((d) => (data = d))
+    // the role the pool page was on: its pick list and ratings
+    const role = $poolRole
+    loadPool({ role, withSetup: true, withRecordings: true }).then((d) => (data = d))
+    /** The supports section is bot lane's */
+    const bottom = role === "bottom"
 
     $: slug = $page.params.champion ?? ""
     $: champion = data ? championFromSlug(slug, [...data.pool, ...data.names.values()]) : null
@@ -57,7 +61,7 @@
 </script>
 
 <div class="page">
-    <PageHead icon={Users} title={champion ?? "Champion"} sub="Your record, skin, supports, setup and recent games.">
+    <PageHead icon={Users} title={champion ?? "Champion"} sub={bottom ? "Your record, skin, supports, setup and recent games." : "Your record, skin, setup and recent games."}>
         <a slot="actions" class="btn btn-ghost" href="/pool"><ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />Back</a>
     </PageHead>
 
@@ -76,7 +80,7 @@
             <div class="hero-shade"></div>
             <div class="hero-body">
                 <div class="cluster">
-                    {#if !inPool}<span class="badge">Not in pool</span>{/if}
+                    {#if !inPool}<span class="badge">Not in your {role} pool</span>{/if}
                     {#if TRADE_STYLE[champion]}<span class="badge">{TRADE_STYLE[champion]}</span>{/if}
                 </div>
                 <div class="hero-title">{champion}</div>
@@ -108,10 +112,7 @@
             </div>
         </article>
 
-        {#if championId}
-            <SkinPicker {champion} {championId} on:chosen={(e) => (skinId = e.detail)} />
-        {/if}
-
+        {#if bottom}
         <section class="section">
             <div class="section-head">
                 <h3>Supports</h3>
@@ -178,6 +179,7 @@
                 </p>
             {/if}
         </section>
+        {/if}
 
         <section class="section">
             <div class="section-head"><h3>Setup</h3></div>
@@ -254,12 +256,15 @@
                             <div class="empty-icon"><Swords size={16} /></div>
                             <div class="stack-tight">
                                 <span class="muted small">{champion} isn't in a pick list.</span>
-                                <a class="btn btn-sm" href="/features/AutoPickBan/bottom"><Plus size={14} aria-hidden="true" />Create</a>
+                                <a class="btn btn-sm" href="/features/AutoPickBan/{role}"><Plus size={14} aria-hidden="true" />Create</a>
                             </div>
                         </div>
                     {/if}
                 </div>
             </div>
+            {#if championId}
+                <SkinPicker {champion} {championId} on:chosen={(e) => (skinId = e.detail)} />
+            {/if}
         </section>
 
         <section class="section">

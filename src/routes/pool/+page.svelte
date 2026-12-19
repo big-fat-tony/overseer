@@ -1,20 +1,27 @@
 <script>
-    // Champion pool: one card per pool champion with your record on it, and how the pool covers
-    // the three kinds of support (engage, enchanter, other).
-    import { onMount } from "svelte"
+    // Champion pool for one role: one card per pool champion with your record on it, and for
+    // bottom how the pool covers the three kinds of support (engage, enchanter, other).
     import PageHead from "$lib/components/PageHead.svelte"
+    import RolePicker from "$lib/components/RolePicker.svelte"
     import { splashUrl } from "$lib/championArt.js"
     import { TRADE_STYLE } from "$lib/pool/trade.js"
-    import { loadPool, gamesOn, recordOf, championSlug, pct, POOL_ROLE } from "$lib/pool/pool.js"
+    import { loadPool, gamesOn, recordOf, championSlug, pct, poolRole } from "$lib/pool/pool.js"
     import { pillarCoverage, pickWhenUnknown, worstCase, tierOf, COVERED } from "$lib/pool/ratings.js"
     import { Users, Swords, Trophy, TriangleAlert, ArrowRight, Info, ChevronRight, SlidersHorizontal } from "@lucide/svelte"
 
     /** @type {Awaited<ReturnType<typeof loadPool>> | null} */
     let data = null
 
-    onMount(async () => {
-        data = await loadPool()
-    })
+    let role = $poolRole
+    $: poolRole.set(role)
+    $: load(role)
+
+    async function load(/** @type {string} */ r) {
+        data = null
+        const d = await loadPool({ role: r })
+        if (r === role) data = d
+    }
+    $: bottom = role === "bottom"
 
     $: pool = data?.pool ?? []
     $: cards = data ? cardsOf(data) : []
@@ -31,7 +38,9 @@
 
 <div class="page">
     <PageHead icon={Users} title="Champion pool"
-              sub="Your bot lane picks: how you do on each and which supports they cover." />
+              sub="Your picks for a role: how you do on each, and its skins and setup." />
+
+    <RolePicker bind:role />
 
     {#if !data}
         <div class="cards">
@@ -41,21 +50,21 @@
         <div class="empty">
             <div class="empty-icon"><Users size={28} strokeWidth={1.5} /></div>
             <div class="empty-title">No champion pool yet</div>
-            <p>Add your bot lane picks to Pick &amp; ban, or play a few games as bottom with Match Stats on.</p>
-            <a class="btn btn-primary" href="/features/AutoPickBan/{POOL_ROLE}"><Swords size={16} aria-hidden="true" />Open bottom picks</a>
+            <p>Add your {role} picks to Pick &amp; ban, or play a few games as {role} with Match Stats on.</p>
+            <a class="btn btn-primary" href="/features/AutoPickBan/{role}"><Swords size={16} aria-hidden="true" />Open <span class="cap">{role}</span> picks</a>
         </div>
     {:else}
         <section class="section">
             <div class="section-head">
                 <h3>Champions</h3>
-                <a class="link" href="/features/AutoPickBan/{POOL_ROLE}">
-                    {data.poolSource === "picks" ? "Bottom picks" : "Set bottom picks"} <ArrowRight size={14} aria-hidden="true" />
+                <a class="link" href="/features/AutoPickBan/{role}">
+                    {data.poolSource === "picks" ? "Edit picks" : "Set picks"} <ArrowRight size={14} aria-hidden="true" />
                 </a>
             </div>
             {#if data.poolSource === "played"}
                 <p class="hint">
                     <Info size={14} aria-hidden="true" />
-                    <span>Your bottom pick list is empty, so these are the champions you've played most as bottom.</span>
+                    <span>Your {role} pick list is empty, so these are the champions you've played most as {role}.</span>
                 </p>
             {/if}
             <div class="cards">
@@ -85,6 +94,7 @@
             </div>
         </section>
 
+        {#if bottom}
         <section class="section">
             <div class="section-head">
                 <h3>Support coverage</h3>
@@ -98,7 +108,7 @@
                     Rating with each kind of support; a gap has nobody at B ({COVERED}) or better.
                     {#if data.edited.length}{data.edited.length} edited, the rest{:else}All{/if}
                     {data.hasDefaults ? "from the built-in ratings" : "unrated (built-in ratings didn't load)"}.
-                    Edit them on <a href="/features/AutoPickBan/{POOL_ROLE}">bottom picks</a>.
+                    Edit them on <a href="/features/AutoPickBan/{role}">bottom picks</a>.
                 </span>
             </p>
             <div class="table-wrap">
@@ -150,6 +160,7 @@
                 </table>
             </div>
         </section>
+        {/if}
     {/if}
 </div>
 
@@ -217,6 +228,10 @@
 
     .hint {
         margin: 0;
+    }
+
+    .cap {
+        text-transform: capitalize;
     }
 
     .gap-count {

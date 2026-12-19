@@ -190,16 +190,8 @@ fn without_struct_field(bin: &[u8], field: &str) -> Result<Vec<u8>> {
     prop.to_bytes()
 }
 
-/// Skins with gear (MVP Miss Fortune: a choice of three guns) list their gears in
-/// `SkinUpgradeData`, and the game shows the gear the server says was chosen. For skin 0 it says
-/// none, so every gun stayed hidden, and her homeguard (which shows the throne with the gear's
-/// guns) did not show the throne either. As LeagueSkins' packages do, skin 0 gets no gear data and
-/// starts with the first gear's submeshes shown (its `mCharacterSubmeshesToShow`, by name hash)
-/// and the first gear's effects in the skin's resource map, where the gear's slots are empty.
-fn with_first_gear(wad: &Path, toc: &Toc, skin_n: &[u8], bin: Vec<u8>, label: &str) -> Vec<u8> {
-    let Some(gears) = u32_list(&bin, "mGearSkinUpgrades", 0x84) else {
-        return bin;
-    };
+/// The skin's BIN and the BINs it depends on, as the champion's WAD has them.
+fn skin_and_deps(wad: &Path, toc: &Toc, skin_n: &[u8]) -> Vec<Vec<u8>> {
     let mut bins = vec![skin_n.to_vec()];
     for dep in PropBin::parse(skin_n)
         .map(|p| p.dependencies)
@@ -212,38 +204,108 @@ fn with_first_gear(wad: &Path, toc: &Toc, skin_n: &[u8], bin: Vec<u8>, label: &s
             }
         }
     }
-    let first = gears.first().and_then(|&gear| {
-        bins.iter().find_map(|b| {
-            let prop = PropBin::parse(b).ok()?;
-            let i = (0..prop.object_count()).find(|&i| prop.object_path(i) == gear)?;
-            Some(prop.objects[i].clone())
+    bins
+}
+
+/// The object at `path` in any of `bins`.
+fn object_in(bins: &[Vec<u8>], path: u32) -> Option<Vec<u8>> {
+    bins.iter().find_map(|b| {
+        let prop = PropBin::parse(b).ok()?;
+        let i = (0..prop.object_count()).find(|&i| prop.object_path(i) == path)?;
+        Some(prop.objects[i].clone())
+    })
+}
+
+/// The gears of a skin (MVP Miss Fortune: a choice of three guns), in the game's order: each
+/// gear's object (`GearData`) and its name, the folder its effects are in (`Gear/Gun2025`), or
+/// "Gear 2" when they name none. Empty for a skin without gear.
+fn gears_of(bins: &[Vec<u8>], skin_bin: &[u8]) -> Vec<(Vec<u8>, String)> {
+    let folder = Regex::new(r"(?-u)/Gear/([A-Za-z0-9_]+)/").unwrap();
+    let Some(links) = u32_list(skin_bin, "mGearSkinUpgrades", 0x84) else {
+        return Vec::new();
+    };
+    links
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &link)| {
+            let gear = object_in(bins, link)?;
+            let name = u32_map(&gear, "resourceMap")
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|&(_, effect)| object_in(bins, effect))
+                .find_map(|e| {
+                    let c = folder.captures(&e)?;
+                    Some(String::from_utf8_lossy(&c[1]).into_owned())
+                })
+                .unwrap_or_else(|| format!("Gear {}", i + 1));
+            Some((gear, name))
         })
-    });
-    let shown = first
-        .as_deref()
-        .and_then(|g| u32_list(g, "mCharacterSubmeshesToShow", 0x11))
+        .collect()
+}
+
+/// The gears skin `n` of `champion` has, by name, in the game's order (empty: none).
+pub fn skin_gears(final_dir: &Path, champion: &str, n: u32) -> Result<Vec<String>> {
+    let wad = champion_wad(final_dir, champion)?;
+    let toc = toc_of_file(&wad)?;
+    let wad_name = wad.file_name().unwrap().to_string_lossy().into_owned();
+    let champion = wad_name.split('.').next().unwrap_or(champion).to_string();
+    let Some(slot) = toc.get(&skin_bin_hash(&champion, n)) else {
+        return Ok(Vec::new());
+    };
+    let skin_n = decompress(&read_slot(&wad, slot)?)?;
+    if u32_list(&skin_n, "mGearSkinUpgrades", 0x84).is_none() {
+        return Ok(Vec::new());
+    }
+    let bins = skin_and_deps(&wad, &toc, &skin_n);
+    Ok(gears_of(&bins, &skin_n)
+        .into_iter()
+        .map(|(_, n)| n)
+        .collect())
+}
+
+/// Skins with gear list their gears in `SkinUpgradeData`, and the game shows the gear the server
+/// says was chosen. For skin 0 it says none, so every gun stayed hidden, and her homeguard (which
+/// shows the throne with the gear's guns) did not show the throne either. So skin 0 gets no gear
+/// data and starts with gear `gear` (the first, if it has no such gear) built in: its
+/// `mCharacterSubmeshesToShow` shown (by name hash), and its effects in the skin's resource map,
+/// where the gear's slots are empty. LeagueSkins' packages do the same with the first gear.
+fn with_gear(
+    wad: &Path,
+    toc: &Toc,
+    skin_n: &[u8],
+    bin: Vec<u8>,
+    gear: usize,
+    label: &str,
+) -> Vec<u8> {
+    if u32_list(&bin, "mGearSkinUpgrades", 0x84).is_none() {
+        return bin;
+    }
+    let bins = skin_and_deps(wad, toc, skin_n);
+    let gears = gears_of(&bins, skin_n);
+    let chosen = gears.get(gear).or(gears.first());
+    let name = chosen.map(|(_, n)| n.as_str()).unwrap_or("none");
+    let shown = chosen
+        .and_then(|(g, _)| u32_list(g, "mCharacterSubmeshesToShow", 0x11))
         .unwrap_or_default();
-    let effects = first
-        .as_deref()
-        .and_then(|g| u32_map(g, "resourceMap"))
+    let effects = chosen
+        .and_then(|(g, _)| u32_map(g, "resourceMap"))
         .unwrap_or_default();
     let out = without_struct_field(&bin, "SkinUpgradeData").and_then(|out| {
         let (out, filled) = with_resources(&out, &effects)?;
-        log::info!("[SKINS] {label}: {filled} of the first gear's effect(s) in");
         let Some(hidden) = string_field(&out, "initialSubmeshToHide") else {
-            return Ok(out);
+            return Ok((out, filled));
         };
         let kept: Vec<&str> = hidden
             .split(' ')
             .filter(|n| !n.is_empty() && !shown.contains(&fnv1a_32(n)))
             .collect();
         let replacements = HashMap::from([(hidden.clone(), kept.join(" "))]);
-        replace_prop_string_values(&out, &replacements)
+        Ok((replace_prop_string_values(&out, &replacements)?, filled))
     });
     match out {
-        Ok(out) => {
+        Ok((out, filled)) => {
             log::info!(
-                "[SKINS] {label}: no gear data, the first gear's {} part(s) shown",
+                "[SKINS] {label}: gear {name} built in ({} part(s) shown, {filled} effect(s))",
                 shown.len()
             );
             out
@@ -337,8 +399,9 @@ fn sub_characters(wad: &Path, toc: &Toc, champion: &str) -> Result<Vec<String>> 
         .collect())
 }
 
-/// Skin `n` of `champion` as a skin package, made from the game's files under `final_dir`.
-pub fn skin_package(final_dir: &Path, champion: &str, n: u32) -> Result<Package> {
+/// Skin `n` of `champion` as a skin package, made from the game's files under `final_dir`, with
+/// gear `gear` built in when the skin has gears.
+pub fn skin_package(final_dir: &Path, champion: &str, n: u32, gear: usize) -> Result<Package> {
     if n == 0 {
         bail!("skin 0 is the champion's own: nothing to change");
     }
@@ -356,7 +419,14 @@ pub fn skin_package(final_dir: &Path, champion: &str, n: u32) -> Result<Package>
         read(&champion, n)?.ok_or_else(|| anyhow!("the game has no skin {n} of {champion}"))?;
     let mut files: HashMap<u64, (String, Vec<u8>)> = HashMap::new();
     let skin0 = skin0_from(&skin_n, &champion, n)?;
-    let skin0 = with_first_gear(&wad, &toc, &skin_n, skin0, &format!("{champion} skin {n}"));
+    let skin0 = with_gear(
+        &wad,
+        &toc,
+        &skin_n,
+        skin0,
+        gear,
+        &format!("{champion} skin {n}"),
+    );
     files.insert(skin_bin_hash(&champion, 0), (wad_name.clone(), skin0));
     // the skin's own animations as skin 0's (skins that share skin 0's have none of their own)
     if let Some(slot) = toc.get(&anim_bin_hash(&champion, n)) {
@@ -652,7 +722,20 @@ mod tests {
     fn real_gear_skins_show_their_first_gear() {
         let final_dir =
             PathBuf::from("/Applications/League of Legends.app/Contents/LoL/Game/DATA/FINAL");
-        let pkg = skin_package(&final_dir, "MissFortune", 69).unwrap();
+        assert_eq!(
+            skin_gears(&final_dir, "MissFortune", 69).unwrap(),
+            ["Gun2025", "Gun2023", "Gun2024"]
+        );
+        assert!(skin_gears(&final_dir, "MissFortune", 1).unwrap().is_empty());
+        // the second gear: C_Gun23 and its wings shown, gear A's gun hidden
+        let pkg = skin_package(&final_dir, "MissFortune", 69, 1).unwrap();
+        let (_, bin) = &pkg.files[&skin_bin_hash("MissFortune", 0)];
+        let hidden = string_field(bin, "initialSubmeshToHide").unwrap();
+        assert!(!hidden
+            .split(' ')
+            .any(|n| n == "C_Gun23" || n == "C_Gun23_Wings"));
+        assert!(hidden.split(' ').any(|n| n == "A_Gun25"));
+        let pkg = skin_package(&final_dir, "MissFortune", 69, 0).unwrap();
         let (_, bin) = &pkg.files[&skin_bin_hash("MissFortune", 0)];
         let hidden = string_field(bin, "initialSubmeshToHide").unwrap();
         println!("hidden now: {hidden}");
@@ -704,7 +787,7 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         // a skin without gear is left as it is
-        let pkg = skin_package(&final_dir, "MissFortune", 1).unwrap();
+        let pkg = skin_package(&final_dir, "MissFortune", 1, 0).unwrap();
         assert!(!pkg.files.is_empty());
     }
 }

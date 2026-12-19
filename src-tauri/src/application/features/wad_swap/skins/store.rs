@@ -11,25 +11,36 @@ use anyhow::{bail, Result};
 
 use super::super::swap::{BuiltWad, Stamp};
 
-/// Bumped when builds change (2: gear shown, defaults padded): older files are built anew.
+/// Bumped when builds change (2: gear shown, defaults padded; 3-5: animations, gear data):
+/// older files are built anew.
 const MAGIC: &[u8; 8] = b"OVSKIN5\n";
 
-/// The file of one build: `<champion>-<skin>-<map>.bin` (map 0: none known).
-pub fn path_of(dir: &Path, champion: &str, skin: u32, map: Option<u32>) -> PathBuf {
+/// The file of one build: `<champion>-<skin>-<map>.bin` (map 0: none known), and for a gear
+/// other than the first `<champion>-<skin>g<gear>-<map>.bin`.
+pub fn path_of(dir: &Path, champion: &str, skin: u32, gear: u32, map: Option<u32>) -> PathBuf {
+    let gear = if gear > 0 {
+        format!("g{gear}")
+    } else {
+        String::new()
+    };
     dir.join(format!(
-        "{}-{skin}-{}.bin",
+        "{}-{skin}{gear}-{}.bin",
         champion.to_ascii_lowercase(),
         map.unwrap_or(0)
     ))
 }
 
-/// The champion and skin a build file is for, from its name.
-pub fn parse_name(file: &str) -> Option<(String, u32)> {
+/// The champion, skin and gear a build file is for, from its name.
+pub fn parse_name(file: &str) -> Option<(String, u32, u32)> {
     let stem = file.strip_suffix(".bin")?;
     let mut parts = stem.rsplitn(3, '-');
     let _map: u32 = parts.next()?.parse().ok()?;
-    let skin = parts.next()?.parse().ok()?;
-    Some((parts.next()?.to_string(), skin))
+    let skin_gear = parts.next()?;
+    let (skin, gear) = match skin_gear.split_once('g') {
+        Some((skin, gear)) => (skin.parse().ok()?, gear.parse().ok()?),
+        None => (skin_gear.parse().ok()?, 0),
+    };
+    Some((parts.next()?.to_string(), skin, gear))
 }
 
 /// Size and time of each game file a build read, by its path under DATA/FINAL.
@@ -159,7 +170,7 @@ mod tests {
             "Champions/Annie.wad.client".into(),
             vec![(16, vec![1, 2, 3]), (64, vec![])],
         )];
-        let path = path_of(&dir.join("built"), "Annie", 3, Some(11));
+        let path = path_of(&dir.join("built"), "Annie", 3, 0, Some(11));
         save(&path, &read, &wads).unwrap();
         assert_eq!(load(&path, &final_dir), Some(wads));
 
@@ -175,10 +186,13 @@ mod tests {
 
     #[test]
     fn build_file_names_give_champion_and_skin() {
-        let p = path_of(Path::new("/x"), "MonkeyKing", 12, Some(11));
+        let g = path_of(Path::new("/x"), "MissFortune", 69, 2, Some(11));
+        let name = g.file_name().unwrap().to_str().unwrap();
+        assert_eq!(parse_name(name), Some(("missfortune".into(), 69, 2)));
+        let p = path_of(Path::new("/x"), "MonkeyKing", 12, 0, Some(11));
         let name = p.file_name().unwrap().to_str().unwrap();
         assert_eq!(name, "monkeyking-12-11.bin");
-        assert_eq!(parse_name(name), Some(("monkeyking".into(), 12)));
+        assert_eq!(parse_name(name), Some(("monkeyking".into(), 12, 0)));
         assert_eq!(parse_name("notes.txt"), None);
     }
 }

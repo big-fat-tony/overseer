@@ -54,6 +54,7 @@
     })
 
     $: choices = $settings.skinChoices || {}
+    $: gearChoices = $settings.gearChoices || {}
     $: chosenOf = (/** @type {number} */ id) => Number(choices[id] ?? id * 1000)
     $: hasSkin = (/** @type {number} */ id) => chosenOf(id) % 1000 !== 0
     $: q = query.trim().toLowerCase()
@@ -94,6 +95,13 @@
         if (skinId % 1000 === 0) delete next[championId]
         else next[championId] = skinId
         saveSetting("skinChoices", next)
+    }
+
+    function setGear(/** @type {{ skin: number, gear: number }} */ { skin, gear }) {
+        const next = { ...gearChoices }
+        if (gear === 0) delete next[skin]
+        else next[skin] = gear
+        saveSetting("gearChoices", next)
     }
 
     async function choose(key, current) {
@@ -171,8 +179,9 @@
                         <img class="tile" src={tileUrl(name)} alt="" />
                         <span class="picker-title">{name}</span>
                     </div>
-                    <SkinPicker champion={name} championId={id} chosen={chosenOf(id)}
-                                on:choose={(e) => setSkin(id, e.detail)} />
+                    <SkinPicker champion={name} championId={id} chosen={chosenOf(id)} {gearChoices}
+                                on:choose={(e) => setSkin(id, e.detail)}
+                                on:gear={(e) => setGear(e.detail)} />
                 </div>
             {:else}
                 <div class="empty inline">

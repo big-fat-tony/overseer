@@ -1,21 +1,25 @@
 <script>
     // The skin to wear on one champion: its skins as loading-screen cards. Clicking a skin
-    // chooses it and, when it has chromas, opens them under its row. Picking one dispatches
-    // `choose` (the skin id; champion * 1000 is the default): the owner saves it.
+    // chooses it and, when it has chromas or gears, opens them under its row. Picking one
+    // dispatches `choose` (the skin id; champion * 1000 is the default) or `gear` ({ skin, gear }):
+    // the owner saves it.
     import { createEventDispatcher } from "svelte"
     import { wadSwapSkins } from "$lib/commands.js"
     import { loadingUrl } from "$lib/championArt.js"
-    import { Shirt, Check, Palette } from "@lucide/svelte"
+    import { Shirt, Check, Palette, Crosshair } from "@lucide/svelte"
 
     /** The champion's name ("Miss Fortune") and id (21) */
     export let champion = ""
     export let championId = 0
     /** The chosen skin id; championId * 1000 (the default) when none */
     export let chosen = 0
+    /** The gear built into each skin with gears: skin id -> index in its gears (0 when unset) */
+    /** @type {Record<number, number>} */
+    export let gearChoices = {}
 
     const dispatch = createEventDispatcher()
 
-    /** @type {{ id: number, name: string, chromaOf: number | null, colors: string[], image: string | null }[]} */
+    /** @type {{ id: number, name: string, chromaOf: number | null, colors: string[], image: string | null, gears: string[] }[]} */
     let skins = []
     let error = ""
     let loading = false
@@ -47,7 +51,7 @@
         return m
     }, {})
     $: cards = [
-        { id: championId * 1000, name: "Default", chromaOf: null, colors: [], image: null },
+        { id: championId * 1000, name: "Default", chromaOf: null, colors: [], image: null, gears: [] },
         ...bases.filter((s) => s.id % 1000 !== 0),
     ]
     /** The card the chosen skin is on: the skin itself, or the skin a chosen chroma recolours */
@@ -58,8 +62,17 @@
 
     const choose = (/** @type {number} */ id) => dispatch("choose", id)
 
+    /** The skin (or chroma) whose gears the card's panel shows: the chosen one when it's on it */
+    const gearSkin = (/** @type {number} */ card) =>
+        skins.find((s) => s.id === (chosenCard === card ? chosen : card))
+    const hasPanel = (/** @type {number} */ id) =>
+        !!chromasOf[id]?.length || !!skins.find((s) => s.id === id)?.gears?.length
+
+    /** "Gun2025" -> "Gun 2025" */
+    const gearLabel = (/** @type {string} */ name) => name.replace(/([A-Za-z])(\d)/, "$1 $2").replace(/_/g, " ")
+
     function pickSkin(/** @type {number} */ id) {
-        opened = chromasOf[id]?.length ? id : 0
+        opened = hasPanel(id) ? id : 0
         // keep a chosen chroma of this skin when it's clicked again
         if (chosenCard !== id) choose(id)
     }
@@ -104,8 +117,25 @@
                     </button>
                     <span class="name truncate" title={s.name}>{s.name}</span>
                 </div>
-                {#if opened === s.id && chromas.length}
-                    <div class="chromas" role="radiogroup" aria-label="{s.name} chromas">
+                {#if opened === s.id && (chromas.length || gearSkin(s.id)?.gears?.length)}
+                    {@const gs = gearSkin(s.id)}
+                    <div class="chromas">
+                        {#if gs?.gears?.length}
+                            <span class="eyebrow">Gear</span>
+                            <div class="segmented gears" role="group" aria-label="{gs.name} gear">
+                                {#each gs.gears as g, i}
+                                    <button aria-pressed={(gearChoices[gs.id] ?? 0) === i}
+                                            on:click={() => {
+                                                if (chosen !== gs.id) choose(gs.id)
+                                                dispatch("gear", { skin: gs.id, gear: i })
+                                            }}>
+                                        <Crosshair size={14} aria-hidden="true" />{gearLabel(g)}
+                                    </button>
+                                {/each}
+                            </div>
+                            <span class="field-help">Built into the skin before the game. The game's own gear choice comes from the server, which sees the default skin.</span>
+                        {/if}
+                        {#if chromas.length}
                         <span class="eyebrow">{s.name} chromas</span>
                         <div class="chroma-row">
                             <button class="chroma" class:on={chosen === s.id} role="radio" aria-checked={chosen === s.id}
@@ -123,6 +153,7 @@
                                 </button>
                             {/each}
                         </div>
+                        {/if}
                     </div>
                 {/if}
             {/each}
@@ -226,6 +257,14 @@
         border: 1px solid var(--border);
         border-radius: var(--radius);
         background: var(--surface);
+    }
+    .gears {
+        align-self: flex-start;
+    }
+    .gears button {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--sp-1);
     }
     .chroma-row {
         display: flex;

@@ -185,6 +185,9 @@ struct Config {
     /// The skin to wear per champion, made from the game's own files: champion id -> skin id
     /// (champion id * 1000 + skin number, as the client numbers skins).
     skin_choices: HashMap<i64, i64>,
+    /// The gear built into a skin with gears (MVP Miss Fortune's guns): skin id -> its index in
+    /// the skin's gears; the first when unset.
+    gear_choices: HashMap<i64, u32>,
     /// The other champions of a game in their default skins (for clarity); None: on.
     others_default: Option<bool>,
     /// The League install folder (the one holding `Game`), set by hand; found when unset.
@@ -204,6 +207,8 @@ pub struct SkinInfo {
     pub colors: Vec<String>,
     /// For a chroma: a picture of it (Community Dragon's copy of the client's preview).
     pub image: Option<String>,
+    /// For a skin with gears: their names, in the game's order (`gearChoices` holds an index).
+    pub gears: Vec<String>,
 }
 
 pub struct WadSwapService {
@@ -295,6 +300,16 @@ impl WadSwapService {
                 })
                 .unwrap_or_default();
         }
+        if let Some(v) = settings.get("gearChoices") {
+            config.gear_choices = v
+                .as_object()
+                .map(|m| {
+                    m.iter()
+                        .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_u64()? as u32)))
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
         if let Some(v) = path_setting(settings, "gameDir") {
             config.game_dir = v;
         }
@@ -352,7 +367,7 @@ impl WadSwapService {
     /// Every skin of `champion` made its default skin (for another player's champion): the kept
     /// build while the champion's WAD is unchanged, else built now and kept.
     fn defaults_build(&self, final_dir: &Path, champion: &str) -> anyhow::Result<BuiltWad> {
-        let path = store::path_of(&self.built_dir, champion, 0, None);
+        let path = store::path_of(&self.built_dir, champion, 0, 0, None);
         if let Some(mut wads) = store::load(&path, final_dir) {
             if let Some(wad) = wads.pop() {
                 return Ok(wad);
@@ -383,16 +398,17 @@ impl WadSwapService {
         final_dir: &Path,
         champion: &str,
         n: u32,
+        gear: u32,
         map_id: Option<u32>,
     ) -> anyhow::Result<Vec<BuiltWad>> {
-        let path = store::path_of(&self.built_dir, champion, n, map_id);
+        let path = store::path_of(&self.built_dir, champion, n, gear, map_id);
         if let Some(wads) = store::load(&path, final_dir) {
             log::info!("[SKINS] {champion} skin {n}: built before for this patch");
             return Ok(wads);
         }
         let started = Instant::now();
         let mut b = builder::Builder::new(final_dir, map_id)?;
-        let pkg = generate::skin_package(final_dir, champion, n)?;
+        let pkg = generate::skin_package(final_dir, champion, n, gear as usize)?;
         b.add_package(&pkg, &format!("{champion} skin {n}"));
         let build = b.finish()?;
         if build.skins.is_empty() {
@@ -446,7 +462,7 @@ impl WadSwapService {
         if !final_dir.is_dir() {
             return;
         }
-        let mut wanted: Vec<(String, u32)> = Vec::new();
+        let mut wanted: Vec<(String, u32, u32)> = Vec::new();
         for (champion_id, skin) in &config.skin_choices {
             if game_phase(&self.phase()) {
                 return;
@@ -458,7 +474,8 @@ impl WadSwapService {
                 continue;
             };
             let n = (skin % 1000) as u32;
-            wanted.push((alias.to_ascii_lowercase(), n));
+            let gear = config.gear_choices.get(skin).copied().unwrap_or(0);
+            wanted.push((alias.to_ascii_lowercase(), n, gear));
             let _busy = self.busy.lock().await;
             let me = self.clone();
             let dir = final_dir.clone();
@@ -466,7 +483,7 @@ impl WadSwapService {
                 if game_running() || me.restorer().is_swapped_in()? {
                     anyhow::bail!("a game holds the game's files");
                 }
-                me.chosen_skin_build(&dir, &alias, n, Some(PREBUILD_MAP))
+                me.chosen_skin_build(&dir, &alias, n, gear, Some(PREBUILD_MAP))
                     .map(|_| ())
             })
             .await;
@@ -485,7 +502,7 @@ impl WadSwapService {
             let name = e.file_name().to_string_lossy().into_owned();
             if let Some(key) = store::parse_name(&name) {
                 // other champions' defaults stay while they match this patch's files
-                let keep = if key.1 == 0 {
+                let keep = if key.1 == 0 && key.2 == 0 {
                     store::load(&e.path(), &final_dir).is_some()
                 } else {
                     wanted.contains(&key)
@@ -576,6 +593,7 @@ impl WadSwapService {
                                 chroma_of: None,
                                 colors: Vec::new(),
                                 image: None,
+                                gears: Vec::new(),
                             })
                             .collect();
                         list.sort_by_key(|s| s.id);
@@ -587,6 +605,22 @@ impl WadSwapService {
                     }
                 }
             }
+        };
+        // the gears of skins that have them (read from the game's files)
+        let gears = {
+            let final_dir = Self::final_dir(&self.config.lock().unwrap().clone());
+            let (alias, numbers) = (alias.clone(), numbers.clone());
+            tokio::task::spawn_blocking(move || {
+                numbers
+                    .iter()
+                    .filter_map(|&n| {
+                        let g = generate::skin_gears(&final_dir, &alias, n).ok()?;
+                        (!g.is_empty()).then_some((n, g))
+                    })
+                    .collect::<HashMap<u32, Vec<String>>>()
+            })
+            .await
+            .unwrap_or_default()
         };
         Ok(numbers
             .into_iter()
@@ -601,6 +635,7 @@ impl WadSwapService {
                     chroma_of,
                     colors,
                     image,
+                    gears: gears.get(&n).cloned().unwrap_or_default(),
                 }
             })
             .collect())
@@ -736,13 +771,13 @@ impl WadSwapService {
             return;
         };
         let champion_id = *self.my_champion.lock().unwrap();
-        let chosen = self
-            .config
-            .lock()
-            .unwrap()
-            .skin_choices
-            .get(&champion_id)
-            .map(|skin| (skin % 1000) as u32);
+        let chosen = {
+            let config = self.config.lock().unwrap();
+            config.skin_choices.get(&champion_id).map(|skin| {
+                let gear = config.gear_choices.get(skin).copied().unwrap_or(0);
+                ((skin % 1000) as u32, gear)
+            })
+        };
         let champion = if champion_id > 0 {
             self.alias(champion_id).await
         } else {
@@ -768,8 +803,8 @@ impl WadSwapService {
             swapper.swap_out()?;
             let map_id = *me.map_id.lock().unwrap();
             let mut built = match (&champion, chosen) {
-                (Some(champion), Some(n)) => {
-                    match me.chosen_skin_build(&final_dir, champion, n, map_id) {
+                (Some(champion), Some((n, gear))) => {
+                    match me.chosen_skin_build(&final_dir, champion, n, gear, map_id) {
                         Ok(b) => b,
                         Err(e) => {
                             log::warn!("[SKINS] No skin for this game: {e:#}");
@@ -1056,7 +1091,7 @@ mod tests {
         let n = numbers[0];
         let started = Instant::now();
         let mut b = builder::Builder::new(&final_dir, Some(PREBUILD_MAP)).unwrap();
-        let pkg = generate::skin_package(&final_dir, &champion, n).unwrap();
+        let pkg = generate::skin_package(&final_dir, &champion, n, 0).unwrap();
         b.add_package(&pkg, &format!("{champion} skin {n}"));
         let build = b.finish().unwrap();
         println!(

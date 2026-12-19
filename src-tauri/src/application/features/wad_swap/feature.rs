@@ -74,8 +74,8 @@ impl Feature for WadSwapFeature {
 
     fn configure(&self, settings: serde_json::Value) {
         self.service.configure(&settings);
-        // a skin chosen or changed: build it now, not in champion select
-        if settings.get("skinChoices").is_some() {
+        // a skin or gear chosen or changed: build it now, not in champion select
+        if settings.get("skinChoices").is_some() || settings.get("gearChoices").is_some() {
             let service = self.service.clone();
             tauri::async_runtime::spawn(async move { service.prebuild().await });
         }

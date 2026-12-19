@@ -13,6 +13,8 @@ pub struct SkinChoice {
     pub chroma_of: Option<i64>,
     pub colors: Vec<String>,
     pub image: Option<String>,
+    /// For a skin with gears (MVP Miss Fortune's guns): their names, in the game's order.
+    pub gears: Vec<String>,
 }
 
 /// The skins of a champion Skins can make from the game's files (chromas included).
@@ -33,6 +35,7 @@ pub async fn wad_swap_skins(
                     chroma_of: s.chroma_of,
                     colors: s.colors,
                     image: s.image,
+                    gears: s.gears,
                 })
                 .collect()
         })

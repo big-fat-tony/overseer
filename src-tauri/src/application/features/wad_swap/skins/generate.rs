@@ -10,7 +10,9 @@
 //!
 //! The other way round, `defaults` makes every skin of a champion load skin 0: each `SkinN.bin`
 //! becomes skin 0's root objects renamed as skin N's, with `Skin0.bin` as a dependency, written
-//! into SkinN.bin's own slot. A few old skins have a slot too small for that and stay as they are.
+//! into SkinN.bin's own slot. A few old skins have a slot too small for that: their renamed roots
+//! go into a bigger skin's BIN of the same WAD as extra objects, and their own slot gets a small
+//! BIN linking to that one.
 //!
 //! Checked against LeagueSkins packages (Ahri 103001, Lulu 117009, Nunu 20030, Shaco 35048): the
 //! same objects, renamed the same way. Skins that rewrite more than this (Kayn's forms change his
@@ -25,9 +27,9 @@ use regex::bytes::Regex;
 use super::super::swap::BuiltWad;
 use super::builder::Package;
 use super::chunks::aligned;
-use super::payload::latin1;
+use super::payload::{latin1, link_stub, pad_prop_exact};
 use super::propbin::PropBin;
-use super::wad::{decompress, path_hash, read_slot, toc_of_file, Toc};
+use super::wad::{decompress, path_hash, read_slot, toc_of_file, Slot, Toc};
 
 /// Riot's FNV-1a 32-bit hash of an object path (lowercased).
 pub fn fnv1a_32(text: &str) -> u32 {
@@ -180,6 +182,45 @@ pub fn skin_package(final_dir: &Path, champion: &str, n: u32) -> Result<Package>
     Ok(Package { champion, files })
 }
 
+/// `bin` padded to the slot's size and compressed to fill it exactly, as the game's TOC says.
+fn fit(bin: &[u8], slot: &Slot, key: &str) -> Result<Vec<u8>> {
+    let padded = pad_prop_exact(bin, slot.usz as usize, 100)?;
+    Ok(aligned(&padded, slot, key, 3)?.0)
+}
+
+/// Skin 0's roots as another skin's, depending on `Skin0.bin` alone: that file brings in its own
+/// dependencies, so copies of them are left out and the BIN fits smaller slots.
+fn only_skin0_dep(roots: &[u8], character: &str) -> Result<Vec<u8>> {
+    let mut bin = PropBin::parse(roots)?;
+    bin.dependencies = vec![latin1(&format!(
+        "DATA/Characters/{character}/Skins/Skin0.bin"
+    ))];
+    bin.to_bytes()
+}
+
+/// `a` with `b`'s objects (and dependencies) added.
+fn merged(a: &[u8], b: &[u8]) -> Result<Vec<u8>> {
+    let mut out = PropBin::parse(a)?;
+    let more = PropBin::parse(b)?;
+    for dep in more.dependencies {
+        if !out.dependencies.contains(&dep) {
+            out.dependencies.push(dep);
+        }
+    }
+    out.classes.extend(more.classes);
+    out.objects.extend(more.objects);
+    out.to_bytes()
+}
+
+/// A skin BIN written into its slot as skin 0's, which can host other skins' roots.
+struct Host {
+    path: String,
+    ph: u64,
+    slot: Slot,
+    bin: Vec<u8>,
+    data: Vec<u8>,
+}
+
 /// Every skin of `champion` (and of its sub-characters) made to load skin 0, as the new chunks of
 /// its WAD: (path under DATA/FINAL, [(offset, bytes)]), and how many skins were changed and left.
 pub fn defaults(final_dir: &Path, champion: &str) -> Result<(BuiltWad, usize, usize)> {
@@ -189,7 +230,9 @@ pub fn defaults(final_dir: &Path, champion: &str) -> Result<(BuiltWad, usize, us
     let champion = wad_name.split('.').next().unwrap_or(champion).to_string();
     let mut characters = vec![champion.clone()];
     characters.extend(sub_characters(&wad, &toc, &champion)?);
-    let (mut chunks, mut left) = (Vec::new(), 0);
+    let mut hosts: Vec<Host> = Vec::new();
+    // skins whose slot is too small for their roots: (their path hash, slot, roots)
+    let mut small: Vec<(u64, Slot, Vec<u8>, String)> = Vec::new();
     for character in &characters {
         let Some(slot0) = toc.get(&skin_bin_hash(character, 0)) else {
             continue;
@@ -200,17 +243,66 @@ pub fn defaults(final_dir: &Path, champion: &str) -> Result<(BuiltWad, usize, us
             let Some(slot) = toc.get(&ph) else {
                 continue;
             };
-            let fitted = skin_as(&skin0, character, 0, n)
-                .and_then(|bin| aligned(&bin, slot, &format!("{character}|default|{ph}"), 3));
-            match fitted {
-                Ok((data, _)) => chunks.push((slot.off as u64, data)),
+            let roots = match skin_as(&skin0, character, 0, n)
+                .and_then(|r| only_skin0_dep(&r, character))
+            {
+                Ok(r) => r,
                 Err(e) => {
-                    left += 1;
                     log::debug!("[SKINS] {character} skin {n} stays as it is: {e:#}");
+                    continue;
                 }
+            };
+            match fit(&roots, slot, &format!("{character}|default|{ph}")) {
+                Ok(data) => hosts.push(Host {
+                    path: format!("DATA/Characters/{character}/Skins/Skin{n}.bin"),
+                    ph,
+                    slot: *slot,
+                    bin: roots,
+                    data,
+                }),
+                Err(_) => small.push((ph, *slot, roots, format!("{character} skin {n}"))),
             }
         }
     }
+    // the biggest slots first: they have the most room to spare
+    hosts.sort_by_key(|h| std::cmp::Reverse(h.slot.csz));
+    let mut stubs = Vec::new();
+    let mut left = 0;
+    for (ph, slot, roots, name) in small {
+        let mut placed = false;
+        for host in hosts.iter_mut() {
+            let Ok(bin) = merged(&host.bin, &roots) else {
+                continue;
+            };
+            let Ok(data) = fit(&bin, &host.slot, &format!("default|host|{}", host.ph)) else {
+                continue;
+            };
+            let Ok(stub) = fit(
+                &link_stub(std::slice::from_ref(&host.path)),
+                &slot,
+                &format!("default|link|{ph}"),
+            ) else {
+                break; // not even a link fits this slot
+            };
+            host.bin = bin;
+            host.data = data;
+            stubs.push((slot.off as u64, stub));
+            placed = true;
+            break;
+        }
+        if !placed {
+            left += 1;
+            log::debug!(
+                "[SKINS] {name} stays as it is: its slot ({} B) is too small even for a link",
+                slot.csz
+            );
+        }
+    }
+    let mut chunks: Vec<(u64, Vec<u8>)> = hosts
+        .into_iter()
+        .map(|h| (h.slot.off as u64, h.data))
+        .chain(stubs)
+        .collect();
     if chunks.is_empty() {
         bail!("no skin of {champion} could be made its default");
     }
@@ -289,23 +381,68 @@ mod tests {
     /// `cargo test --lib real_defaults -- --ignored --nocapture`
     #[test]
     #[ignore = "needs League installed"]
-    fn real_defaults_change_nearly_every_skin() {
+    fn real_defaults_change_every_skin() {
         let final_dir =
             PathBuf::from("/Applications/League of Legends.app/Contents/LoL/Game/DATA/FINAL");
-        for champ in ["Ashe", "Lux", "Lulu", "Yasuo", "MonkeyKing"] {
+        // LEAGUE_ALL_CHAMPIONS=1: every champion the game has
+        let champions: Vec<String> = if std::env::var("LEAGUE_ALL_CHAMPIONS").is_ok() {
+            std::fs::read_dir(final_dir.join("Champions"))
+                .unwrap()
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    let stem = name.strip_suffix(".wad.client")?;
+                    (!stem.contains('.') && !stem.contains('_')).then(|| stem.to_string())
+                })
+                .collect()
+        } else {
+            ["Ashe", "Lux", "Lulu", "Yasuo", "Jinx"]
+                .map(String::from)
+                .to_vec()
+        };
+        let (mut skins, mut total_left) = (0, 0);
+        for champ in &champions {
             let started = std::time::Instant::now();
-            let ((rel, chunks), changed, left) = defaults(&final_dir, champ).unwrap();
+            let ((rel, chunks), changed, left) = match defaults(&final_dir, champ) {
+                Ok(d) => d,
+                // not a champion (TFTChampion): no skins
+                Err(e) if champ.starts_with("TFT") => {
+                    println!("{champ}: {e}");
+                    continue;
+                }
+                Err(e) => panic!("{champ}: {e:#}"),
+            };
             let bytes: usize = chunks.iter().map(|(_, d)| d.len()).sum();
             println!(
                 "{rel}: {changed} skins changed, {left} left, {} KB, {:.1} s",
                 bytes / 1024,
                 started.elapsed().as_secs_f32()
             );
-            assert!(changed > left);
+            skins += changed;
+            // only BINs too tiny for even a link stay (a few of Jinx's side character)
+            assert!(left <= 10, "{rel}: {left} skins stay as they are");
+            total_left += left;
+            assert!(changed > 0);
+            // what the game checks: each chunk fills its slot, matches its checksum and
+            // decompresses to the slot's size, as a readable BIN
+            let toc = toc_of_file(&final_dir.join(&rel)).unwrap();
+            let by_off: HashMap<u64, &Slot> = toc.values().map(|s| (s.off as u64, s)).collect();
+            for (off, data) in &chunks {
+                let slot = by_off[off];
+                assert_eq!(data.len(), slot.csz as usize);
+                assert_eq!(super::super::wad::xx3(data), slot.ck);
+                let bin = decompress(data).unwrap();
+                assert_eq!(bin.len(), slot.usz as usize);
+                PropBin::parse(&bin).unwrap();
+            }
             // each new chunk is exactly its slot's size and the slots don't overlap
             assert!(chunks
                 .windows(2)
                 .all(|w| w[0].0 + w[0].1.len() as u64 <= w[1].0));
         }
+        println!(
+            "{} WADs: {skins} skins changed, {total_left} left",
+            champions.len()
+        );
     }
 }

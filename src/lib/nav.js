@@ -29,6 +29,7 @@ export const NAV = [
             { href: "/features/AutoPickBan", label: "Pick & ban", icon: "Swords", feature: "AutoPickBan" },
             { href: "/features/RunePicker", label: "Runes", icon: "Hexagon", feature: "RunePicker" },
             { href: "/features/ItemSets", label: "Item sets", icon: "Backpack", feature: "ItemSets" },
+            { href: "/features/WadSwap", label: "Skins", icon: "Shirt", feature: "WadSwap" },
         ],
     },
     {
@@ -44,7 +45,6 @@ export const NAV = [
             { href: "/features", label: "All features", icon: "LayoutGrid" },
             { href: "/features/LeagueLog", label: "Client log", icon: "ScrollText", feature: "LeagueLog" },
             { href: "/features/IngameLog", label: "In-game log", icon: "SquareTerminal", feature: "IngameLog" },
-            { href: "/features/WadSwap", label: "WAD swap", icon: "ArrowLeftRight", feature: "WadSwap" },
         ],
     },
 ]

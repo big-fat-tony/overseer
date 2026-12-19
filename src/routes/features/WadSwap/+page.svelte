@@ -4,7 +4,7 @@
     import { listChampions, wadSwapSkins } from "$lib/commands.js"
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
     import PageHead from "$lib/components/PageHead.svelte"
-    import { ArrowLeftRight, Pencil, Plus, X } from "@lucide/svelte"
+    import { Shirt, Pencil, Plus, X } from "@lucide/svelte"
 
     const { settings, loaded, saveSetting } = useFeatureSettings("WadSwap")
 
@@ -65,7 +65,7 @@
 </script>
 
 <div class="page">
-    <PageHead icon={ArrowLeftRight} title="WAD Swap" feature="WadSwap"
+    <PageHead icon={Shirt} title="Skins" feature="WadSwap"
               sub="Puts skins and patched game files in for each game, and the game's own files back once the match has loaded." />
 
     {#if $loaded}

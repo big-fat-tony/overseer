@@ -21,7 +21,16 @@
         {#if compact}
         {:else if IS_MAC}
             <!-- the native title bar says Overseer already: the version takes the brand's place -->
-            {#if version}<span class="ver" data-tauri-drag-region>v{version}</span>{/if}
+            <span class="mac-meta" data-tauri-drag-region>
+                {#if version}<span class="ver" data-tauri-drag-region>v{version}</span>{/if}
+                {#if channel}
+                    <select class="channel" title="Which builds to update to. Nightly: a build of every change, for testing."
+                            aria-label="Update channel" value={channel} on:change={(e) => dispatch('channel', e.currentTarget.value)}>
+                        <option value="stable">Stable</option>
+                        <option value="nightly">Nightly</option>
+                    </select>
+                {/if}
+            </span>
         {:else}
             <a class="brand" href="/">Overseer</a>
         {/if}
@@ -36,7 +45,7 @@
     </div>
     <div class="meta" data-tauri-drag-region>
         {#if version && !IS_MAC}<span class="ver" data-tauri-drag-region>v{version}</span>{/if}
-        {#if channel}
+        {#if channel && !IS_MAC}
             <select class="channel" title="Which builds to update to. Nightly: a build of every change, for testing."
                     aria-label="Update channel" value={channel} on:change={(e) => dispatch('channel', e.currentTarget.value)}>
                 <option value="stable">Stable</option>
@@ -84,6 +93,12 @@
         background: var(--bg);
         font-size: var(--fs-sm);
         color: var(--text-faint);
+    }
+    .mac-meta {
+        display: flex;
+        align-items: center;
+        gap: var(--sp-2);
+        min-width: 0;
     }
     .ver {
         font-family: var(--font-mono);

@@ -265,33 +265,21 @@
         font-size: var(--fs-micro);
         font-weight: 600;
     }
-    /* the skin's tier, as a WoW item's quality: a stitched band of its colour across the corner,
-       the card's edge and a glow along its foot in it, and its name in it */
+    /* the skin's tier, as a WoW item's quality: a small band of its colour across the card's
+       bottom-right corner, and its name faintly in it */
     .ribbon {
         position: absolute;
-        top: 14px;
-        left: -30px;
-        width: 104px;
-        height: 16px;
+        right: -14px;
+        bottom: 7px;
+        width: 48px;
+        height: 5px;
         transform: rotate(-45deg);
-        background: linear-gradient(180deg, color-mix(in srgb, var(--q) 70%, white) 0, var(--q) 35%, color-mix(in srgb, var(--q) 70%, black) 100%);
-        border-top: 1px solid color-mix(in srgb, var(--q) 40%, white);
-        border-bottom: 1px solid color-mix(in srgb, var(--q) 50%, black);
-        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55), 0 0 10px color-mix(in srgb, var(--q) 45%, transparent);
-    }
-    .ribbon::before {
-        content: "";
-        position: absolute;
-        inset: 3px 0;
-        border-top: 1px dashed color-mix(in srgb, white 35%, transparent);
-        border-bottom: 1px dashed color-mix(in srgb, black 30%, transparent);
-    }
-    .skin.q .art {
-        border-color: color-mix(in srgb, var(--q) 55%, var(--border));
-        box-shadow: inset 0 -40px 30px -30px color-mix(in srgb, var(--q) 35%, transparent);
+        background: var(--q);
+        opacity: 0.9;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
     }
     .skin.q .name {
-        color: color-mix(in srgb, var(--q) 75%, var(--text));
+        color: color-mix(in srgb, var(--q) 40%, var(--text-muted));
     }
     .art.open {
         border-color: var(--accent);

@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
-use super::swap::Swapper;
+use super::skins::builder;
+use super::swap::{BuiltWad, Stamp, Swapper};
 use crate::adapters::outbound::game_window::WINDOW_PROCESS;
 use crate::adapters::outbound::live_client_api::LiveClientApi;
 
@@ -37,15 +38,65 @@ struct Config {
     /// The patched WADs, laid out as under the game's DATA/FINAL (`Global.wad.client`,
     /// `Champions/Annie.wad.client`).
     patched_dir: Option<PathBuf>,
+    /// Skin packages (.fantome / .zip), each made the champion's skin 0, built into the game's
+    /// WADs for every game (Rose's skin rules).
+    skins_dir: Option<PathBuf>,
     /// The League install folder (the one holding `Game`); found from the client when unset.
     game_dir: Option<PathBuf>,
     swap_delay_ms: Option<u64>,
+}
+
+/// The last skins build, and what it was made from: reused while nothing of it changed.
+struct CachedBuild {
+    packages: Vec<(PathBuf, Option<Stamp>)>,
+    map_id: Option<u32>,
+    /// The game's WADs it read or wrote, as they were then.
+    wads: Vec<(PathBuf, Option<Stamp>)>,
+    built: Vec<BuiltWad>,
+}
+
+fn stamps(paths: impl IntoIterator<Item = PathBuf>) -> Vec<(PathBuf, Option<Stamp>)> {
+    paths
+        .into_iter()
+        .map(|p| {
+            let s = Stamp::of(&p).ok();
+            (p, s)
+        })
+        .collect()
+}
+
+/// The skin packages in `dir` (and its subfolders), in a stable order.
+fn skin_packages(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p
+                .extension()
+                .map(|x| x.eq_ignore_ascii_case("fantome") || x.eq_ignore_ascii_case("zip"))
+                .unwrap_or(false)
+            {
+                found.push(p);
+            }
+        }
+    }
+    found.sort();
+    found
 }
 
 pub struct WadSwapService {
     state_path: PathBuf,
     config: Mutex<Config>,
     phase: Mutex<String>,
+    /// The map of the game in champion select (the skins' banks find lent slots by it).
+    map_id: Mutex<Option<u32>>,
+    last_build: Mutex<Option<CachedBuild>>,
     /// Every change to the game's files, one at a time.
     busy: tokio::sync::Mutex<()>,
     watching_load: AtomicBool,
@@ -82,6 +133,8 @@ impl WadSwapService {
             state_path,
             config: Mutex::new(Config::default()),
             phase: Mutex::new(String::new()),
+            map_id: Mutex::new(None),
+            last_build: Mutex::new(None),
             busy: tokio::sync::Mutex::new(()),
             watching_load: AtomicBool::new(false),
         })
@@ -92,6 +145,9 @@ impl WadSwapService {
         let mut config = self.config.lock().unwrap();
         if let Some(v) = path_setting(settings, "patchedDir") {
             config.patched_dir = v;
+        }
+        if let Some(v) = path_setting(settings, "skinsDir") {
+            config.skins_dir = v;
         }
         if let Some(v) = path_setting(settings, "gameDir") {
             config.game_dir = v;
@@ -114,10 +170,13 @@ impl WadSwapService {
         game_dir.join("Game").join("DATA").join("FINAL")
     }
 
-    /// The swapper for the current settings; None while no patched folder is set.
-    fn swapper(&self) -> Option<Swapper> {
+    /// The swapper for the current settings, the game's DATA/FINAL and the skins folder; None
+    /// while neither a patched folder nor a skins folder is set.
+    fn swapper(&self) -> Option<(Swapper, PathBuf, Option<PathBuf>)> {
         let config = self.config.lock().unwrap().clone();
-        let patched = config.patched_dir.clone()?;
+        if config.patched_dir.is_none() && config.skins_dir.is_none() {
+            return None;
+        }
         let final_dir = Self::final_dir(&config);
         if !final_dir.is_dir() {
             log::warn!(
@@ -126,7 +185,12 @@ impl WadSwapService {
             );
             return None;
         }
-        Some(Swapper::new(final_dir, patched, self.state_path.clone()))
+        let swapper = Swapper::new(
+            final_dir.clone(),
+            config.patched_dir.clone(),
+            self.state_path.clone(),
+        );
+        Some((swapper, final_dir, config.skins_dir))
     }
 
     /// A swapper that can only put originals back (needs no settings: the state knows where).
@@ -134,9 +198,58 @@ impl WadSwapService {
         let config = self.config.lock().unwrap().clone();
         Swapper::new(
             Self::final_dir(&config),
-            config.patched_dir.unwrap_or_default(),
+            config.patched_dir,
             self.state_path.clone(),
         )
+    }
+
+    /// The skins built into the game's WADs, for this map: the last build while nothing of it
+    /// changed (the packages, the map, the game's WADs), else a new one. Run while the game's
+    /// paths hold the game's own files.
+    fn built_skins(&self, final_dir: &Path, skins_dir: &Path) -> anyhow::Result<Vec<BuiltWad>> {
+        let packages = skin_packages(skins_dir);
+        if packages.is_empty() {
+            return Ok(Vec::new());
+        }
+        let map_id = *self.map_id.lock().unwrap();
+        let package_stamps = stamps(packages.iter().cloned());
+        if let Some(c) = self.last_build.lock().unwrap().as_ref() {
+            let wads_now = stamps(c.wads.iter().map(|(p, _)| p.clone()));
+            if c.packages == package_stamps && c.map_id == map_id && c.wads == wads_now {
+                log::info!("[SKINS] Nothing changed since the last build: reusing it");
+                return Ok(c.built.clone());
+            }
+        }
+        let started = Instant::now();
+        let build = builder::build(final_dir, map_id, &packages)?;
+        log::info!(
+            "[SKINS] Built {} of {} skin package(s) into {} WAD(s) in {:.1} s",
+            build.skins.len(),
+            packages.len(),
+            build.wads.len(),
+            started.elapsed().as_secs_f32()
+        );
+        let mut read: Vec<PathBuf> = build
+            .wads
+            .iter()
+            .map(|(rel, _)| final_dir.join(rel))
+            .collect();
+        read.push(final_dir.join("Global.wad.client"));
+        if let Some(m) = map_id {
+            read.push(
+                final_dir
+                    .join("Maps")
+                    .join("Shipping")
+                    .join(format!("Map{m}.wad.client")),
+            );
+        }
+        *self.last_build.lock().unwrap() = Some(CachedBuild {
+            packages: package_stamps,
+            map_id,
+            wads: stamps(read),
+            built: build.wads.clone(),
+        });
+        Ok(build.wads)
     }
 
     fn phase(&self) -> String {
@@ -150,6 +263,15 @@ impl WadSwapService {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        if let Some(map) = session
+            .get("gameData")
+            .and_then(|d| d.get("queue"))
+            .and_then(|q| q.get("mapId"))
+            .and_then(Value::as_u64)
+            .filter(|m| *m > 0)
+        {
+            *self.map_id.lock().unwrap() = Some(map as u32);
+        }
         {
             let mut last = self.phase.lock().unwrap();
             if *last == phase {
@@ -177,15 +299,21 @@ impl WadSwapService {
     /// Champion select: the patched WADs go in (copying only what changed since last time).
     async fn swap_in_for_game(self: Arc<Self>) {
         let busy = self.busy.lock().await;
-        let Some(swapper) = self.swapper() else {
+        let Some((swapper, final_dir, skins_dir)) = self.swapper() else {
             return;
         };
+        let me = self.clone();
         let result = tokio::task::spawn_blocking(move || -> anyhow::Result<usize> {
             if game_running() {
                 anyhow::bail!("a game is running already");
             }
-            swapper.swap_out()?; // anything an earlier game left in
-            let ready = swapper.prepare()?;
+            // Anything an earlier game left in goes first: the build reads the game's own files
+            swapper.swap_out()?;
+            let built = match &skins_dir {
+                Some(dir) => me.built_skins(&final_dir, dir)?,
+                None => Vec::new(),
+            };
+            let ready = swapper.prepare(&built)?;
             swapper.swap_in(&ready)?;
             Ok(ready.len())
         })

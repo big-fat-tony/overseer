@@ -166,10 +166,15 @@ fn setup_services(
     );
 
     // The Riot Client's own API, for the champ select chat room's members.
+    #[cfg(windows)]
     let riot_client_lockfile = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_default()
         .join("Riot Games/Riot Client/Config/lockfile");
+    #[cfg(not(windows))]
+    let riot_client_lockfile = dirs::home_dir()
+        .unwrap_or_default()
+        .join("Library/Application Support/Riot Games/Riot Client/Config/lockfile");
     let riot_client_api = Arc::new(LcuApiAdapter::new(Arc::new(LeagueLockfileReader::new(
         Some(riot_client_lockfile),
     )))?);

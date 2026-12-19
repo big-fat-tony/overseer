@@ -31,9 +31,11 @@ impl LeagueLockfileProvider {
 
         for proc_ in sys.processes().values() {
             let name = proc_.name().to_string_lossy();
-            if name.contains("LeagueClientUx.exe") {
+            // LeagueClientUx.exe on Windows, LeagueClientUx on macOS
+            if name.starts_with("LeagueClientUx") {
                 if let Some(exe) = proc_.exe() {
-                    if let Some(dir) = exe.parent() {
+                    // next to the client on Windows; on macOS in Contents/LoL, a few folders up
+                    for dir in exe.ancestors().skip(1).take(6) {
                         let lf = dir.join("lockfile");
                         if lf.exists() {
                             return Ok(lf);
@@ -46,6 +48,7 @@ impl LeagueLockfileProvider {
         // 3. Fallbacks
         let fallbacks = [
             PathBuf::from("C:/Riot Games/League of Legends/lockfile"),
+            PathBuf::from("/Applications/League of Legends.app/Contents/LoL/lockfile"),
             dirs::home_dir()
                 .unwrap_or_default()
                 .join("AppData/Local/Riot Games/League of Legends/lockfile"),

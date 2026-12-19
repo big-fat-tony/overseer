@@ -18,7 +18,10 @@ use crate::adapters::outbound::game_window::WINDOW_PROCESS;
 use crate::adapters::outbound::live_client_api::LiveClientApi;
 use crate::domain::ports::LcuApiPort;
 
+#[cfg(windows)]
 const CLIENT_PROCESS: &str = "LeagueClientUx.exe";
+#[cfg(not(windows))]
+const CLIENT_PROCESS: &str = "LeagueClientUx";
 /// Where Riot's launcher writes where League is installed (`product_install_full_path`).
 const PRODUCT_SETTINGS: &[&str] = &[
     "C:/ProgramData/Riot Games/Metadata/league_of_legends.live/league_of_legends.live.product_settings.yaml",
@@ -134,11 +137,10 @@ fn install_candidates(set: Option<&Path>) -> impl Iterator<Item = PathBuf> + '_ 
         .chain(USUAL_GAME_DIRS.iter().map(PathBuf::from));
     let slow = std::iter::once(()).flat_map(|_| {
         let mut found = searched_installs();
-        if let Some(dir) = process_exe(CLIENT_PROCESS)
-            .flatten()
-            .and_then(|exe| exe.parent().map(Path::to_path_buf))
-        {
-            found.push(dir);
+        // the install holds the client: its folder on Windows, a few folders up on macOS
+        // (`League of Legends.app/Contents/LoL/League of Legends.app/Contents/MacOS/`)
+        if let Some(exe) = process_exe(CLIENT_PROCESS).flatten() {
+            found.extend(exe.ancestors().skip(1).take(6).map(Path::to_path_buf));
         }
         found
     });

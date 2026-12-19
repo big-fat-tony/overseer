@@ -15,6 +15,8 @@
     export let chosen = 0
     /** The gear built into the chosen skin, when it has gears: an index in its gears */
     export let gear = 0
+    /** Narrows the skins shown by name (a skin shows when it or one of its chromas matches) */
+    export let query = ""
 
     const dispatch = createEventDispatcher()
 
@@ -49,10 +51,19 @@
         if (s.chromaOf != null) (m[s.chromaOf] ||= []).push(s)
         return m
     }, {})
+    // the default first, then by tier (the rarest first), each tier in release order
+    const RANK = ["Exalted", "Transcendent", "Ultimate", "Mythic", "Legendary", "Epic"]
+    const rank = (/** @type {any} */ s) => {
+        const r = RANK.indexOf(s.tier ?? "")
+        return r < 0 ? RANK.length : r
+    }
+    $: q = query.trim().toLowerCase()
+    $: matches = (/** @type {any} */ s) =>
+        !q || s.name.toLowerCase().includes(q) || (chromasOf[s.id] ?? []).some((c) => c.name.toLowerCase().includes(q))
     $: cards = [
         { id: championId * 1000, name: "Default", chromaOf: null, colors: [], image: null, gears: [], tier: null, legacy: false },
-        ...bases.filter((s) => s.id % 1000 !== 0),
-    ]
+        ...bases.filter((s) => s.id % 1000 !== 0).sort((a, b) => rank(a) - rank(b) || a.id - b.id),
+    ].filter((s) => matches(s))
     /** The card the chosen skin is on: the skin itself, or the skin a chosen chroma recolours */
     $: chosenCard = skins.find((s) => s.id === chosen)?.chromaOf ?? chosen
 
@@ -177,6 +188,9 @@
                 {/if}
             {/each}
         </div>
+        {#if !cards.length}
+            <span class="muted small">No skin of {champion}'s matches "{query.trim()}".</span>
+        {/if}
     {/if}
 </div>
 

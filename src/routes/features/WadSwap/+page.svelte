@@ -68,7 +68,11 @@
     $: withSkin = champions.filter(([, id]) => hasSkin(id))
     $: if (active >= ordered.length) active = 0
 
+    /** Narrows the open champion's skins by name */
+    let skinQuery = ""
+
     function openChampion(/** @type {[string, number]} */ c) {
+        if (open_?.[1] !== c[1]) skinQuery = ""
         open_ = c
         query = ""
         listOpen = false
@@ -179,8 +183,13 @@
                     <div class="picker-head">
                         <img class="tile" src={tileUrl(name)} alt="" />
                         <span class="picker-title">{name}</span>
+                        <div class="input-wrap skin-search">
+                            <Search size={16} aria-hidden="true" />
+                            <input class="input" type="search" placeholder="Search {name}'s skins"
+                                   aria-label="Search {name}'s skins" bind:value={skinQuery} />
+                        </div>
                     </div>
-                    <SkinPicker champion={name} championId={id} chosen={chosenOf(id)} gear={Number(gearChoices[id] ?? 0)}
+                    <SkinPicker champion={name} championId={id} query={skinQuery} chosen={chosenOf(id)} gear={Number(gearChoices[id] ?? 0)}
                                 on:choose={(e) => setSkin(id, e.detail)}
                                 on:gear={(e) => setGear(id, e.detail)} />
                 </div>
@@ -279,6 +288,10 @@
         display: flex;
         align-items: center;
         gap: var(--sp-3);
+    }
+    .skin-search {
+        margin-left: auto;
+        width: min(260px, 45%);
     }
     .picker-title {
         font-family: var(--font-display);

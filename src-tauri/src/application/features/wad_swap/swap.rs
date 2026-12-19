@@ -4,7 +4,7 @@
 //! putting one in place is a hard link and a rename, never a copy:
 //!
 //! - `<name>.overseer-orig`: the game's own file, copied once (again after a game update);
-//! - `<name>.overseer-mod`: the patched file, copied from the patched folder when it changes;
+//! - `<name>.overseer-mod`: the patched file, the original with a skin's chunks written in;
 //! - `<name>.overseer-tmp`: a link on its way into the game's path.
 //!
 //! The game's path is a link to one of the first two. The state file says which WADs hold the
@@ -25,7 +25,6 @@ use serde::{Deserialize, Serialize};
 pub const ORIG: &str = ".overseer-orig";
 pub const MODDED: &str = ".overseer-mod";
 const TMP: &str = ".overseer-tmp";
-const WAD_EXT: &str = ".wad.client";
 
 /// A file's size and modification time: which version of it this is.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,7 +54,8 @@ struct State {
     final_dir: String,
     /// The game's own file of each WAD, as it was when `.overseer-orig` was copied from it.
     originals: BTreeMap<String, Stamp>,
-    /// The patched folder's file of each WAD, as it was when `.overseer-mod` was copied from it.
+    /// Kept so state files from versions that copied WADs from a patched folder still load.
+    #[serde(default)]
     modded: BTreeMap<String, Stamp>,
     /// Of each WAD whose `.overseer-mod` was built from skins: the digest of the chunks written.
     #[serde(default)]
@@ -66,7 +66,6 @@ struct State {
 
 pub struct Swapper {
     final_dir: PathBuf,
-    patched_dir: Option<PathBuf>,
     state_path: PathBuf,
 }
 
@@ -159,10 +158,9 @@ fn link_into(src: &Path, dst: &Path) -> io::Result<()> {
 }
 
 impl Swapper {
-    pub fn new(final_dir: PathBuf, patched_dir: Option<PathBuf>, state_path: PathBuf) -> Self {
+    pub fn new(final_dir: PathBuf, state_path: PathBuf) -> Self {
         Self {
             final_dir,
-            patched_dir,
             state_path,
         }
     }
@@ -209,39 +207,6 @@ impl Swapper {
         Ok(!self.load()?.swapped_in.is_empty())
     }
 
-    /// The patched folder's WADs (relative paths with `/`) that the game has too.
-    pub fn patched_wads(&self) -> Result<Vec<String>> {
-        let mut found = Vec::new();
-        let Some(patched_dir) = &self.patched_dir else {
-            return Ok(found);
-        };
-        let mut dirs = vec![patched_dir.clone()];
-        while let Some(dir) = dirs.pop() {
-            for entry in fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))? {
-                let entry = entry?;
-                let path = entry.path();
-                if entry.file_type()?.is_dir() {
-                    dirs.push(path);
-                    continue;
-                }
-                let Ok(rel) = path.strip_prefix(patched_dir) else {
-                    continue;
-                };
-                let rel = rel.to_string_lossy().replace('\\', "/");
-                if !rel.to_ascii_lowercase().ends_with(WAD_EXT) {
-                    continue;
-                }
-                if Self::game_path(&self.final_dir, &rel).is_file() {
-                    found.push(rel);
-                } else {
-                    log::warn!("[WAD SWAP] {rel}: the game has no such WAD, left out");
-                }
-            }
-        }
-        champions_last(&mut found);
-        Ok(found)
-    }
-
     /// Keep a copy of the game's own file of `rel` next to it, unless the one kept is current.
     fn ensure_original(&self, state: &mut State, rel: &str) -> Result<()> {
         let game = Self::game_path(&self.final_dir, rel);
@@ -260,10 +225,9 @@ impl Swapper {
         Ok(())
     }
 
-    /// Get the original and the patched copy of every WAD ready next to the game's file: the
-    /// patched folder's WADs, and `built` (WADs made from skins, which win over the folder's).
-    /// Copies only what changed since the last time (a game update, a new patched file, other
-    /// skins). Returns the WADs that are ready.
+    /// Get the original and the patched copy of every WAD in `built` (WADs made from skins)
+    /// ready next to the game's file. Writes only what changed since the last time (a game
+    /// update, other skins). Returns the WADs that are ready.
     pub fn prepare(&self, built: &[BuiltWad]) -> Result<Vec<String>> {
         let mut state = self.load()?;
         if !state.swapped_in.is_empty() {
@@ -271,32 +235,6 @@ impl Swapper {
         }
         state.final_dir = self.final_dir.to_string_lossy().into_owned();
         let mut ready = Vec::new();
-        let built_rels: Vec<String> = built.iter().map(|(r, _)| r.to_ascii_lowercase()).collect();
-        for rel in self.patched_wads()? {
-            if built_rels.contains(&rel.to_ascii_lowercase()) {
-                log::warn!(
-                    "[WAD SWAP] {rel}: the skins build this WAD, the patched folder's is left out"
-                );
-                continue;
-            }
-            self.ensure_original(&mut state, &rel)?;
-            let game = Self::game_path(&self.final_dir, &rel);
-            let modded = with_suffix(&game, MODDED);
-            let source = Self::game_path(self.patched_dir.as_ref().unwrap(), &rel);
-            let source_now = Stamp::of(&source)?;
-            let modded_ok = state.modded.get(&rel) == Some(&source_now)
-                && Stamp::of(&modded)
-                    .map(|s| s.len == source_now.len)
-                    .unwrap_or(false);
-            if !modded_ok {
-                log::info!("[WAD SWAP] {rel}: copying the patched file next to the game's");
-                copy_whole(&source, &modded)?;
-                state.built.remove(&rel);
-                state.modded.insert(rel.clone(), source_now);
-                self.save(&state)?;
-            }
-            ready.push(rel);
-        }
         for (rel, chunks) in built {
             if !Self::game_path(&self.final_dir, rel).is_file() {
                 log::warn!("[WAD SWAP] {rel}: the game has no such WAD, left out");
@@ -408,14 +346,6 @@ impl Swapper {
 mod tests {
     use super::*;
 
-    struct Setup {
-        _tmp: tempdir::Dir,
-        final_dir: PathBuf,
-        patched: PathBuf,
-        swapper: Swapper,
-    }
-
-    // A temporary folder without a dev-dependency
     mod tempdir {
         use std::path::PathBuf;
         use std::sync::atomic::{AtomicU32, Ordering};
@@ -443,12 +373,16 @@ mod tests {
         }
     }
 
+    struct Setup {
+        _tmp: tempdir::Dir,
+        final_dir: PathBuf,
+        swapper: Swapper,
+    }
+
     fn setup() -> Setup {
         let tmp = tempdir::Dir::new();
         let final_dir = tmp.0.join("Game/DATA/FINAL");
-        let patched = tmp.0.join("patched");
         fs::create_dir_all(final_dir.join("Champions")).unwrap();
-        fs::create_dir_all(patched.join("Champions")).unwrap();
         fs::write(final_dir.join("Global.wad.client"), b"global original").unwrap();
         fs::write(
             final_dir.join("Champions/Annie.wad.client"),
@@ -460,19 +394,26 @@ mod tests {
             b"ahri original",
         )
         .unwrap();
-        fs::write(patched.join("Global.wad.client"), b"global PATCHED").unwrap();
-        fs::write(patched.join("Champions/Annie.wad.client"), b"annie PATCHED").unwrap();
-        let swapper = Swapper::new(
-            final_dir.clone(),
-            Some(patched.clone()),
-            tmp.0.join("state/wad-swap.json"),
-        );
+        let swapper = Swapper::new(final_dir.clone(), tmp.0.join("state/wad-swap.json"));
         Setup {
             _tmp: tmp,
             final_dir,
-            patched,
             swapper,
         }
+    }
+
+    /// A skin's build: "original" overwritten with "PATCHED!" in Global and Annie's WAD.
+    fn skin() -> Vec<BuiltWad> {
+        vec![
+            (
+                "Champions/Annie.wad.client".to_string(),
+                vec![(6u64, b"PATCHED!".to_vec())],
+            ),
+            (
+                "Global.wad.client".to_string(),
+                vec![(7u64, b"PATCHED!".to_vec())],
+            ),
+        ]
     }
 
     fn read(p: PathBuf) -> String {
@@ -482,7 +423,7 @@ mod tests {
     #[test]
     fn swaps_in_and_back_out() {
         let s = setup();
-        let ready = s.swapper.prepare(&[]).unwrap();
+        let ready = s.swapper.prepare(&skin()).unwrap();
         assert_eq!(
             ready,
             vec!["Global.wad.client", "Champions/Annie.wad.client"]
@@ -492,11 +433,11 @@ mod tests {
         assert!(s.swapper.is_swapped_in().unwrap());
         assert_eq!(
             read(s.final_dir.join("Global.wad.client")),
-            "global PATCHED"
+            "global PATCHED!"
         );
         assert_eq!(
             read(s.final_dir.join("Champions/Annie.wad.client")),
-            "annie PATCHED"
+            "annie PATCHED!"
         );
         assert_eq!(
             read(s.final_dir.join("Champions/Ahri.wad.client")),
@@ -519,7 +460,7 @@ mod tests {
     fn the_game_keeps_reading_the_patched_file_it_opened() {
         use std::io::Read;
         let s = setup();
-        let ready = s.swapper.prepare(&[]).unwrap();
+        let ready = s.swapper.prepare(&skin()).unwrap();
         s.swapper.swap_in(&ready).unwrap();
         let mut held = fs::File::open(s.final_dir.join("Global.wad.client")).unwrap();
 
@@ -527,7 +468,7 @@ mod tests {
 
         let mut seen = String::new();
         held.read_to_string(&mut seen).unwrap();
-        assert_eq!(seen, "global PATCHED");
+        assert_eq!(seen, "global PATCHED!");
         assert_eq!(
             read(s.final_dir.join("Global.wad.client")),
             "global original"
@@ -537,54 +478,38 @@ mod tests {
     #[test]
     fn a_second_game_copies_nothing() {
         let s = setup();
-        let ready = s.swapper.prepare(&[]).unwrap();
+        let ready = s.swapper.prepare(&skin()).unwrap();
         s.swapper.swap_in(&ready).unwrap();
         s.swapper.swap_out().unwrap();
         let orig = with_suffix(&s.final_dir.join("Global.wad.client"), ORIG);
         let before = Stamp::of(&orig).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
 
-        s.swapper.prepare(&[]).unwrap();
+        s.swapper.prepare(&skin()).unwrap();
         assert_eq!(Stamp::of(&orig).unwrap(), before);
     }
 
     #[test]
     fn a_game_update_is_copied_again() {
         let s = setup();
-        s.swapper.prepare(&[]).unwrap();
+        s.swapper.prepare(&skin()).unwrap();
         let global = s.final_dir.join("Global.wad.client");
         fs::remove_file(&global).unwrap(); // the patcher writes a new file
         fs::write(&global, b"global updated, longer").unwrap();
 
-        let ready = s.swapper.prepare(&[]).unwrap();
+        let ready = s.swapper.prepare(&skin()).unwrap();
         s.swapper.swap_in(&ready).unwrap();
+        assert_eq!(read(global.clone()), "global PATCHED! longer");
         s.swapper.swap_out().unwrap();
         assert_eq!(read(global), "global updated, longer");
     }
 
     #[test]
-    fn a_new_patched_file_is_copied_again() {
-        let s = setup();
-        s.swapper.prepare(&[]).unwrap();
-        fs::write(s.patched.join("Global.wad.client"), b"global PATCHED v2!").unwrap();
-        let ready = s.swapper.prepare(&[]).unwrap();
-        s.swapper.swap_in(&ready).unwrap();
-        assert_eq!(
-            read(s.final_dir.join("Global.wad.client")),
-            "global PATCHED v2!"
-        );
-    }
-
-    #[test]
     fn a_crash_while_swapped_in_is_undone_by_a_new_swapper() {
         let s = setup();
-        let ready = s.swapper.prepare(&[]).unwrap();
+        let ready = s.swapper.prepare(&skin()).unwrap();
         s.swapper.swap_in(&ready).unwrap();
-        let again = Swapper::new(
-            s.final_dir.clone(),
-            Some(s.patched.clone()),
-            s.swapper.state_path.clone(),
-        );
+        let again = Swapper::new(s.final_dir.clone(), s.swapper.state_path.clone());
         assert!(again.swap_out().unwrap());
         assert_eq!(
             read(s.final_dir.join("Global.wad.client")),
@@ -595,22 +520,22 @@ mod tests {
     #[test]
     fn nothing_is_swapped_in_over_an_earlier_game() {
         let s = setup();
-        let ready = s.swapper.prepare(&[]).unwrap();
+        let ready = s.swapper.prepare(&skin()).unwrap();
         s.swapper.swap_in(&ready).unwrap();
-        assert!(s.swapper.prepare(&[]).is_err());
+        assert!(s.swapper.prepare(&skin()).is_err());
     }
 
     #[test]
     fn a_damaged_original_is_never_put_back() {
         let s = setup();
-        let ready = s.swapper.prepare(&[]).unwrap();
+        let ready = s.swapper.prepare(&skin()).unwrap();
         s.swapper.swap_in(&ready).unwrap();
         let orig = with_suffix(&s.final_dir.join("Champions/Annie.wad.client"), ORIG);
         fs::write(&orig, b"x").unwrap();
         assert!(s.swapper.swap_out().is_err());
         assert_eq!(
             read(s.final_dir.join("Champions/Annie.wad.client")),
-            "annie PATCHED"
+            "annie PATCHED!"
         );
         assert!(s.swapper.is_swapped_in().unwrap());
     }
@@ -618,9 +543,12 @@ mod tests {
     #[test]
     fn a_wad_the_game_lacks_is_left_out() {
         let s = setup();
-        fs::write(s.patched.join("Champions/NotAChamp.wad.client"), b"?").unwrap();
-        fs::write(s.patched.join("readme.txt"), b"?").unwrap();
-        assert_eq!(s.swapper.patched_wads().unwrap().len(), 2);
+        let mut built = skin();
+        built.push((
+            "Champions/NotAChamp.wad.client".to_string(),
+            vec![(0u64, b"?".to_vec())],
+        ));
+        assert_eq!(s.swapper.prepare(&built).unwrap().len(), 2);
     }
 
     #[test]
@@ -659,25 +587,6 @@ mod tests {
     }
 
     #[test]
-    fn built_skins_win_over_the_patched_folder() {
-        let s = setup();
-        let built = vec![("Global.wad.client".to_string(), vec![(0u64, b"G".to_vec())])];
-        let ready = s.swapper.prepare(&built).unwrap();
-        assert_eq!(
-            ready
-                .iter()
-                .filter(|r| r.as_str() == "Global.wad.client")
-                .count(),
-            1
-        );
-        s.swapper.swap_in(&ready).unwrap();
-        assert_eq!(
-            read(s.final_dir.join("Global.wad.client")),
-            "Global original"
-        );
-    }
-
-    #[test]
     fn a_chunk_past_the_end_is_refused() {
         let s = setup();
         let built = vec![(
@@ -694,7 +603,7 @@ mod tests {
     #[test]
     fn forget_removes_the_kept_copies() {
         let s = setup();
-        let ready = s.swapper.prepare(&[]).unwrap();
+        let ready = s.swapper.prepare(&skin()).unwrap();
         s.swapper.swap_in(&ready).unwrap();
         assert!(s.swapper.forget().is_err());
         s.swapper.swap_out().unwrap();

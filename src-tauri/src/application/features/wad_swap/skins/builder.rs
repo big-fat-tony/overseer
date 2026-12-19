@@ -1,6 +1,6 @@
 //! Skin packages placed in the game's WADs (Rose's build.py, the skin rules: PatchBuilder._place).
 //!
-//! A package is a .fantome holding the champion's WAD with the skin as skin 0
+//! A package (generate.rs) holds the champion's files with the skin as skin 0
 //! (`data/characters/<champion>/skins/skin0.bin`) and the files it changes. Nothing in an
 //! archive's table of contents changes, so each file goes into an existing zstd slot, aligned to
 //! that slot's size and checksum:
@@ -22,7 +22,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -35,8 +34,8 @@ use super::payload::{
 };
 use super::propbin::PropBin;
 use super::wad::{
-    decompress, holds_patch, make_frame, path_hash, prefix_budget, read_entry, read_slot,
-    toc_of_bytes, toc_of_file, xx3, Slot, Toc,
+    decompress, holds_patch, make_frame, path_hash, prefix_budget, read_slot, toc_of_file, xx3,
+    Slot, Toc,
 };
 
 /// Unused TFT / Loot zstd slots in Global.wad.client with known plaintext paths.
@@ -146,107 +145,11 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// The files of a skin package and the champion whose skin 0 it is.
+/// The files of a skin and the champion whose skin 0 it becomes.
 pub struct Package {
     pub champion: String,
     /// Path hash -> (WAD name, decompressed bytes).
     pub files: HashMap<u64, (String, Vec<u8>)>,
-}
-
-/// Read a skin package (.fantome / .zip). Fails when no WAD in it holds a champion's skin0.bin.
-pub fn read_package(path: &Path) -> Result<Package> {
-    let name = file_name(path);
-    let mut zip = zip::ZipArchive::new(fs::File::open(path)?)
-        .with_context(|| format!("{name}: not a readable skin package"))?;
-    // Each layer's rank: the base layer first, then by priority, then by name (META/info.json)
-    let mut rank: HashMap<String, usize> = HashMap::new();
-    if let Ok(mut meta) = zip.by_name("META/info.json") {
-        let mut text = String::new();
-        if meta.read_to_string(&mut text).is_ok() {
-            if let Ok(json) =
-                serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}'))
-            {
-                if let Some(layers) = json.get("Layers").and_then(|l| l.as_object()) {
-                    let mut ordered: Vec<(&String, i64)> = layers
-                        .iter()
-                        .map(|(k, v)| (k, v.get("Priority").and_then(|p| p.as_i64()).unwrap_or(0)))
-                        .collect();
-                    ordered.sort_by(|a, b| {
-                        (a.0.to_lowercase() != "base", a.1, a.0).cmp(&(
-                            b.0.to_lowercase() != "base",
-                            b.1,
-                            b.0,
-                        ))
-                    });
-                    for (i, (k, _)) in ordered.iter().enumerate() {
-                        rank.insert(k.to_lowercase(), i);
-                    }
-                }
-            }
-        }
-    }
-    let mut found = Vec::new();
-    for i in 0..zip.len() {
-        let entry = zip.by_index(i)?;
-        let fname = entry.name().to_string();
-        if !fname.to_lowercase().ends_with(".wad.client") {
-            continue;
-        }
-        let parts: Vec<&str> = fname.split(['/', '\\']).collect();
-        let folder = if parts.len() > 1 {
-            parts[0].to_lowercase()
-        } else {
-            "wad".into()
-        };
-        let layer = if folder == "wad" {
-            "base".to_string()
-        } else if let Some(rest) = folder.strip_prefix("wad_") {
-            rest.to_string()
-        } else {
-            folder
-        };
-        let r =
-            rank.get(&layer)
-                .copied()
-                .unwrap_or(if layer == "base" { 0 } else { rank.len() + 1 });
-        found.push((r, layer, fname));
-    }
-    found.sort();
-    let mut wads: Vec<(String, Vec<u8>, Toc)> = Vec::new();
-    for (_, _, fname) in &found {
-        let mut raw = Vec::new();
-        zip.by_name(fname)?.read_to_end(&mut raw)?;
-        let toc =
-            toc_of_bytes(&raw).with_context(|| format!("{name}: not a readable skin package"))?;
-        let base = fname
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(fname)
-            .to_string();
-        wads.push((base, raw, toc));
-    }
-    let hashes: HashSet<u64> = wads
-        .iter()
-        .flat_map(|(_, _, t)| t.keys().copied())
-        .collect();
-    let champion = wads
-        .iter()
-        .map(|(w, _, _)| w.split('.').next().unwrap_or("").to_string())
-        .find(|c| hashes.contains(&path_hash(&format!("data/characters/{c}/skins/skin0.bin"))))
-        .ok_or_else(|| anyhow!("{name}: no champion's skin0.bin in it (not a skin package)"))?;
-    let mut files = HashMap::new();
-    for (wname, raw, toc) in &wads {
-        for (ph, slot) in toc {
-            files.insert(
-                *ph,
-                (
-                    wname.clone(),
-                    read_entry(raw, slot).with_context(|| format!("{name}: a damaged file"))?,
-                ),
-            );
-        }
-    }
-    Ok(Package { champion, files })
 }
 
 /// The new stored bytes of one game WAD's changed slots: (offset, bytes).
@@ -335,19 +238,7 @@ impl Builder {
         Ok(&self.slots[&key])
     }
 
-    /// Place one package file; false (and the build unchanged) when it cannot be placed.
-    pub fn add(&mut self, package: &Path) -> bool {
-        let label = file_name(package);
-        match read_package(package) {
-            Ok(pkg) => self.add_package(&pkg, &label),
-            Err(e) => {
-                log::warn!("[SKINS] Left out {label}: {e:#}");
-                false
-            }
-        }
-    }
-
-    /// Place one package already read (or made from the game's files: generate.rs).
+    /// Place one skin package (made from the game's files: generate.rs).
     pub fn add_package(&mut self, pkg: &Package, label: &str) -> bool {
         let label = label.to_string();
         let result = self.place(pkg, &label);
@@ -1045,7 +936,6 @@ fn replace_all(hay: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 mod tests {
     use super::super::wad::{decompress, make_frame};
     use super::*;
-    use std::io::Write;
 
     fn noise(n: usize, seed: u64) -> Vec<u8> {
         let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
@@ -1113,21 +1003,15 @@ mod tests {
         }
         .to_bytes()
         .unwrap();
-        let package = dir.join("1001.fantome");
-        let mut zip = zip::ZipWriter::new(fs::File::create(&package).unwrap());
-        zip.start_file(
-            "WAD/Annie.wad.client",
-            zip::write::SimpleFileOptions::default(),
-        )
-        .unwrap();
-        zip.write_all(&wad_bytes(&[(skin0, make_frame(&bin, 3).unwrap())]))
-            .unwrap();
-        zip.finish().unwrap();
+        let package = Package {
+            champion: "Annie".into(),
+            files: HashMap::from([(path_hash(skin0), ("Annie.wad.client".into(), bin.clone()))]),
+        };
 
         let mut b = Builder::new(&final_dir, Some(11)).unwrap();
-        b.add(&package);
+        b.add_package(&package, "Annie skin 1");
         let build = b.finish().unwrap();
-        assert_eq!(build.skins, vec!["1001.fantome"]);
+        assert_eq!(build.skins, vec!["Annie skin 1"]);
         let rels: Vec<&str> = build.wads.iter().map(|(r, _)| r.as_str()).collect();
         assert_eq!(
             rels,
@@ -1135,7 +1019,7 @@ mod tests {
         );
 
         // The champion's skin0.bin is a stub linking to a Global slot holding the skin's BIN
-        let toc = toc_of_bytes(&annie).unwrap();
+        let toc = super::super::wad::toc_of_bytes(&annie).unwrap();
         let slot = toc[&path_hash(skin0)];
         let (off, stub) = &build.wads[1].1[0];
         assert_eq!(*off, slot.off as u64);

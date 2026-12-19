@@ -183,6 +183,7 @@ fn entry_count(head: &[u8]) -> usize {
 }
 
 /// The table of contents of an archive held in memory.
+#[cfg(test)]
 pub fn toc_of_bytes(data: &[u8]) -> Result<Toc> {
     if data.len() < HEADER_SIZE || &data[..2] != b"RW" {
         bail!("not a RW archive");
@@ -221,18 +222,4 @@ pub fn read_slot(path: &Path, slot: &Slot) -> Result<Vec<u8>> {
     let mut out = vec![0u8; slot.csz as usize];
     f.read_exact(&mut out)?;
     Ok(out)
-}
-
-/// The bytes of `slot` of the archive held in memory (decompressed when zstd).
-pub fn read_entry(raw: &[u8], slot: &Slot) -> Result<Vec<u8>> {
-    let (a, b) = (slot.off as usize, slot.off as usize + slot.csz as usize);
-    if b > raw.len() {
-        bail!("an entry runs past the archive's end");
-    }
-    let chunk = &raw[a..b];
-    Ok(if matches!(slot.kind, 3 | 4) {
-        decompress(chunk)?
-    } else {
-        chunk.to_vec()
-    })
 }

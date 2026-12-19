@@ -98,7 +98,8 @@
     }
 
     function setGear(/** @type {number} */ championId, /** @type {number} */ gear) {
-        const next = { ...gearChoices }
+        // keyed by champion; skin ids (over 1000) are from before gears were per champion
+        const next = Object.fromEntries(Object.entries(gearChoices).filter(([k]) => Number(k) < 1000))
         if (gear === 0) delete next[championId]
         else next[championId] = gear
         saveSetting("gearChoices", next)

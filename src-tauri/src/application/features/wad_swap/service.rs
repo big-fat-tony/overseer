@@ -51,35 +51,97 @@ fn recorded_install(settings_file: &Path) -> Option<PathBuf> {
     })
 }
 
-/// The League folders worth trying, best first: the one set by hand, the running client's,
-/// the one Riot's launcher recorded, then the usual places.
-fn install_candidates(set: Option<&Path>) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = set.map(Path::to_path_buf).into_iter().collect();
-    if let Some(dir) = process_exe(CLIENT_PROCESS)
-        .flatten()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+/// League installs the system knows of, as searching for the app would find them, running or
+/// not: on Windows the install location it keeps for uninstalling League, on macOS Spotlight's
+/// League of Legends.app.
+fn searched_installs() -> Vec<PathBuf> {
+    #[cfg(windows)]
     {
-        found.push(dir);
-    }
-    found.extend(
-        PRODUCT_SETTINGS
+        use std::os::windows::process::CommandExt;
+        const KEY: &str =
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Riot Game league_of_legends.live";
+        ["HKCU", "HKLM"]
             .iter()
-            .filter_map(|f| recorded_install(Path::new(f))),
-    );
-    found.extend(USUAL_GAME_DIRS.iter().map(PathBuf::from));
-    found
+            .filter_map(|hive| {
+                let out = std::process::Command::new("reg")
+                    .args(["query", &format!(r"{hive}\{KEY}"), "/v", "InstallLocation"])
+                    .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                    .output()
+                    .ok()?;
+                reg_value(&String::from_utf8_lossy(&out.stdout))
+            })
+            .collect()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("mdfind")
+            .arg("kMDItemFSName == 'League of Legends.app'")
+            .output()
+            .map(|out| {
+                String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(PathBuf::from)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Vec::new()
+    }
+}
+
+/// The value of a `reg query ... /v Name` answer ("    InstallLocation    REG_SZ    C:\...").
+#[cfg_attr(not(windows), allow(dead_code))]
+fn reg_value(out: &str) -> Option<PathBuf> {
+    out.lines().find_map(|l| {
+        let (_, rest) = l.split_once("REG_SZ")?;
+        let v = rest.trim();
+        (!v.is_empty()).then(|| PathBuf::from(v))
+    })
+}
+
+/// The League folders worth trying, best first and cheapest first: the one set by hand, the one
+/// Riot's launcher recorded, the usual places; then (only asked if none of those has the game)
+/// a search of the system for the app, and the running client's folder.
+fn install_candidates(set: Option<&Path>) -> impl Iterator<Item = PathBuf> + '_ {
+    let quick = set
+        .map(Path::to_path_buf)
+        .into_iter()
+        .chain(
+            PRODUCT_SETTINGS
+                .iter()
+                .filter_map(|f| recorded_install(Path::new(f))),
+        )
+        .chain(USUAL_GAME_DIRS.iter().map(PathBuf::from));
+    let slow = std::iter::once(()).flat_map(|_| {
+        let mut found = searched_installs();
+        if let Some(dir) = process_exe(CLIENT_PROCESS)
+            .flatten()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        {
+            found.push(dir);
+        }
+        found
+    });
+    quick.chain(slow)
 }
 
 /// The game's DATA/FINAL: the first candidate that has one (else the first candidate's, for
-/// the messages that say it's missing).
-fn find_final_dir(candidates: &[PathBuf]) -> PathBuf {
+/// the messages that say it's missing). Candidates are looked at lazily, in order.
+fn find_final_dir(candidates: impl IntoIterator<Item = PathBuf>) -> PathBuf {
     let final_of = |d: &PathBuf| game_root(d).join("Game").join("DATA").join("FINAL");
-    candidates
-        .iter()
-        .map(final_of)
-        .find(|f| f.is_dir())
-        .or_else(|| candidates.first().map(final_of))
-        .unwrap_or_default()
+    let mut first = None;
+    for c in candidates {
+        let f = final_of(&c);
+        if f.is_dir() {
+            return f;
+        }
+        first.get_or_insert(f);
+    }
+    first.unwrap_or_default()
 }
 const DEFAULT_SWAP_DELAY_MS: u64 = 5_000;
 /// How long a match may take to load before the swap-out waits for the game's exit instead.
@@ -274,7 +336,7 @@ impl WadSwapService {
     }
 
     fn final_dir(config: &Config) -> PathBuf {
-        find_final_dir(&install_candidates(config.game_dir.as_deref()))
+        find_final_dir(install_candidates(config.game_dir.as_deref()))
     }
 
     /// The swapper for the current settings, the game's DATA/FINAL and the skins folder; None
@@ -921,6 +983,19 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_install_location_from_a_reg_query() {
+        let out = "\r\nHKEY_CURRENT_USER\\Software\\...\\Riot Game league_of_legends.live\r\n    InstallLocation    REG_SZ    D:\\Riot Games\\League of Legends\r\n\r\n";
+        assert_eq!(
+            reg_value(out),
+            Some(PathBuf::from(r"D:\Riot Games\League of Legends"))
+        );
+        assert_eq!(
+            reg_value("ERROR: The system was unable to find the specified registry key"),
+            None
+        );
+    }
+
+    #[test]
     fn a_mac_install_keeps_the_game_inside_the_app() {
         assert_eq!(
             game_root(Path::new("/Applications/League of Legends.app")),
@@ -937,7 +1012,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("league-dirs-{}", std::process::id()));
         let good = dir.join("good");
         std::fs::create_dir_all(good.join("Game/DATA/FINAL")).unwrap();
-        let found = find_final_dir(&[dir.join("missing"), good.clone()]);
+        let found = find_final_dir([dir.join("missing"), good.clone()]);
         assert_eq!(found, good.join("Game").join("DATA").join("FINAL"));
         std::fs::remove_dir_all(&dir).unwrap();
     }

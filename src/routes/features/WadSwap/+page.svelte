@@ -42,7 +42,7 @@
                         <button class="btn btn-ghost" on:click={() => saveSetting("gameDir", "")}><X size={16} aria-hidden="true" />Clear</button>
                     {/if}
                 </div>
-                <span class="field-help">Found from the running client, Riot's launcher or the usual places. Set it only if your League install isn't found.</span>
+                <span class="field-help">Found by itself from Riot's launcher, the usual install places or a search for the app. Set it only if your League install isn't found.</span>
             </div>
             <div class="field slider">
                 <label for="swap-delay">Swap back after loading</label>

@@ -44,6 +44,7 @@ export const NAV = [
             { href: "/features", label: "All features", icon: "LayoutGrid" },
             { href: "/features/LeagueLog", label: "Client log", icon: "ScrollText", feature: "LeagueLog" },
             { href: "/features/IngameLog", label: "In-game log", icon: "SquareTerminal", feature: "IngameLog" },
+            { href: "/features/WadSwap", label: "WAD swap", icon: "ArrowLeftRight", feature: "WadSwap" },
         ],
     },
 ]

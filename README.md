@@ -16,6 +16,7 @@ individually.
 | **Game Recorder** | Records each game to MP4 (quality, resolution, 30/60 fps, ranked-only options) with the game's events (kills, objectives) as chapters. Detects games through the Live Client API and the game window, so it also picks up a game already in progress. |
 | **YouTube Uploads** | Uploads recordings to your own channel (private, unlisted or public), automatically or on demand, paused while you play. Can upload an edited copy: loading screen cut, rune and lane gold panels at the start, item notices during the game. |
 | **League / Ingame Event Log** | Show raw client and in-game events, for debugging. |
+| **WAD Swap** | Off unless turned on. Puts patched game WADs (a folder laid out like `Game/DATA/FINAL`) in place during champ select, and the game's own files back a few seconds after the match has loaded; the running game keeps reading the patched ones. Keeps a copy of each original next to it (as big as the WAD), made once and again after a game update. |
 
 ### YouTube setup
 

@@ -33,6 +33,8 @@ use crate::application::features::recorder::status::RecorderStatus;
 use crate::application::features::review::feature::ReviewFeature;
 use crate::application::features::review::service::ReviewService;
 use crate::application::features::rune_picker::feature::RunePickerFeature;
+use crate::application::features::wad_swap::feature::WadSwapFeature;
+use crate::application::features::wad_swap::service::WadSwapService;
 use crate::application::features::youtube::feature::YouTubeFeature;
 use crate::application::features::youtube::service::YouTubeService;
 
@@ -67,6 +69,7 @@ impl FeatureRegistry {
         review: Arc<ReviewService>,
         lobby_reveal: Arc<LobbyRevealService>,
         pick_preview: Arc<PickPreview>,
+        wad_swap: Arc<WadSwapService>,
     ) -> Self {
         let mut map = HashMap::<FeatureId, Arc<dyn Feature>>::new();
 
@@ -202,6 +205,11 @@ impl FeatureRegistry {
                 pick_preview,
                 hud,
             )),
+        );
+
+        map.insert(
+            FeatureId::WadSwap,
+            Arc::new(WadSwapFeature::new(league_pub.clone(), wad_swap)),
         );
 
         Self { map }

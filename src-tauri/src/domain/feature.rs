@@ -36,6 +36,7 @@ pub enum FeatureId {
     Hud,
     Review,
     LobbyReveal,
+    WadSwap,
 }
 
 impl fmt::Display for FeatureId {
@@ -54,6 +55,7 @@ impl fmt::Display for FeatureId {
             FeatureId::Hud => write!(f, "Hud"),
             FeatureId::Review => write!(f, "Review"),
             FeatureId::LobbyReveal => write!(f, "LobbyReveal"),
+            FeatureId::WadSwap => write!(f, "WadSwap"),
         }
     }
 }
@@ -76,6 +78,7 @@ impl FromStr for FeatureId {
             "Hud" => Ok(FeatureId::Hud),
             "Review" => Ok(FeatureId::Review),
             "LobbyReveal" => Ok(FeatureId::LobbyReveal),
+            "WadSwap" => Ok(FeatureId::WadSwap),
             _ => Err(anyhow::anyhow!("Unknown feature id: {}", s)),
         }
     }

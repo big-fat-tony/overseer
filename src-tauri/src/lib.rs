@@ -11,6 +11,7 @@ use crate::application::features::lobby_reveal::service::LobbyRevealService;
 use crate::application::features::match_stats::service::MatchStatsService;
 use crate::application::features::recorder::status::RecorderStatus;
 use crate::application::features::review::service::ReviewService;
+use crate::application::features::wad_swap::service::WadSwapService;
 use crate::application::features::youtube::service::YouTubeService;
 use crate::application::hud_commands::*;
 use crate::application::league_lifetime_manager::LeagueLifetimeManager;
@@ -177,6 +178,8 @@ fn setup_services(
     let pick_preview =
         PickPreview::new(app.handle().clone(), lcu_api.clone(), lobby_reveal.clone());
 
+    let wad_swap = WadSwapService::new(app.path().app_data_dir()?.join("wad-swap.json"));
+
     let registry = FeatureRegistry::new(
         league_pub.clone(),
         ingame_pub.clone(),
@@ -194,6 +197,7 @@ fn setup_services(
         review.clone(),
         lobby_reveal.clone(),
         pick_preview.clone(),
+        wad_swap.clone(),
     );
 
     let feature_manager = Arc::new(FeatureManager::new(registry, store.clone()));
@@ -215,6 +219,7 @@ fn setup_services(
     app.manage(review);
     app.manage(lobby_reveal);
     app.manage(pick_preview);
+    app.manage(wad_swap);
     app.manage(ItemCatalog::new(dd_api_for_items));
 
     Ok(())

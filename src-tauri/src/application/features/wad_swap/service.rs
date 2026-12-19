@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
+use super::ddragon::DataDragon;
 use super::skins::{builder, generate};
 use super::swap::{BuiltWad, Stamp, Swapper};
 use crate::adapters::outbound::game_window::WINDOW_PROCESS;
@@ -121,6 +122,8 @@ pub struct WadSwapService {
     my_champion: Mutex<i64>,
     /// Champion id -> its name as the game's files write it (MonkeyKing for Wukong).
     aliases: Mutex<HashMap<i64, String>>,
+    /// Champion and skin names per patch, for when the client isn't running.
+    ddragon: DataDragon,
     /// Every change to the game's files, one at a time.
     busy: tokio::sync::Mutex<()>,
     watching_load: AtomicBool,
@@ -153,7 +156,14 @@ fn game_running() -> bool {
 
 impl WadSwapService {
     pub fn new(state_path: PathBuf, lcu: Arc<dyn LcuApiPort>) -> Arc<Self> {
+        let ddragon = DataDragon::new(
+            state_path
+                .parent()
+                .map(|d| d.join("ddragon"))
+                .unwrap_or_else(|| PathBuf::from("ddragon")),
+        );
         Arc::new(Self {
+            ddragon,
             state_path,
             lcu,
             my_champion: Mutex::new(0),
@@ -330,25 +340,38 @@ impl WadSwapService {
         Ok(build.wads)
     }
 
-    /// Champion id -> its name in the game's files, from the client's champion summary.
+    /// Champion id -> its name in the game's files: from the client's champion summary when it
+    /// runs, else from Data Dragon.
     async fn alias(&self, id: i64) -> Option<String> {
         if let Some(a) = self.aliases.lock().unwrap().get(&id) {
             return Some(a.clone());
         }
-        let summary = self
+        let found: HashMap<i64, String> = match self
             .lcu
             .get("/lol-game-data/assets/v1/champion-summary.json")
             .await
-            .ok()?;
+        {
+            Ok(summary) => summary
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|c| {
+                    Some((
+                        c.get("id")?.as_i64()?,
+                        c.get("alias")?.as_str()?.to_string(),
+                    ))
+                })
+                .collect(),
+            Err(_) => match self.ddragon.aliases().await {
+                Ok(a) => a,
+                Err(e) => {
+                    log::warn!("[SKINS] No champion names: the client isn't running and Data Dragon failed: {e:#}");
+                    HashMap::new()
+                }
+            },
+        };
         let mut aliases = self.aliases.lock().unwrap();
-        for c in summary.as_array()? {
-            if let (Some(i), Some(a)) = (
-                c.get("id").and_then(Value::as_i64),
-                c.get("alias").and_then(Value::as_str),
-            ) {
-                aliases.insert(i, a.to_string());
-            }
-        }
+        aliases.extend(found);
         aliases.get(&id).cloned()
     }
 
@@ -358,7 +381,7 @@ impl WadSwapService {
         let alias = self
             .alias(champion_id)
             .await
-            .ok_or_else(|| anyhow::anyhow!("the client is not running (it names the champions)"))?;
+            .ok_or_else(|| anyhow::anyhow!("no champion with id {champion_id} (no client, and Data Dragon couldn't be reached)"))?;
         let final_dir = Self::final_dir(&self.config.lock().unwrap().clone());
         let numbers = {
             let alias = alias.clone();
@@ -367,13 +390,13 @@ impl WadSwapService {
         };
         // skin id -> (name, the skin a chroma belongs to, the chroma's colours)
         let mut known: HashMap<i64, (String, Option<i64>, Vec<String>)> = HashMap::new();
-        if let Ok(c) = self
+        let client = self
             .lcu
             .get(&format!(
                 "/lol-game-data/assets/v1/champions/{champion_id}.json"
             ))
-            .await
-        {
+            .await;
+        if let Ok(c) = client {
             for skin in c
                 .get("skins")
                 .and_then(Value::as_array)
@@ -411,6 +434,25 @@ impl WadSwapService {
                         known.insert(id, (name, Some(base_id), colors));
                     }
                 }
+            }
+        } else {
+            // No client: Data Dragon names the skins but not the chromas, which are left out
+            match self.ddragon.skins(&alias).await {
+                Ok(skins) => {
+                    let mut list: Vec<SkinInfo> = skins
+                        .into_iter()
+                        .filter(|(n, _)| *n > 0 && numbers.contains(n))
+                        .map(|(n, name)| SkinInfo {
+                            id: champion_id * 1000 + n as i64,
+                            name,
+                            chroma_of: None,
+                            colors: Vec::new(),
+                        })
+                        .collect();
+                    list.sort_by_key(|s| s.id);
+                    return Ok(list);
+                }
+                Err(e) => log::warn!("[SKINS] No skin names for {alias}: {e:#}"),
             }
         }
         Ok(numbers

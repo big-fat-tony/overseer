@@ -2,6 +2,7 @@ pub mod dev_flag;
 pub mod dodge_commands;
 pub mod features;
 pub mod hud_commands;
+pub mod jungle_camps_live;
 pub(crate) mod league_lifetime_manager;
 pub mod live_overlay_commands;
 pub mod lobby_reveal_commands;

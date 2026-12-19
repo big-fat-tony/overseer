@@ -8,6 +8,7 @@ pub(crate) mod ingame_event_publisher;
 pub mod item_build;
 pub mod item_build_manager;
 pub mod item_catalog;
+pub mod jungle_camps;
 pub mod lcu_socket_frame;
 pub mod league_event_publisher;
 pub(crate) mod log_entry;

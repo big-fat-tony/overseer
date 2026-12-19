@@ -34,6 +34,7 @@
     $: resolution = $settings.resolution ?? "1080p"
     $: fps = $settings.fps ?? 30
     $: rankedOnly = $settings.rankedOnly ?? false
+    $: downloadReplay = $settings.downloadReplay ?? true
 
     async function refresh() {
         status = await recorderStatus()
@@ -138,6 +139,15 @@
                     <span>Record ranked games only</span>
                 </label>
                 <span class="field-help">Solo/duo and flex. Takes effect from the next game.</span>
+            </div>
+
+            <div class="field">
+                <label class="check">
+                    <input type="checkbox" class="switch" role="switch" checked={downloadReplay}
+                           on:change={(e) => saveSetting("downloadReplay", e.currentTarget.checked)} />
+                    <span>Download the replay after each game</span>
+                </label>
+                <span class="field-help">Saves the game's replay (.rofl) from the League client beside the recording, a minute or two after the game.</span>
             </div>
         </section>
     {:else}

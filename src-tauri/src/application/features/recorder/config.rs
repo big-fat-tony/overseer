@@ -14,6 +14,8 @@ pub struct RecorderConfig {
     pub fps: u32,
     /// `rankedOnly`: record ranked games only (solo/duo and flex).
     pub ranked_only: bool,
+    /// `downloadReplay`: download each recorded game's replay (.rofl) after the game.
+    pub download_replay: bool,
 }
 
 impl Default for RecorderConfig {
@@ -24,6 +26,7 @@ impl Default for RecorderConfig {
             resolution: "1080p".into(),
             fps: 30,
             ranked_only: false,
+            download_replay: true,
         }
     }
 }
@@ -57,6 +60,9 @@ impl RecorderConfig {
         }
         if let Some(b) = settings.get("rankedOnly").and_then(Value::as_bool) {
             self.ranked_only = b;
+        }
+        if let Some(b) = settings.get("downloadReplay").and_then(Value::as_bool) {
+            self.download_replay = b;
         }
     }
 
@@ -98,6 +104,9 @@ mod tests {
         c.apply(&json!({"fps": 60, "folder": "D:\\Rec"}));
         assert_eq!(c.fps, 60);
         assert_eq!(c.folder, PathBuf::from("D:\\Rec"));
+        assert!(c.download_replay);
+        c.apply(&json!({"downloadReplay": false}));
+        assert!(!c.download_replay);
     }
 
     #[test]

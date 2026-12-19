@@ -120,6 +120,9 @@ export function needsRestart(/** @type {ReturnType<typeof createLive>} */ live, 
     return t < c.t0 - 0.5 || t > c.t1 + 2
 }
 
+/** how far the analysis may trail the playhead before the panel says "behind" (seconds) */
+export const BEHIND_S = 1.5
+
 /** The panel's word for the service's state. */
 export function statusText(/** @type {ReturnType<typeof createLive>} */ live) {
     const s = live.status
@@ -129,7 +132,8 @@ export function statusText(/** @type {ReturnType<typeof createLive>} */ live) {
         case "starting": return "starting"
         case "behind": return "behind"
         case "waiting": return "analysing"
-        case "analysing": return s.lead < 0 ? "behind" : "analysing"
+        // the lead jitters around 0 when the analysis is level with the video: not "behind" for that
+        case "analysing": return s.lead < -BEHIND_S ? "behind" : "analysing"
         case "ended": return "analysed to the end"
         case "stopped": return "stopped"
         default: return s.state ?? ""

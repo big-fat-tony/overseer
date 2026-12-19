@@ -174,7 +174,7 @@ describe("overlay file", () => {
     })
     it("says which layers have data", () => {
         expect(available({ frames: [{}], ability_rows: [{}], flags: [], jungle: null, waves: [], legend: [{}] }))
-            .toEqual({ ranges: true, abilities: true, warnings: false, jungle: false, waves: false, legend: true, lasthits: false, hitnow: false, diesnext: false, miniontypes: false, hooks: false, playerstats: false })
+            .toEqual({ ranges: true, abilities: true, warnings: false, jungle: false, camps: false, waves: false, legend: true, lasthits: false, hitnow: false, diesnext: false, miniontypes: false, hooks: false, playerstats: false })
     })
     it("remembers the layer switches", () => {
         const mem = new Map()

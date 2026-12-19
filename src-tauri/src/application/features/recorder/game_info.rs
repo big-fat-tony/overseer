@@ -73,6 +73,12 @@ pub struct GameInfo {
     /// from the client at the start of the game or from Match Stats.
     #[serde(default)]
     pub queue_id: Option<i64>,
+    /// The League client's game id, which names the game's replay and match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_id: Option<i64>,
+    /// The game's replay (.rofl), once downloaded after the game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay: Option<String>,
     /// When the recording started, RFC 3339 with the local offset.
     pub started_at: String,
     pub duration_s: f64,
@@ -194,6 +200,8 @@ pub fn build(
         placement: None,
         game_start_s: None,
         queue_id: None,
+        game_id: None,
+        replay: None,
         started_at: started_at.to_string(),
         duration_s,
         chapters: chapters

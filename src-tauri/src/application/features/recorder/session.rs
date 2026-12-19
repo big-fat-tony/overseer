@@ -18,6 +18,7 @@ use tokio::time::sleep;
 use super::chapters::{self, Roster};
 use super::config::RecorderConfig;
 use super::game_info;
+use super::replay;
 use super::status::RecorderStatus;
 use crate::adapters::outbound::ffmpeg_chapter_writer::embed_chapters;
 use crate::adapters::outbound::game_window::{self, WINDOW_CLASS, WINDOW_PROCESS, WINDOW_TITLE};
@@ -38,10 +39,23 @@ impl StopSignal {
 
 use super::chapters::LEAD_SECS as CHAPTER_LEAD_SECS;
 
-/// The queue of the game in progress, from the League client: (queue id, ranked, name).
-/// None when the client cannot be asked.
-async fn current_queue(lcu: &dyn LcuApiPort) -> Option<(i64, bool, String)> {
+/// The game in progress, from the League client.
+struct CurrentGame {
+    queue_id: i64,
+    ranked: bool,
+    queue_name: String,
+    /// None when the client does not say.
+    game_id: Option<i64>,
+}
+
+/// The queue and id of the game in progress, from the League client. None when the client
+/// cannot be asked.
+async fn current_game(lcu: &dyn LcuApiPort) -> Option<CurrentGame> {
     let session = lcu.get("/lol-gameflow/v1/session").await.ok()?;
+    let game_id = session
+        .pointer("/gameData/gameId")
+        .and_then(serde_json::Value::as_i64)
+        .filter(|&id| id > 0);
     let q = session.pointer("/gameData/queue")?;
     let id = q.get("id").and_then(serde_json::Value::as_i64)?;
     let ranked = q
@@ -54,7 +68,12 @@ async fn current_queue(lcu: &dyn LcuApiPort) -> Option<(i64, bool, String)> {
         .filter(|s| !s.is_empty())
         .unwrap_or("this queue")
         .to_string();
-    Some((id, ranked, name))
+    Some(CurrentGame {
+        queue_id: id,
+        ranked,
+        queue_name: name,
+        game_id,
+    })
 }
 
 pub async fn run(
@@ -75,9 +94,9 @@ pub async fn run(
         if let Ok(me) = live.active_player_name().await {
             if game_window::exists() {
                 let cfg = config.lock().unwrap().clone();
-                let queue = current_queue(lcu.as_ref()).await;
-                let skip = match &queue {
-                    Some((_, false, name)) if cfg.ranked_only => Some(name.clone()),
+                let game = current_game(lcu.as_ref()).await;
+                let skip = match &game {
+                    Some(g) if cfg.ranked_only && !g.ranked => Some(g.queue_name.clone()),
                     // the client cannot be asked: record rather than miss a ranked game
                     _ => None,
                 };
@@ -91,7 +110,16 @@ pub async fn run(
                         None
                     }
                     None => Some(
-                        record_game(&live, &cfg, &me, &status, &stop, queue.map(|q| q.0)).await,
+                        record_game(
+                            &live,
+                            &cfg,
+                            &me,
+                            &status,
+                            &stop,
+                            game.as_ref().map(|g| g.queue_id),
+                            game.as_ref().and_then(|g| g.game_id),
+                        )
+                        .await,
                     ),
                 };
                 match result {
@@ -100,6 +128,16 @@ pub async fn run(
                         Ok((path, message)) => {
                             log::info!("recorder: {message}");
                             status.finished(Some(&path), message);
+                            if cfg.download_replay {
+                                let queue_id = game.as_ref().map(|g| g.queue_id);
+                                let game_id = game.as_ref().and_then(|g| g.game_id);
+                                tauri::async_runtime::spawn(fetch_replay(
+                                    lcu.clone(),
+                                    path,
+                                    game_id,
+                                    queue_id,
+                                ));
+                            }
                         }
                         Err(e) => {
                             log::error!("recorder: {e:#}");
@@ -122,6 +160,42 @@ pub async fn run(
     log::info!("recorder: stopped");
 }
 
+/// Download the replay of the game just recorded at `video` and link it to the recording.
+/// Runs in the background: the replay is ready a minute or two after the game.
+async fn fetch_replay(
+    lcu: Arc<dyn LcuApiPort>,
+    video: PathBuf,
+    game_id: Option<i64>,
+    queue_id: Option<i64>,
+) {
+    let game_id = match game_id {
+        Some(id) => id,
+        None => match replay::game_id_now(lcu.as_ref()).await {
+            Some(id) => id,
+            None => {
+                log::warn!(
+                    "replay: no game id for {}; not downloading",
+                    video.display()
+                );
+                return;
+            }
+        },
+    };
+    log::info!("replay: waiting for the replay of game {game_id}");
+    match replay::fetch_and_link(
+        lcu.as_ref(),
+        &video,
+        game_id,
+        queue_id,
+        replay::Timing::default(),
+    )
+    .await
+    {
+        Ok(rofl) => log::info!("replay: saved {}", rofl.display()),
+        Err(e) => log::warn!("replay: {e:#}"),
+    }
+}
+
 async fn record_game(
     live: &LiveClientApi,
     cfg: &RecorderConfig,
@@ -129,6 +203,7 @@ async fn record_game(
     status: &RecorderStatus,
     stop: &StopSignal,
     queue_id: Option<i64>,
+    game_id: Option<i64>,
 ) -> Result<(PathBuf, String)> {
     let (width, height) = wait_for_window_size(stop).await?;
     let mut players = live.player_list().await.unwrap_or_default();
@@ -226,6 +301,7 @@ async fn record_game(
     let mut info = game_info::build(me, &players, &events, &chapters, &started_at, duration);
     info.game_start_s = game_info::clock_offset(&clock).map(|o| -o);
     info.queue_id = queue_id;
+    info.game_id = game_id;
     if let Err(e) = game_info::write(&path, &info) {
         log::warn!("recorder: could not write the game summary: {e:#}");
     }

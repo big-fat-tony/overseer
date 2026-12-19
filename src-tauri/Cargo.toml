@@ -5,6 +5,26 @@ description = "League of Legends client companion: auto pick/ban, runes, item se
 authors = ["big-fat-tony"]
 edition = "2021"
 
+[workspace]
+members = [".", "crates/live"]
+default-members = [".", "crates/live"]
+
+# The live overlay's image code runs every frame: unoptimised it manages ~4 fps, so dev builds
+# optimise that crate (and the decoder/ONNX crates it leans on) like a release build.
+[profile.dev.package.overseer-live]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
+[profile.dev.package.rustfft]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.ndarray]
+opt-level = 3
+
 [lib]
 name = "overseer_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
@@ -46,6 +66,9 @@ keyring = { version = "3", features = ["windows-native"] }
 sha2 = "0.10"
 rand = "0.8"
 whisper-rs = "0.16.0"
+# Live review overlay (application/features/live): the vision models as ONNX on the GPU (CUDA,
+# CPU fallback); the FFT is the camera-pan estimate (OpenCV's phaseCorrelate)
+overseer-live = { path = "crates/live" }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }

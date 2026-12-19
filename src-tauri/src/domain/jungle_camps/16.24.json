@@ -1,0 +1,1206 @@
+{
+ "patch": "16.24",
+ "games": [
+  "8077670013",
+  "8078018491",
+  "8078064448",
+  "8078089257",
+  "8078114807",
+  "8078122476",
+  "8078526108",
+  "8078799518",
+  "8078934062",
+  "8078962281",
+  "8078986428",
+  "8079007993",
+  "8079048178",
+  "8079049560",
+  "8079055298",
+  "8079436513",
+  "8079802370",
+  "8079913074",
+  "8080045605",
+  "8080058468",
+  "8080066592",
+  "8080358014",
+  "8080396888"
+ ],
+ "camps": [
+  {
+   "id": "b_blue",
+   "type": "blue",
+   "side": 100,
+   "x": 3482,
+   "y": 8023
+  },
+  {
+   "id": "b_gromp",
+   "type": "gromp",
+   "side": 100,
+   "x": 2484,
+   "y": 8365
+  },
+  {
+   "id": "b_krugs",
+   "type": "krugs",
+   "side": 100,
+   "x": 8426,
+   "y": 2508
+  },
+  {
+   "id": "b_raptors",
+   "type": "raptors",
+   "side": 100,
+   "x": 6928,
+   "y": 5132
+  },
+  {
+   "id": "b_red",
+   "type": "red",
+   "side": 100,
+   "x": 7716,
+   "y": 3740
+  },
+  {
+   "id": "b_wolves",
+   "type": "wolves",
+   "side": 100,
+   "x": 3685,
+   "y": 6439
+  },
+  {
+   "id": "r_blue",
+   "type": "blue",
+   "side": 200,
+   "x": 11384,
+   "y": 6832
+  },
+  {
+   "id": "r_gromp",
+   "type": "gromp",
+   "side": 200,
+   "x": 12383,
+   "y": 6480
+  },
+  {
+   "id": "r_krugs",
+   "type": "krugs",
+   "side": 200,
+   "x": 6478,
+   "y": 12388
+  },
+  {
+   "id": "r_raptors",
+   "type": "raptors",
+   "side": 200,
+   "x": 7898,
+   "y": 9878
+  },
+  {
+   "id": "r_red",
+   "type": "red",
+   "side": 200,
+   "x": 7263,
+   "y": 11150
+  },
+  {
+   "id": "r_wolves",
+   "type": "wolves",
+   "side": 200,
+   "x": 11192,
+   "y": 8436
+  },
+  {
+   "id": "scuttle_bot",
+   "type": "scuttle",
+   "side": null,
+   "x": 10160,
+   "y": 5338
+  },
+  {
+   "id": "scuttle_top",
+   "type": "scuttle",
+   "side": null,
+   "x": 4668,
+   "y": 9325
+  }
+ ],
+ "types": {
+  "blue": {
+   "first_spawn": 53.9,
+   "respawn": 298.9,
+   "cs": 4,
+   "clear_s": 10.5,
+   "clear_s_early": 19.7,
+   "n_clears": 155,
+   "n_respawns": 169
+  },
+  "red": {
+   "first_spawn": 53.4,
+   "respawn": 298.4,
+   "cs": 4,
+   "clear_s": 9.6,
+   "clear_s_early": 20.6,
+   "n_clears": 156,
+   "n_respawns": 169
+  },
+  "gromp": {
+   "first_spawn": 63.8,
+   "respawn": 131.8,
+   "cs": 4,
+   "clear_s": 9.7,
+   "clear_s_early": 19.7,
+   "n_clears": 256,
+   "n_respawns": 284
+  },
+  "wolves": {
+   "first_spawn": 54.4,
+   "respawn": 134.4,
+   "cs": 4,
+   "clear_s": 8.9,
+   "clear_s_early": 15.9,
+   "n_clears": 267,
+   "n_respawns": 289
+  },
+  "raptors": {
+   "first_spawn": 54.0,
+   "respawn": 134.0,
+   "cs": 4,
+   "clear_s": 7.4,
+   "clear_s_early": 14.0,
+   "n_clears": 268,
+   "n_respawns": 318
+  },
+  "krugs": {
+   "first_spawn": 66.2,
+   "respawn": 131.0,
+   "cs": 4,
+   "clear_s": 10.8,
+   "clear_s_early": 17.7,
+   "n_clears": 222,
+   "n_respawns": 242
+  },
+  "scuttle": {
+   "first_spawn": 172.8,
+   "respawn": 149.3,
+   "cs": 4,
+   "clear_s": 8.3,
+   "clear_s_early": 9.2,
+   "n_clears": 90,
+   "n_respawns": 92
+  }
+ },
+ "cs_fit_check": {
+  "minutes": 1354,
+  "exact": 1031,
+  "within_1": 1076
+ },
+ "clear_s_by_champion": {
+  "Maokai": {
+   "red": 12.7,
+   "blue": 12.7,
+   "raptors": 6.0,
+   "wolves": 10.4,
+   "gromp": 11.2,
+   "krugs": 13.7,
+   "scuttle": 8.9
+  },
+  "Trundle": {
+   "red": 8.1,
+   "blue": 14.5,
+   "raptors": 8.9,
+   "wolves": 8.4,
+   "gromp": 9.0,
+   "krugs": 15.9,
+   "scuttle": 8.1
+  },
+  "Warwick": {
+   "red": 14.1,
+   "blue": 16.0,
+   "raptors": 7.9,
+   "wolves": 6.8,
+   "gromp": 12.8,
+   "krugs": 6.8,
+   "scuttle": 7.6
+  },
+  "Kayn": {
+   "red": 10.8,
+   "blue": 11.6,
+   "raptors": 7.2,
+   "wolves": 8.8,
+   "gromp": 13.2,
+   "krugs": 10.6,
+   "scuttle": 7.4
+  },
+  "Talon": {
+   "red": 7.5,
+   "blue": 9.4,
+   "raptors": 7.9,
+   "wolves": 8.0,
+   "gromp": 8.9,
+   "krugs": 9.8,
+   "scuttle": 6.3
+  },
+  "Qiyana": {
+   "red": 7.4,
+   "blue": 8.6,
+   "wolves": 6.7,
+   "gromp": 8.2,
+   "krugs": 11.2,
+   "scuttle": 10.0,
+   "raptors": 7.4
+  },
+  "Lillia": {
+   "red": 16.2,
+   "blue": 13.2,
+   "raptors": 10.7,
+   "wolves": 11.8,
+   "gromp": 12.4,
+   "krugs": 11.4,
+   "scuttle": 11.8
+  },
+  "Rengar": {
+   "red": 9.7,
+   "blue": 9.3,
+   "raptors": 4.5,
+   "wolves": 6.9,
+   "gromp": 6.6,
+   "krugs": 11.5,
+   "scuttle": 7.7
+  },
+  "LeeSin": {
+   "red": 17.0,
+   "blue": 13.9,
+   "raptors": 9.4,
+   "wolves": 12.2,
+   "gromp": 11.4,
+   "krugs": 12.4,
+   "scuttle": 8.6
+  },
+  "Viego": {
+   "red": 11.4,
+   "blue": 12.2,
+   "raptors": 11.3,
+   "wolves": 12.1,
+   "gromp": 11.9,
+   "krugs": 14.8,
+   "scuttle": 7.8
+  },
+  "Jax": {
+   "red": 10.5,
+   "blue": 13.1,
+   "raptors": 11.1,
+   "wolves": 6.7,
+   "gromp": 8.7,
+   "krugs": 10.3,
+   "scuttle": 6.8
+  },
+  "Amumu": {
+   "red": 13.1,
+   "blue": 16.0,
+   "raptors": 8.0,
+   "wolves": 11.2,
+   "gromp": 13.6,
+   "krugs": 14.2,
+   "scuttle": 14.3
+  },
+  "Vi": {
+   "red": 6.9,
+   "blue": 5.3,
+   "raptors": 4.6,
+   "wolves": 3.8,
+   "gromp": 6.2,
+   "krugs": 9.1,
+   "scuttle": 8.6
+  },
+  "Sion": {
+   "red": 12.7,
+   "blue": 12.9,
+   "raptors": 7.0,
+   "wolves": 9.2,
+   "gromp": 11.9,
+   "krugs": 10.1,
+   "scuttle": 8.3
+  },
+  "Shyvana": {
+   "red": 14.2,
+   "blue": 12.1,
+   "raptors": 7.1,
+   "wolves": 7.4,
+   "gromp": 9.9,
+   "krugs": 10.3,
+   "scuttle": 9.4
+  },
+  "Sylas": {
+   "red": 14.0,
+   "blue": 13.6,
+   "raptors": 6.7,
+   "wolves": 10.2,
+   "gromp": 11.5,
+   "krugs": 12.1,
+   "scuttle": 7.9
+  },
+  "Ekko": {
+   "red": 10.7,
+   "raptors": 8.2,
+   "krugs": 11.2,
+   "wolves": 9.5,
+   "gromp": 9.6,
+   "blue": 15.9,
+   "scuttle": 9.8
+  },
+  "Teemo": {
+   "red": 8.7,
+   "blue": 13.0,
+   "raptors": 7.0,
+   "wolves": 7.9,
+   "gromp": 9.5,
+   "krugs": 11.3,
+   "scuttle": 9.9
+  },
+  "Shaco": {
+   "red": 11.2,
+   "blue": 17.5,
+   "raptors": 6.0,
+   "wolves": 10.1,
+   "krugs": 16.1,
+   "scuttle": 9.3,
+   "gromp": 10.7
+  },
+  "Kindred": {
+   "red": 9.7,
+   "blue": 17.3,
+   "raptors": 11.8,
+   "wolves": 9.6,
+   "gromp": 9.4,
+   "krugs": 13.7,
+   "scuttle": 9.3
+  },
+  "MasterYi": {
+   "red": 11.2,
+   "blue": 12.4,
+   "raptors": 9.4,
+   "wolves": 9.1,
+   "gromp": 9.2,
+   "krugs": 13.4,
+   "scuttle": 8.3
+  },
+  "Khazix": {
+   "red": 9.0,
+   "blue": 8.0,
+   "raptors": 9.1,
+   "wolves": 9.4,
+   "gromp": 7.8,
+   "krugs": 10.4,
+   "scuttle": 5.7
+  },
+  "JarvanIV": {
+   "red": 9.7,
+   "blue": 14.9,
+   "raptors": 9.4,
+   "wolves": 8.4,
+   "gromp": 10.8,
+   "krugs": 14.2,
+   "scuttle": 7.9
+  },
+  "Mordekaiser": {
+   "red": 13.5,
+   "blue": 16.9,
+   "raptors": 12.6,
+   "wolves": 11.0,
+   "gromp": 12.7,
+   "krugs": 11.1
+  },
+  "Pantheon": {
+   "blue": 17.1,
+   "wolves": 13.4,
+   "gromp": 13.3,
+   "scuttle": 11.4,
+   "krugs": 11.5,
+   "raptors": 12.0,
+   "red": 13.9
+  },
+  "RekSai": {
+   "red": 23.3,
+   "blue": 21.9,
+   "raptors": 10.9,
+   "wolves": 11.6,
+   "gromp": 12.9,
+   "krugs": 16.4
+  },
+  "Hecarim": {
+   "red": 20.0,
+   "blue": 11.6,
+   "raptors": 10.5,
+   "wolves": 12.2,
+   "gromp": 13.2,
+   "krugs": 13.9,
+   "scuttle": 7.4
+  }
+ },
+ "speed": {
+  "straight_line_u_per_s": 444.3,
+  "n": 751
+ },
+ "lane": {
+  "cs_per_s": 0.107,
+  "seconds": 12663,
+  "visit_s": 10.0
+ },
+ "starts": {
+  "own_blue": 22,
+  "own_red": 12,
+  "own_raptors": 12
+ },
+ "starts_by_champion": {
+  "Amumu": {
+   "own_blue": 1
+  },
+  "Ekko": {
+   "own_raptors": 1,
+   "own_blue": 1
+  },
+  "Hecarim": {
+   "own_red": 1
+  },
+  "JarvanIV": {
+   "own_red": 1
+  },
+  "Jax": {
+   "own_blue": 1
+  },
+  "Kayn": {
+   "own_red": 1,
+   "own_blue": 1,
+   "own_raptors": 1
+  },
+  "Khazix": {
+   "own_blue": 2
+  },
+  "Kindred": {
+   "own_red": 1,
+   "own_blue": 1
+  },
+  "LeeSin": {
+   "own_raptors": 2
+  },
+  "Lillia": {
+   "own_red": 2,
+   "own_blue": 1
+  },
+  "Maokai": {
+   "own_blue": 1
+  },
+  "MasterYi": {
+   "own_raptors": 1,
+   "own_red": 1
+  },
+  "Mordekaiser": {
+   "own_blue": 1
+  },
+  "Pantheon": {
+   "own_blue": 1
+  },
+  "Qiyana": {
+   "own_blue": 1
+  },
+  "RekSai": {
+   "own_raptors": 1
+  },
+  "Rengar": {
+   "own_red": 2
+  },
+  "Shaco": {
+   "own_raptors": 1
+  },
+  "Shyvana": {
+   "own_blue": 2
+  },
+  "Sion": {
+   "own_blue": 2,
+   "own_red": 1
+  },
+  "Sylas": {
+   "own_raptors": 3
+  },
+  "Talon": {
+   "own_blue": 2,
+   "own_raptors": 1
+  },
+  "Teemo": {
+   "own_blue": 1,
+   "own_red": 1
+  },
+  "Trundle": {
+   "own_blue": 1
+  },
+  "Vi": {
+   "own_blue": 1
+  },
+  "Viego": {
+   "own_red": 1,
+   "own_raptors": 1
+  },
+  "Warwick": {
+   "own_blue": 1
+  }
+ },
+ "paths": {
+  "base > own_blue > own_gromp > own_wolves > own_raptors > own_red": 14,
+  "base > lane_mid > own_blue > own_gromp > own_wolves > own_raptors": 5,
+  "base > own_red > own_krugs > own_raptors > own_wolves > own_blue": 4,
+  "base > own_red > own_krugs > own_raptors > own_wolves > own_gromp": 4,
+  "base > own_raptors > own_red > own_krugs > base > own_wolves": 2,
+  "base > own_raptors > own_red > own_krugs > enemy_blue > base": 2,
+  "base > own_red > own_krugs > own_raptors > lane_mid > own_wolves": 1,
+  "base > own_red > own_krugs > own_raptors > own_wolves > base": 1,
+  "base > own_raptors > own_krugs > own_red > lane_mid > own_wolves": 1,
+  "base > own_raptors > own_krugs > own_red > own_wolves > own_blue": 1,
+  "base > lane_mid > own_raptors > own_red > own_krugs > lane_top": 1,
+  "base > own_raptors > own_krugs > own_red > lane_mid > lane_mid": 1
+ },
+ "moves": {
+  "base": {
+   "lane_mid": 70,
+   "own_wolves": 61,
+   "own_raptors": 59,
+   "own_red": 40,
+   "own_blue": 39,
+   "lane_bot": 33,
+   "own_krugs": 32,
+   "lane_top": 29,
+   "own_gromp": 24,
+   "base": 13,
+   "scuttle_bot": 6,
+   "enemy_raptors": 4,
+   "scuttle_top": 4,
+   "enemy_blue": 1
+  },
+  "enemy_blue": {
+   "own_raptors": 6,
+   "enemy_gromp": 6,
+   "lane_mid": 6,
+   "enemy_wolves": 5,
+   "base": 4,
+   "scuttle_top": 3,
+   "own_krugs": 2,
+   "lane_bot": 2,
+   "own_blue": 1,
+   "own_red": 1,
+   "lane_top": 1
+  },
+  "enemy_gromp": {
+   "base": 7,
+   "lane_bot": 6,
+   "enemy_wolves": 5,
+   "enemy_blue": 5,
+   "lane_mid": 4,
+   "lane_top": 4,
+   "own_raptors": 3,
+   "own_krugs": 3,
+   "scuttle_bot": 2,
+   "own_red": 1,
+   "own_wolves": 1
+  },
+  "enemy_krugs": {
+   "base": 6,
+   "lane_top": 4,
+   "enemy_raptors": 3,
+   "lane_bot": 3,
+   "own_blue": 2,
+   "own_gromp": 2,
+   "lane_mid": 2,
+   "scuttle_top": 2
+  },
+  "enemy_raptors": {
+   "lane_mid": 9,
+   "lane_top": 6,
+   "enemy_krugs": 6,
+   "base": 6,
+   "own_gromp": 3,
+   "own_blue": 3,
+   "enemy_red": 3,
+   "lane_bot": 2,
+   "scuttle_bot": 1,
+   "enemy_wolves": 1,
+   "enemy_gromp": 1,
+   "scuttle_top": 1
+  },
+  "enemy_red": {
+   "enemy_krugs": 4,
+   "lane_mid": 2,
+   "base": 2,
+   "lane_top": 2,
+   "own_blue": 2,
+   "lane_bot": 1,
+   "enemy_gromp": 1
+  },
+  "enemy_wolves": {
+   "enemy_gromp": 7,
+   "lane_mid": 5,
+   "lane_bot": 3,
+   "enemy_blue": 3,
+   "base": 2,
+   "own_raptors": 1,
+   "enemy_red": 1,
+   "scuttle_bot": 1,
+   "enemy_raptors": 1
+  },
+  "lane_bot": {
+   "base": 54,
+   "lane_bot": 37,
+   "lane_mid": 23,
+   "own_krugs": 14,
+   "own_red": 11,
+   "own_wolves": 11,
+   "own_blue": 10,
+   "own_gromp": 9,
+   "lane_top": 9,
+   "own_raptors": 8,
+   "enemy_gromp": 6,
+   "scuttle_bot": 4,
+   "enemy_krugs": 3,
+   "enemy_blue": 2,
+   "scuttle_top": 1
+  },
+  "lane_mid": {
+   "lane_mid": 71,
+   "base": 69,
+   "own_wolves": 55,
+   "own_raptors": 55,
+   "lane_bot": 20,
+   "own_red": 19,
+   "own_gromp": 15,
+   "scuttle_bot": 14,
+   "scuttle_top": 13,
+   "own_blue": 12,
+   "lane_top": 11,
+   "own_krugs": 10,
+   "enemy_raptors": 10,
+   "enemy_wolves": 9,
+   "enemy_blue": 7,
+   "enemy_gromp": 6,
+   "enemy_red": 3,
+   "enemy_krugs": 3
+  },
+  "lane_top": {
+   "base": 42,
+   "lane_top": 28,
+   "lane_mid": 21,
+   "own_krugs": 16,
+   "own_gromp": 14,
+   "own_wolves": 10,
+   "scuttle_top": 6,
+   "own_blue": 6,
+   "own_raptors": 6,
+   "enemy_krugs": 4,
+   "lane_bot": 4,
+   "enemy_gromp": 4,
+   "own_red": 3,
+   "enemy_red": 2,
+   "enemy_raptors": 1,
+   "enemy_wolves": 1,
+   "scuttle_bot": 1,
+   "enemy_blue": 1
+  },
+  "own_blue": {
+   "own_gromp": 85,
+   "own_wolves": 17,
+   "lane_mid": 17,
+   "scuttle_bot": 9,
+   "scuttle_top": 7,
+   "base": 7,
+   "lane_top": 6,
+   "enemy_raptors": 6,
+   "lane_bot": 5,
+   "own_raptors": 3,
+   "enemy_krugs": 1,
+   "own_krugs": 1,
+   "own_red": 1,
+   "enemy_red": 1
+  },
+  "own_gromp": {
+   "own_wolves": 87,
+   "own_blue": 33,
+   "base": 31,
+   "lane_bot": 28,
+   "lane_mid": 28,
+   "lane_top": 17,
+   "own_raptors": 10,
+   "scuttle_top": 8,
+   "enemy_raptors": 5,
+   "scuttle_bot": 5,
+   "own_red": 3,
+   "enemy_blue": 2,
+   "enemy_red": 2,
+   "own_krugs": 1
+  },
+  "own_krugs": {
+   "base": 55,
+   "own_raptors": 47,
+   "lane_bot": 33,
+   "lane_top": 29,
+   "own_red": 24,
+   "lane_mid": 20,
+   "scuttle_top": 10,
+   "own_wolves": 8,
+   "scuttle_bot": 5,
+   "enemy_gromp": 3,
+   "enemy_blue": 3,
+   "own_gromp": 3,
+   "own_blue": 1,
+   "enemy_wolves": 1
+  },
+  "own_raptors": {
+   "own_red": 75,
+   "own_krugs": 63,
+   "lane_mid": 51,
+   "own_wolves": 34,
+   "base": 24,
+   "enemy_blue": 7,
+   "lane_top": 6,
+   "scuttle_bot": 6,
+   "own_blue": 5,
+   "lane_bot": 4,
+   "scuttle_top": 3,
+   "enemy_wolves": 2,
+   "enemy_gromp": 1,
+   "own_gromp": 1
+  },
+  "own_red": {
+   "own_krugs": 92,
+   "own_raptors": 22,
+   "lane_mid": 22,
+   "base": 11,
+   "lane_bot": 10,
+   "own_wolves": 10,
+   "lane_top": 4,
+   "enemy_gromp": 4,
+   "enemy_blue": 4,
+   "scuttle_top": 3,
+   "own_blue": 3,
+   "enemy_raptors": 2,
+   "scuttle_bot": 1
+  },
+  "own_wolves": {
+   "own_gromp": 90,
+   "own_raptors": 47,
+   "lane_mid": 45,
+   "own_blue": 40,
+   "base": 23,
+   "lane_top": 9,
+   "lane_bot": 8,
+   "own_red": 7,
+   "enemy_raptors": 7,
+   "scuttle_bot": 6,
+   "scuttle_top": 3,
+   "own_krugs": 2,
+   "enemy_krugs": 2,
+   "enemy_red": 2,
+   "enemy_wolves": 1
+  },
+  "scuttle_bot": {
+   "lane_bot": 11,
+   "lane_mid": 9,
+   "own_raptors": 9,
+   "base": 8,
+   "own_gromp": 7,
+   "own_krugs": 5,
+   "own_blue": 4,
+   "enemy_raptors": 3,
+   "own_red": 2,
+   "enemy_blue": 2,
+   "enemy_gromp": 2,
+   "scuttle_top": 1
+  },
+  "scuttle_top": {
+   "base": 15,
+   "own_gromp": 10,
+   "lane_mid": 9,
+   "lane_top": 8,
+   "own_raptors": 7,
+   "own_blue": 5,
+   "scuttle_bot": 2,
+   "own_red": 2,
+   "enemy_raptors": 2,
+   "enemy_blue": 1,
+   "own_krugs": 1,
+   "enemy_krugs": 1,
+   "enemy_gromp": 1
+  }
+ },
+ "moves_avail": {
+  "base": {
+   "lane_top": 415,
+   "lane_mid": 415,
+   "lane_bot": 415,
+   "base": 415,
+   "own_wolves": 218,
+   "enemy_wolves": 198,
+   "own_raptors": 193,
+   "own_gromp": 182,
+   "own_krugs": 175,
+   "enemy_krugs": 165,
+   "enemy_gromp": 158,
+   "enemy_raptors": 152,
+   "own_red": 132,
+   "own_blue": 122,
+   "scuttle_top": 112,
+   "enemy_red": 109,
+   "enemy_blue": 108,
+   "scuttle_bot": 80
+  },
+  "enemy_blue": {
+   "lane_top": 37,
+   "lane_mid": 37,
+   "lane_bot": 37,
+   "base": 37,
+   "own_wolves": 23,
+   "enemy_gromp": 20,
+   "enemy_wolves": 18,
+   "own_raptors": 17,
+   "own_krugs": 16,
+   "own_gromp": 15,
+   "scuttle_top": 14,
+   "enemy_krugs": 13,
+   "scuttle_bot": 12,
+   "own_blue": 10,
+   "own_red": 10,
+   "enemy_raptors": 9,
+   "enemy_red": 5,
+   "enemy_blue": 2
+  },
+  "enemy_gromp": {
+   "lane_top": 41,
+   "lane_mid": 41,
+   "lane_bot": 41,
+   "base": 41,
+   "own_wolves": 21,
+   "own_raptors": 20,
+   "enemy_wolves": 18,
+   "own_krugs": 17,
+   "enemy_krugs": 15,
+   "own_gromp": 15,
+   "enemy_raptors": 13,
+   "scuttle_bot": 10,
+   "own_blue": 7,
+   "scuttle_top": 6,
+   "enemy_red": 6,
+   "enemy_blue": 6,
+   "own_red": 5,
+   "enemy_gromp": 3
+  },
+  "enemy_krugs": {
+   "lane_top": 24,
+   "lane_mid": 24,
+   "lane_bot": 24,
+   "base": 24,
+   "own_raptors": 14,
+   "own_krugs": 14,
+   "own_gromp": 13,
+   "own_wolves": 11,
+   "enemy_gromp": 10,
+   "enemy_wolves": 8,
+   "enemy_blue": 8,
+   "scuttle_top": 8,
+   "own_red": 7,
+   "scuttle_bot": 6,
+   "own_blue": 6,
+   "enemy_raptors": 5,
+   "enemy_red": 1
+  },
+  "enemy_raptors": {
+   "lane_top": 42,
+   "lane_mid": 42,
+   "lane_bot": 42,
+   "base": 42,
+   "enemy_krugs": 24,
+   "own_raptors": 20,
+   "own_gromp": 20,
+   "own_krugs": 19,
+   "scuttle_bot": 18,
+   "enemy_wolves": 18,
+   "own_wolves": 16,
+   "enemy_red": 15,
+   "enemy_gromp": 14,
+   "own_red": 10,
+   "enemy_blue": 10,
+   "scuttle_top": 10,
+   "own_blue": 8,
+   "enemy_raptors": 2
+  },
+  "enemy_red": {
+   "lane_top": 14,
+   "lane_mid": 14,
+   "lane_bot": 14,
+   "base": 14,
+   "own_krugs": 9,
+   "own_raptors": 8,
+   "enemy_krugs": 8,
+   "own_red": 6,
+   "own_wolves": 6,
+   "enemy_gromp": 6,
+   "own_gromp": 6,
+   "enemy_wolves": 5,
+   "enemy_raptors": 4,
+   "enemy_blue": 4,
+   "scuttle_top": 4,
+   "own_blue": 4,
+   "scuttle_bot": 4,
+   "enemy_red": 1
+  },
+  "enemy_wolves": {
+   "lane_top": 24,
+   "lane_mid": 24,
+   "lane_bot": 24,
+   "base": 24,
+   "own_wolves": 13,
+   "own_raptors": 12,
+   "own_gromp": 12,
+   "enemy_gromp": 12,
+   "enemy_raptors": 10,
+   "own_krugs": 9,
+   "enemy_krugs": 7,
+   "own_red": 7,
+   "scuttle_top": 6,
+   "enemy_blue": 5,
+   "own_blue": 4,
+   "scuttle_bot": 4,
+   "enemy_red": 3,
+   "enemy_wolves": 1
+  },
+  "lane_bot": {
+   "lane_top": 202,
+   "lane_mid": 202,
+   "lane_bot": 202,
+   "base": 202,
+   "own_krugs": 97,
+   "own_raptors": 95,
+   "enemy_krugs": 89,
+   "own_wolves": 88,
+   "enemy_gromp": 87,
+   "own_gromp": 83,
+   "scuttle_top": 78,
+   "enemy_raptors": 76,
+   "enemy_wolves": 73,
+   "own_red": 46,
+   "enemy_red": 44,
+   "own_blue": 44,
+   "enemy_blue": 38,
+   "scuttle_bot": 32
+  },
+  "lane_mid": {
+   "lane_top": 402,
+   "lane_mid": 402,
+   "lane_bot": 402,
+   "base": 402,
+   "own_wolves": 188,
+   "enemy_krugs": 178,
+   "enemy_wolves": 178,
+   "own_krugs": 173,
+   "own_gromp": 171,
+   "own_raptors": 157,
+   "enemy_gromp": 156,
+   "enemy_raptors": 151,
+   "scuttle_top": 122,
+   "enemy_blue": 90,
+   "enemy_red": 87,
+   "own_red": 85,
+   "own_blue": 84,
+   "scuttle_bot": 62
+  },
+  "lane_top": {
+   "lane_top": 170,
+   "lane_mid": 170,
+   "lane_bot": 170,
+   "base": 170,
+   "own_wolves": 88,
+   "own_gromp": 79,
+   "enemy_krugs": 78,
+   "scuttle_bot": 74,
+   "enemy_wolves": 72,
+   "own_raptors": 66,
+   "own_krugs": 65,
+   "enemy_gromp": 63,
+   "enemy_raptors": 57,
+   "scuttle_top": 56,
+   "own_blue": 41,
+   "enemy_red": 29,
+   "enemy_blue": 29,
+   "own_red": 24
+  },
+  "own_blue": {
+   "lane_top": 166,
+   "lane_mid": 166,
+   "lane_bot": 166,
+   "base": 166,
+   "own_gromp": 112,
+   "own_krugs": 85,
+   "enemy_krugs": 81,
+   "own_wolves": 80,
+   "own_raptors": 78,
+   "enemy_gromp": 75,
+   "enemy_raptors": 72,
+   "enemy_wolves": 71,
+   "scuttle_top": 60,
+   "enemy_red": 54,
+   "enemy_blue": 52,
+   "scuttle_bot": 52,
+   "own_red": 43,
+   "own_blue": 29
+  },
+  "own_gromp": {
+   "lane_top": 260,
+   "lane_mid": 260,
+   "lane_bot": 260,
+   "base": 260,
+   "own_wolves": 125,
+   "own_raptors": 122,
+   "own_krugs": 122,
+   "enemy_krugs": 119,
+   "enemy_wolves": 110,
+   "enemy_gromp": 108,
+   "enemy_raptors": 103,
+   "scuttle_top": 84,
+   "own_red": 76,
+   "scuttle_bot": 70,
+   "enemy_red": 67,
+   "enemy_blue": 59,
+   "own_blue": 41,
+   "own_gromp": 15
+  },
+  "own_krugs": {
+   "lane_top": 242,
+   "lane_mid": 242,
+   "lane_bot": 242,
+   "base": 242,
+   "own_wolves": 113,
+   "enemy_wolves": 112,
+   "scuttle_top": 112,
+   "enemy_krugs": 104,
+   "enemy_gromp": 103,
+   "own_gromp": 103,
+   "enemy_raptors": 83,
+   "own_raptors": 78,
+   "own_blue": 66,
+   "scuttle_bot": 58,
+   "enemy_blue": 48,
+   "enemy_red": 42,
+   "own_red": 35,
+   "own_krugs": 7
+  },
+  "own_raptors": {
+   "lane_top": 282,
+   "lane_mid": 282,
+   "lane_bot": 282,
+   "base": 282,
+   "own_krugs": 183,
+   "enemy_krugs": 136,
+   "own_wolves": 133,
+   "enemy_wolves": 123,
+   "enemy_gromp": 123,
+   "own_gromp": 111,
+   "enemy_raptors": 97,
+   "own_red": 95,
+   "scuttle_top": 76,
+   "enemy_blue": 75,
+   "enemy_red": 69,
+   "own_blue": 68,
+   "scuttle_bot": 58,
+   "own_raptors": 15
+  },
+  "own_red": {
+   "lane_top": 188,
+   "lane_mid": 188,
+   "lane_bot": 188,
+   "base": 188,
+   "own_krugs": 130,
+   "enemy_krugs": 103,
+   "enemy_gromp": 94,
+   "own_wolves": 90,
+   "own_gromp": 85,
+   "enemy_wolves": 79,
+   "enemy_raptors": 69,
+   "enemy_blue": 61,
+   "own_raptors": 58,
+   "scuttle_top": 56,
+   "enemy_red": 52,
+   "own_blue": 42,
+   "scuttle_bot": 26,
+   "own_red": 12
+  },
+  "own_wolves": {
+   "lane_top": 292,
+   "lane_mid": 292,
+   "lane_bot": 292,
+   "base": 292,
+   "own_gromp": 155,
+   "enemy_krugs": 131,
+   "own_krugs": 118,
+   "enemy_wolves": 118,
+   "own_raptors": 114,
+   "enemy_gromp": 114,
+   "enemy_raptors": 110,
+   "own_blue": 71,
+   "enemy_red": 69,
+   "enemy_blue": 68,
+   "own_red": 63,
+   "scuttle_top": 62,
+   "scuttle_bot": 60,
+   "own_wolves": 13
+  },
+  "scuttle_bot": {
+   "lane_top": 63,
+   "lane_mid": 63,
+   "lane_bot": 63,
+   "base": 63,
+   "own_krugs": 35,
+   "enemy_krugs": 29,
+   "enemy_raptors": 28,
+   "own_gromp": 26,
+   "own_raptors": 24,
+   "enemy_gromp": 22,
+   "scuttle_top": 20,
+   "enemy_wolves": 20,
+   "own_wolves": 18,
+   "own_red": 17,
+   "enemy_red": 13,
+   "enemy_blue": 8,
+   "own_blue": 7
+  },
+  "scuttle_top": {
+   "lane_top": 64,
+   "lane_mid": 64,
+   "lane_bot": 64,
+   "base": 64,
+   "own_gromp": 40,
+   "own_wolves": 30,
+   "own_raptors": 29,
+   "enemy_gromp": 28,
+   "own_krugs": 27,
+   "enemy_wolves": 24,
+   "enemy_raptors": 20,
+   "scuttle_bot": 20,
+   "enemy_krugs": 19,
+   "enemy_blue": 16,
+   "own_blue": 14,
+   "own_red": 14,
+   "enemy_red": 8
+  }
+ },
+ "others_per_s": {
+  "camp": 0.00189,
+  "scuttle": 0.00724,
+  "owner_camp": 0.00913
+ },
+ "fountain": {
+  "100": [
+   394,
+   461
+  ],
+  "200": [
+   14340,
+   14391
+  ]
+ }
+}

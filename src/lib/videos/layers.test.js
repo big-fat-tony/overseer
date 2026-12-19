@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { bracketState, bracketStyle, jungleMark, castsAt, castFade, statsLine, playerAt, available, DEFAULT_LAYERS, LAYERS } from "./overlay.js"
+import { bracketState, bracketStyle, jungleMark, campsAt, campMarks, castsAt, castFade, statsLine, playerAt, available, DEFAULT_LAYERS, LAYERS } from "./overlay.js"
 import { createLive, applyMessage, liveOverlay, ratesText } from "./live.js"
 
 const bar = [100, 50, 170, 56]
@@ -90,5 +90,51 @@ describe("live jungle and casts", () => {
         const live = createLive()
         applyMessage(live, { type: "status", state: "analysing", fps: 30, rates: { minions: 15, jungle: 5 } })
         expect(ratesText(live)).toBe("30 fps · minions 15 Hz · jungle 5 Hz")
+    })
+})
+
+describe("jungle camps route and hints", () => {
+    it("draws his route from the camps he took to where he is, and passes the missed-Tab hint", () => {
+        const m = campMarks({ t0: 0, camps: [], jungler: { champion: "Ekko", pos: [5, 5], p: 0.6 },
+            route: [{ id: "b_blue", p: 0.9, pos: [1, 1] }, { id: "b_gromp", p: 0.7, pos: [2, 2] }], tab_hint: "Ekko showed at 2:40" }, 0)
+        expect(m.route.points).toEqual([[1, 1], [2, 2], [5, 5]])
+        expect(m.route.alpha).toBeCloseTo(0.7)
+        expect(m.hint).toBe("Ekko showed at 2:40")
+        expect(campMarks({ t0: 0, camps: [] }, 0).route).toBeNull()
+    })
+})
+
+describe("jungle camps", () => {
+    const span = (t0, extra = {}) => ({
+        id: 2000000000 + t0, kind: "camps", t0, t1: t0 + 1.05,
+        camps: [{ id: "r_blue", pos: [1700, 900], text: "1:40", alpha: 0.8 }, { id: "r_red", pos: [1800, 950], text: "up", alpha: 0.9 },
+            { id: "r_gromp", pos: [1750, 920], text: "up?", alpha: 0.4 }],
+        jungler: { champion: "Ekko", pos: [1720, 910], place: "r_wolves", p: 0.55 },
+        next: [{ label: "lane_bot", p: 0.4, pos: [1900, 1050] }, { label: "base", p: 0.3, pos: null }],
+        ...extra,
+    })
+    it("picks the newest camps span covering the second, ignoring the jungle layer's own", () => {
+        const spans = [{ id: 1, t0: 0, t1: 100 }, span(10), span(11)]
+        expect(campsAt(spans, 11.5).t0).toBe(11)
+        expect(campsAt(spans, 10.5).t0).toBe(10)
+        expect(campsAt(spans, 30)).toBe(null)
+    })
+    it("counts timers down within the span and marks the jungler and his next target", () => {
+        const m = campMarks(span(10), 10.6)
+        expect(m.camps.map((c) => c.text)).toEqual(["1:40", "up", "up?"])
+        expect(campMarks(span(10), 11.02).camps[0].text).toBe("1:39")
+        expect(m.camps[1].up).toBe(true)
+        expect(m.jungler.label).toBe("Ekko 55%")
+        expect(m.next.to).toEqual([1900, 1050])
+        expect(m.next.label).toBe("40%")
+        expect(campMarks(null, 1)).toBe(null)
+        expect(campMarks(span(10, { jungler: null }), 10).next).toBe(null)
+    })
+    it("is a layer that live analysis offers", () => {
+        expect(LAYERS.map((l) => l.id)).toContain("camps")
+        expect(DEFAULT_LAYERS.camps).toBe(true)
+        expect(available({ live: true }).camps).toBe(true)
+        expect(available({ jungle: [span(1)] }).camps).toBe(true)
+        expect(available({ jungle: [{ id: 1, t0: 0, t1: 1 }] }).camps).toBe(false)
     })
 })

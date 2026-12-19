@@ -7,7 +7,7 @@
     import { convertFileSrc } from "@tauri-apps/api/core"
     import { emit, listen } from "@tauri-apps/api/event"
     import { getCurrentWindow } from "@tauri-apps/api/window"
-    import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink, ListVideo, NotebookText, Layers, Radius, Zap, TriangleAlert, Trees, Waves, List, Crosshair, Radar, Tag, Target, Hourglass, Anchor, Gauge } from "@lucide/svelte"
+    import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink, ListVideo, NotebookText, Layers, Radius, Zap, TriangleAlert, Trees, Waves, List, Crosshair, Radar, Tag, Target, Hourglass, Anchor, Gauge, Tent } from "@lucide/svelte"
     import { allowVideo, hudCardsFor, youtubeVideoSource, reviewOverlay, liveOverlayStart, liveOverlaySend, liveOverlayStop } from "$lib/commands.js"
     import ReviewOverlay from "$lib/components/ReviewOverlay.svelte"
     import { LAYERS, loadLayers, saveLayers, parseOverlay, available } from "$lib/videos/overlay.js"
@@ -41,7 +41,7 @@
     let layers = { ...loadLayers(), live: loadLiveAuto() }
     let showLayers = false
     $: has = ((a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] || b[k]])))(available(overlay), available(layers.live ? liveData : null))
-    const LAYER_ICONS = { ranges: Radius, abilities: Zap, warnings: TriangleAlert, jungle: Trees, waves: Waves, legend: List, lasthits: Crosshair, hitnow: Target, diesnext: Hourglass, hooks: Anchor, miniontypes: Tag, playerstats: Gauge }
+    const LAYER_ICONS = { ranges: Radius, abilities: Zap, warnings: TriangleAlert, jungle: Trees, camps: Tent, waves: Waves, legend: List, lasthits: Crosshair, hitnow: Target, diesnext: Hourglass, hooks: Anchor, miniontypes: Tag, playerstats: Gauge }
     function setLayer(/** @type {string} */ id, /** @type {boolean} */ on) {
         layers = { ...layers, [id]: on }
         saveLayers(layers)

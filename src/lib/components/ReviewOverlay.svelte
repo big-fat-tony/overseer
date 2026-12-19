@@ -7,9 +7,12 @@
     import { onMount, onDestroy } from "svelte"
     import {
         unitsAt, spanAt, spansAt, pictureRect, toDisplay, ellipseToDisplay, ringStyle, abilityStyle, abilityIconUrl, TEAM_COLORS,
-        bracketStyle, bracketPaths, floatStyle, bracketState, jungleMark, castsAt, castFade, statsLine, playerAt,
+        bracketStyle, bracketPaths, floatStyle, bracketState, jungleMark, campsAt, campMarks, castsAt, castFade, statsLine, playerAt,
     } from "$lib/videos/overlay.js"
     import { pickSource } from "$lib/videos/live.js"
+
+    /** live analysis: how long the last units stay up when the analysis trails the video (s) */
+    const LIVE_HOLD_S = 1.5
 
     /** the parsed overlay file */
     /** @type {any} */
@@ -106,7 +109,7 @@
         const k = rect.h / 1440
         const ui = Math.max(k, 0.4)
         const P = (/** @type {number[]} */ p) => toDisplay(p, rect, source)
-        const units = unitsAt(cur.frames, t)
+        const units = unitsAt(cur.frames, t, cur.live ? LIVE_HOLD_S : 0)
         // only on the picture, never on the black bars or the video's controls below it
         ctx.save()
         ctx.beginPath()
@@ -118,6 +121,7 @@
         if (layers.abilities) drawRows(ctx, units, t, P, ui)
         if (layers.warnings) drawFlags(ctx, t, P, ui, rect)
         if (layers.jungle && cur.jungle) drawJungle(ctx, cur.jungle, t, P, ui, rect)
+        if (layers.camps && cur.jungle) drawCamps(ctx, cur.jungle, t, P, ui)
         if (layers.hooks && cur.casts) drawCasts(ctx, cur.casts, units, t, P, ui, rect)
         if (layers.playerstats) drawStats(ctx, t, P, ui)
         if (layers.waves && cur.waves) drawSpans(ctx, cur.waves, t, P, ui, rect, "Wave")
@@ -137,6 +141,22 @@
 
     function drawRings(/** @type {CanvasRenderingContext2D} */ ctx, /** @type {any[]} */ units, /** @type {any} */ rect, /** @type {any} */ source, /** @type {number} */ ui) {
         for (const u of units) {
+            if (u.team === "unknown" && u.box) {
+                // a champion whose team can't be read (its health bar is off screen): a neutral box
+                const [x0, y0] = toDisplay([u.box[0], u.box[1]], rect, source)
+                const [x1, y1] = toDisplay([u.box[2], u.box[3]], rect, source)
+                ctx.globalAlpha = 0.8
+                ctx.strokeStyle = TEAM_COLORS.unknown
+                ctx.lineWidth = Math.max(1, 2 * ui)
+                ctx.setLineDash([6 * ui, 4 * ui])
+                ctx.strokeRect(x0, y0, x1 - x0, y1 - y0)
+                ctx.setLineDash([])
+                ctx.globalAlpha = 1
+                ctx.textBaseline = "alphabetic"
+                ctx.textAlign = "left"
+                text(ctx, "?", x0, y1 + 28 * ui, TEAM_COLORS.unknown, 26 * ui)
+                continue
+            }
             if (!u.ring) continue
             const e = ellipseToDisplay(u.ring, rect, source)
             const st = ringStyle(u.state, u.team)
@@ -403,6 +423,77 @@
                 y += 34 * ui
             }
         }
+    }
+
+    /** Jungle camps: on the video's minimap, each of the enemy jungler's camps with its respawn timer
+     *  ("1:40"; "up?" when unsure; a dot when up), faded by confidence; his likely spot (red ring, with how
+     *  sure) and a dashed line to his likeliest next target */
+    function drawCamps(/** @type {CanvasRenderingContext2D} */ ctx, /** @type {any[]} */ spans, /** @type {number} */ t, /** @type {(p: number[]) => number[]} */ P, /** @type {number} */ ui) {
+        const m = campMarks(campsAt(spans, t), t)
+        if (!m) return
+        const px = Math.max(9, 15 * ui)
+        ctx.save()
+        ctx.textAlign = "center"
+        ctx.textBaseline = "middle"
+        for (const c of m.camps) {
+            if (!c.pos) continue
+            const [x, y] = P(c.pos)
+            ctx.globalAlpha = c.alpha
+            if (c.up) {
+                ctx.fillStyle = "#7bd88f"
+                ctx.beginPath()
+                ctx.arc(x, y, Math.max(2, 4 * ui), 0, Math.PI * 2)
+                ctx.fill()
+            } else {
+                text(ctx, c.text, x, y, c.text === "up?" ? "#ffc828" : "#ffffff", px, 700)
+            }
+        }
+        if (m.route) {
+            // his guessed route through the camps (solid, faded by how sure)
+            ctx.globalAlpha = m.route.alpha
+            ctx.strokeStyle = "#ff9b8f"
+            ctx.lineWidth = Math.max(1, 2 * ui)
+            ctx.beginPath()
+            m.route.points.forEach((/** @type {number[]} */ p, /** @type {number} */ i) => {
+                const [x, y] = P(p)
+                if (i === 0) ctx.moveTo(x, y)
+                else ctx.lineTo(x, y)
+            })
+            ctx.stroke()
+        }
+        if (m.next) {
+            const [x0, y0] = P(m.next.from)
+            const [x1, y1] = P(m.next.to)
+            ctx.globalAlpha = m.next.alpha
+            ctx.strokeStyle = "#ff6b5b"
+            ctx.lineWidth = Math.max(1, 2 * ui)
+            ctx.setLineDash([5 * ui, 4 * ui])
+            ctx.beginPath()
+            ctx.moveTo(x0, y0)
+            ctx.lineTo(x1, y1)
+            ctx.stroke()
+            ctx.setLineDash([])
+            text(ctx, m.next.label, (x0 + x1) / 2, (y0 + y1) / 2 - px * 0.8, "#ff6b5b", px * 0.85, 600)
+        }
+        if (m.jungler) {
+            const [x, y] = P(m.jungler.pos)
+            ctx.globalAlpha = m.jungler.alpha
+            ctx.strokeStyle = "#ff3c3c"
+            ctx.lineWidth = Math.max(2, 3 * ui)
+            ctx.beginPath()
+            ctx.arc(x, y, Math.max(6, 13 * ui), 0, Math.PI * 2)
+            ctx.stroke()
+            text(ctx, m.jungler.label, x, y - Math.max(6, 13 * ui) - px * 0.7, "#ff3c3c", px * 0.9, 600)
+        }
+        if (m.hint && m.camps[0]?.pos) {
+            // a missed Tab (from the replay): above the minimap
+            const ys = m.camps.map((c) => P(c.pos)[1])
+            const xs = m.camps.map((c) => P(c.pos)[0])
+            ctx.globalAlpha = 1
+            ctx.textAlign = "right"
+            text(ctx, m.hint, Math.max(...xs), Math.min(...ys) - px * 3, "#ffc828", px, 700)
+        }
+        ctx.restore()
     }
 
     /** Hooks: a cast seen on video, at its caster (a ring that fades) with the ability's name */

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { createLive, applyMessage, liveOverlay, pickSource, needsRestart, statusText, covers, liveWanted, loadLiveAuto, saveLiveAuto } from "./live.js"
+import { createLive, applyMessage, liveOverlay, pickSource, needsRestart, statusText, covers, liveWanted, loadLiveAuto, saveLiveAuto, BEHIND_S } from "./live.js"
 import { bracketStyle, bracketPaths, floatStyle, unitsAt, available } from "./overlay.js"
 
 const hello = { type: "hello", version: 1, source: { w: 2560, h: 1440 }, ddragon: { version: "16.24.1" }, legend: [], producer: { device: "cuda" } }
@@ -148,5 +148,22 @@ describe("live auto-start", () => {
         expect(loadLiveAuto(storage)).toBe(false)
         saveLiveAuto(true, storage)
         expect(loadLiveAuto(storage)).toBe(true)
+    })
+})
+
+describe("live analysis trailing the video", () => {
+    it("says behind only past the slack, not for jitter around level", () => {
+        const live = createLive()
+        live.status = { state: "analysing", fps: 40, t: 10, lead: -0.4 }
+        expect(statusText(live)).toBe("analysing")
+        live.status.lead = -(BEHIND_S + 0.5)
+        expect(statusText(live)).toBe("behind")
+    })
+
+    it("holds the last units a moment past the data's end when asked", () => {
+        const frames = [{ t: 1, units: [{ id: 1, name: "Ashe" }] }]
+        expect(unitsAt(frames, 2)).toEqual([])
+        expect(unitsAt(frames, 2, 1.5)).toHaveLength(1)
+        expect(unitsAt(frames, 3, 1.5)).toEqual([])
     })
 })

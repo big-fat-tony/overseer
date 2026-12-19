@@ -519,6 +519,8 @@ mod tests {
             placement: None,
             game_start_s: None,
             queue_id: None,
+            game_id: None,
+            replay: None,
             started_at: "2026-12-14T20:31:05+01:00".into(),
             duration_s: 1872.4,
             chapters: vec![

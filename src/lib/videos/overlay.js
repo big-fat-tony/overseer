@@ -8,6 +8,7 @@ export const LAYERS = [
     { id: "abilities", label: "Key abilities", help: "Enemy ability icons with cooldowns" },
     { id: "warnings", label: "Warnings", help: "In hook range, free autos, stepped in" },
     { id: "jungle", label: "Jungle", help: "The enemy jungler's last sighting on the minimap, how far he could have walked since, and a warning while he could be near" },
+    { id: "camps", label: "Jungle camps", help: "The enemy jungler's camps on the minimap: respawn timers (faded when unsure), where he likely is and his likely next target" },
     { id: "waves", label: "Waves", help: "Minion waves" },
     { id: "legend", label: "Legend", help: "What the ring colours mean" },
     { id: "hitnow", label: "Hit now", help: "White brackets: an auto started now lands and kills (exact damage from your level and items)" },
@@ -18,7 +19,7 @@ export const LAYERS = [
     { id: "playerstats", label: "Player stats", help: "Debug: your level, AD, attack speed and crit as read from the HUD" },
 ]
 
-export const DEFAULT_LAYERS = { on: true, ranges: true, abilities: true, warnings: true, jungle: true, waves: true, legend: true, lasthits: true, hitnow: true, diesnext: true, hooks: true, miniontypes: false, playerstats: false, live: false }
+export const DEFAULT_LAYERS = { on: true, ranges: true, abilities: true, warnings: true, jungle: true, camps: true, waves: true, legend: true, lasthits: true, hitnow: true, diesnext: true, hooks: true, miniontypes: false, playerstats: false, live: false }
 const LAYERS_KEY = "player.overlayLayers"
 
 /** the layer switches as the user left them */
@@ -122,6 +123,7 @@ export function available(/** @type {any} */ o) {
         abilities: !!o?.ability_rows?.length,
         warnings: !!o?.flags?.length,
         jungle: !!o?.live || !!(Array.isArray(o?.jungle) ? o.jungle.length : o?.jungle),
+        camps: !!o?.live || (Array.isArray(o?.jungle) && o.jungle.some((/** @type {any} */ s) => s.kind === "camps")),
         waves: !!(Array.isArray(o?.waves) ? o.waves.length : o?.waves),
         legend: !!o?.legend?.length,
         lasthits: hasMinions(o),
@@ -162,17 +164,19 @@ export const MAX_GAP_S = 0.5
  * The units (champions with their rings) at second `t`, positions interpolated between the data
  * frames either side, matched by track id. A unit in only one of the two frames shows while
  * `t` is nearer that frame. Nothing outside the data's span.
+ * `hold` (live analysis) keeps the last units that long past the data's end or into a hole, so a
+ * brief lag behind the playhead doesn't blank them.
  * @param {any[]} frames
  * @param {number} t
  */
-export function unitsAt(frames, t) {
+export function unitsAt(frames, t, hold = 0) {
     const i = frameIndex(frames, t)
     if (i < 0) return []
     const a = frames[i]
     const b = frames[i + 1]
-    if (!b) return t - a.t <= MAX_GAP_S ? a.units : []
+    if (!b) return t - a.t <= Math.max(MAX_GAP_S, hold) ? a.units : []
     const span = b.t - a.t
-    if (span > MAX_GAP_S) return t - a.t <= MAX_GAP_S / 2 ? a.units : []
+    if (span > MAX_GAP_S) return t - a.t <= Math.max(MAX_GAP_S / 2, hold) ? a.units : []
     const k = span > 0 ? (t - a.t) / span : 0
     const byId = new Map(b.units.map((/** @type {any} */ u) => [u.id, u]))
     const out = []
@@ -268,7 +272,7 @@ export const RING_COLORS = {
     danger: "#ff8c00",
     hook: "#ff3cdc",
 }
-export const TEAM_COLORS = { self: "#ebebeb", ally: "#78bee6", enemy: "#c83c3c" }
+export const TEAM_COLORS = { self: "#ebebeb", ally: "#78bee6", enemy: "#c83c3c", unknown: "#9aa0a6" }
 
 /** How a ring is drawn: its colour, width (source px at 1440p) and opacity. */
 export function ringStyle(/** @type {string | null | undefined} */ state, /** @type {string} */ team) {
@@ -406,6 +410,53 @@ export function jungleMark(s, t) {
     const radius = s.pos && s.r0 != null && age != null ? s.r0 + (s.grow ?? 0) * age : null
     const label = s.champion && age != null ? (age < 1 ? s.champion : `${s.champion} ${Math.round(age)}s`) : ""
     return { pos: s.pos ?? null, radius, label, warn: s.warn ? (s.text ?? "") : "", color: s.color ?? "#ffc828" }
+}
+
+// Jungle camps layer (live; Overseer's camp tracker, src-tauri application/jungle_camps_live.rs): "camps"
+// spans in the jungle list, one a second, with the enemy jungler's camps (`pos` source px, `text` "1:40" /
+// "up" / "up?", `alpha` = confidence), his likely place (`jungler`) and next targets (`next`, with p).
+
+/**
+ * The camps span to draw at `t` (the newest covering it), or null.
+ * @param {any[]} spans
+ * @param {number} t
+ */
+export function campsAt(spans, t) {
+    let best = null
+    for (const s of spans ?? []) {
+        if (s?.kind === "camps" && s.t0 <= t && t < s.t1 && (!best || s.t0 > best.t0)) best = s
+    }
+    return best
+}
+
+/**
+ * What a camps span draws: timer labels per camp, the jungler's marker, and his likeliest next target
+ * (a line to it, when it's on the map). Timers count down within the span.
+ * @param {any} s
+ * @param {number} t
+ */
+export function campMarks(s, t) {
+    if (!s) return null
+    const dt = Math.max(0, t - s.t0)
+    const tick = (/** @type {string} */ text) => {
+        const m = /^(\d+):(\d\d)$/.exec(text ?? "")
+        if (!m) return text ?? ""
+        const left = Math.max(0, Number(m[1]) * 60 + Number(m[2]) - Math.floor(dt))
+        return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`
+    }
+    const camps = (s.camps ?? []).map((/** @type {any} */ c) => ({
+        pos: c.pos, text: tick(c.text), alpha: Math.max(0.15, Math.min(1, c.alpha ?? 1)), up: c.text === "up",
+    }))
+    const j = s.jungler
+    const jungler = j?.pos ? { pos: j.pos, label: `${j.champion ?? "Jungler"} ${Math.round((j.p ?? 0) * 100)}%`, alpha: Math.max(0.3, Math.min(1, j.p ?? 0)) } : null
+    const n = (s.next ?? []).find((/** @type {any} */ x) => x.pos)
+    const next = n && jungler ? { from: jungler.pos, to: n.pos, label: `${Math.round(n.p * 100)}%`, alpha: Math.max(0.3, Math.min(1, n.p * 1.5)) } : null
+    // his likely route: the camps he probably took lately, oldest first, then where he is
+    const steps = (s.route ?? []).filter((/** @type {any} */ r) => r.pos)
+    const route = steps.length && jungler
+        ? { points: [...steps.map((/** @type {any} */ r) => r.pos), jungler.pos], alpha: Math.max(0.3, Math.min(1, Math.min(...steps.map((/** @type {any} */ r) => r.p)))) }
+        : null
+    return { camps, jungler, next, route, hint: s.tab_hint ?? null }
 }
 
 /** the hook marks at `t`: casts seen within their span, newest first */

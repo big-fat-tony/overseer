@@ -181,6 +181,13 @@ async function copyBuild() {
     if (!fs.existsSync(libobs) && fs.existsSync(path.join(BUILD, "libobs"))) {
         fs.cpSync(path.join(BUILD, "libobs"), libobs, { recursive: true });
     }
+    // the live overlay's ONNX Runtime loads its GPU providers from beside the exe (ort copies them
+    // into the build folder); refresh them when a build brings new ones
+    for (const f of fs.readdirSync(BUILD).filter(f => /^(onnxruntime_providers_(shared|cuda)|DirectML)\.dll$/i.test(f))) {
+        const from = path.join(BUILD, f);
+        const to = path.join(RUN, f);
+        if (!fs.existsSync(to) || fs.statSync(to).size !== fs.statSync(from).size) await copyWhenFree(from, to);
+    }
     // Whisper built for the GPU loads CUDA's runtime: put it beside the exe, so the app starts
     // whatever PATH it was started with
     for (const f of cudaDlls()) {

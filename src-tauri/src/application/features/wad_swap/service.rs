@@ -623,13 +623,7 @@ impl WadSwapService {
             let final_dir = Self::final_dir(&self.config.lock().unwrap().clone());
             let (alias, numbers) = (alias.clone(), numbers.clone());
             tokio::task::spawn_blocking(move || {
-                numbers
-                    .iter()
-                    .filter_map(|&n| {
-                        let g = generate::skin_gears(&final_dir, &alias, n).ok()?;
-                        (!g.is_empty()).then_some((n, g))
-                    })
-                    .collect::<HashMap<u32, Vec<String>>>()
+                generate::skins_gears(&final_dir, &alias, &numbers).unwrap_or_default()
             })
             .await
             .unwrap_or_default()

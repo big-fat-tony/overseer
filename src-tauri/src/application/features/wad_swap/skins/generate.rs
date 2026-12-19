@@ -238,19 +238,40 @@ fn submesh_names(wad: &Path, toc: &Toc, skn_path: Option<String>) -> HashMap<u32
 
 /// The gears skin `n` of `champion` has, by name, in the game's order (empty: none).
 pub fn skin_gears(final_dir: &Path, champion: &str, n: u32) -> Result<Vec<String>> {
+    Ok(skins_gears(final_dir, champion, &[n])?
+        .remove(&n)
+        .unwrap_or_default())
+}
+
+/// The gears of each of `numbers` that has any, reading the champion's WAD once.
+pub fn skins_gears(
+    final_dir: &Path,
+    champion: &str,
+    numbers: &[u32],
+) -> Result<HashMap<u32, Vec<String>>> {
     let wad = champion_wad(final_dir, champion)?;
     let toc = toc_of_file(&wad)?;
     let wad_name = wad.file_name().unwrap().to_string_lossy().into_owned();
     let champion = wad_name.split('.').next().unwrap_or(champion).to_string();
-    let Some(slot) = toc.get(&skin_bin_hash(&champion, n)) else {
+    Ok(numbers
+        .iter()
+        .filter_map(|&n| {
+            let g = gears_in(&wad, &toc, &champion, n).ok()?;
+            (!g.is_empty()).then_some((n, g))
+        })
+        .collect())
+}
+
+fn gears_in(wad: &Path, toc: &Toc, champion: &str, n: u32) -> Result<Vec<String>> {
+    let Some(slot) = toc.get(&skin_bin_hash(champion, n)) else {
         return Ok(Vec::new());
     };
-    let skin_n = decompress(&read_slot(&wad, slot)?)?;
+    let skin_n = decompress(&read_slot(wad, slot)?)?;
     if u32_list(&skin_n, "mGearSkinUpgrades", 0x84).is_none() {
         return Ok(Vec::new());
     }
-    let bins = skin_and_deps(&wad, &toc, &skin_n);
-    let names = submesh_names(&wad, &toc, string_field(&skin_n, "simpleSkin"));
+    let bins = skin_and_deps(wad, toc, &skin_n);
+    let names = submesh_names(wad, toc, string_field(&skin_n, "simpleSkin"));
     Ok(gears_of(&bins, &skin_n, &names)
         .into_iter()
         .map(|(_, n)| n)

@@ -79,7 +79,20 @@
         !!chromasOf[id]?.length || !!skins.find((s) => s.id === id)?.gears?.length
 
     /** "Gun2025" -> "Gun 2025" */
-    const gearLabel = (/** @type {string} */ name) => name.replace(/([A-Za-z])(\d)/, "$1 $2").replace(/_/g, " ")
+    /** A gear's name as a label: the champion's name off the front ("LuxFire" -> "Fire"), a space
+     *  before a number ("Gun2025" -> "Gun 2025") */
+    const gearLabel = (/** @type {string} */ name) => {
+        const key = champion.replace(/[^A-Za-z]/g, "")
+        const rest = key && name.toLowerCase().startsWith(key.toLowerCase()) && name.length > key.length ? name.slice(key.length) : name
+        return rest.replace(/([A-Za-z])(\d)/, "$1 $2").replace(/_/g, " ")
+    }
+    // a tint for gears named after an element (Elementalist Lux's forms)
+    const ELEMENTS = /** @type {[RegExp, string][]} */ ([
+        [/fire/i, "#ff5a1f"], [/magma/i, "#c2410c"], [/water/i, "#1e90ff"], [/ice/i, "#9be7ff"],
+        [/air/i, "#e2e8f0"], [/storm/i, "#7c5cff"], [/nature/i, "#2fbf4a"], [/dark/i, "#6b21a8"],
+        [/mystic/i, "#d946ef"], [/light|base/i, "#ffd34d"],
+    ])
+    const gearTint = (/** @type {string} */ name) => ELEMENTS.find(([re]) => re.test(name))?.[1] ?? null
 
     function pickSkin(/** @type {number} */ id) {
         opened = hasPanel(id) ? id : 0
@@ -151,19 +164,24 @@
                     {@const gs = gearSkin(s.id)}
                     <div class="chromas">
                         {#if gs?.gears?.length}
-                            <span class="eyebrow">Gear</span>
-                            <div class="segmented gears" role="group" aria-label="{gs.name} gear">
+                            <span class="eyebrow">{gs.name} gear</span>
+                            <div class="chroma-row" role="radiogroup" aria-label="{gs.name} gear">
                                 {#each gs.gears as g, i}
-                                    <button aria-pressed={gear === i}
+                                    {@const tint = gearTint(g)}
+                                    <button class="chroma" class:on={gear === i} role="radio" aria-checked={gear === i}
+                                            title="{gearLabel(g)}: the gear {champion} starts the game with"
                                             on:click={() => {
                                                 if (chosenCard !== s.id) choose(s.id)
                                                 dispatch("gear", i)
                                             }}>
-                                        <Crosshair size={14} aria-hidden="true" />{gearLabel(g)}
+                                        <span class="chroma-art gear-art" style="background-image: url({loadingUrl(champion, s.id % 1000)}); {tint ? `--tint: ${tint}` : ''}">
+                                            {#if !tint}<span class="gear-icon"><Crosshair size={20} strokeWidth={1.75} aria-hidden="true" /></span>{/if}
+                                            {#if gear === i}<span class="tick"><Check size={12} strokeWidth={2.5} aria-hidden="true" /></span>{/if}
+                                        </span>
+                                        <span class="chroma-name truncate">{gearLabel(g)}</span>
                                     </button>
                                 {/each}
                             </div>
-                            <span class="field-help">Built into the skin before the game. The game's own gear choice comes from the server, which sees the default skin.</span>
                         {/if}
                         {#if chromas.length}
                         <span class="eyebrow">{s.name} chromas</span>
@@ -309,13 +327,33 @@
         border-radius: var(--radius);
         background: var(--surface);
     }
-    .gears {
-        align-self: flex-start;
+    /* a gear: the skin's art, washed in its element's colour, or a gear mark */
+    .gear-art {
+        background-position: center 20%;
+        display: grid;
+        place-items: center;
     }
-    .gears button {
-        display: inline-flex;
-        align-items: center;
-        gap: var(--sp-1);
+    .gear-art::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        background: linear-gradient(180deg, transparent 20%, color-mix(in srgb, var(--tint, var(--bg)) 70%, transparent));
+        mix-blend-mode: normal;
+    }
+    .gear-icon {
+        position: relative;
+        z-index: 1;
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border-radius: var(--radius-full);
+        background: color-mix(in srgb, var(--bg) 70%, transparent);
+        color: var(--text);
+    }
+    .gear-art .tick {
+        z-index: 1;
     }
     .chroma-row {
         display: flex;

@@ -31,8 +31,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+# Recording is Windows-only (libobs ships as Windows libraries and captures the game window).
 # The recorder runs libobs in its own process (extprocess_recorder.exe); build-helper copies
 # libobs and that exe into target/libobs, which tauri.conf.json bundles next to overseer.exe.
+[target.'cfg(windows)'.build-dependencies]
 libobs-recorder = { git = "https://github.com/big-fat-tony/libobs-recorder.git", rev = "fc85edafa0d428b84d3a313d44517899ca0fff2e", artifact = "bin:extprocess_recorder" }
 build-helper = { git = "https://github.com/big-fat-tony/libobs-recorder.git", rev = "fc85edafa0d428b84d3a313d44517899ca0fff2e" }
 
@@ -59,7 +62,6 @@ serde = { version = "1.0.228", features = ["derive"] }
 async-trait = "0.1.89"
 tauri-plugin-store = "2.4.1"
 tauri-plugin-dialog = "2"
-libobs-recorder = { git = "https://github.com/big-fat-tony/libobs-recorder.git", rev = "fc85edafa0d428b84d3a313d44517899ca0fff2e" }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 # YouTube uploads: the refresh token lives in the Windows Credential Manager; PKCE needs sha2 + rand
 keyring = { version = "3", features = ["windows-native"] }
@@ -69,8 +71,13 @@ whisper-rs = "0.16.0"
 # Live review overlay (application/features/live): the vision models as ONNX on the GPU (CUDA,
 # CPU fallback); the FFT is the camera-pan estimate (OpenCV's phaseCorrelate)
 overseer-live = { path = "crates/live" }
+# Skins: League's WAD archives (zstd, XXH3/XXH64)
+zstd = "0.13"
+xxhash-rust = { version = "0.8", features = ["xxh3", "xxh64"] }
+regex = "1"
 
 [target.'cfg(windows)'.dependencies]
+libobs-recorder = { git = "https://github.com/big-fat-tony/libobs-recorder.git", rev = "fc85edafa0d428b84d3a313d44517899ca0fff2e" }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

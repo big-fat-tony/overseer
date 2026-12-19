@@ -31,3 +31,15 @@ export function splashUrl(name) {
     const key = championKey(name)
     return key ? `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${key}_0.jpg` : ""
 }
+
+/** A skin's loading-screen art (portrait), by skin number (skin id % 1000; 0 is the default). */
+export function loadingUrl(name, num = 0) {
+    const key = championKey(name)
+    return key ? `https://ddragon.leagueoflegends.com/cdn/img/champion/loading/${key}_${num}.jpg` : ""
+}
+
+/** A skin's splash art, by skin number. */
+export function skinSplashUrl(name, num = 0) {
+    const key = championKey(name)
+    return key ? `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${key}_${num}.jpg` : ""
+}

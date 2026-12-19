@@ -9,10 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
-use libobs_recorder::settings::{
-    AudioSource, Framerate, RateControl, RecorderSettings, Resolution, Window,
-};
-use libobs_recorder::Recorder as ObsRecorder;
 use tokio::time::sleep;
 
 use super::chapters::{self, Roster};
@@ -21,7 +17,7 @@ use super::game_info;
 use super::replay;
 use super::status::RecorderStatus;
 use crate::adapters::outbound::ffmpeg_chapter_writer::embed_chapters;
-use crate::adapters::outbound::game_window::{self, WINDOW_CLASS, WINDOW_PROCESS, WINDOW_TITLE};
+use crate::adapters::outbound::game_window;
 use crate::adapters::outbound::live_client_api::LiveClientApi;
 use crate::domain::ports::LcuApiPort;
 
@@ -223,19 +219,7 @@ async fn record_game(
     let path = unique_path(&cfg.folder, &name);
 
     let (out_w, out_h) = cfg.output_size(width, height);
-    let mut settings = RecorderSettings::new(
-        Window::new(
-            WINDOW_TITLE,
-            Some(WINDOW_CLASS.into()),
-            Some(WINDOW_PROCESS.into()),
-        ),
-        Resolution::new(width, height),
-        Resolution::new(out_w, out_h),
-        &path,
-    );
-    settings.set_framerate(Framerate::new(cfg.fps, 1));
-    settings.set_rate_control(RateControl::CQP(cfg.cqp()));
-    settings.set_audio_source(AudioSource::APPLICATION);
+    let settings = obs::settings(cfg, (width, height), (out_w, out_h), &path);
     log::info!(
         "recorder: {width}x{height} -> {out_w}x{out_h} @ {} fps, CQP {}, {}",
         cfg.fps,
@@ -245,7 +229,7 @@ async fn record_game(
 
     // "recording" from here, so closing overseer waits for this game to be saved
     status.recording(&path);
-    let recorder = tokio::task::spawn_blocking(move || start_recorder(settings)).await??;
+    let recorder = tokio::task::spawn_blocking(move || obs::start(settings)).await??;
     let started = Instant::now();
     let started_at = chrono::Local::now().to_rfc3339();
     // the game clock read during the loading screen means nothing, so it is sampled all game
@@ -288,7 +272,7 @@ async fn record_game(
 
     let duration = started.elapsed().as_secs_f64();
     status.saving(&path);
-    tokio::task::spawn_blocking(move || stop_recorder(recorder)).await?;
+    tokio::task::spawn_blocking(move || obs::stop(recorder)).await?;
 
     if !path.exists() {
         bail!("the recorder wrote no file at {}", path.display());
@@ -327,46 +311,106 @@ async fn wait_for_window_size(stop: &StopSignal) -> Result<(u32, u32)> {
     bail!("could not read the game window's size (minimized?)")
 }
 
-fn start_recorder(settings: RecorderSettings) -> Result<ObsRecorder> {
-    let exe = std::env::current_exe()?
-        .parent()
-        .ok_or_else(|| anyhow!("overseer.exe has no folder"))?
-        .join("libobs")
-        .join("extprocess_recorder.exe");
-    if !exe.exists() {
-        bail!(
-            "{} is missing; rebuild overseer so libobs is copied next to it",
-            exe.display()
+/// libobs, which records the game window: Windows only.
+#[cfg(windows)]
+mod obs {
+    use std::path::Path;
+
+    use anyhow::{anyhow, bail, Result};
+    use libobs_recorder::settings::{
+        AudioSource, Framerate, RateControl, RecorderSettings, Resolution, Window,
+    };
+    use libobs_recorder::Recorder as ObsRecorder;
+
+    use super::RecorderConfig;
+    use crate::adapters::outbound::game_window::{WINDOW_CLASS, WINDOW_PROCESS, WINDOW_TITLE};
+
+    pub fn settings(
+        cfg: &RecorderConfig,
+        (width, height): (u32, u32),
+        (out_w, out_h): (u32, u32),
+        path: &Path,
+    ) -> RecorderSettings {
+        let mut settings = RecorderSettings::new(
+            Window::new(
+                WINDOW_TITLE,
+                Some(WINDOW_CLASS.into()),
+                Some(WINDOW_PROCESS.into()),
+            ),
+            Resolution::new(width, height),
+            Resolution::new(out_w, out_h),
+            path,
         );
+        settings.set_framerate(Framerate::new(cfg.fps, 1));
+        settings.set_rate_control(RateControl::CQP(cfg.cqp()));
+        settings.set_audio_source(AudioSource::APPLICATION);
+        settings
     }
 
-    let mut rec = ObsRecorder::new_with_paths(Some(&exe), None, None, None)
-        .map_err(|e| anyhow!("starting the recorder process: {e}"))?;
-    if let Err(e) = rec.configure(&settings) {
-        let _ = rec.shutdown();
-        bail!("configuring the recorder: {e}");
+    pub fn start(settings: RecorderSettings) -> Result<ObsRecorder> {
+        let exe = std::env::current_exe()?
+            .parent()
+            .ok_or_else(|| anyhow!("overseer.exe has no folder"))?
+            .join("libobs")
+            .join("extprocess_recorder.exe");
+        if !exe.exists() {
+            bail!(
+                "{} is missing; rebuild overseer so libobs is copied next to it",
+                exe.display()
+            );
+        }
+
+        let mut rec = ObsRecorder::new_with_paths(Some(&exe), None, None, None)
+            .map_err(|e| anyhow!("starting the recorder process: {e}"))?;
+        if let Err(e) = rec.configure(&settings) {
+            let _ = rec.shutdown();
+            bail!("configuring the recorder: {e}");
+        }
+        log::info!(
+            "recorder: adapter {:?}, encoder {:?}",
+            rec.adapter_info(),
+            rec.selected_encoder()
+        );
+        if let Err(e) = rec.start_recording() {
+            let _ = rec.stop_recording();
+            let _ = rec.shutdown();
+            bail!("starting the recording: {e}");
+        }
+        Ok(rec)
     }
-    log::info!(
-        "recorder: adapter {:?}, encoder {:?}",
-        rec.adapter_info(),
-        rec.selected_encoder()
-    );
-    if let Err(e) = rec.start_recording() {
-        let _ = rec.stop_recording();
-        let _ = rec.shutdown();
-        bail!("starting the recording: {e}");
+
+    pub fn stop(mut rec: ObsRecorder) {
+        if let Err(e) = rec.stop_recording() {
+            log::error!("recorder: stop_recording failed: {e}");
+        }
+        if let Err(e) = rec.shutdown() {
+            // the recorder process often exits before answering the final Exit (EOF): harmless
+            log::info!("recorder: shutdown: {e}");
+        }
     }
-    Ok(rec)
 }
 
-fn stop_recorder(mut rec: ObsRecorder) {
-    if let Err(e) = rec.stop_recording() {
-        log::error!("recorder: stop_recording failed: {e}");
+/// Elsewhere there is no libobs: starting a recording fails with a message saying so.
+#[cfg(not(windows))]
+mod obs {
+    use std::path::Path;
+
+    use anyhow::{bail, Result};
+
+    use super::RecorderConfig;
+
+    pub struct Settings;
+    pub struct Recorder;
+
+    pub fn settings(_: &RecorderConfig, _: (u32, u32), _: (u32, u32), _: &Path) -> Settings {
+        Settings
     }
-    if let Err(e) = rec.shutdown() {
-        // the recorder process often exits before answering the final Exit (EOF): harmless
-        log::info!("recorder: shutdown: {e}");
+
+    pub fn start(_: Settings) -> Result<Recorder> {
+        bail!("recording is only supported on Windows")
     }
+
+    pub fn stop(_: Recorder) {}
 }
 
 fn sanitize(name: &str) -> String {

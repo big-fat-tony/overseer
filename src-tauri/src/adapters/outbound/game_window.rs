@@ -1,8 +1,14 @@
 //! The League game window, which the recorder captures.
 
+#[cfg(windows)]
 pub const WINDOW_TITLE: &str = "League of Legends (TM) Client";
+#[cfg(windows)]
 pub const WINDOW_CLASS: &str = "RiotWindowClass";
+/// The game's process name.
+#[cfg(windows)]
 pub const WINDOW_PROCESS: &str = "League of Legends.exe";
+#[cfg(not(windows))]
+pub const WINDOW_PROCESS: &str = "LeagueofLegends";
 
 #[cfg(windows)]
 mod imp {

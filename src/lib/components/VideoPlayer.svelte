@@ -14,6 +14,7 @@
     import { createLive, applyMessage, liveOverlay, needsRestart, statusText, ratesText, liveWanted, loadLiveAuto, saveLiveAuto } from "$lib/videos/live.js"
     import HudView from "$lib/components/hud/HudView.svelte"
     import WindowControls from "$lib/components/WindowControls.svelte"
+    import { IS_MAC } from "$lib/platform.js"
     import { SKIP_S, KEY_HELP, LISTS, listEntries, stepSpeed, chapterAt, nextChapter, prevChapter, keyAction } from "$lib/videos/player.js"
 
     /** the recording's path */
@@ -517,7 +518,7 @@
                 </button>
             {/if}
         </div>
-        {#if windowed}<WindowControls ownClose on:close={close} />{/if}
+        {#if windowed && !IS_MAC}<WindowControls ownClose on:close={close} />{/if}
     </div>
 
     <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>

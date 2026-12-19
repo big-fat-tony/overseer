@@ -8,7 +8,7 @@
     import PageHead from "$lib/components/PageHead.svelte"
     import {
         LayoutGrid, ChartColumn, CircleCheckBig, Timer, Swords, Hexagon, Backpack, ScanEye,
-        CircleDot, Upload, ScrollText, SquareTerminal, Circle, ArrowRight, NotebookPen, UserSearch,
+        CircleDot, Upload, ScrollText, SquareTerminal, Circle, ArrowRight, NotebookPen, UserSearch, Shirt,
     } from "@lucide/svelte"
 
     let loading = false
@@ -39,7 +39,7 @@
     /** @type {Record<string, any>} */
     const ICONS = {
         ChartColumn, CircleCheckBig, Timer, Swords, Hexagon, Backpack, ScanEye, CircleDot, Upload,
-        ScrollText, SquareTerminal, NotebookPen, UserSearch,
+        ScrollText, SquareTerminal, NotebookPen, UserSearch, Shirt,
     }
     /** The sidebar entry of each feature, by feature id: its icon and label. */
     const navOf = Object.fromEntries(
@@ -63,6 +63,7 @@
         YouTube: "Uploads recordings to your YouTube channel",
         LeagueLog: "Logs every client event, for debugging",
         IngameLog: "Logs the in-game API, for debugging",
+        WadSwap: "Puts the skins you chose into your games, and shows everyone else in their default skins",
     }
 
     $: onCount = $features.filter((f) => f.enabled).length

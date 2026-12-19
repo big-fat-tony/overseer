@@ -2,6 +2,7 @@
 // review is written in the main window. The two talk through events:
 //   main -> player: "player-load" (a new video), "player-seek" (a second to jump to)
 //   player -> main: "player-moment" ({ videoS }: Add moment pressed), "player-closed"
+import { IS_MAC } from "$lib/platform.js"
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow"
 import { emitTo } from "@tauri-apps/api/event"
 import { place } from "$lib/review/layout.js"
@@ -38,7 +39,9 @@ export async function popOut(/** @type {any} */ args, /** @type {any} */ at = nu
         minWidth: 480,
         minHeight: 300,
         center: true,
-        decorations: false,
+        // the native title bar on macOS; on Windows the player draws its own
+        decorations: IS_MAC,
+        backgroundColor: "#0a0d11",
         shadow: true,
     })
     win.once("tauri://error", (e) => console.error("Pop-out window failed", e))

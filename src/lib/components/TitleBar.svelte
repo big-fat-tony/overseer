@@ -2,6 +2,7 @@
     import { createEventDispatcher } from 'svelte'
     import { PanelLeftClose, PanelLeftOpen } from '@lucide/svelte'
     import WindowControls from './WindowControls.svelte'
+    import { IS_MAC } from '$lib/platform.js'
 
     /** Muted text after the brand: the current page's name. */
     export let title = ''
@@ -17,7 +18,22 @@
 
 <header class="titlebar" data-tauri-drag-region>
     <div class="lead" class:compact data-tauri-drag-region>
-        {#if !compact}<a class="brand" href="/">Overseer</a>{/if}
+        {#if compact}
+        {:else if IS_MAC}
+            <!-- the native title bar says Overseer already: the version takes the brand's place -->
+            <span class="mac-meta" data-tauri-drag-region>
+                {#if version}<span class="ver" data-tauri-drag-region>v{version}</span>{/if}
+                {#if channel}
+                    <select class="channel" title="Which builds to update to. Nightly: a build of every change, for testing."
+                            aria-label="Update channel" value={channel} on:change={(e) => dispatch('channel', e.currentTarget.value)}>
+                        <option value="stable">Stable</option>
+                        <option value="nightly">Nightly</option>
+                    </select>
+                {/if}
+            </span>
+        {:else}
+            <a class="brand" href="/">Overseer</a>
+        {/if}
         <button type="button" class="toggle" on:click={() => dispatch('toggle')}
                 title={compact ? 'Show the menu labels' : 'Icons only'} aria-label={compact ? 'Show the menu labels' : 'Icons only'}
                 aria-pressed={compact}>
@@ -28,8 +44,8 @@
         {#if title}<span data-tauri-drag-region>{title}</span>{/if}
     </div>
     <div class="meta" data-tauri-drag-region>
-        {#if version}<span class="ver" data-tauri-drag-region>v{version}</span>{/if}
-        {#if channel}
+        {#if version && !IS_MAC}<span class="ver" data-tauri-drag-region>v{version}</span>{/if}
+        {#if channel && !IS_MAC}
             <select class="channel" title="Which builds to update to. Nightly: a build of every change, for testing."
                     aria-label="Update channel" value={channel} on:change={(e) => dispatch('channel', e.currentTarget.value)}>
                 <option value="stable">Stable</option>
@@ -37,7 +53,7 @@
             </select>
         {/if}
     </div>
-    <WindowControls />
+    {#if !IS_MAC}<WindowControls />{/if}
 </header>
 
 <style>
@@ -78,9 +94,16 @@
         font-size: var(--fs-sm);
         color: var(--text-faint);
     }
+    .mac-meta {
+        display: flex;
+        align-items: center;
+        gap: var(--sp-2);
+        min-width: 0;
+    }
     .ver {
         font-family: var(--font-mono);
         font-size: var(--fs-micro);
+        color: var(--text-faint);
     }
     .channel {
         height: 24px;

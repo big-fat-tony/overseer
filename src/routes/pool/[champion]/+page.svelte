@@ -1,15 +1,16 @@
 <script>
-    // One pool champion: your record on it, the supports to want and to fear, its setup (runes,
-    // items, pick & ban) and its recent games.
+    // One pool champion: your record on it, the skin to wear, the supports to want and to fear,
+    // its setup (runes, items, pick & ban) and its recent games.
     import { page } from "$app/stores"
     import PageHead from "$lib/components/PageHead.svelte"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
-    import { splashUrl, tileUrl } from "$lib/championArt.js"
+    import SkinSummary from "$lib/components/pool/SkinSummary.svelte"
+    import { skinSplashUrl, tileUrl } from "$lib/championArt.js"
     import { recordingFor } from "$lib/videos/match.js"
     import { TRADE_STYLE } from "$lib/pool/trade.js"
     import { supportGuide } from "$lib/pool/supports.js"
     import {
-        loadPool, gamesOn, recordOf, supportRecords, championFromSlug, assignedTo, pickEntries, pct,
+        loadPool, gamesOn, recordOf, supportRecords, championFromSlug, assignedTo, pickEntries, pct, poolRole,
     } from "$lib/pool/pool.js"
     import { bestWorstPillars, tierOf } from "$lib/pool/ratings.js"
     import {
@@ -23,7 +24,11 @@
     let playing = null
 
     // load once; the slug can change without a remount (pool card to pool card)
-    loadPool({ withSetup: true, withRecordings: true }).then((d) => (data = d))
+    // the role the pool page was on: its pick list and ratings
+    const role = $poolRole
+    loadPool({ role, withSetup: true, withRecordings: true }).then((d) => (data = d))
+    /** The supports section is bot lane's */
+    const bottom = role === "bottom"
 
     $: slug = $page.params.champion ?? ""
     $: champion = data ? championFromSlug(slug, [...data.pool, ...data.names.values()]) : null
@@ -31,6 +36,10 @@
     $: rec = recordOf(games)
     $: pillars = data && champion ? bestWorstPillars(data.ratings[champion]) : { best: null, worst: null }
     $: inPool = !!(data && champion && data.pool.includes(champion))
+    $: championId = data && champion ? [...data.names].find(([, n]) => n === champion)?.[0] ?? 0 : 0
+    /** The chosen skin's id, for the hero's splash (a chroma shows its skin's art) */
+    let skinId = 0
+    $: skinNum = skinId % 1000
     $: guide = champion ? supportGuide(champion) : null
     $: duo = data ? supportRecords(games, data.names) : { with: [], against: [] }
     $: runePages = data && champion ? assignedTo(data.runePages, champion) : []
@@ -52,7 +61,7 @@
 </script>
 
 <div class="page">
-    <PageHead icon={Users} title={champion ?? "Champion"} sub="Your record, supports, setup and recent games.">
+    <PageHead icon={Users} title={champion ?? "Champion"} sub={bottom ? "Your record, skin, supports, setup and recent games." : "Your record, skin, setup and recent games."}>
         <a slot="actions" class="btn btn-ghost" href="/pool"><ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />Back</a>
     </PageHead>
 
@@ -67,11 +76,11 @@
         </div>
     {:else}
         <article class="hero">
-            <div class="hero-art" style="background-image: url({splashUrl(champion)})"></div>
+            <div class="hero-art" style="background-image: url({skinSplashUrl(champion, skinNum)}), url({skinSplashUrl(champion)})"></div>
             <div class="hero-shade"></div>
             <div class="hero-body">
                 <div class="cluster">
-                    {#if !inPool}<span class="badge">Not in pool</span>{/if}
+                    {#if !inPool}<span class="badge">Not in your {role} pool</span>{/if}
                     {#if TRADE_STYLE[champion]}<span class="badge">{TRADE_STYLE[champion]}</span>{/if}
                 </div>
                 <div class="hero-title">{champion}</div>
@@ -103,6 +112,7 @@
             </div>
         </article>
 
+        {#if bottom}
         <section class="section">
             <div class="section-head">
                 <h3>Supports</h3>
@@ -169,6 +179,7 @@
                 </p>
             {/if}
         </section>
+        {/if}
 
         <section class="section">
             <div class="section-head"><h3>Setup</h3></div>
@@ -245,11 +256,15 @@
                             <div class="empty-icon"><Swords size={16} /></div>
                             <div class="stack-tight">
                                 <span class="muted small">{champion} isn't in a pick list.</span>
-                                <a class="btn btn-sm" href="/features/AutoPickBan/bottom"><Plus size={14} aria-hidden="true" />Create</a>
+                                <a class="btn btn-sm" href="/features/AutoPickBan/{role}"><Plus size={14} aria-hidden="true" />Create</a>
                             </div>
                         </div>
                     {/if}
                 </div>
+
+                {#if championId}
+                    <SkinSummary {champion} {championId} on:skin={(e) => (skinId = e.detail)} />
+                {/if}
             </div>
         </section>
 
@@ -320,7 +335,7 @@
 
     .setup {
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: var(--sp-6);
     }
 
@@ -411,6 +426,12 @@
 
     .hint {
         margin: 0;
+    }
+
+    @media (max-width: 1200px) {
+        .setup {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
     }
 
     @media (max-width: 900px) {

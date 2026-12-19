@@ -11,6 +11,7 @@ use crate::application::features::lobby_reveal::service::LobbyRevealService;
 use crate::application::features::match_stats::service::MatchStatsService;
 use crate::application::features::recorder::status::RecorderStatus;
 use crate::application::features::review::service::ReviewService;
+use crate::application::features::wad_swap::service::WadSwapService;
 use crate::application::features::youtube::service::YouTubeService;
 use crate::application::hud_commands::*;
 use crate::application::league_lifetime_manager::LeagueLifetimeManager;
@@ -23,6 +24,9 @@ use crate::application::recorder_commands::*;
 use crate::application::review_commands::*;
 use crate::application::support_pillar_commands::*;
 use crate::application::tauri_commands::*;
+use crate::application::wad_swap_commands::{
+    wad_swap_game_skin, wad_swap_league_folder, wad_swap_set_game_skin, wad_swap_skins,
+};
 use crate::application::youtube_commands::*;
 use crate::domain::feature_manager::FeatureManager;
 use crate::domain::feature_registry::FeatureRegistry;
@@ -167,10 +171,15 @@ fn setup_services(
     );
 
     // The Riot Client's own API, for the champ select chat room's members.
+    #[cfg(windows)]
     let riot_client_lockfile = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_default()
         .join("Riot Games/Riot Client/Config/lockfile");
+    #[cfg(not(windows))]
+    let riot_client_lockfile = dirs::home_dir()
+        .unwrap_or_default()
+        .join("Library/Application Support/Riot Games/Riot Client/Config/lockfile");
     let riot_client_api = Arc::new(LcuApiAdapter::new(Arc::new(LeagueLockfileReader::new(
         Some(riot_client_lockfile),
     )))?);
@@ -179,6 +188,11 @@ fn setup_services(
 
     let pick_preview =
         PickPreview::new(app.handle().clone(), lcu_api.clone(), lobby_reveal.clone());
+
+    let wad_swap = WadSwapService::new(
+        app.path().app_data_dir()?.join("wad-swap.json"),
+        lcu_api.clone(),
+    );
 
     let registry = FeatureRegistry::new(
         league_pub.clone(),
@@ -197,6 +211,7 @@ fn setup_services(
         review.clone(),
         lobby_reveal.clone(),
         pick_preview.clone(),
+        wad_swap.clone(),
     );
 
     let feature_manager = Arc::new(FeatureManager::new(registry, store.clone()));
@@ -219,6 +234,7 @@ fn setup_services(
     app.manage(review);
     app.manage(lobby_reveal);
     app.manage(pick_preview);
+    app.manage(wad_swap);
     app.manage(ItemCatalog::new(dd_api_for_items));
 
     Ok(())
@@ -249,6 +265,10 @@ pub fn run() {
             get_feature_settings,
             set_feature_setting,
             list_champions,
+            wad_swap_skins,
+            wad_swap_league_folder,
+            wad_swap_game_skin,
+            wad_swap_set_game_skin,
             save_rune_page,
             list_rune_pages,
             delete_rune_page,

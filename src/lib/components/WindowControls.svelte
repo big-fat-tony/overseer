@@ -24,8 +24,23 @@
         }
         const sync = async () => { maximized = await appWindow.isMaximized() }
         sync()
-        appWindow.onResized(sync).then((/** @type {any} */ u) => { if (gone) u(); else unlisten = u })
-        return () => { gone = true; unlisten?.() }
+        // On macOS isMaximized() briefly gives a borderless window a title bar, which fires a
+        // resize: asking on every resize loops forever. So ask once resizing settles, and only
+        // if the size really changed.
+        /** @type {any} */
+        let timer = null
+        let last = ''
+        const resized = (/** @type {any} */ e) => {
+            clearTimeout(timer)
+            timer = setTimeout(() => {
+                const size = `${e.payload.width}x${e.payload.height}`
+                if (size === last) return
+                last = size
+                sync()
+            }, 150)
+        }
+        appWindow.onResized(resized).then((/** @type {any} */ u) => { if (gone) u(); else unlisten = u })
+        return () => { gone = true; clearTimeout(timer); unlisten?.() }
     })
 
     const minimize = () => appWindow?.minimize()

@@ -18,6 +18,7 @@
         "minWidth": 960,
         "minHeight": 640,
         "center": true,
+        "backgroundColor": "#0a0d11",
         "decorations": false,
         "shadow": true
       }
@@ -27,7 +28,7 @@
         "default-src": "'self'",
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' https://ddragon.leagueoflegends.com",
+        "img-src": "'self' https://ddragon.leagueoflegends.com https://raw.communitydragon.org",
         "media-src": "'self' asset: http://asset.localhost http://127.0.0.1:*",
         "font-src": "'self'",
         "connect-src": "ipc: http://ipc.localhost",

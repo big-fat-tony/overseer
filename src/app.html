@@ -5,7 +5,9 @@
   <link rel="icon" href="%sveltekit.assets%/favicon.png" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
 
-  <meta name="theme-color" content="#f5f6f8" />
+  <meta name="theme-color" content="#0a0d11" />
+  <!-- the window's own colour (tauri.conf.json) until the theme loads: no white flash -->
+  <style>html, body { background: #0a0d11; }</style>
 
   <title>Tauri + SvelteKit App</title>
   %sveltekit.head%

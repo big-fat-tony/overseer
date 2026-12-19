@@ -41,6 +41,7 @@ export async function popOut(/** @type {any} */ args, /** @type {any} */ at = nu
         center: true,
         // the native title bar on macOS; on Windows the player draws its own
         decorations: IS_MAC,
+        backgroundColor: "#0a0d11",
         shadow: true,
     })
     win.once("tauri://error", (e) => console.error("Pop-out window failed", e))

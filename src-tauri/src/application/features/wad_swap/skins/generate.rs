@@ -727,6 +727,8 @@ mod tests {
             ["Gun2025", "Gun2023", "Gun2024"]
         );
         assert!(skin_gears(&final_dir, "MissFortune", 1).unwrap().is_empty());
+        // her chromas have the same gears
+        assert_eq!(skin_gears(&final_dir, "MissFortune", 70).unwrap().len(), 3);
         // the second gear: C_Gun23 and its wings shown, gear A's gun hidden
         let pkg = skin_package(&final_dir, "MissFortune", 69, 1).unwrap();
         let (_, bin) = &pkg.files[&skin_bin_hash("MissFortune", 0)];

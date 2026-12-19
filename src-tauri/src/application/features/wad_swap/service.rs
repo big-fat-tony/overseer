@@ -185,8 +185,8 @@ struct Config {
     /// The skin to wear per champion, made from the game's own files: champion id -> skin id
     /// (champion id * 1000 + skin number, as the client numbers skins).
     skin_choices: HashMap<i64, i64>,
-    /// The gear built into a skin with gears (MVP Miss Fortune's guns): skin id -> its index in
-    /// the skin's gears; the first when unset.
+    /// The gear built into a skin with gears (MVP Miss Fortune's guns): champion id -> its index
+    /// in the chosen skin's gears, its chromas' too; the first when unset.
     gear_choices: HashMap<i64, u32>,
     /// The other champions of a game in their default skins (for clarity); None: on.
     others_default: Option<bool>,
@@ -474,7 +474,7 @@ impl WadSwapService {
                 continue;
             };
             let n = (skin % 1000) as u32;
-            let gear = config.gear_choices.get(skin).copied().unwrap_or(0);
+            let gear = config.gear_choices.get(champion_id).copied().unwrap_or(0);
             wanted.push((alias.to_ascii_lowercase(), n, gear));
             let _busy = self.busy.lock().await;
             let me = self.clone();
@@ -774,7 +774,7 @@ impl WadSwapService {
         let chosen = {
             let config = self.config.lock().unwrap();
             config.skin_choices.get(&champion_id).map(|skin| {
-                let gear = config.gear_choices.get(skin).copied().unwrap_or(0);
+                let gear = config.gear_choices.get(&champion_id).copied().unwrap_or(0);
                 ((skin % 1000) as u32, gear)
             })
         };

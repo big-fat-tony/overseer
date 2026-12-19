@@ -97,10 +97,10 @@
         saveSetting("skinChoices", next)
     }
 
-    function setGear(/** @type {{ skin: number, gear: number }} */ { skin, gear }) {
+    function setGear(/** @type {number} */ championId, /** @type {number} */ gear) {
         const next = { ...gearChoices }
-        if (gear === 0) delete next[skin]
-        else next[skin] = gear
+        if (gear === 0) delete next[championId]
+        else next[championId] = gear
         saveSetting("gearChoices", next)
     }
 
@@ -179,9 +179,9 @@
                         <img class="tile" src={tileUrl(name)} alt="" />
                         <span class="picker-title">{name}</span>
                     </div>
-                    <SkinPicker champion={name} championId={id} chosen={chosenOf(id)} {gearChoices}
+                    <SkinPicker champion={name} championId={id} chosen={chosenOf(id)} gear={Number(gearChoices[id] ?? 0)}
                                 on:choose={(e) => setSkin(id, e.detail)}
-                                on:gear={(e) => setGear(e.detail)} />
+                                on:gear={(e) => setGear(id, e.detail)} />
                 </div>
             {:else}
                 <div class="empty inline">

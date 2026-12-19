@@ -1,8 +1,8 @@
 <script>
     // The skin to wear on one champion: its skins as loading-screen cards. Clicking a skin
     // chooses it and, when it has chromas or gears, opens them under its row. Picking one
-    // dispatches `choose` (the skin id; champion * 1000 is the default) or `gear` ({ skin, gear }):
-    // the owner saves it.
+    // dispatches `choose` (the skin id; champion * 1000 is the default) or `gear` (the gear's
+    // index, for the champion: a skin's chromas have its gears): the owner saves it.
     import { createEventDispatcher } from "svelte"
     import { wadSwapSkins } from "$lib/commands.js"
     import { loadingUrl } from "$lib/championArt.js"
@@ -13,9 +13,8 @@
     export let championId = 0
     /** The chosen skin id; championId * 1000 (the default) when none */
     export let chosen = 0
-    /** The gear built into each skin with gears: skin id -> index in its gears (0 when unset) */
-    /** @type {Record<number, number>} */
-    export let gearChoices = {}
+    /** The gear built into the chosen skin, when it has gears: an index in its gears */
+    export let gear = 0
 
     const dispatch = createEventDispatcher()
 
@@ -124,10 +123,10 @@
                             <span class="eyebrow">Gear</span>
                             <div class="segmented gears" role="group" aria-label="{gs.name} gear">
                                 {#each gs.gears as g, i}
-                                    <button aria-pressed={(gearChoices[gs.id] ?? 0) === i}
+                                    <button aria-pressed={gear === i}
                                             on:click={() => {
-                                                if (chosen !== gs.id) choose(gs.id)
-                                                dispatch("gear", { skin: gs.id, gear: i })
+                                                if (chosenCard !== s.id) choose(s.id)
+                                                dispatch("gear", i)
                                             }}>
                                         <Crosshair size={14} aria-hidden="true" />{gearLabel(g)}
                                     </button>

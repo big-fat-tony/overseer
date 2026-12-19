@@ -55,13 +55,18 @@ impl Feature for WadSwapFeature {
     fn enable(&self) {
         self.league_pub.subscribe(self.subscriber.clone());
         // Whatever a crash or a closed Overseer left swapped in goes back first
+        self.service.set_enabled(true);
         let service = self.service.clone();
-        tauri::async_runtime::spawn(async move { service.put_originals_back(true).await });
+        tauri::async_runtime::spawn(async move {
+            service.clone().put_originals_back(true).await;
+            service.prebuild().await;
+        });
         log::debug!("WAD Swap enabled");
     }
 
     fn disable(&self) {
         self.league_pub.unsubscribe(&self.subscriber);
+        self.service.set_enabled(false);
         let service = self.service.clone();
         tauri::async_runtime::spawn(async move { service.shut_down().await });
         log::debug!("WAD Swap disabled");
@@ -69,5 +74,10 @@ impl Feature for WadSwapFeature {
 
     fn configure(&self, settings: serde_json::Value) {
         self.service.configure(&settings);
+        // a skin chosen or changed: build it now, not in champion select
+        if settings.get("skinChoices").is_some() {
+            let service = self.service.clone();
+            tauri::async_runtime::spawn(async move { service.prebuild().await });
+        }
     }
 }

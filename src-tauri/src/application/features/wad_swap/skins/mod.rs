@@ -4,5 +4,6 @@ pub mod chunks;
 pub mod generate;
 pub mod payload;
 pub mod propbin;
+pub mod store;
 pub mod wad;
 pub mod xxh3_align;

@@ -12,7 +12,7 @@ use serde_json::Value;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
 use super::ddragon::DataDragon;
-use super::skins::{builder, generate};
+use super::skins::{builder, generate, store};
 use super::swap::{BuiltWad, Stamp, Swapper};
 use crate::adapters::outbound::game_window::WINDOW_PROCESS;
 use crate::adapters::outbound::live_client_api::LiveClientApi;
@@ -25,6 +25,9 @@ const DEFAULT_SWAP_DELAY_MS: u64 = 5_000;
 const LOAD_WAIT_LIMIT: Duration = Duration::from_secs(15 * 60);
 const POLL: Duration = Duration::from_secs(1);
 const EXIT_POLL: Duration = Duration::from_secs(2);
+/// The map skins are built for ahead of a game: Summoner's Rift. Other maps build in champion
+/// select, then are kept too.
+const PREBUILD_MAP: u32 = 11;
 /// How long the originals wait for a game that never exits (a feature turned off mid-game).
 const EXIT_WAIT_LIMIT: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -124,6 +127,10 @@ pub struct WadSwapService {
     aliases: Mutex<HashMap<i64, String>>,
     /// Champion and skin names per patch, for when the client isn't running.
     ddragon: DataDragon,
+    /// Finished skin builds, one file per champion, skin and map (see `skins::store`).
+    built_dir: PathBuf,
+    /// The feature is on: builds ahead of a game only then.
+    enabled: AtomicBool,
     /// Every change to the game's files, one at a time.
     busy: tokio::sync::Mutex<()>,
     watching_load: AtomicBool,
@@ -156,14 +163,14 @@ fn game_running() -> bool {
 
 impl WadSwapService {
     pub fn new(state_path: PathBuf, lcu: Arc<dyn LcuApiPort>) -> Arc<Self> {
-        let ddragon = DataDragon::new(
-            state_path
-                .parent()
-                .map(|d| d.join("ddragon"))
-                .unwrap_or_else(|| PathBuf::from("ddragon")),
-        );
+        let data_dir = state_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
         Arc::new(Self {
-            ddragon,
+            ddragon: DataDragon::new(data_dir.join("ddragon")),
+            built_dir: data_dir.join("skins-built"),
+            enabled: AtomicBool::new(false),
             state_path,
             lcu,
             my_champion: Mutex::new(0),
@@ -285,6 +292,9 @@ impl WadSwapService {
             return Ok(Vec::new());
         }
         let map_id = *self.map_id.lock().unwrap();
+        if let Some((champion, n)) = &generated {
+            return self.chosen_skin_build(final_dir, champion, *n, map_id);
+        }
         let package_stamps = stamps(packages.iter().cloned());
         if let Some(c) = self.last_build.lock().unwrap().as_ref() {
             let wads_now = stamps(c.wads.iter().map(|(p, _)| p.clone()));
@@ -338,6 +348,126 @@ impl WadSwapService {
             built: build.wads.clone(),
         });
         Ok(build.wads)
+    }
+
+    /// The build of one skin made from the game's files: the kept one while the game files it
+    /// read are unchanged, else built now and kept. Run while the game's paths hold the game's
+    /// own files.
+    fn chosen_skin_build(
+        &self,
+        final_dir: &Path,
+        champion: &str,
+        n: u32,
+        map_id: Option<u32>,
+    ) -> anyhow::Result<Vec<BuiltWad>> {
+        let path = store::path_of(&self.built_dir, champion, n, map_id);
+        if let Some(wads) = store::load(&path, final_dir) {
+            log::info!("[SKINS] {champion} skin {n}: built before for this patch");
+            return Ok(wads);
+        }
+        let started = Instant::now();
+        let mut b = builder::Builder::new(final_dir, map_id)?;
+        let pkg = generate::skin_package(final_dir, champion, n)?;
+        b.add_package(&pkg, &format!("{champion} skin {n}"));
+        let build = b.finish()?;
+        if build.skins.is_empty() {
+            anyhow::bail!("the skin could not be placed (see the log above)");
+        }
+        log::info!(
+            "[SKINS] Built {champion} skin {n} into {} WAD(s) in {:.1} s",
+            build.wads.len(),
+            started.elapsed().as_secs_f32()
+        );
+        // what the build read: the WADs it writes, the champion's, Global and the map's
+        let rel = |p: &Path| {
+            p.strip_prefix(final_dir)
+                .ok()
+                .map(|r| r.to_string_lossy().replace('\\', "/"))
+        };
+        let mut read: Vec<String> = build.wads.iter().map(|(r, _)| r.clone()).collect();
+        if let Some(r) = generate::champion_wad(final_dir, champion)
+            .ok()
+            .and_then(|p| rel(&p))
+        {
+            read.push(r);
+        }
+        read.push("Global.wad.client".into());
+        if let Some(m) = map_id {
+            read.push(format!("Maps/Shipping/Map{m}.wad.client"));
+        }
+        read.sort();
+        read.dedup();
+        match store::read_set(final_dir, &read) {
+            Some(set) => {
+                if let Err(e) = store::save(&path, &set, &build.wads) {
+                    log::warn!("[SKINS] Could not keep the build of {champion} skin {n}: {e:#}");
+                }
+            }
+            None => {
+                log::warn!("[SKINS] A WAD the build read is gone: {champion} skin {n} not kept")
+            }
+        }
+        Ok(build.wads)
+    }
+
+    /// Build every chosen skin ahead of a game, for Summoner's Rift, unless kept for this patch
+    /// already; and drop the kept builds of skins no longer chosen. Stops when a game begins.
+    pub async fn prebuild(self: Arc<Self>) {
+        if !self.enabled.load(Ordering::SeqCst) {
+            return;
+        }
+        let config = self.config.lock().unwrap().clone();
+        let final_dir = Self::final_dir(&config);
+        if !final_dir.is_dir() {
+            return;
+        }
+        let mut wanted: Vec<(String, u32)> = Vec::new();
+        for (champion_id, skin) in &config.skin_choices {
+            if game_phase(&self.phase()) {
+                return;
+            }
+            let Some(alias) = self.alias(*champion_id).await else {
+                log::warn!(
+                    "[SKINS] No name for champion {champion_id}: its skin isn't built ahead"
+                );
+                continue;
+            };
+            let n = (skin % 1000) as u32;
+            wanted.push((alias.to_ascii_lowercase(), n));
+            let _busy = self.busy.lock().await;
+            let me = self.clone();
+            let dir = final_dir.clone();
+            let result = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+                if game_running() || me.restorer().is_swapped_in()? {
+                    anyhow::bail!("a game holds the game's files");
+                }
+                me.chosen_skin_build(&dir, &alias, n, Some(PREBUILD_MAP))
+                    .map(|_| ())
+            })
+            .await;
+            match result {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => log::warn!("[SKINS] Not built ahead: {e:#}"),
+                Err(e) => log::warn!("[SKINS] Not built ahead: {e}"),
+            }
+        }
+        // the kept builds of skins no longer chosen
+        for e in std::fs::read_dir(&self.built_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if let Some(key) = store::parse_name(&name) {
+                if !wanted.contains(&key) {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+    }
+
+    pub fn set_enabled(&self, on: bool) {
+        self.enabled.store(on, Ordering::SeqCst);
     }
 
     /// Champion id -> its name in the game's files: from the client's champion summary when it
@@ -544,7 +674,11 @@ impl WadSwapService {
             // reconnect, which swaps it out once loaded like any game
             "Reconnect" => {}
             _ => {
-                tokio::spawn(async move { me.put_originals_back(true).await });
+                tokio::spawn(async move {
+                    me.clone().put_originals_back(true).await;
+                    // no game: a good time to build the chosen skins for this patch
+                    me.prebuild().await;
+                });
             }
         }
     }

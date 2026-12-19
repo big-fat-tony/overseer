@@ -220,6 +220,9 @@ pub struct WadSwapService {
     lcu: Arc<dyn LcuApiPort>,
     /// The champion this player has locked in champion select (0: none yet).
     my_champion: Mutex<i64>,
+    /// A skin for this game only, chosen in champion select: (champion id, skin id, gear).
+    /// Dropped when the next champion select begins.
+    game_override: Mutex<Option<(i64, i64, u32)>>,
     /// The other champions of this game known so far (allies and enemies), sorted.
     others: Mutex<Vec<i64>>,
     /// The WADs swapped in for the other champions' default skins: their copies go after the game.
@@ -283,6 +286,7 @@ impl WadSwapService {
             map_id: Mutex::new(None),
             busy: tokio::sync::Mutex::new(()),
             watching_load: AtomicBool::new(false),
+            game_override: Mutex::new(None),
         })
     }
 
@@ -343,7 +347,7 @@ impl WadSwapService {
     /// The swapper and the game's DATA/FINAL; None while nothing is wanted or no League found.
     fn swapper(&self) -> Option<(Swapper, PathBuf)> {
         let config = self.config.lock().unwrap().clone();
-        if !Self::wanted(&config) {
+        if !Self::wanted(&config) && self.game_override.lock().unwrap().is_none() {
             return None;
         }
         let final_dir = Self::final_dir(&config);
@@ -641,6 +645,41 @@ impl WadSwapService {
             .collect())
     }
 
+    /// The skin that goes in for `champion_id` this game: (skin id, gear, chosen for this game
+    /// only). The default skin (champion id * 1000) when none is chosen.
+    pub fn game_skin(&self, champion_id: i64) -> (i64, u32, bool) {
+        if let Some((c, skin, gear)) = *self.game_override.lock().unwrap() {
+            if c == champion_id {
+                return (skin, gear, true);
+            }
+        }
+        let config = self.config.lock().unwrap();
+        let skin = config
+            .skin_choices
+            .get(&champion_id)
+            .copied()
+            .unwrap_or(champion_id * 1000);
+        let gear = config.gear_choices.get(&champion_id).copied().unwrap_or(0);
+        (skin, gear, false)
+    }
+
+    /// A skin for this game only (None: the usual one again). In champion select with that
+    /// champion locked, it goes in now.
+    pub fn set_game_override(self: &Arc<Self>, champion_id: i64, skin: Option<(i64, u32)>) {
+        *self.game_override.lock().unwrap() = skin.map(|(s, g)| (champion_id, s, g));
+        log::info!(
+            "[SKINS] This game's skin for champion {champion_id}: {}",
+            match skin {
+                Some((s, g)) => format!("skin {} gear {g}", s % 1000),
+                None => "the usual one".into(),
+            }
+        );
+        if self.phase() == "ChampSelect" && *self.my_champion.lock().unwrap() == champion_id {
+            let me = self.clone();
+            tokio::spawn(async move { me.swap_in_for_game().await });
+        }
+    }
+
     /// Called with every champion select session update: this player locking (or changing) a
     /// champion builds that champion's skin and swaps it in.
     pub fn on_champ_select_session(self: &Arc<Self>, session: &Value) {
@@ -682,7 +721,8 @@ impl WadSwapService {
             let mut m = self.my_champion.lock().unwrap();
             if *m != mine {
                 *m = mine;
-                changed = !config.skin_choices.is_empty();
+                changed =
+                    !config.skin_choices.is_empty() || self.game_override.lock().unwrap().is_some();
             }
         }
         if config.others_default.unwrap_or(true) {
@@ -741,6 +781,7 @@ impl WadSwapService {
         match phase.as_str() {
             "ChampSelect" => {
                 *self.my_champion.lock().unwrap() = 0;
+                *self.game_override.lock().unwrap() = None;
                 self.others.lock().unwrap().clear();
                 tokio::spawn(async move { me.swap_in_for_game().await });
             }
@@ -772,11 +813,8 @@ impl WadSwapService {
         };
         let champion_id = *self.my_champion.lock().unwrap();
         let chosen = {
-            let config = self.config.lock().unwrap();
-            config.skin_choices.get(&champion_id).map(|skin| {
-                let gear = config.gear_choices.get(&champion_id).copied().unwrap_or(0);
-                ((skin % 1000) as u32, gear)
-            })
+            let (skin, gear, _) = self.game_skin(champion_id);
+            (skin % 1000 > 0).then_some(((skin % 1000) as u32, gear))
         };
         let champion = if champion_id > 0 {
             self.alias(champion_id).await

@@ -52,3 +52,38 @@ pub async fn wad_swap_league_folder(
         .await
         .map(|p| p.display().to_string()))
 }
+
+/// The skin that goes in for a champion this game.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameSkin {
+    pub skin_id: i64,
+    pub gear: u32,
+    /// Chosen in champion select for this game only.
+    pub overridden: bool,
+}
+
+#[tauri::command]
+pub fn wad_swap_game_skin(champion_id: i64, service: State<'_, Arc<WadSwapService>>) -> GameSkin {
+    let (skin_id, gear, overridden) = service.game_skin(champion_id);
+    GameSkin {
+        skin_id,
+        gear,
+        overridden,
+    }
+}
+
+/// A skin for this game only (no skin id: the usual one again).
+/// Async, so the swap it may start has the async runtime.
+#[tauri::command]
+pub async fn wad_swap_set_game_skin(
+    champion_id: i64,
+    skin_id: Option<i64>,
+    gear: Option<u32>,
+    service: State<'_, Arc<WadSwapService>>,
+) -> Result<(), String> {
+    service
+        .inner()
+        .set_game_override(champion_id, skin_id.map(|s| (s, gear.unwrap_or(0))));
+    Ok(())
+}

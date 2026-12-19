@@ -277,7 +277,8 @@ export function reviewDictateFill(prompt) {
     return invoke("review_dictate_fill", { prompt });
 }
 
-/** The skins of a champion WAD Swap can make from the game's files: [{ id, name }]. */
+/** The skins of a champion WAD Swap can make from the game's files (chromas included):
+ *  [{ id, name, chromaOf, colors }]; a chroma has `chromaOf` (its skin's id) and `colors`. */
 export function wadSwapSkins(championId) {
     return invoke("wad_swap_skins", { championId });
 }

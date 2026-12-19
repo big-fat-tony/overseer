@@ -97,6 +97,18 @@ fn skin_packages(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// A skin WAD Swap can make from the game's files.
+pub struct SkinInfo {
+    /// champion id * 1000 + skin number, as the client numbers skins
+    pub id: i64,
+    /// The skin's name; a chroma's own name (its skin's name is the `chroma_of` skin's)
+    pub name: String,
+    /// For a chroma: the skin it recolours.
+    pub chroma_of: Option<i64>,
+    /// For a chroma: its colours as CSS hex ("#C1A169"), for a swatch.
+    pub colors: Vec<String>,
+}
+
 pub struct WadSwapService {
     state_path: PathBuf,
     config: Mutex<Config>,
@@ -341,8 +353,8 @@ impl WadSwapService {
     }
 
     /// The skins of a champion the game's files have (chromas included), named as the client
-    /// names them when it runs: (skin id, name).
-    pub async fn champion_skins(&self, champion_id: i64) -> anyhow::Result<Vec<(i64, String)>> {
+    /// names them when it runs.
+    pub async fn champion_skins(&self, champion_id: i64) -> anyhow::Result<Vec<SkinInfo>> {
         let alias = self
             .alias(champion_id)
             .await
@@ -353,7 +365,8 @@ impl WadSwapService {
             tokio::task::spawn_blocking(move || generate::skin_numbers(&final_dir, &alias))
                 .await??
         };
-        let mut names: HashMap<i64, String> = HashMap::new();
+        // skin id -> (name, the skin a chroma belongs to, the chroma's colours)
+        let mut known: HashMap<i64, (String, Option<i64>, Vec<String>)> = HashMap::new();
         if let Ok(c) = self
             .lcu
             .get(&format!(
@@ -372,9 +385,10 @@ impl WadSwapService {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
-                if let Some(id) = skin.get("id").and_then(Value::as_i64) {
-                    names.insert(id, base.clone());
-                }
+                let Some(base_id) = skin.get("id").and_then(Value::as_i64) else {
+                    continue;
+                };
+                known.insert(base_id, (base.clone(), None, Vec::new()));
                 for chroma in skin
                     .get("chromas")
                     .and_then(Value::as_array)
@@ -385,8 +399,16 @@ impl WadSwapService {
                         let name = chroma
                             .get("name")
                             .and_then(Value::as_str)
-                            .unwrap_or("Chroma");
-                        names.insert(id, format!("{base} ({name})"));
+                            .unwrap_or("Chroma")
+                            .to_string();
+                        let colors = chroma
+                            .get("colors")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|c| c.as_str().map(str::to_string))
+                            .collect();
+                        known.insert(id, (name, Some(base_id), colors));
                     }
                 }
             }
@@ -395,12 +417,15 @@ impl WadSwapService {
             .into_iter()
             .map(|n| {
                 let id = champion_id * 1000 + n as i64;
-                (
+                let (name, chroma_of, colors) = known
+                    .remove(&id)
+                    .unwrap_or_else(|| (format!("{alias} skin {n}"), None, Vec::new()));
+                SkinInfo {
                     id,
-                    names
-                        .remove(&id)
-                        .unwrap_or_else(|| format!("{alias} skin {n}")),
-                )
+                    name,
+                    chroma_of,
+                    colors,
+                }
             })
             .collect())
     }

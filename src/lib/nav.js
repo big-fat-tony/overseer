@@ -29,7 +29,6 @@ export const NAV = [
             { href: "/features/AutoPickBan", label: "Pick & ban", icon: "Swords", feature: "AutoPickBan" },
             { href: "/features/RunePicker", label: "Runes", icon: "Hexagon", feature: "RunePicker" },
             { href: "/features/ItemSets", label: "Item sets", icon: "Backpack", feature: "ItemSets" },
-            { href: "/features/WadSwap", label: "Skins", icon: "Shirt", feature: "WadSwap" },
         ],
     },
     {

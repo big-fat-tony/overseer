@@ -1,10 +1,11 @@
 <script>
-    // One pool champion: your record on it, the supports to want and to fear, its setup (runes,
-    // items, pick & ban) and its recent games.
+    // One pool champion: your record on it, the skin to wear, the supports to want and to fear,
+    // its setup (runes, items, pick & ban) and its recent games.
     import { page } from "$app/stores"
     import PageHead from "$lib/components/PageHead.svelte"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
-    import { splashUrl, tileUrl } from "$lib/championArt.js"
+    import SkinPicker from "$lib/components/pool/SkinPicker.svelte"
+    import { skinSplashUrl, tileUrl } from "$lib/championArt.js"
     import { recordingFor } from "$lib/videos/match.js"
     import { TRADE_STYLE } from "$lib/pool/trade.js"
     import { supportGuide } from "$lib/pool/supports.js"
@@ -31,6 +32,10 @@
     $: rec = recordOf(games)
     $: pillars = data && champion ? bestWorstPillars(data.ratings[champion]) : { best: null, worst: null }
     $: inPool = !!(data && champion && data.pool.includes(champion))
+    $: championId = data && champion ? [...data.names].find(([, n]) => n === champion)?.[0] ?? 0 : 0
+    /** The chosen skin's id, for the hero's splash (a chroma shows its skin's art) */
+    let skinId = 0
+    $: skinNum = skinId % 1000
     $: guide = champion ? supportGuide(champion) : null
     $: duo = data ? supportRecords(games, data.names) : { with: [], against: [] }
     $: runePages = data && champion ? assignedTo(data.runePages, champion) : []
@@ -52,7 +57,7 @@
 </script>
 
 <div class="page">
-    <PageHead icon={Users} title={champion ?? "Champion"} sub="Your record, supports, setup and recent games.">
+    <PageHead icon={Users} title={champion ?? "Champion"} sub="Your record, skin, supports, setup and recent games.">
         <a slot="actions" class="btn btn-ghost" href="/pool"><ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />Back</a>
     </PageHead>
 
@@ -67,7 +72,7 @@
         </div>
     {:else}
         <article class="hero">
-            <div class="hero-art" style="background-image: url({splashUrl(champion)})"></div>
+            <div class="hero-art" style="background-image: url({skinSplashUrl(champion, skinNum)}), url({skinSplashUrl(champion)})"></div>
             <div class="hero-shade"></div>
             <div class="hero-body">
                 <div class="cluster">
@@ -102,6 +107,10 @@
                 {#if !rec.games}<span class="muted small">No games on {champion} in Match Stats yet.</span>{/if}
             </div>
         </article>
+
+        {#if championId}
+            <SkinPicker {champion} {championId} on:chosen={(e) => (skinId = e.detail)} />
+        {/if}
 
         <section class="section">
             <div class="section-head">

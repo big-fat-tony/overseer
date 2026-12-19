@@ -49,7 +49,7 @@ impl Feature for WadSwapFeature {
     }
 
     fn display_name(&self) -> String {
-        "WAD Swap".into()
+        "Skins".into()
     }
 
     fn enable(&self) {

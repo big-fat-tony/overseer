@@ -4,7 +4,7 @@
     import { page } from "$app/stores"
     import PageHead from "$lib/components/PageHead.svelte"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
-    import SkinPicker from "$lib/components/pool/SkinPicker.svelte"
+    import SkinSummary from "$lib/components/pool/SkinSummary.svelte"
     import { skinSplashUrl, tileUrl } from "$lib/championArt.js"
     import { recordingFor } from "$lib/videos/match.js"
     import { TRADE_STYLE } from "$lib/pool/trade.js"
@@ -261,10 +261,11 @@
                         </div>
                     {/if}
                 </div>
+
+                {#if championId}
+                    <SkinSummary {champion} {championId} on:skin={(e) => (skinId = e.detail)} />
+                {/if}
             </div>
-            {#if championId}
-                <SkinPicker {champion} {championId} on:chosen={(e) => (skinId = e.detail)} />
-            {/if}
         </section>
 
         <section class="section">
@@ -334,7 +335,7 @@
 
     .setup {
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: var(--sp-6);
     }
 
@@ -425,6 +426,12 @@
 
     .hint {
         margin: 0;
+    }
+
+    @media (max-width: 1200px) {
+        .setup {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
     }
 
     @media (max-width: 900px) {

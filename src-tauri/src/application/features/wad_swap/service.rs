@@ -41,6 +41,22 @@ fn game_root(install: &Path) -> PathBuf {
     }
 }
 
+/// The install a DATA/FINAL folder belongs to: `game_root` undone.
+fn install_of(final_dir: &Path) -> PathBuf {
+    let root = final_dir
+        .ancestors()
+        .nth(3)
+        .unwrap_or(final_dir)
+        .to_path_buf();
+    match root.parent() {
+        Some(contents) if root.ends_with("Contents/LoL") => contents
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or(root.clone()),
+        _ => root,
+    }
+}
+
 /// The install folder Riot's launcher recorded, from its product settings file.
 fn recorded_install(settings_file: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(settings_file).ok()?;
@@ -234,6 +250,8 @@ pub struct SkinInfo {
     pub chroma_of: Option<i64>,
     /// For a chroma: its colours as CSS hex ("#C1A169"), for a swatch.
     pub colors: Vec<String>,
+    /// For a chroma: a picture of it (Community Dragon's copy of the client's preview).
+    pub image: Option<String>,
 }
 
 pub struct WadSwapService {
@@ -337,6 +355,16 @@ impl WadSwapService {
 
     fn final_dir(config: &Config) -> PathBuf {
         find_final_dir(install_candidates(config.game_dir.as_deref()))
+    }
+
+    /// The League install in use (the folder a person would recognise: the `.app` on macOS),
+    /// or None when none was found.
+    pub async fn league_folder(&self) -> Option<PathBuf> {
+        let config = self.config.lock().unwrap().clone();
+        let final_dir = tokio::task::spawn_blocking(move || Self::final_dir(&config))
+            .await
+            .ok()?;
+        final_dir.is_dir().then(|| install_of(&final_dir))
     }
 
     /// The swapper for the current settings, the game's DATA/FINAL and the skins folder; None
@@ -632,85 +660,58 @@ impl WadSwapService {
             tokio::task::spawn_blocking(move || generate::skin_numbers(&final_dir, &alias))
                 .await??
         };
-        // skin id -> (name, the skin a chroma belongs to, the chroma's colours)
-        let mut known: HashMap<i64, (String, Option<i64>, Vec<String>)> = HashMap::new();
-        let client = self
+        // The client's names and chromas; with no client, the same data from Community
+        // Dragon; failing that, Data Dragon's skin names (no chromas).
+        let data = match self
             .lcu
             .get(&format!(
                 "/lol-game-data/assets/v1/champions/{champion_id}.json"
             ))
-            .await;
-        if let Ok(c) = client {
-            for skin in c
-                .get("skins")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let base = skin
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let Some(base_id) = skin.get("id").and_then(Value::as_i64) else {
-                    continue;
-                };
-                known.insert(base_id, (base.clone(), None, Vec::new()));
-                for chroma in skin
-                    .get("chromas")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                {
-                    if let Some(id) = chroma.get("id").and_then(Value::as_i64) {
-                        let name = chroma
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .unwrap_or("Chroma")
-                            .to_string();
-                        let colors = chroma
-                            .get("colors")
-                            .and_then(Value::as_array)
+            .await
+        {
+            Ok(c) => Ok(c),
+            Err(_) => self.ddragon.champion(champion_id).await,
+        };
+        let mut known = match data {
+            Ok(c) => named_skins(&c),
+            Err(e) => {
+                log::warn!("[SKINS] No chromas for {alias}: {e:#}");
+                match self.ddragon.skins(&alias).await {
+                    Ok(skins) => {
+                        let mut list: Vec<SkinInfo> = skins
                             .into_iter()
-                            .flatten()
-                            .filter_map(|c| c.as_str().map(str::to_string))
+                            .filter(|(n, _)| *n > 0 && numbers.contains(n))
+                            .map(|(n, name)| SkinInfo {
+                                id: champion_id * 1000 + n as i64,
+                                name,
+                                chroma_of: None,
+                                colors: Vec::new(),
+                                image: None,
+                            })
                             .collect();
-                        known.insert(id, (name, Some(base_id), colors));
+                        list.sort_by_key(|s| s.id);
+                        return Ok(list);
+                    }
+                    Err(e) => {
+                        log::warn!("[SKINS] No skin names for {alias}: {e:#}");
+                        HashMap::new()
                     }
                 }
             }
-        } else {
-            // No client: Data Dragon names the skins but not the chromas, which are left out
-            match self.ddragon.skins(&alias).await {
-                Ok(skins) => {
-                    let mut list: Vec<SkinInfo> = skins
-                        .into_iter()
-                        .filter(|(n, _)| *n > 0 && numbers.contains(n))
-                        .map(|(n, name)| SkinInfo {
-                            id: champion_id * 1000 + n as i64,
-                            name,
-                            chroma_of: None,
-                            colors: Vec::new(),
-                        })
-                        .collect();
-                    list.sort_by_key(|s| s.id);
-                    return Ok(list);
-                }
-                Err(e) => log::warn!("[SKINS] No skin names for {alias}: {e:#}"),
-            }
-        }
+        };
         Ok(numbers
             .into_iter()
             .map(|n| {
                 let id = champion_id * 1000 + n as i64;
-                let (name, chroma_of, colors) = known
+                let (name, chroma_of, colors, image) = known
                     .remove(&id)
-                    .unwrap_or_else(|| (format!("{alias} skin {n}"), None, Vec::new()));
+                    .unwrap_or_else(|| (format!("{alias} skin {n}"), None, Vec::new(), None));
                 SkinInfo {
                     id,
                     name,
                     chroma_of,
                     colors,
+                    image,
                 }
             })
             .collect())
@@ -961,6 +962,63 @@ impl WadSwapService {
     }
 }
 
+/// A skin's name; for a chroma also the skin it recolours, its colours and its picture.
+type Named = (String, Option<i64>, Vec<String>, Option<String>);
+
+/// Where Community Dragon keeps a client asset ("/lol-game-data/assets/ASSETS/...").
+fn asset_url(path: &str) -> Option<String> {
+    let rest = path.strip_prefix("/lol-game-data/assets/")?;
+    Some(format!(
+        "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/{}",
+        rest.to_lowercase()
+    ))
+}
+
+/// Skin id -> its name, and for a chroma its skin, colours and picture, from a champion's
+/// data as the client (or Community Dragon) has it.
+fn named_skins(champion: &Value) -> HashMap<i64, Named> {
+    let mut known = HashMap::new();
+    for skin in champion
+        .get("skins")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(base_id) = skin.get("id").and_then(Value::as_i64) else {
+            continue;
+        };
+        let name = skin.get("name").and_then(Value::as_str).unwrap_or("");
+        known.insert(base_id, (name.to_string(), None, Vec::new(), None));
+        for chroma in skin
+            .get("chromas")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(id) = chroma.get("id").and_then(Value::as_i64) else {
+                continue;
+            };
+            let name = chroma
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("Chroma");
+            let colors = chroma
+                .get("colors")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|c| c.as_str().map(str::to_string))
+                .collect();
+            let image = chroma
+                .get("chromaPath")
+                .and_then(Value::as_str)
+                .and_then(asset_url);
+            known.insert(id, (name.to_string(), Some(base_id), colors, image));
+        }
+    }
+    known
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1003,6 +1061,81 @@ mod tests {
         );
         assert_eq!(
             game_root(Path::new("C:/Riot Games/League of Legends")),
+            PathBuf::from("C:/Riot Games/League of Legends")
+        );
+    }
+
+    /// Against the League installed on this computer: finds it like the app does, lists a
+    /// champion's skins and builds one (reads the game's files, writes nothing to them).
+    /// `cargo test --lib real_install -- --ignored --nocapture` (`LEAGUE_CHAMPION`, default Ashe).
+    #[test]
+    #[ignore = "needs League installed"]
+    fn real_install_lists_and_builds_a_skin() {
+        let final_dir = find_final_dir(install_candidates(None));
+        assert!(
+            final_dir.is_dir(),
+            "no League found ({})",
+            final_dir.display()
+        );
+        println!("game files: {}", final_dir.display());
+        let champion = std::env::var("LEAGUE_CHAMPION").unwrap_or_else(|_| "Ashe".into());
+        let numbers = generate::skin_numbers(&final_dir, &champion).unwrap();
+        println!("{champion}: {} skin BINs: {numbers:?}", numbers.len());
+        assert!(!numbers.is_empty());
+        let n = numbers[0];
+        let started = Instant::now();
+        let mut b = builder::Builder::new(&final_dir, Some(PREBUILD_MAP)).unwrap();
+        let pkg = generate::skin_package(&final_dir, &champion, n).unwrap();
+        b.add_package(&pkg, &format!("{champion} skin {n}"));
+        let build = b.finish().unwrap();
+        println!(
+            "built {:?} into {:?} in {:.1} s",
+            build.skins,
+            build
+                .wads
+                .iter()
+                .map(|(r, c)| (r.as_str(), c.len()))
+                .collect::<Vec<_>>(),
+            started.elapsed().as_secs_f32()
+        );
+        assert!(!build.skins.is_empty(), "the skin was not placed");
+    }
+
+    #[test]
+    fn chromas_are_read_under_their_skin_with_a_picture() {
+        let c = serde_json::json!({"skins": [
+            {"id": 22000, "name": "Ashe"},
+            {"id": 22011, "name": "Cosmic Queen Ashe", "chromas": [{
+                "id": 22012, "name": "Cosmic Queen Ashe (Obsidian)",
+                "chromaPath": "/lol-game-data/assets/ASSETS/Characters/Ashe/Skins/Skin12/ChromaPreview.png",
+                "colors": ["#27211C", "#27211C"]
+            }]}
+        ]});
+        let known = named_skins(&c);
+        assert_eq!(
+            known[&22011],
+            ("Cosmic Queen Ashe".into(), None, vec![], None)
+        );
+        let (name, of, colors, image) = &known[&22012];
+        assert_eq!(name, "Cosmic Queen Ashe (Obsidian)");
+        assert_eq!(*of, Some(22011));
+        assert_eq!(colors, &["#27211C", "#27211C"]);
+        assert_eq!(
+            image.as_deref(),
+            Some("https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/assets/characters/ashe/skins/skin12/chromapreview.png")
+        );
+    }
+
+    #[test]
+    fn the_install_is_named_by_its_own_folder() {
+        assert_eq!(
+            install_of(Path::new(
+                "/Applications/League of Legends.app/Contents/LoL/Game/DATA/FINAL"
+            )),
+            PathBuf::from("/Applications/League of Legends.app")
+        );
+        assert_eq!(
+            install_of(Path::new("C:/Riot Games/League of Legends/Game/DATA/FINAL")),
             PathBuf::from("C:/Riot Games/League of Legends")
         );
     }

@@ -277,8 +277,14 @@ export function reviewDictateFill(prompt) {
     return invoke("review_dictate_fill", { prompt });
 }
 
-/** The skins of a champion WAD Swap can make from the game's files (chromas included):
- *  [{ id, name, chromaOf, colors }]; a chroma has `chromaOf` (its skin's id) and `colors`. */
+/** The skins of a champion Skins can make from the game's files (chromas included):
+ *  [{ id, name, chromaOf, colors, image }]; a chroma has `chromaOf` (its skin's id), `colors`
+ *  and `image` (a picture of it, when known). */
 export function wadSwapSkins(championId) {
     return invoke("wad_swap_skins", { championId });
+}
+
+/** The League install Skins uses (found by itself or set by hand), or null when none was found. */
+export function wadSwapLeagueFolder() {
+    return invoke("wad_swap_league_folder");
 }

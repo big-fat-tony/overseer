@@ -21,7 +21,7 @@ use crate::application::recorder_commands::*;
 use crate::application::review_commands::*;
 use crate::application::support_pillar_commands::*;
 use crate::application::tauri_commands::*;
-use crate::application::wad_swap_commands::wad_swap_skins;
+use crate::application::wad_swap_commands::{wad_swap_league_folder, wad_swap_skins};
 use crate::application::youtube_commands::*;
 use crate::domain::feature_manager::FeatureManager;
 use crate::domain::feature_registry::FeatureRegistry;
@@ -255,6 +255,7 @@ pub fn run() {
             set_feature_setting,
             list_champions,
             wad_swap_skins,
+            wad_swap_league_folder,
             save_rune_page,
             list_rune_pages,
             delete_rune_page,

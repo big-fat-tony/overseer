@@ -12,9 +12,10 @@ pub struct SkinChoice {
     pub name: String,
     pub chroma_of: Option<i64>,
     pub colors: Vec<String>,
+    pub image: Option<String>,
 }
 
-/// The skins of a champion that WAD Swap can make from the game's files (chromas included).
+/// The skins of a champion Skins can make from the game's files (chromas included).
 #[tauri::command]
 pub async fn wad_swap_skins(
     champion_id: i64,
@@ -31,8 +32,20 @@ pub async fn wad_swap_skins(
                     name: s.name,
                     chroma_of: s.chroma_of,
                     colors: s.colors,
+                    image: s.image,
                 })
                 .collect()
         })
         .map_err(|e| format!("{e:#}"))
+}
+
+/// The League install Skins uses, found by itself or set by hand; None when none was found.
+#[tauri::command]
+pub async fn wad_swap_league_folder(
+    service: State<'_, Arc<WadSwapService>>,
+) -> Result<Option<String>, String> {
+    Ok(service
+        .league_folder()
+        .await
+        .map(|p| p.display().to_string()))
 }

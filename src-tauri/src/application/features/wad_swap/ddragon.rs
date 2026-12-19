@@ -1,5 +1,7 @@
 //! Champion names and skins from Data Dragon, so skins can be listed and built without the
-//! client. Each patch's answers are kept on disk under its version and fetched once.
+//! client, and a champion's chromas from Community Dragon (the client's own champion data,
+//! which Data Dragon leaves them out of). Each patch's answers are kept on disk under its
+//! version and fetched once.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -8,6 +10,7 @@ use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 
 const DD: &str = "https://ddragon.leagueoflegends.com";
+const CD: &str = "https://raw.communitydragon.org";
 
 pub struct DataDragon {
     dir: PathBuf,
@@ -53,15 +56,20 @@ impl DataDragon {
     /// A Data Dragon file of this patch, from disk when it was fetched before.
     async fn cached(&self, file: &str) -> Result<Value> {
         let version = self.version().await?;
-        let path = self.dir.join(&version).join(file);
+        let url = format!("{DD}/cdn/{version}/data/en_US/{file}");
+        self.kept(&version, file, &url).await
+    }
+
+    /// `url`'s answer, kept as `file` in this patch's folder and read from there after.
+    async fn kept(&self, version: &str, file: &str, url: &str) -> Result<Value> {
+        let path = self.dir.join(version).join(file);
         if let Ok(text) = std::fs::read_to_string(&path) {
             if let Ok(v) = serde_json::from_str(&text) {
                 return Ok(v);
             }
         }
-        let url = format!("{DD}/cdn/{version}/data/en_US/{file}");
         let v = self
-            .fetch(&url)
+            .fetch(url)
             .await
             .with_context(|| format!("fetching {url}"))?;
         if let Some(parent) = path.parent() {
@@ -102,6 +110,29 @@ impl DataDragon {
     }
 }
 
+impl DataDragon {
+    /// A champion's data as the client has it (skins with their chromas), from Community
+    /// Dragon's copy of this patch.
+    pub async fn champion(&self, champion_id: i64) -> Result<Value> {
+        let version = self.version().await?;
+        let url = format!(
+            "{CD}/{}/plugins/rcp-be-lol-game-data/global/default/v1/champions/{champion_id}.json",
+            cdragon_patch(&version)
+        );
+        self.kept(
+            &version,
+            &format!("cdragon/champions/{champion_id}.json"),
+            &url,
+        )
+        .await
+    }
+}
+
+/// Community Dragon names a patch by its first two numbers: 16.24.1 -> 16.24.
+fn cdragon_patch(version: &str) -> String {
+    version.split('.').take(2).collect::<Vec<_>>().join(".")
+}
+
 /// The newest version folder kept under `dir`.
 fn newest_kept(dir: &Path) -> Option<String> {
     let mut versions: Vec<String> = std::fs::read_dir(dir)
@@ -121,6 +152,12 @@ fn newest_kept(dir: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn community_dragon_patches_have_two_numbers() {
+        assert_eq!(cdragon_patch("16.24.1"), "16.24");
+        assert_eq!(cdragon_patch("16.3"), "16.3");
+    }
 
     #[test]
     fn newest_kept_compares_versions_by_number() {

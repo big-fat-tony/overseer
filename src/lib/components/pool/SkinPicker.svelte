@@ -1,31 +1,33 @@
 <script>
-    // The skin to wear on one champion: its skins as loading-screen cards, chromas as swatches
-    // under their skin. The choice is WAD Swap's: built from the game's own files when the
-    // champion is locked in champion select.
+    // The skin to wear on one champion: its skins as loading-screen cards. Clicking a skin
+    // chooses it and, when it has chromas, opens them under its row. Picking one dispatches
+    // `choose` (the skin id; champion * 1000 is the default): the owner saves it.
     import { createEventDispatcher } from "svelte"
-    import { wadSwapSkins, enableFeature } from "$lib/commands.js"
-    import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
-    import { features } from "$lib/stores/features.js"
+    import { wadSwapSkins } from "$lib/commands.js"
     import { loadingUrl } from "$lib/championArt.js"
-    import { Shirt, Info, Check } from "@lucide/svelte"
+    import { Shirt, Check, Palette } from "@lucide/svelte"
 
     /** The champion's name ("Miss Fortune") and id (21) */
     export let champion = ""
     export let championId = 0
+    /** The chosen skin id; championId * 1000 (the default) when none */
+    export let chosen = 0
 
     const dispatch = createEventDispatcher()
-    const { settings, loaded, saveSetting } = useFeatureSettings("WadSwap")
 
-    /** @type {{ id: number, name: string, chromaOf: number | null, colors: string[] }[]} */
+    /** @type {{ id: number, name: string, chromaOf: number | null, colors: string[], image: string | null }[]} */
     let skins = []
     let error = ""
     let loading = false
     let shownFor = 0
+    /** The skin whose chromas are open */
+    let opened = 0
 
     $: if (championId && championId !== shownFor) load(championId)
 
     async function load(/** @type {number} */ id) {
         shownFor = id
+        opened = 0
         loading = true
         error = ""
         try {
@@ -37,10 +39,6 @@
         loading = false
     }
 
-    $: enabled = !!$features.find((f) => f.id === "WadSwap")?.enabled
-    $: choices = $settings.skinChoices || {}
-    /** The chosen skin id; championId * 1000 (skin 0) is the default */
-    $: chosen = Number(choices[championId] ?? championId * 1000)
 
     // skins with their chromas under them; the default skin first
     $: bases = skins.filter((s) => s.chromaOf == null)
@@ -49,24 +47,27 @@
         return m
     }, {})
     $: cards = [
-        { id: championId * 1000, name: "Default", chromaOf: null, colors: [] },
+        { id: championId * 1000, name: "Default", chromaOf: null, colors: [], image: null },
         ...bases.filter((s) => s.id % 1000 !== 0),
     ]
     /** The card the chosen skin is on: the skin itself, or the skin a chosen chroma recolours */
     $: chosenCard = skins.find((s) => s.id === chosen)?.chromaOf ?? chosen
-    // the page shows the chosen skin's splash (a chroma has none of its own: its skin's)
-    $: dispatch("chosen", chosenCard)
 
-    function choose(/** @type {number} */ id) {
-        const next = { ...choices }
-        if (id % 1000 === 0) delete next[championId]
-        else next[championId] = id
-        saveSetting("skinChoices", next)
+    // a chosen chroma shows its skin's chromas open
+    $: if (!opened && chosenCard !== chosen) opened = chosenCard
+
+    const choose = (/** @type {number} */ id) => dispatch("choose", id)
+
+    function pickSkin(/** @type {number} */ id) {
+        opened = chromasOf[id]?.length ? id : 0
+        // keep a chosen chroma of this skin when it's clicked again
+        if (chosenCard !== id) choose(id)
     }
 
-    async function turnOn() {
-        await enableFeature("WadSwap")
-        await features.refresh()
+    /** "Cosmic Queen Ashe (Obsidian)" under Cosmic Queen Ashe -> "Obsidian" */
+    function chromaLabel(/** @type {string} */ name, /** @type {string} */ skin) {
+        const rest = name.startsWith(skin) ? name.slice(skin.length).trim() : name
+        return rest.replace(/^\((.*)\)$/, "$1").trim() || name
     }
 
     const swatch = (/** @type {string[]} */ colors) =>
@@ -74,15 +75,7 @@
 </script>
 
 <div class="side">
-    <span class="eyebrow">Skin</span>
 
-    {#if $loaded && !enabled}
-        <div class="notice warn">
-            <Info size={16} strokeWidth={1.75} aria-hidden="true" />
-            <span class="notice-text">Skins are off, so the skin you choose isn't put in.</span>
-            <button class="btn btn-sm" on:click={turnOn}>Turn on</button>
-        </div>
-    {/if}
 
     {#if loading}
         <div class="skins">
@@ -91,28 +84,47 @@
     {:else if error}
         <div class="empty inline">
             <div class="empty-icon"><Shirt size={16} /></div>
-            <span class="muted small">Couldn't list {champion}'s skins: {error}. They're read from League's game files, so League must be installed (if it is and still isn't found, set its folder under Advanced on the <a href="/features/WadSwap">Skins</a> page).</span>
+            <span class="muted small">Couldn't list {champion}'s skins: {error}. They're read from League's game files, so League must be installed (if it is and still isn't found, set its folder under Advanced below).</span>
         </div>
     {:else}
         <div class="skins" role="radiogroup" aria-label="{champion}'s skin">
             {#each cards as s (s.id)}
                 {@const on = chosenCard === s.id}
+                {@const chromas = chromasOf[s.id] ?? []}
                 <div class="skin" class:on>
-                    <button class="art" role="radio" aria-checked={on} title={s.name} on:click={() => choose(s.id)}
+                    <button class="art" class:open={opened === s.id} role="radio" aria-checked={on} title={s.name}
+                            on:click={() => pickSkin(s.id)}
                             style="background-image: url({loadingUrl(champion, s.id % 1000)})">
                         {#if on}<span class="tick"><Check size={14} strokeWidth={2.5} aria-hidden="true" /></span>{/if}
+                        {#if chromas.length}
+                            <span class="has-chromas" title="{chromas.length} chromas">
+                                <Palette size={12} aria-hidden="true" />{chromas.length}
+                            </span>
+                        {/if}
                     </button>
                     <span class="name truncate" title={s.name}>{s.name}</span>
-                    {#if chromasOf[s.id]?.length}
-                        <div class="chromas" aria-label="{s.name} chromas">
-                            {#each chromasOf[s.id] as c (c.id)}
+                </div>
+                {#if opened === s.id && chromas.length}
+                    <div class="chromas" role="radiogroup" aria-label="{s.name} chromas">
+                        <span class="eyebrow">{s.name} chromas</span>
+                        <div class="chroma-row">
+                            <button class="chroma" class:on={chosen === s.id} role="radio" aria-checked={chosen === s.id}
+                                    on:click={() => choose(s.id)}>
+                                <span class="chroma-art base" style="background-image: url({loadingUrl(champion, s.id % 1000)})"></span>
+                                <span class="chroma-name">Base</span>
+                            </button>
+                            {#each chromas as c (c.id)}
                                 <button class="chroma" class:on={chosen === c.id} role="radio" aria-checked={chosen === c.id}
-                                        title={c.name} aria-label={c.name} style="background: {swatch(c.colors)}"
-                                        on:click={() => choose(chosen === c.id ? s.id : c.id)}></button>
+                                        title={c.name} on:click={() => choose(c.id)}>
+                                    <span class="chroma-art" style="background-color: {c.colors[0] ?? 'var(--surface-3)'}; {c.image ? `background-image: url(${c.image})` : `background-image: ${swatch(c.colors)}`}">
+                                        {#if chosen === c.id}<span class="tick"><Check size={12} strokeWidth={2.5} aria-hidden="true" /></span>{/if}
+                                    </span>
+                                    <span class="chroma-name truncate">{chromaLabel(c.name, s.name)}</span>
+                                </button>
                             {/each}
                         </div>
-                    {/if}
-                </div>
+                    </div>
+                {/if}
             {/each}
         </div>
     {/if}
@@ -131,6 +143,7 @@
     .skins {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+        grid-auto-flow: row dense;
         gap: var(--sp-4) var(--sp-3);
     }
     .card-skel {
@@ -186,20 +199,82 @@
         color: var(--text);
         font-weight: 600;
     }
+    .has-chromas {
+        position: absolute;
+        left: var(--sp-2);
+        bottom: var(--sp-2);
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 2px 6px;
+        border-radius: var(--radius-full);
+        background: color-mix(in srgb, var(--bg) 80%, transparent);
+        color: var(--text);
+        font-size: var(--fs-micro);
+        font-weight: 600;
+    }
+    .art.open {
+        border-color: var(--accent);
+    }
+    /* the open skin's chromas take a whole row under it; later cards fill the gap */
     .chromas {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-direction: column;
+        gap: var(--sp-2);
+        padding: var(--sp-3);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface);
+    }
+    .chroma-row {
         display: flex;
         flex-wrap: wrap;
-        gap: 6px;
+        gap: var(--sp-3);
     }
     .chroma {
-        width: 18px;
-        height: 18px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--sp-1);
+        width: 76px;
         padding: 0;
-        border: 1px solid var(--border-strong);
-        border-radius: var(--radius-full);
+        border: none;
+        background: none;
         cursor: pointer;
+        color: var(--text-muted);
+    }
+    .chroma-art {
+        position: relative;
+        width: 64px;
+        height: 64px;
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius);
+        background: center / cover no-repeat;
+        transition: border-color var(--dur-fast) var(--ease);
+    }
+    .chroma-art.base {
+        background-position: center top;
+    }
+    .chroma:hover .chroma-art {
+        border-color: var(--text-muted);
+    }
+    .chroma.on .chroma-art {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 1px var(--accent);
     }
     .chroma.on {
-        box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+        color: var(--text);
+        font-weight: 600;
+    }
+    .chroma .tick {
+        top: 4px;
+        right: 4px;
+        width: 18px;
+        height: 18px;
+    }
+    .chroma-name {
+        max-width: 100%;
+        font-size: var(--fs-sm);
     }
 </style>

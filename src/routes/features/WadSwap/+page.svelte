@@ -25,28 +25,25 @@
             <div class="section-head"><h3>Skins</h3></div>
             <p class="lead-in">
                 <Users size={16} strokeWidth={1.75} aria-hidden="true" />
-                <span>Choose each champion's skin on its page in your champion pool. The skin is made from the game's own files when you lock that champion.</span>
+                <span>Choose each champion's skin on its page in your champion pool. Overseer makes it from the game's own files ahead of time, once per patch, and puts it in when you lock that champion.</span>
             </p>
             <a class="btn" href="/pool">Champion pool <ArrowRight size={16} aria-hidden="true" /></a>
         </section>
 
-        <section class="section">
-            <div class="section-head"><h3>League folder</h3><span class="muted small">Found from the running client.</span></div>
+        <details class="advanced">
+            <summary>Advanced</summary>
             <div class="field">
+                <span class="field-label">League folder</span>
                 <div class="field-row">
-                    <input class="input path" readonly value={gameDir} placeholder="Found from the running client"
+                    <input class="input path" readonly value={gameDir} placeholder="Found by itself"
                            title={gameDir} aria-label="League folder" />
                     <button class="btn" on:click={() => choose("gameDir", gameDir)}><Pencil size={16} aria-hidden="true" />Change…</button>
                     {#if gameDir}
                         <button class="btn btn-ghost" on:click={() => saveSetting("gameDir", "")}><X size={16} aria-hidden="true" />Clear</button>
                     {/if}
                 </div>
-                <span class="field-help">The folder holding Game. Only needed if the client's isn't found.</span>
+                <span class="field-help">Found from the running client, Riot's launcher or the usual places. Set it only if your League install isn't found.</span>
             </div>
-        </section>
-
-        <section class="section">
-            <div class="section-head"><h3>Timing</h3></div>
             <div class="field slider">
                 <label for="swap-delay">Swap back after loading</label>
                 <input id="swap-delay" type="range" min="0" max="30000" step="500"
@@ -54,7 +51,7 @@
                 <span class="value num">{(delay / 1000).toFixed(1)} s</span>
                 <span class="field-help">How long after the loading screen ends the game's own files go back on disk.</span>
             </div>
-        </section>
+        </details>
     {/if}
 </div>
 
@@ -66,6 +63,20 @@
     .path {
         flex: 1;
         min-width: 0;
+    }
+    .advanced {
+        margin-top: var(--sp-6);
+        color: var(--text-muted);
+    }
+    .advanced summary {
+        cursor: pointer;
+        font-size: var(--fs-sm);
+        margin-bottom: var(--sp-4);
+    }
+    .advanced[open] {
+        display: flex;
+        flex-direction: column;
+        gap: var(--sp-5);
     }
     .lead-in {
         display: flex;

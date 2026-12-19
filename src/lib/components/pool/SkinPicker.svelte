@@ -91,7 +91,7 @@
     {:else if error}
         <div class="empty inline">
             <div class="empty-icon"><Shirt size={16} /></div>
-            <span class="muted small">Couldn't list {champion}'s skins: {error}. They're read from League's game files, so League must be installed (set its folder on the <a href="/features/WadSwap">Skins</a> page if it isn't found).</span>
+            <span class="muted small">Couldn't list {champion}'s skins: {error}. They're read from League's game files, so League must be installed (if it is and still isn't found, set its folder under Advanced on the <a href="/features/WadSwap">Skins</a> page).</span>
         </div>
     {:else}
         <div class="skins" role="radiogroup" aria-label="{champion}'s skin">

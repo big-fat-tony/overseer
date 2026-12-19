@@ -19,7 +19,68 @@ use crate::adapters::outbound::live_client_api::LiveClientApi;
 use crate::domain::ports::LcuApiPort;
 
 const CLIENT_PROCESS: &str = "LeagueClientUx.exe";
-const DEFAULT_GAME_DIR: &str = "C:/Riot Games/League of Legends";
+/// Where Riot's launcher writes where League is installed (`product_install_full_path`).
+const PRODUCT_SETTINGS: &[&str] = &[
+    "C:/ProgramData/Riot Games/Metadata/league_of_legends.live/league_of_legends.live.product_settings.yaml",
+    "/Users/Shared/Riot Games/Metadata/league_of_legends.live/league_of_legends.live.product_settings.yaml",
+];
+/// Where League usually is, when nothing says otherwise.
+const USUAL_GAME_DIRS: &[&str] = &[
+    "C:/Riot Games/League of Legends",
+    "D:/Riot Games/League of Legends",
+    "C:/Program Files/Riot Games/League of Legends",
+    "/Applications/League of Legends.app",
+];
+
+/// The folder holding `Game` for an install root: on macOS it's inside the app bundle.
+fn game_root(install: &Path) -> PathBuf {
+    if install.extension().is_some_and(|e| e == "app") {
+        install.join("Contents").join("LoL")
+    } else {
+        install.to_path_buf()
+    }
+}
+
+/// The install folder Riot's launcher recorded, from its product settings file.
+fn recorded_install(settings_file: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(settings_file).ok()?;
+    text.lines().find_map(|l| {
+        let v = l.trim().strip_prefix("product_install_full_path:")?;
+        let v = v.trim().trim_matches(|c| c == '"' || c == '\'');
+        (!v.is_empty()).then(|| PathBuf::from(v))
+    })
+}
+
+/// The League folders worth trying, best first: the one set by hand, the running client's,
+/// the one Riot's launcher recorded, then the usual places.
+fn install_candidates(set: Option<&Path>) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = set.map(Path::to_path_buf).into_iter().collect();
+    if let Some(dir) = process_exe(CLIENT_PROCESS)
+        .flatten()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+    {
+        found.push(dir);
+    }
+    found.extend(
+        PRODUCT_SETTINGS
+            .iter()
+            .filter_map(|f| recorded_install(Path::new(f))),
+    );
+    found.extend(USUAL_GAME_DIRS.iter().map(PathBuf::from));
+    found
+}
+
+/// The game's DATA/FINAL: the first candidate that has one (else the first candidate's, for
+/// the messages that say it's missing).
+fn find_final_dir(candidates: &[PathBuf]) -> PathBuf {
+    let final_of = |d: &PathBuf| game_root(d).join("Game").join("DATA").join("FINAL");
+    candidates
+        .iter()
+        .map(final_of)
+        .find(|f| f.is_dir())
+        .or_else(|| candidates.first().map(final_of))
+        .unwrap_or_default()
+}
 const DEFAULT_SWAP_DELAY_MS: u64 = 5_000;
 /// How long a match may take to load before the swap-out waits for the game's exit instead.
 const LOAD_WAIT_LIMIT: Duration = Duration::from_secs(15 * 60);
@@ -50,7 +111,7 @@ struct Config {
     /// The skin to wear per champion, made from the game's own files: champion id -> skin id
     /// (champion id * 1000 + skin number, as the client numbers skins).
     skin_choices: HashMap<i64, i64>,
-    /// The League install folder (the one holding `Game`); found from the client when unset.
+    /// The League install folder (the one holding `Game`), set by hand; found when unset.
     game_dir: Option<PathBuf>,
     swap_delay_ms: Option<u64>,
 }
@@ -213,16 +274,7 @@ impl WadSwapService {
     }
 
     fn final_dir(config: &Config) -> PathBuf {
-        let game_dir = config
-            .game_dir
-            .clone()
-            .or_else(|| {
-                process_exe(CLIENT_PROCESS)
-                    .flatten()
-                    .and_then(|exe| exe.parent().map(Path::to_path_buf))
-            })
-            .unwrap_or_else(|| PathBuf::from(DEFAULT_GAME_DIR));
-        game_dir.join("Game").join("DATA").join("FINAL")
+        find_final_dir(&install_candidates(config.game_dir.as_deref()))
     }
 
     /// The swapper for the current settings, the game's DATA/FINAL and the skins folder; None
@@ -844,5 +896,49 @@ impl WadSwapService {
             Ok(Err(e)) => log::warn!("[WAD SWAP] Off, but the kept copies stay: {e:#}"),
             Err(e) => log::warn!("[WAD SWAP] Off, but the kept copies stay: {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_install_folder_riot_recorded() {
+        let dir = std::env::temp_dir().join(format!("riot-meta-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("league_of_legends.live.product_settings.yaml");
+        std::fs::write(
+            &file,
+            "product_install_full_path: \"D:/Games/Riot Games/League of Legends\"\nproduct_install_root: \"D:/Games\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            recorded_install(&file),
+            Some(PathBuf::from("D:/Games/Riot Games/League of Legends"))
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_mac_install_keeps_the_game_inside_the_app() {
+        assert_eq!(
+            game_root(Path::new("/Applications/League of Legends.app")),
+            PathBuf::from("/Applications/League of Legends.app/Contents/LoL")
+        );
+        assert_eq!(
+            game_root(Path::new("C:/Riot Games/League of Legends")),
+            PathBuf::from("C:/Riot Games/League of Legends")
+        );
+    }
+
+    #[test]
+    fn the_first_folder_with_game_files_wins() {
+        let dir = std::env::temp_dir().join(format!("league-dirs-{}", std::process::id()));
+        let good = dir.join("good");
+        std::fs::create_dir_all(good.join("Game/DATA/FINAL")).unwrap();
+        let found = find_final_dir(&[dir.join("missing"), good.clone()]);
+        assert_eq!(found, good.join("Game").join("DATA").join("FINAL"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

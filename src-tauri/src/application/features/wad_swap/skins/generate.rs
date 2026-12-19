@@ -158,6 +158,33 @@ fn with_first_gear(wad: &Path, toc: &Toc, skin_n: &[u8], bin: Vec<u8>, label: &s
     }
 }
 
+/// A skin's own animations BIN (`Animations/SkinN.bin`) made skin 0's: its graph object renamed.
+/// Some of the game looks the animations up by skin number (homeguard: skin 0's clips on skin N's
+/// skeleton left MVP Miss Fortune in a T-pose with no throne), so skin 0's must be skin N's.
+fn anim0_from(anim_n: &[u8], character: &str, n: u32) -> Result<Vec<u8>> {
+    let mut bin = PropBin::parse(anim_n)?;
+    let from = fnv1a_32(&format!("Characters/{character}/Animations/Skin{n}"));
+    let to = fnv1a_32(&format!("Characters/{character}/Animations/Skin0"));
+    let mut renamed = false;
+    for i in 0..bin.objects.len() {
+        if bin.object_path(i) == from {
+            bin.objects[i][..4].copy_from_slice(&to.to_le_bytes());
+            renamed = true;
+        }
+    }
+    if !renamed {
+        bail!("Animations/Skin{n}.bin of {character} has no Skin{n} graph");
+    }
+    bin.to_bytes()
+}
+
+fn anim_bin_hash(character: &str, n: u32) -> u64 {
+    path_hash(&format!(
+        "data/characters/{}/animations/skin{n}.bin",
+        character.to_lowercase()
+    ))
+}
+
 /// The champion's WAD under the game's DATA/FINAL, by its name as the game writes it
 /// (`MonkeyKing` for Wukong), case ignored.
 pub fn champion_wad(final_dir: &Path, champion: &str) -> Result<std::path::PathBuf> {
@@ -234,6 +261,16 @@ pub fn skin_package(final_dir: &Path, champion: &str, n: u32) -> Result<Package>
     let skin0 = skin0_from(&skin_n, &champion, n)?;
     let skin0 = with_first_gear(&wad, &toc, &skin_n, skin0, &format!("{champion} skin {n}"));
     files.insert(skin_bin_hash(&champion, 0), (wad_name.clone(), skin0));
+    // the skin's own animations as skin 0's (skins that share skin 0's have none of their own)
+    if let Some(slot) = toc.get(&anim_bin_hash(&champion, n)) {
+        let anim = decompress(&read_slot(&wad, slot)?)?;
+        match anim0_from(&anim, &champion, n) {
+            Ok(bin) => {
+                files.insert(anim_bin_hash(&champion, 0), (wad_name.clone(), bin));
+            }
+            Err(e) => log::debug!("[SKINS] {champion} skin {n}: animations left as they are ({e})"),
+        }
+    }
     for sub in sub_characters(&wad, &toc, &champion)? {
         let Some(sub_n) = read(&sub, n)? else {
             continue;
@@ -524,6 +561,25 @@ mod tests {
         println!("hidden now: {hidden}");
         assert!(!hidden.split(' ').any(|n| n == "A_Gun25"));
         assert!(hidden.split(' ').any(|n| n == "A_Gun24"));
+        // its own animations go in as skin 0's
+        let (_, anim) = &pkg.files[&anim_bin_hash("MissFortune", 0)];
+        let anim = PropBin::parse(anim).unwrap();
+        assert_eq!(
+            anim.object_path(0),
+            fnv1a_32("Characters/MissFortune/Animations/Skin0")
+        );
+        // and the whole skin is placed
+        let mut b = super::super::builder::Builder::new(&final_dir, Some(11)).unwrap();
+        assert!(b.add_package(&pkg, "MissFortune skin 69"));
+        let build = b.finish().unwrap();
+        println!(
+            "built into {:?}",
+            build
+                .wads
+                .iter()
+                .map(|(r, c)| (r.as_str(), c.len()))
+                .collect::<Vec<_>>()
+        );
         // a skin without gear is left as it is
         let pkg = skin_package(&final_dir, "MissFortune", 1).unwrap();
         assert!(!pkg.files.is_empty());

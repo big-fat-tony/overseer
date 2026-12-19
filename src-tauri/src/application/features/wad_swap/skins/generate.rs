@@ -139,57 +139,6 @@ fn u32_map(blob: &[u8], field: &str) -> Option<Vec<(u32, u32)>> {
         .collect()
 }
 
-/// `bin` with each empty `resourceMap` entry of `fill` set to its link there.
-fn with_resources(bin: &[u8], fill: &[(u32, u32)]) -> Result<(Vec<u8>, usize)> {
-    let mut prop = PropBin::parse(bin)?;
-    let mut set = 0;
-    for blob in prop.objects.iter_mut() {
-        let Some(map) = u32_map(blob, "resourceMap") else {
-            continue;
-        };
-        let at = blob
-            .windows(4)
-            .position(|w| w == fnv1a_32("resourceMap").to_le_bytes())
-            .unwrap();
-        for (i, (k, v)) in map.iter().enumerate() {
-            if *v != 0 {
-                continue;
-            }
-            if let Some((_, link)) = fill.iter().find(|(fk, _)| fk == k) {
-                let o = at + 15 + 8 * i + 4;
-                blob[o..o + 4].copy_from_slice(&link.to_le_bytes());
-                set += 1;
-            }
-        }
-    }
-    Ok((prop.to_bytes()?, set))
-}
-
-/// `bin` without the struct property `field` (of class `field`) in any of its objects.
-fn without_struct_field(bin: &[u8], field: &str) -> Result<Vec<u8>> {
-    let mut prop = PropBin::parse(bin)?;
-    let name = fnv1a_32(field).to_le_bytes();
-    for blob in prop.objects.iter_mut() {
-        let Some(at) = blob.windows(4).position(|w| w == name) else {
-            continue;
-        };
-        let Some(head) = blob.get(at + 4..at + 13) else {
-            continue;
-        };
-        if !matches!(head[0], 0x82 | 0x83) || head[1..5] != name {
-            continue;
-        }
-        let size = u32::from_le_bytes(head[5..9].try_into()?) as usize;
-        if at + 13 + size > blob.len() {
-            bail!("{field} runs past its object");
-        }
-        blob.drain(at..at + 13 + size);
-        let count = u16::from_le_bytes([blob[4], blob[5]]) - 1;
-        blob[4..6].copy_from_slice(&count.to_le_bytes());
-    }
-    prop.to_bytes()
-}
-
 /// The skin's BIN and the BINs it depends on, as the champion's WAD has them.
 fn skin_and_deps(wad: &Path, toc: &Toc, skin_n: &[u8]) -> Vec<Vec<u8>> {
     let mut bins = vec![skin_n.to_vec()];
@@ -218,7 +167,7 @@ fn object_in(bins: &[Vec<u8>], path: u32) -> Option<Vec<u8>> {
 
 /// The gears of a skin (MVP Miss Fortune: a choice of three guns), in the game's order: each
 /// gear's object (`GearData`) and its name, the folder its effects are in (`Gear/Gun2025`), or
-/// "Gear 2" when they name none. Empty for a skin without gear.
+/// "Base" (the first) or "Gear 2" when they name none. Empty for a skin without gear.
 fn gears_of(bins: &[Vec<u8>], skin_bin: &[u8]) -> Vec<(Vec<u8>, String)> {
     let folder = Regex::new(r"(?-u)/Gear/([A-Za-z0-9_]+)/").unwrap();
     let Some(links) = u32_list(skin_bin, "mGearSkinUpgrades", 0x84) else {
@@ -237,7 +186,10 @@ fn gears_of(bins: &[Vec<u8>], skin_bin: &[u8]) -> Vec<(Vec<u8>, String)> {
                     let c = folder.captures(&e)?;
                     Some(String::from_utf8_lossy(&c[1]).into_owned())
                 })
-                .unwrap_or_else(|| format!("Gear {}", i + 1));
+                .unwrap_or_else(|| match i {
+                    0 => "Base".into(),
+                    _ => format!("Gear {}", i + 1),
+                });
             Some((gear, name))
         })
         .collect()
@@ -263,12 +215,124 @@ pub fn skin_gears(final_dir: &Path, champion: &str, n: u32) -> Result<Vec<String
         .collect())
 }
 
-/// Skins with gear list their gears in `SkinUpgradeData`, and the game shows the gear the server
-/// says was chosen. For skin 0 it says none, so every gun stayed hidden, and her homeguard (which
-/// shows the throne with the gear's guns) did not show the throne either. So skin 0 gets no gear
-/// data and starts with gear `gear` (the first, if it has no such gear) built in: its
-/// `mCharacterSubmeshesToShow` shown (by name hash), and its effects in the skin's resource map,
-/// where the gear's slots are empty. LeagueSkins' packages do the same with the first gear.
+/// `bin` (skin 0 made from a skin with gears) with `gear` (a gear object, `GearData` in its
+/// `mGearData`) built in, as the game applies a gear: the gear's mesh properties (model,
+/// skeleton, texture...) over the skin's, its idle effects for the skin's when it overrides them,
+/// its effects in the skin's resource map, and no `SkinUpgradeData` left. The submeshes it shows
+/// are the caller's (the skin's `initialSubmeshToHide`, a string). Returns how many effects went in.
+fn gear_built_in(bin: &[u8], gear: &[u8]) -> Result<(Vec<u8>, usize)> {
+    use super::fields::{field, hash_link_map, object, object_fields, struct_fields, struct_value};
+    let h = fnv1a_32;
+    let gf = object_fields(gear).ok_or_else(|| anyhow!("the gear does not parse"))?;
+    let data = gf
+        .iter()
+        .find(|f| f.name == h("mGearData") && matches!(f.kind, 0x82 | 0x83))
+        .ok_or_else(|| anyhow!("the gear has no mGearData"))?;
+    let data_v = data.value(gear);
+    let (_, df) = struct_fields(data_v).ok_or_else(|| anyhow!("mGearData does not parse"))?;
+    let of = |name: &str| df.iter().find(|f| f.name == h(name));
+    let mesh = of("skinMeshProperties");
+    let overrides_idle = of("EnableOverrideIdleEffects").is_some_and(|f| f.value(data_v) == [1]);
+    let idle = of("OverrideIdleEffects").filter(|_| overrides_idle);
+    let effects = of("mVFXResourceResolver")
+        .and_then(|r| struct_fields(r.value(data_v)).map(|(_, rf)| (r, rf)))
+        .and_then(|(r, rf)| {
+            let rv = r.value(data_v);
+            rf.iter()
+                .find(|f| f.name == h("resourceMap"))
+                .and_then(|m| u32_map(m.bytes(rv), "resourceMap"))
+        })
+        .unwrap_or_default();
+
+    let mut prop = PropBin::parse(bin)?;
+    let mut set = 0;
+    for blob in prop.objects.iter_mut() {
+        let Some(fs) = object_fields(blob) else {
+            continue;
+        };
+        let path = u32::from_le_bytes(blob[..4].try_into()?);
+        let is_root = fs.iter().any(|f| f.name == h("SkinUpgradeData"));
+        let map = fs
+            .iter()
+            .find(|f| f.name == h("resourceMap") && f.kind == 0x86);
+        if is_root {
+            let mut out: Vec<Vec<u8>> = Vec::new();
+            let mut had_idle = false;
+            for f in &fs {
+                if f.name == h("SkinUpgradeData") {
+                    continue;
+                }
+                if f.name == h("skinMeshProperties") && f.kind == 0x83 {
+                    if let (Some(m), Some((class, rf))) = (mesh, struct_fields(f.value(blob))) {
+                        let mv = m.value(data_v);
+                        let (_, mf) = struct_fields(mv).unwrap_or((0, Vec::new()));
+                        let rv = f.value(blob);
+                        // the gear's mesh properties over the skin's; its hidden submeshes stay the
+                        // skin's (the shown ones are applied to those)
+                        let theirs: Vec<_> = mf
+                            .iter()
+                            .filter(|g| g.name != h("initialSubmeshToHide"))
+                            .collect();
+                        let mut merged: Vec<Vec<u8>> = rf
+                            .iter()
+                            .map(|r| match theirs.iter().find(|g| g.name == r.name) {
+                                Some(g) => g.bytes(mv).to_vec(),
+                                None => r.bytes(rv).to_vec(),
+                            })
+                            .collect();
+                        for g in &theirs {
+                            if !rf.iter().any(|r| r.name == g.name) {
+                                merged.push(g.bytes(mv).to_vec());
+                            }
+                        }
+                        out.push(field(f.name, f.kind, &struct_value(class, &merged)));
+                        continue;
+                    }
+                }
+                if f.name == h("idleParticlesEffects") {
+                    had_idle = true;
+                    if let Some(i) = idle {
+                        out.push(field(f.name, i.kind, i.value(data_v)));
+                        continue;
+                    }
+                }
+                out.push(f.bytes(blob).to_vec());
+            }
+            if let (Some(i), false) = (idle, had_idle) {
+                out.push(field(h("idleParticlesEffects"), i.kind, i.value(data_v)));
+            }
+            *blob = object(path, &out);
+        } else if let (Some(m), false) = (map, effects.is_empty()) {
+            // the gear's effects over the skin's (an empty slot or another effect)
+            let mut pairs = u32_map(m.bytes(blob), "resourceMap").unwrap_or_default();
+            for &(k, l) in &effects {
+                match pairs.iter_mut().find(|(pk, _)| *pk == k) {
+                    Some(p) => p.1 = l,
+                    None => pairs.push((k, l)),
+                }
+                set += 1;
+            }
+            let out: Vec<Vec<u8>> = fs
+                .iter()
+                .map(|f| {
+                    if f.start == m.start {
+                        field(f.name, 0x86, &hash_link_map(&pairs))
+                    } else {
+                        f.bytes(blob).to_vec()
+                    }
+                })
+                .collect();
+            *blob = object(path, &out);
+        }
+    }
+    Ok((prop.to_bytes()?, set))
+}
+
+/// Skins with gear list their gears in `SkinUpgradeData`, and the game applies the gear the
+/// server says was chosen. For skin 0 it says none: MVP Miss Fortune had no guns and no throne
+/// at homeguard, Elementalist Lux stayed in her base form. So skin 0 gets gear `gear` (the first,
+/// if it has no such gear) built in (`gear_built_in`) and its `mCharacterSubmeshesToShow` shown
+/// (by name hash). LeagueSkins' packages do the like with the first gear.
 fn with_gear(
     wad: &Path,
     toc: &Toc,
@@ -282,30 +346,26 @@ fn with_gear(
     }
     let bins = skin_and_deps(wad, toc, skin_n);
     let gears = gears_of(&bins, skin_n);
-    let chosen = gears.get(gear).or(gears.first());
-    let name = chosen.map(|(_, n)| n.as_str()).unwrap_or("none");
-    let shown = chosen
-        .and_then(|(g, _)| u32_list(g, "mCharacterSubmeshesToShow", 0x11))
-        .unwrap_or_default();
-    let effects = chosen
-        .and_then(|(g, _)| u32_map(g, "resourceMap"))
-        .unwrap_or_default();
-    let out = without_struct_field(&bin, "SkinUpgradeData").and_then(|out| {
-        let (out, filled) = with_resources(&out, &effects)?;
+    let Some((chosen, name)) = gears.get(gear).or(gears.first()) else {
+        log::warn!("[SKINS] {label}: its gears were not found; left as the game has them");
+        return bin;
+    };
+    let shown = u32_list(chosen, "mCharacterSubmeshesToShow", 0x11).unwrap_or_default();
+    let out = gear_built_in(&bin, chosen).and_then(|(out, effects)| {
         let Some(hidden) = string_field(&out, "initialSubmeshToHide") else {
-            return Ok((out, filled));
+            return Ok((out, effects));
         };
         let kept: Vec<&str> = hidden
             .split(' ')
             .filter(|n| !n.is_empty() && !shown.contains(&fnv1a_32(n)))
             .collect();
         let replacements = HashMap::from([(hidden.clone(), kept.join(" "))]);
-        Ok((replace_prop_string_values(&out, &replacements)?, filled))
+        Ok((replace_prop_string_values(&out, &replacements)?, effects))
     });
     match out {
-        Ok((out, filled)) => {
+        Ok((out, effects)) => {
             log::info!(
-                "[SKINS] {label}: gear {name} built in ({} part(s) shown, {filled} effect(s))",
+                "[SKINS] {label}: gear {name} built in ({} part(s) shown, {effects} effect(s))",
                 shown.len()
             );
             out
@@ -788,6 +848,19 @@ mod tests {
                 .map(|(r, c)| (r.as_str(), c.len()))
                 .collect::<Vec<_>>()
         );
+        // Elementalist Lux: a gear is a whole form, her model and texture with it
+        assert_eq!(skin_gears(&final_dir, "Lux", 7).unwrap()[3], "LuxFire");
+        let pkg = skin_package(&final_dir, "Lux", 7, 3).unwrap();
+        let (_, bin) = &pkg.files[&skin_bin_hash("Lux", 0)];
+        PropBin::parse(bin).unwrap();
+        assert!(
+            string_field(bin, "simpleSkin").unwrap().contains("LuxFire"),
+            "not her Fire model"
+        );
+        assert!(u32_list(bin, "mGearSkinUpgrades", 0x84).is_none());
+        let mut b = super::super::builder::Builder::new(&final_dir, Some(11)).unwrap();
+        assert!(b.add_package(&pkg, "Lux skin 7"));
+        b.finish().unwrap();
         // a skin without gear is left as it is
         let pkg = skin_package(&final_dir, "MissFortune", 1, 0).unwrap();
         assert!(!pkg.files.is_empty());

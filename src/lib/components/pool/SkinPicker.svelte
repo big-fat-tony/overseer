@@ -6,7 +6,7 @@
     import { createEventDispatcher } from "svelte"
     import { wadSwapSkins } from "$lib/commands.js"
     import { loadingUrl } from "$lib/championArt.js"
-    import { Shirt, Check, Palette, Crosshair } from "@lucide/svelte"
+    import { Shirt, Check, Palette, Crosshair, Gem } from "@lucide/svelte"
 
     /** The champion's name ("Miss Fortune") and id (21) */
     export let champion = ""
@@ -18,7 +18,7 @@
 
     const dispatch = createEventDispatcher()
 
-    /** @type {{ id: number, name: string, chromaOf: number | null, colors: string[], image: string | null, gears: string[] }[]} */
+    /** @type {{ id: number, name: string, chromaOf: number | null, colors: string[], image: string | null, gears: string[], tier: string | null, legacy: boolean }[]} */
     let skins = []
     let error = ""
     let loading = false
@@ -50,7 +50,7 @@
         return m
     }, {})
     $: cards = [
-        { id: championId * 1000, name: "Default", chromaOf: null, colors: [], image: null, gears: [] },
+        { id: championId * 1000, name: "Default", chromaOf: null, colors: [], image: null, gears: [], tier: null, legacy: false },
         ...bases.filter((s) => s.id % 1000 !== 0),
     ]
     /** The card the chosen skin is on: the skin itself, or the skin a chosen chroma recolours */
@@ -108,6 +108,11 @@
                             on:click={() => pickSkin(s.id)}
                             style="background-image: url({loadingUrl(champion, s.id % 1000)})">
                         {#if on}<span class="tick"><Check size={14} strokeWidth={2.5} aria-hidden="true" /></span>{/if}
+                        {#if s.tier || s.legacy}
+                            <span class="tier" title="{[s.tier, s.legacy ? 'Legacy' : ''].filter(Boolean).join(' · ')}">
+                                <Gem size={11} aria-hidden="true" />{s.tier ?? "Legacy"}{#if s.tier && s.legacy}<span class="legacy">Legacy</span>{/if}
+                            </span>
+                        {/if}
                         {#if chromas.length}
                             <span class="has-chromas" title="{chromas.length} chromas">
                                 <Palette size={12} aria-hidden="true" />{chromas.length}
@@ -242,6 +247,25 @@
         color: var(--text);
         font-size: var(--fs-micro);
         font-weight: 600;
+    }
+    .tier {
+        position: absolute;
+        left: var(--sp-2);
+        top: var(--sp-2);
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 2px 6px;
+        border-radius: var(--radius-full);
+        background: color-mix(in srgb, var(--bg) 80%, transparent);
+        color: var(--text);
+        font-size: var(--fs-micro);
+        font-weight: 600;
+    }
+    .tier .legacy {
+        margin-left: 3px;
+        color: var(--text-muted);
+        font-weight: 500;
     }
     .art.open {
         border-color: var(--accent);

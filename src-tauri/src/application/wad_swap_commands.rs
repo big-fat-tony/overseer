@@ -15,6 +15,9 @@ pub struct SkinChoice {
     pub image: Option<String>,
     /// For a skin with gears (MVP Miss Fortune's guns): their names, in the game's order.
     pub gears: Vec<String>,
+    /// "Epic", "Legendary", "Mythic", "Ultimate"...; None for a standard skin.
+    pub tier: Option<String>,
+    pub legacy: bool,
 }
 
 /// The skins of a champion Skins can make from the game's files (chromas included).
@@ -36,6 +39,8 @@ pub async fn wad_swap_skins(
                     colors: s.colors,
                     image: s.image,
                     gears: s.gears,
+                    tier: s.tier,
+                    legacy: s.legacy,
                 })
                 .collect()
         })

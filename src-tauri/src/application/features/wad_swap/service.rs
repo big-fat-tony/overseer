@@ -209,6 +209,11 @@ pub struct SkinInfo {
     pub image: Option<String>,
     /// For a skin with gears: their names, in the game's order (`gearChoices` holds an index).
     pub gears: Vec<String>,
+    /// The skin's tier as the client names it ("Epic", "Legendary", "Mythic", "Ultimate"...);
+    /// None for a standard skin, a chroma, or when unknown.
+    pub tier: Option<String>,
+    /// A legacy skin (no longer sold the usual way).
+    pub legacy: bool,
 }
 
 pub struct WadSwapService {
@@ -582,6 +587,7 @@ impl WadSwapService {
             Ok(c) => Ok(c),
             Err(_) => self.ddragon.champion(champion_id).await,
         };
+        let tiers = data.as_ref().map(skin_tiers).unwrap_or_default();
         let mut known = match data {
             Ok(c) => named_skins(&c),
             Err(e) => {
@@ -598,6 +604,8 @@ impl WadSwapService {
                                 colors: Vec::new(),
                                 image: None,
                                 gears: Vec::new(),
+                                tier: None,
+                                legacy: false,
                             })
                             .collect();
                         list.sort_by_key(|s| s.id);
@@ -640,6 +648,8 @@ impl WadSwapService {
                     colors,
                     image,
                     gears: gears.get(&n).cloned().unwrap_or_default(),
+                    tier: tiers.get(&id).and_then(|t| t.0.clone()),
+                    legacy: tiers.get(&id).is_some_and(|t| t.1),
                 }
             })
             .collect())
@@ -1018,6 +1028,31 @@ fn asset_url(path: &str) -> Option<String> {
     ))
 }
 
+/// Skin id -> its tier ("kEpic" read as "Epic"; None for a standard skin) and whether it's a
+/// legacy skin, from a champion's data as the client (or Community Dragon) has it.
+fn skin_tiers(champion: &Value) -> HashMap<i64, (Option<String>, bool)> {
+    champion
+        .get("skins")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|skin| {
+            let id = skin.get("id").and_then(Value::as_i64)?;
+            let tier = skin
+                .get("rarity")
+                .and_then(Value::as_str)
+                .map(|r| r.strip_prefix('k').unwrap_or(r))
+                .filter(|r| !r.is_empty() && *r != "NoRarity" && *r != "Default")
+                .map(str::to_string);
+            let legacy = skin
+                .get("isLegacy")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Some((id, (tier, legacy)))
+        })
+        .collect()
+}
+
 /// Skin id -> its name, and for a chroma its skin, colours and picture, from a champion's
 /// data as the client (or Community Dragon) has it.
 fn named_skins(champion: &Value) -> HashMap<i64, Named> {
@@ -1143,6 +1178,19 @@ mod tests {
             started.elapsed().as_secs_f32()
         );
         assert!(!build.skins.is_empty(), "the skin was not placed");
+    }
+
+    #[test]
+    fn tiers_are_read_as_the_client_names_them() {
+        let c = serde_json::json!({"skins": [
+            {"id": 21000, "rarity": "kNoRarity", "isLegacy": false},
+            {"id": 21069, "rarity": "kMythic", "isLegacy": true},
+            {"id": 99007, "rarity": "kUltimate"}
+        ]});
+        let t = skin_tiers(&c);
+        assert_eq!(t[&21000], (None, false));
+        assert_eq!(t[&21069], (Some("Mythic".into()), true));
+        assert_eq!(t[&99007], (Some("Ultimate".into()), false));
     }
 
     #[test]

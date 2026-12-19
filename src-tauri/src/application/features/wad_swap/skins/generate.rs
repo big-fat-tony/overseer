@@ -102,15 +102,63 @@ fn string_field(bin: &[u8], field: &str) -> Option<String> {
     Some(String::from_utf8_lossy(bin.get(at + 7..at + 7 + len)?).into_owned())
 }
 
-/// Skins with gear (MVP skins: a choice of guns) hide every gear's submeshes at first and show
-/// the chosen gear's; the game is told no gear for skin 0, so all would stay hidden. The first
-/// gear's submeshes, as one of the skin's BINs lists them: a space-separated list of submeshes
-/// all hidden at first.
-fn first_gear(wad: &Path, toc: &Toc, skin_bin: &[u8], hidden: &[&str]) -> Option<Vec<String>> {
-    let list = Regex::new(r"(?-u)[A-Za-z0-9_]+(?: [A-Za-z0-9_]+)+").unwrap();
-    let deps = PropBin::parse(skin_bin).ok()?.dependencies;
-    let mut bins = vec![skin_bin.to_vec()];
-    for dep in deps {
+/// The `u32` items (hashes or links) of the list property `field` with items of type `item`,
+/// found by its name's hash in `blob`.
+fn u32_list(blob: &[u8], field: &str, item: u8) -> Option<Vec<u32>> {
+    let h = fnv1a_32(field).to_le_bytes();
+    let at = blob.windows(4).position(|w| w == h)?;
+    let head = blob.get(at + 4..at + 14)?;
+    if !matches!(head[0], 0x80 | 0x81) || head[1] != item {
+        return None;
+    }
+    let count = u32::from_le_bytes(head[6..10].try_into().ok()?) as usize;
+    (0..count)
+        .map(|i| {
+            let o = at + 14 + 4 * i;
+            Some(u32::from_le_bytes(blob.get(o..o + 4)?.try_into().ok()?))
+        })
+        .collect()
+}
+
+/// `bin` without the struct property `field` (of class `field`) in any of its objects.
+fn without_struct_field(bin: &[u8], field: &str) -> Result<Vec<u8>> {
+    let mut prop = PropBin::parse(bin)?;
+    let name = fnv1a_32(field).to_le_bytes();
+    for blob in prop.objects.iter_mut() {
+        let Some(at) = blob.windows(4).position(|w| w == name) else {
+            continue;
+        };
+        let Some(head) = blob.get(at + 4..at + 13) else {
+            continue;
+        };
+        if !matches!(head[0], 0x82 | 0x83) || head[1..5] != name {
+            continue;
+        }
+        let size = u32::from_le_bytes(head[5..9].try_into()?) as usize;
+        if at + 13 + size > blob.len() {
+            bail!("{field} runs past its object");
+        }
+        blob.drain(at..at + 13 + size);
+        let count = u16::from_le_bytes([blob[4], blob[5]]) - 1;
+        blob[4..6].copy_from_slice(&count.to_le_bytes());
+    }
+    prop.to_bytes()
+}
+
+/// Skins with gear (MVP Miss Fortune: a choice of three guns) list their gears in
+/// `SkinUpgradeData`, and the game shows the gear the server says was chosen. For skin 0 it says
+/// none, so every gun stayed hidden, and her homeguard (which shows the throne with the gear's
+/// guns) did not show the throne either. As LeagueSkins' packages do, skin 0 gets no gear data and
+/// starts with the first gear's submeshes shown: its `mCharacterSubmeshesToShow`, by name hash.
+fn with_first_gear(wad: &Path, toc: &Toc, skin_n: &[u8], bin: Vec<u8>, label: &str) -> Vec<u8> {
+    let Some(gears) = u32_list(&bin, "mGearSkinUpgrades", 0x84) else {
+        return bin;
+    };
+    let mut bins = vec![skin_n.to_vec()];
+    for dep in PropBin::parse(skin_n)
+        .map(|p| p.dependencies)
+        .unwrap_or_default()
+    {
         let path = String::from_utf8_lossy(&dep).to_lowercase();
         if let Some(slot) = toc.get(&path_hash(&path)) {
             if let Ok(b) = read_slot(wad, slot).and_then(|c| decompress(&c)) {
@@ -118,41 +166,38 @@ fn first_gear(wad: &Path, toc: &Toc, skin_bin: &[u8], hidden: &[&str]) -> Option
             }
         }
     }
-    // only skins with gear: their BINs have gear folders (`Skins/Skin69/Gear/Gun2025/...`)
-    if !bins.iter().any(|b| b.windows(6).any(|w| w == b"/Gear/")) {
-        return None;
-    }
-    bins.iter().find_map(|bin| {
-        list.find_iter(bin).find_map(|m| {
-            let names: Vec<&str> = std::str::from_utf8(m.as_bytes()).ok()?.split(' ').collect();
-            let gear = names.iter().all(|n| hidden.contains(n)) && names.len() < hidden.len();
-            gear.then(|| names.iter().map(|n| n.to_string()).collect())
+    let first = gears.first().and_then(|&gear| {
+        bins.iter().find_map(|b| {
+            let prop = PropBin::parse(b).ok()?;
+            let i = (0..prop.object_count()).find(|&i| prop.object_path(i) == gear)?;
+            Some(prop.objects[i].clone())
         })
-    })
-}
-
-/// `bin` (skin 0 made from skin N) showing the first gear's submeshes, when skin N has gear.
-fn with_first_gear(wad: &Path, toc: &Toc, skin_n: &[u8], bin: Vec<u8>, label: &str) -> Vec<u8> {
-    let Some(hidden) = string_field(&bin, "initialSubmeshToHide") else {
-        return bin;
-    };
-    let names: Vec<&str> = hidden.split(' ').filter(|n| !n.is_empty()).collect();
-    let Some(gear) = first_gear(wad, toc, skin_n, &names) else {
-        return bin;
-    };
-    let shown: Vec<&str> = names
-        .iter()
-        .copied()
-        .filter(|n| !gear.iter().any(|g| g == n))
-        .collect();
-    let replacements = HashMap::from([(hidden.clone(), shown.join(" "))]);
-    match replace_prop_string_values(&bin, &replacements) {
+    });
+    let shown = first
+        .as_deref()
+        .and_then(|g| u32_list(g, "mCharacterSubmeshesToShow", 0x11))
+        .unwrap_or_default();
+    let out = without_struct_field(&bin, "SkinUpgradeData").and_then(|out| {
+        let Some(hidden) = string_field(&out, "initialSubmeshToHide") else {
+            return Ok(out);
+        };
+        let kept: Vec<&str> = hidden
+            .split(' ')
+            .filter(|n| !n.is_empty() && !shown.contains(&fnv1a_32(n)))
+            .collect();
+        let replacements = HashMap::from([(hidden.clone(), kept.join(" "))]);
+        replace_prop_string_values(&out, &replacements)
+    });
+    match out {
         Ok(out) => {
-            log::info!("[SKINS] {label}: showing gear {}", gear.join(" "));
+            log::info!(
+                "[SKINS] {label}: no gear data, the first gear's {} part(s) shown",
+                shown.len()
+            );
             out
         }
         Err(e) => {
-            log::warn!("[SKINS] {label}: its gear stays hidden: {e:#}");
+            log::warn!("[SKINS] {label}: its gear stays as the game has it: {e:#}");
             bin
         }
     }
@@ -559,8 +604,22 @@ mod tests {
         let (_, bin) = &pkg.files[&skin_bin_hash("MissFortune", 0)];
         let hidden = string_field(bin, "initialSubmeshToHide").unwrap();
         println!("hidden now: {hidden}");
-        assert!(!hidden.split(' ').any(|n| n == "A_Gun25"));
-        assert!(hidden.split(' ').any(|n| n == "A_Gun24"));
+        assert!(!hidden
+            .split(' ')
+            .any(|n| n == "A_Gun25" || n == "A_Gun25_Gem"));
+        for still in [
+            "A_Gun24",
+            "B_Gun24",
+            "C_Gun23",
+            "C_Gun23_Wings",
+            "Throne",
+            "Stairs",
+        ] {
+            assert!(hidden.split(' ').any(|n| n == still), "{still} shown");
+        }
+        // no gear data left, as in LeagueSkins' package
+        assert!(u32_list(bin, "mGearSkinUpgrades", 0x84).is_none());
+        PropBin::parse(bin).unwrap();
         // its own animations go in as skin 0's
         let (_, anim) = &pkg.files[&anim_bin_hash("MissFortune", 0)];
         let anim = PropBin::parse(anim).unwrap();

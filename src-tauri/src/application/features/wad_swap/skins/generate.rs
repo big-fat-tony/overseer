@@ -120,6 +120,51 @@ fn u32_list(blob: &[u8], field: &str, item: u8) -> Option<Vec<u32>> {
         .collect()
 }
 
+/// The `u32 -> u32` pairs (hash -> link) of the map property `field`, found by its name's hash.
+fn u32_map(blob: &[u8], field: &str) -> Option<Vec<(u32, u32)>> {
+    let h = fnv1a_32(field).to_le_bytes();
+    let at = blob.windows(4).position(|w| w == h)?;
+    let head = blob.get(at + 4..at + 15)?;
+    if head[0] != 0x86 || head[1] != 0x11 || head[2] != 0x84 {
+        return None;
+    }
+    let count = u32::from_le_bytes(head[7..11].try_into().ok()?) as usize;
+    (0..count)
+        .map(|i| {
+            let o = at + 15 + 8 * i;
+            let k = u32::from_le_bytes(blob.get(o..o + 4)?.try_into().ok()?);
+            let v = u32::from_le_bytes(blob.get(o + 4..o + 8)?.try_into().ok()?);
+            Some((k, v))
+        })
+        .collect()
+}
+
+/// `bin` with each empty `resourceMap` entry of `fill` set to its link there.
+fn with_resources(bin: &[u8], fill: &[(u32, u32)]) -> Result<(Vec<u8>, usize)> {
+    let mut prop = PropBin::parse(bin)?;
+    let mut set = 0;
+    for blob in prop.objects.iter_mut() {
+        let Some(map) = u32_map(blob, "resourceMap") else {
+            continue;
+        };
+        let at = blob
+            .windows(4)
+            .position(|w| w == fnv1a_32("resourceMap").to_le_bytes())
+            .unwrap();
+        for (i, (k, v)) in map.iter().enumerate() {
+            if *v != 0 {
+                continue;
+            }
+            if let Some((_, link)) = fill.iter().find(|(fk, _)| fk == k) {
+                let o = at + 15 + 8 * i + 4;
+                blob[o..o + 4].copy_from_slice(&link.to_le_bytes());
+                set += 1;
+            }
+        }
+    }
+    Ok((prop.to_bytes()?, set))
+}
+
 /// `bin` without the struct property `field` (of class `field`) in any of its objects.
 fn without_struct_field(bin: &[u8], field: &str) -> Result<Vec<u8>> {
     let mut prop = PropBin::parse(bin)?;
@@ -149,7 +194,8 @@ fn without_struct_field(bin: &[u8], field: &str) -> Result<Vec<u8>> {
 /// `SkinUpgradeData`, and the game shows the gear the server says was chosen. For skin 0 it says
 /// none, so every gun stayed hidden, and her homeguard (which shows the throne with the gear's
 /// guns) did not show the throne either. As LeagueSkins' packages do, skin 0 gets no gear data and
-/// starts with the first gear's submeshes shown: its `mCharacterSubmeshesToShow`, by name hash.
+/// starts with the first gear's submeshes shown (its `mCharacterSubmeshesToShow`, by name hash)
+/// and the first gear's effects in the skin's resource map, where the gear's slots are empty.
 fn with_first_gear(wad: &Path, toc: &Toc, skin_n: &[u8], bin: Vec<u8>, label: &str) -> Vec<u8> {
     let Some(gears) = u32_list(&bin, "mGearSkinUpgrades", 0x84) else {
         return bin;
@@ -177,7 +223,13 @@ fn with_first_gear(wad: &Path, toc: &Toc, skin_n: &[u8], bin: Vec<u8>, label: &s
         .as_deref()
         .and_then(|g| u32_list(g, "mCharacterSubmeshesToShow", 0x11))
         .unwrap_or_default();
+    let effects = first
+        .as_deref()
+        .and_then(|g| u32_map(g, "resourceMap"))
+        .unwrap_or_default();
     let out = without_struct_field(&bin, "SkinUpgradeData").and_then(|out| {
+        let (out, filled) = with_resources(&out, &effects)?;
+        log::info!("[SKINS] {label}: {filled} of the first gear's effect(s) in");
         let Some(hidden) = string_field(&out, "initialSubmeshToHide") else {
             return Ok(out);
         };
@@ -616,6 +668,18 @@ mod tests {
             "Stairs",
         ] {
             assert!(hidden.split(' ').any(|n| n == still), "{still} shown");
+        }
+        // the first gear's effects in the skin's resource map, as in LeagueSkins' package
+        let resolver = PropBin::parse(bin).unwrap();
+        let map = (0..resolver.object_count())
+            .find_map(|i| u32_map(&resolver.objects[i], "resourceMap"))
+            .unwrap();
+        for (k, v) in [
+            (0xc2fc29a7u32, 0x121a043du32),
+            (0x73512415, 0xc94f187f),
+            (0xe9c55893, 0x1e488775),
+        ] {
+            assert!(map.contains(&(k, v)), "{k:08x} not {v:08x}");
         }
         // no gear data left, as in LeagueSkins' package
         assert!(u32_list(bin, "mGearSkinUpgrades", 0x84).is_none());

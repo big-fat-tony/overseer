@@ -1,6 +1,7 @@
 //! Making skin packages into patched game WADs (Rose's injection/wadalign, the skin rules).
 pub mod builder;
 pub mod chunks;
+pub mod generate;
 pub mod payload;
 pub mod propbin;
 pub mod wad;

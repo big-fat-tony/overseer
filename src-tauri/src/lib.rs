@@ -21,6 +21,7 @@ use crate::application::recorder_commands::*;
 use crate::application::review_commands::*;
 use crate::application::support_pillar_commands::*;
 use crate::application::tauri_commands::*;
+use crate::application::wad_swap_commands::wad_swap_skins;
 use crate::application::youtube_commands::*;
 use crate::domain::feature_manager::FeatureManager;
 use crate::domain::feature_registry::FeatureRegistry;
@@ -178,7 +179,10 @@ fn setup_services(
     let pick_preview =
         PickPreview::new(app.handle().clone(), lcu_api.clone(), lobby_reveal.clone());
 
-    let wad_swap = WadSwapService::new(app.path().app_data_dir()?.join("wad-swap.json"));
+    let wad_swap = WadSwapService::new(
+        app.path().app_data_dir()?.join("wad-swap.json"),
+        lcu_api.clone(),
+    );
 
     let registry = FeatureRegistry::new(
         league_pub.clone(),
@@ -250,6 +254,7 @@ pub fn run() {
             get_feature_settings,
             set_feature_setting,
             list_champions,
+            wad_swap_skins,
             save_rune_page,
             list_rune_pages,
             delete_rune_page,

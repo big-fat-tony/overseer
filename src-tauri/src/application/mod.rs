@@ -11,4 +11,5 @@ pub mod review_dictate;
 pub mod speech;
 pub mod support_pillar_commands;
 pub mod tauri_commands;
+pub mod wad_swap_commands;
 pub mod youtube_commands;

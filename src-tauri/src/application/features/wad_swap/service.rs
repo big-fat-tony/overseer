@@ -2,6 +2,7 @@
 //! Live Client API: in during champion select (the game process does not exist yet), out a few
 //! seconds after the match has loaded, and out again whenever the game is over or never came.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,10 +11,11 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
-use super::skins::builder;
+use super::skins::{builder, generate};
 use super::swap::{BuiltWad, Stamp, Swapper};
 use crate::adapters::outbound::game_window::WINDOW_PROCESS;
 use crate::adapters::outbound::live_client_api::LiveClientApi;
+use crate::domain::ports::LcuApiPort;
 
 const CLIENT_PROCESS: &str = "LeagueClientUx.exe";
 const DEFAULT_GAME_DIR: &str = "C:/Riot Games/League of Legends";
@@ -41,6 +43,9 @@ struct Config {
     /// Skin packages (.fantome / .zip), each made the champion's skin 0, built into the game's
     /// WADs for every game (Rose's skin rules).
     skins_dir: Option<PathBuf>,
+    /// The skin to wear per champion, made from the game's own files: champion id -> skin id
+    /// (champion id * 1000 + skin number, as the client numbers skins).
+    skin_choices: HashMap<i64, i64>,
     /// The League install folder (the one holding `Game`); found from the client when unset.
     game_dir: Option<PathBuf>,
     swap_delay_ms: Option<u64>,
@@ -49,6 +54,8 @@ struct Config {
 /// The last skins build, and what it was made from: reused while nothing of it changed.
 struct CachedBuild {
     packages: Vec<(PathBuf, Option<Stamp>)>,
+    /// The skin made from the game's files: (champion as the game names it, skin number).
+    generated: Option<(String, u32)>,
     map_id: Option<u32>,
     /// The game's WADs it read or wrote, as they were then.
     wads: Vec<(PathBuf, Option<Stamp>)>,
@@ -97,6 +104,11 @@ pub struct WadSwapService {
     /// The map of the game in champion select (the skins' banks find lent slots by it).
     map_id: Mutex<Option<u32>>,
     last_build: Mutex<Option<CachedBuild>>,
+    lcu: Arc<dyn LcuApiPort>,
+    /// The champion this player has locked in champion select (0: none yet).
+    my_champion: Mutex<i64>,
+    /// Champion id -> its name as the game's files write it (MonkeyKing for Wukong).
+    aliases: Mutex<HashMap<i64, String>>,
     /// Every change to the game's files, one at a time.
     busy: tokio::sync::Mutex<()>,
     watching_load: AtomicBool,
@@ -128,9 +140,12 @@ fn game_running() -> bool {
 }
 
 impl WadSwapService {
-    pub fn new(state_path: PathBuf) -> Arc<Self> {
+    pub fn new(state_path: PathBuf, lcu: Arc<dyn LcuApiPort>) -> Arc<Self> {
         Arc::new(Self {
             state_path,
+            lcu,
+            my_champion: Mutex::new(0),
+            aliases: Mutex::new(HashMap::new()),
             config: Mutex::new(Config::default()),
             phase: Mutex::new(String::new()),
             map_id: Mutex::new(None),
@@ -145,6 +160,17 @@ impl WadSwapService {
         let mut config = self.config.lock().unwrap();
         if let Some(v) = path_setting(settings, "patchedDir") {
             config.patched_dir = v;
+        }
+        if let Some(v) = settings.get("skinChoices") {
+            config.skin_choices = v
+                .as_object()
+                .map(|m| {
+                    m.iter()
+                        .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_i64()?)))
+                        .filter(|(_, skin): &(i64, i64)| skin % 1000 > 0)
+                        .collect()
+                })
+                .unwrap_or_default();
         }
         if let Some(v) = path_setting(settings, "skinsDir") {
             config.skins_dir = v;
@@ -174,7 +200,10 @@ impl WadSwapService {
     /// while neither a patched folder nor a skins folder is set.
     fn swapper(&self) -> Option<(Swapper, PathBuf, Option<PathBuf>)> {
         let config = self.config.lock().unwrap().clone();
-        if config.patched_dir.is_none() && config.skins_dir.is_none() {
+        if config.patched_dir.is_none()
+            && config.skins_dir.is_none()
+            && config.skin_choices.is_empty()
+        {
             return None;
         }
         let final_dir = Self::final_dir(&config);
@@ -203,29 +232,65 @@ impl WadSwapService {
         )
     }
 
-    /// The skins built into the game's WADs, for this map: the last build while nothing of it
-    /// changed (the packages, the map, the game's WADs), else a new one. Run while the game's
-    /// paths hold the game's own files.
-    fn built_skins(&self, final_dir: &Path, skins_dir: &Path) -> anyhow::Result<Vec<BuiltWad>> {
-        let packages = skin_packages(skins_dir);
-        if packages.is_empty() {
+    /// The skins built into the game's WADs for this game: the skin chosen for the champion
+    /// (made from the game's own files), else the skins folder's packages of that champion. The
+    /// last build is reused while nothing of it changed (the packages, the map, the game's
+    /// WADs). Run while the game's paths hold the game's own files.
+    fn built_skins(
+        &self,
+        final_dir: &Path,
+        skins_dir: Option<&Path>,
+        champion: Option<&str>,
+        chosen: Option<u32>,
+    ) -> anyhow::Result<Vec<BuiltWad>> {
+        let Some(champion) = champion else {
+            return Ok(Vec::new()); // no champion locked yet: nothing of a skin's to swap
+        };
+        let generated = chosen.map(|n| (champion.to_string(), n));
+        let packages: Vec<PathBuf> = match (&generated, skins_dir) {
+            (None, Some(dir)) => skin_packages(dir)
+                .into_iter()
+                .filter(|p| {
+                    builder::read_package(p)
+                        .map(|pkg| pkg.champion.eq_ignore_ascii_case(champion))
+                        .unwrap_or(false)
+                })
+                .take(1)
+                .collect(),
+            _ => Vec::new(),
+        };
+        if generated.is_none() && packages.is_empty() {
             return Ok(Vec::new());
         }
         let map_id = *self.map_id.lock().unwrap();
         let package_stamps = stamps(packages.iter().cloned());
         if let Some(c) = self.last_build.lock().unwrap().as_ref() {
             let wads_now = stamps(c.wads.iter().map(|(p, _)| p.clone()));
-            if c.packages == package_stamps && c.map_id == map_id && c.wads == wads_now {
+            if c.packages == package_stamps
+                && c.generated == generated
+                && c.map_id == map_id
+                && c.wads == wads_now
+            {
                 log::info!("[SKINS] Nothing changed since the last build: reusing it");
                 return Ok(c.built.clone());
             }
         }
         let started = Instant::now();
-        let build = builder::build(final_dir, map_id, &packages)?;
+        let mut b = builder::Builder::new(final_dir, map_id)?;
+        if let Some((champion, n)) = &generated {
+            let pkg = generate::skin_package(final_dir, champion, *n)?;
+            b.add_package(&pkg, &format!("{champion} skin {n}"));
+        }
+        for p in &packages {
+            b.add(p);
+        }
+        let build = b.finish()?;
+        if build.skins.is_empty() {
+            anyhow::bail!("the skin could not be placed (see the log above)");
+        }
         log::info!(
-            "[SKINS] Built {} of {} skin package(s) into {} WAD(s) in {:.1} s",
-            build.skins.len(),
-            packages.len(),
+            "[SKINS] Built {} into {} WAD(s) in {:.1} s",
+            build.skins.join(", "),
             build.wads.len(),
             started.elapsed().as_secs_f32()
         );
@@ -245,11 +310,131 @@ impl WadSwapService {
         }
         *self.last_build.lock().unwrap() = Some(CachedBuild {
             packages: package_stamps,
+            generated,
             map_id,
             wads: stamps(read),
             built: build.wads.clone(),
         });
         Ok(build.wads)
+    }
+
+    /// Champion id -> its name in the game's files, from the client's champion summary.
+    async fn alias(&self, id: i64) -> Option<String> {
+        if let Some(a) = self.aliases.lock().unwrap().get(&id) {
+            return Some(a.clone());
+        }
+        let summary = self
+            .lcu
+            .get("/lol-game-data/assets/v1/champion-summary.json")
+            .await
+            .ok()?;
+        let mut aliases = self.aliases.lock().unwrap();
+        for c in summary.as_array()? {
+            if let (Some(i), Some(a)) = (
+                c.get("id").and_then(Value::as_i64),
+                c.get("alias").and_then(Value::as_str),
+            ) {
+                aliases.insert(i, a.to_string());
+            }
+        }
+        aliases.get(&id).cloned()
+    }
+
+    /// The skins of a champion the game's files have (chromas included), named as the client
+    /// names them when it runs: (skin id, name).
+    pub async fn champion_skins(&self, champion_id: i64) -> anyhow::Result<Vec<(i64, String)>> {
+        let alias = self
+            .alias(champion_id)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("the client is not running (it names the champions)"))?;
+        let final_dir = Self::final_dir(&self.config.lock().unwrap().clone());
+        let numbers = {
+            let alias = alias.clone();
+            tokio::task::spawn_blocking(move || generate::skin_numbers(&final_dir, &alias))
+                .await??
+        };
+        let mut names: HashMap<i64, String> = HashMap::new();
+        if let Ok(c) = self
+            .lcu
+            .get(&format!(
+                "/lol-game-data/assets/v1/champions/{champion_id}.json"
+            ))
+            .await
+        {
+            for skin in c
+                .get("skins")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let base = skin
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                if let Some(id) = skin.get("id").and_then(Value::as_i64) {
+                    names.insert(id, base.clone());
+                }
+                for chroma in skin
+                    .get("chromas")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(id) = chroma.get("id").and_then(Value::as_i64) {
+                        let name = chroma
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("Chroma");
+                        names.insert(id, format!("{base} ({name})"));
+                    }
+                }
+            }
+        }
+        Ok(numbers
+            .into_iter()
+            .map(|n| {
+                let id = champion_id * 1000 + n as i64;
+                (
+                    id,
+                    names
+                        .remove(&id)
+                        .unwrap_or_else(|| format!("{alias} skin {n}")),
+                )
+            })
+            .collect())
+    }
+
+    /// Called with every champion select session update: this player locking (or changing) a
+    /// champion builds that champion's skin and swaps it in.
+    pub fn on_champ_select_session(self: &Arc<Self>, session: &Value) {
+        let Some(cell) = session.get("localPlayerCellId").and_then(Value::as_i64) else {
+            return;
+        };
+        let champion = session
+            .get("myTeam")
+            .and_then(Value::as_array)
+            .and_then(|team| {
+                team.iter()
+                    .find(|p| p.get("cellId").and_then(Value::as_i64) == Some(cell))
+            })
+            .and_then(|p| p.get("championId"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        {
+            let mut mine = self.my_champion.lock().unwrap();
+            if *mine == champion || champion == 0 {
+                return;
+            }
+            *mine = champion;
+        }
+        if self.config.lock().unwrap().skin_choices.is_empty()
+            && self.config.lock().unwrap().skins_dir.is_none()
+        {
+            return;
+        }
+        let me = self.clone();
+        tokio::spawn(async move { me.swap_in_for_game().await });
     }
 
     fn phase(&self) -> String {
@@ -282,6 +467,7 @@ impl WadSwapService {
         let me = self.clone();
         match phase.as_str() {
             "ChampSelect" => {
+                *self.my_champion.lock().unwrap() = 0;
                 tokio::spawn(async move { me.swap_in_for_game().await });
             }
             "GameStart" | "InProgress" => {
@@ -302,6 +488,19 @@ impl WadSwapService {
         let Some((swapper, final_dir, skins_dir)) = self.swapper() else {
             return;
         };
+        let champion_id = *self.my_champion.lock().unwrap();
+        let chosen = self
+            .config
+            .lock()
+            .unwrap()
+            .skin_choices
+            .get(&champion_id)
+            .map(|skin| (skin % 1000) as u32);
+        let champion = if champion_id > 0 {
+            self.alias(champion_id).await
+        } else {
+            None
+        };
         let me = self.clone();
         let result = tokio::task::spawn_blocking(move || -> anyhow::Result<usize> {
             if game_running() {
@@ -309,9 +508,18 @@ impl WadSwapService {
             }
             // Anything an earlier game left in goes first: the build reads the game's own files
             swapper.swap_out()?;
-            let built = match &skins_dir {
-                Some(dir) => me.built_skins(&final_dir, dir)?,
-                None => Vec::new(),
+            let built = match me.built_skins(
+                &final_dir,
+                skins_dir.as_deref(),
+                champion.as_deref(),
+                chosen,
+            ) {
+                Ok(b) => b,
+                Err(e) => {
+                    // The patched folder's WADs still go in
+                    log::warn!("[SKINS] No skin for this game: {e:#}");
+                    Vec::new()
+                }
             };
             let ready = swapper.prepare(&built)?;
             swapper.swap_in(&ready)?;

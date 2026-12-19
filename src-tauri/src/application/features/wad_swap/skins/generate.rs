@@ -1,0 +1,235 @@
+//! Skin packages made from the game's own files, the way Rose's library (LeagueSkins) packages
+//! are: no texture or mesh is copied, since the game has them all.
+//!
+//! For skin N of a champion, the package's `skin0.bin` is the game's `SkinN.bin` cut down to its
+//! two root objects (the skin's `SkinCharacterDataProperties` and its `ResourceResolver`), whose
+//! own paths become skin 0's. Their contents stay byte for byte, links to skin N's objects
+//! included, and `DATA/Characters/<Champion>/Skins/SkinN.bin` becomes a dependency: loading skin
+//! 0 loads the real skin N. A sub-character (Lulu's Pix, Nunu's snowball, Shaco's box) that has
+//! a skin N gets the same treatment at its own `skin0.bin`.
+//!
+//! Checked against LeagueSkins packages (Ahri 103001, Lulu 117009, Nunu 20030, Shaco 35048): the
+//! same objects, renamed the same way. Skins that rewrite more than this (Kayn's forms change his
+//! animations, Rose's custom 999 skins bring their own files) are not made here.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+
+use anyhow::{anyhow, bail, Result};
+use regex::bytes::Regex;
+
+use super::builder::Package;
+use super::payload::latin1;
+use super::propbin::PropBin;
+use super::wad::{decompress, path_hash, read_slot, toc_of_file, Toc};
+
+/// Riot's FNV-1a 32-bit hash of an object path (lowercased).
+pub fn fnv1a_32(text: &str) -> u32 {
+    let mut h: u32 = 0x811C_9DC5;
+    for b in text.to_lowercase().bytes() {
+        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+    }
+    h
+}
+
+/// The paths of skin N's root objects: the skin itself and its resources.
+pub fn skin_roots(character: &str, n: u32) -> (u32, u32) {
+    let base = format!("Characters/{character}/Skins/Skin{n}");
+    (fnv1a_32(&base), fnv1a_32(&format!("{base}/Resources")))
+}
+
+fn skin_bin_hash(character: &str, n: u32) -> u64 {
+    path_hash(&format!(
+        "data/characters/{}/skins/skin{n}.bin",
+        character.to_lowercase()
+    ))
+}
+
+/// The game's `SkinN.bin` of `character` made skin 0's, as a LeagueSkins package holds it.
+pub fn skin0_from(skin_n_bin: &[u8], character: &str, n: u32) -> Result<Vec<u8>> {
+    let src = PropBin::parse(skin_n_bin)?;
+    let (root, resources) = skin_roots(character, n);
+    let (root0, resources0) = skin_roots(character, 0);
+    let mut out = PropBin {
+        version: src.version,
+        dependencies: src.dependencies.clone(),
+        classes: Vec::new(),
+        objects: Vec::new(),
+    };
+    for (i, blob) in src.objects.iter().enumerate() {
+        let new_path = match src.object_path(i) {
+            p if p == root => root0,
+            p if p == resources => resources0,
+            _ => continue,
+        };
+        let mut blob = blob.clone();
+        blob[..4].copy_from_slice(&new_path.to_le_bytes());
+        out.classes.push(src.classes[i]);
+        out.objects.push(blob);
+    }
+    if out.objects.is_empty() {
+        bail!("Skin{n}.bin of {character} has no root object for skin {n}");
+    }
+    let dep = latin1(&format!("DATA/Characters/{character}/Skins/Skin{n}.bin"));
+    if !out.dependencies.contains(&dep) {
+        out.dependencies.push(dep);
+    }
+    out.to_bytes()
+}
+
+/// The champion's WAD under the game's DATA/FINAL, by its name as the game writes it
+/// (`MonkeyKing` for Wukong), case ignored.
+pub fn champion_wad(final_dir: &Path, champion: &str) -> Result<std::path::PathBuf> {
+    let dir = final_dir.join("Champions");
+    let want = format!("{}.wad.client", champion.to_lowercase());
+    std::fs::read_dir(&dir)?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().to_lowercase() == want)
+                .unwrap_or(false)
+        })
+        .ok_or_else(|| anyhow!("the game has no {champion}.wad.client"))
+}
+
+/// The skin numbers the game has a `SkinN.bin` of for this champion (chromas included).
+pub fn skin_numbers(final_dir: &Path, champion: &str) -> Result<Vec<u32>> {
+    let toc = toc_of_file(&champion_wad(final_dir, champion)?)?;
+    Ok((1..1000)
+        .filter(|n| toc.contains_key(&skin_bin_hash(champion, *n)))
+        .collect())
+}
+
+/// The other characters the champion's WAD has skin BINs of (Lulu: lulufaerie,
+/// lulupolymorphcritter), lowercase: the names come from the `Characters/<name>/` paths its
+/// small BINs write, kept when the WAD has that character's skin0.bin.
+fn sub_characters(wad: &Path, toc: &Toc, champion: &str) -> Result<Vec<String>> {
+    let re = Regex::new(r"(?i-u)characters/([a-z0-9_]{2,64})/").unwrap();
+    let mut names = BTreeSet::new();
+    for slot in toc.values() {
+        // BINs are small zstd entries; textures and meshes are skipped by size
+        if slot.kind != 3 || slot.usz > 1 << 20 {
+            continue;
+        }
+        let Ok(chunk) = read_slot(wad, slot) else {
+            continue;
+        };
+        let Ok(data) = decompress(&chunk) else {
+            continue;
+        };
+        if !data.starts_with(b"PROP") {
+            continue;
+        }
+        for m in re.captures_iter(&data) {
+            names.insert(String::from_utf8_lossy(&m[1]).to_lowercase());
+        }
+    }
+    let me = champion.to_lowercase();
+    Ok(names
+        .into_iter()
+        .filter(|n| *n != me && toc.contains_key(&skin_bin_hash(n, 0)))
+        .collect())
+}
+
+/// Skin `n` of `champion` as a skin package, made from the game's files under `final_dir`.
+pub fn skin_package(final_dir: &Path, champion: &str, n: u32) -> Result<Package> {
+    if n == 0 {
+        bail!("skin 0 is the champion's own: nothing to change");
+    }
+    let wad = champion_wad(final_dir, champion)?;
+    let toc = toc_of_file(&wad)?;
+    let wad_name = wad.file_name().unwrap().to_string_lossy().into_owned();
+    let champion = wad_name.split('.').next().unwrap_or(champion).to_string();
+    let read = |character: &str, n: u32| -> Result<Option<Vec<u8>>> {
+        match toc.get(&skin_bin_hash(character, n)) {
+            Some(slot) => Ok(Some(decompress(&read_slot(&wad, slot)?)?)),
+            None => Ok(None),
+        }
+    };
+    let skin_n =
+        read(&champion, n)?.ok_or_else(|| anyhow!("the game has no skin {n} of {champion}"))?;
+    let mut files: HashMap<u64, (String, Vec<u8>)> = HashMap::new();
+    files.insert(
+        skin_bin_hash(&champion, 0),
+        (wad_name.clone(), skin0_from(&skin_n, &champion, n)?),
+    );
+    for sub in sub_characters(&wad, &toc, &champion)? {
+        let Some(sub_n) = read(&sub, n)? else {
+            continue;
+        };
+        match skin0_from(&sub_n, &sub, n) {
+            Ok(bin) => {
+                files.insert(skin_bin_hash(&sub, 0), (wad_name.clone(), bin));
+            }
+            Err(e) => log::debug!("[SKINS] {champion} skin {n}: {sub} left as it is ({e})"),
+        }
+    }
+    Ok(Package { champion, files })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn object(path: u32, extra: &[u8]) -> Vec<u8> {
+        let mut blob = path.to_le_bytes().to_vec();
+        blob.extend_from_slice(&1u16.to_le_bytes());
+        // One link property (0x84) to the skin's own resources, kept as it is
+        blob.extend_from_slice(&0x6228_6E7Eu32.to_le_bytes());
+        blob.push(0x84);
+        blob.extend_from_slice(extra);
+        blob
+    }
+
+    #[test]
+    fn hashes_match_riots() {
+        // From LeagueSkins' Lulu 117009 package: Pix's skin 0 objects
+        assert_eq!(skin_roots("lulufaerie", 0), (0xFC52_10CF, 0x735C_E245));
+        assert_eq!(skin_roots("shacobox", 0), (0x5136_6706, 0xFD5D_A0DC));
+        assert_eq!(
+            path_hash("data/characters/lulufaerie/skins/skin0.bin"),
+            0xF8E1_5A4D_1B7D_2C39
+        );
+    }
+
+    #[test]
+    fn skin_n_is_cut_down_to_its_roots_and_renamed() {
+        let (root1, res1) = skin_roots("Ahri", 1);
+        let (root0, res0) = skin_roots("Ahri", 0);
+        let src = PropBin {
+            version: 3,
+            dependencies: vec![],
+            classes: vec![0x9B67_E9F6, 0x1234_5678, 0xEF3A_0F33],
+            objects: vec![
+                object(root1, &res1.to_le_bytes()),
+                object(0x5555, &[1, 2, 3, 4]),
+                object(res1, &[9, 9, 9, 9]),
+            ],
+        }
+        .to_bytes()
+        .unwrap();
+        let out = PropBin::parse(&skin0_from(&src, "Ahri", 1).unwrap()).unwrap();
+        assert_eq!(
+            out.dependencies,
+            vec![b"DATA/Characters/Ahri/Skins/Skin1.bin".to_vec()]
+        );
+        assert_eq!(out.classes, vec![0x9B67_E9F6, 0xEF3A_0F33]);
+        // Only the objects' own paths change: the link to skin 1's resources stays
+        assert_eq!(out.objects[0], object(root0, &res1.to_le_bytes()));
+        assert_eq!(out.objects[1], object(res0, &[9, 9, 9, 9]));
+    }
+
+    #[test]
+    fn a_bin_without_the_skins_roots_is_refused() {
+        let src = PropBin {
+            version: 3,
+            dependencies: vec![],
+            classes: vec![1],
+            objects: vec![object(0x5555, &[0; 4])],
+        }
+        .to_bytes()
+        .unwrap();
+        assert!(skin0_from(&src, "Ahri", 1).is_err());
+    }
+}

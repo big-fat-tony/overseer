@@ -11,8 +11,10 @@ struct GameflowSubscriber {
 
 impl LeagueEventSubscriber for GameflowSubscriber {
     fn on_event(&self, event: &LeagueEvent) {
-        if event.event_type == EventType::GameflowSession {
-            self.service.on_gameflow_session(&event.data);
+        match event.event_type {
+            EventType::GameflowSession => self.service.on_gameflow_session(&event.data),
+            EventType::ChampSelectSession => self.service.on_champ_select_session(&event.data),
+            _ => {}
         }
     }
 }

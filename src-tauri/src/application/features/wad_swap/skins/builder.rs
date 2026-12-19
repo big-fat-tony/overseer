@@ -335,10 +335,22 @@ impl Builder {
         Ok(&self.slots[&key])
     }
 
-    /// Place one package; false (and the build unchanged) when it cannot be placed.
+    /// Place one package file; false (and the build unchanged) when it cannot be placed.
     pub fn add(&mut self, package: &Path) -> bool {
         let label = file_name(package);
-        let result = read_package(package).and_then(|pkg| self.place(&pkg, &label));
+        match read_package(package) {
+            Ok(pkg) => self.add_package(&pkg, &label),
+            Err(e) => {
+                log::warn!("[SKINS] Left out {label}: {e:#}");
+                false
+            }
+        }
+    }
+
+    /// Place one package already read (or made from the game's files: generate.rs).
+    pub fn add_package(&mut self, pkg: &Package, label: &str) -> bool {
+        let label = label.to_string();
+        let result = self.place(pkg, &label);
         match result {
             Ok((chunks, taken)) => {
                 self.chunks.extend(chunks);

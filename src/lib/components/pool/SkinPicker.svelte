@@ -6,7 +6,7 @@
     import { createEventDispatcher } from "svelte"
     import { wadSwapSkins } from "$lib/commands.js"
     import { loadingUrl } from "$lib/championArt.js"
-    import { Shirt, Check, Palette, Crosshair, Gem } from "@lucide/svelte"
+    import { Shirt, Check, Palette, Crosshair } from "@lucide/svelte"
 
     /** The champion's name ("Miss Fortune") and id (21) */
     export let champion = ""
@@ -82,6 +82,20 @@
         return rest.replace(/^\((.*)\)$/, "$1").trim() || name
     }
 
+    // a skin's tier as a WoW item quality colour: standard uncommon green, Epic purple,
+    // Legendary orange, Mythic and above artifact gold, Ultimate heirloom blue
+    const QUALITY = /** @type {Record<string, string>} */ ({
+        Standard: "#1eff00",
+        Epic: "#a335ee",
+        Legendary: "#ff8000",
+        Mythic: "#e6cc80",
+        Ultimate: "#00ccff",
+        Transcendent: "#e6cc80",
+        Exalted: "#e6cc80",
+    })
+    /** The card's tier for its ribbon: none for the default skin */
+    const tierOf = (/** @type {any} */ s) => (s.id % 1000 === 0 ? null : (s.tier ?? "Standard"))
+
     const swatch = (/** @type {string[]} */ colors) =>
         colors.length > 1 ? `linear-gradient(135deg, ${colors[0]} 50%, ${colors[1]} 50%)` : colors[0] ?? "var(--surface-3)"
 </script>
@@ -108,10 +122,10 @@
                             on:click={() => pickSkin(s.id)}
                             style="background-image: url({loadingUrl(champion, s.id % 1000)})">
                         {#if on}<span class="tick"><Check size={14} strokeWidth={2.5} aria-hidden="true" /></span>{/if}
-                        {#if s.tier || s.legacy}
-                            <span class="tier" title="{[s.tier, s.legacy ? 'Legacy' : ''].filter(Boolean).join(' · ')}">
-                                <Gem size={11} aria-hidden="true" />{s.tier ?? "Legacy"}{#if s.tier && s.legacy}<span class="legacy">Legacy</span>{/if}
-                            </span>
+                        {#if tierOf(s)}
+                            {@const tier = tierOf(s)}
+                            <span class="ribbon" style="--q: {QUALITY[tier] ?? QUALITY.Standard}"
+                                  title="{tier}{s.legacy ? ' · Legacy' : ''}"><span class="sr-only">{tier}{s.legacy ? ", Legacy" : ""}</span></span>
                         {/if}
                         {#if chromas.length}
                             <span class="has-chromas" title="{chromas.length} chromas">
@@ -199,6 +213,7 @@
         border: 1px solid var(--border);
         border-radius: var(--radius);
         background: var(--surface) center top / cover no-repeat;
+        overflow: hidden;
         cursor: pointer;
         transition: border-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
     }
@@ -248,24 +263,17 @@
         font-size: var(--fs-micro);
         font-weight: 600;
     }
-    .tier {
+    /* the skin's tier: a band of its quality colour across the top-left corner */
+    .ribbon {
         position: absolute;
-        left: var(--sp-2);
-        top: var(--sp-2);
-        display: inline-flex;
-        align-items: center;
-        gap: 3px;
-        padding: 2px 6px;
-        border-radius: var(--radius-full);
-        background: color-mix(in srgb, var(--bg) 80%, transparent);
-        color: var(--text);
-        font-size: var(--fs-micro);
-        font-weight: 600;
-    }
-    .tier .legacy {
-        margin-left: 3px;
-        color: var(--text-muted);
-        font-weight: 500;
+        top: 10px;
+        left: -26px;
+        width: 88px;
+        height: 7px;
+        transform: rotate(-45deg);
+        background: var(--q);
+        box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg) 60%, transparent), 0 0 8px color-mix(in srgb, var(--q) 50%, transparent);
+        pointer-events: auto;
     }
     .art.open {
         border-color: var(--accent);

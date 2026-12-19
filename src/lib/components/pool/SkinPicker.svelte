@@ -117,14 +117,15 @@
             {#each cards as s (s.id)}
                 {@const on = chosenCard === s.id}
                 {@const chromas = chromasOf[s.id] ?? []}
-                <div class="skin" class:on>
+                {@const q = tierOf(s) ? QUALITY[tierOf(s) ?? ""] ?? QUALITY.Standard : null}
+                <div class="skin" class:on class:q={!!q} style={q ? `--q: ${q}` : undefined}>
                     <button class="art" class:open={opened === s.id} role="radio" aria-checked={on} title={s.name}
                             on:click={() => pickSkin(s.id)}
                             style="background-image: url({loadingUrl(champion, s.id % 1000)})">
                         {#if on}<span class="tick"><Check size={14} strokeWidth={2.5} aria-hidden="true" /></span>{/if}
                         {#if tierOf(s)}
                             {@const tier = tierOf(s)}
-                            <span class="ribbon" style="--q: {QUALITY[tier] ?? QUALITY.Standard}"
+                            <span class="ribbon"
                                   title="{tier}{s.legacy ? ' · Legacy' : ''}"><span class="sr-only">{tier}{s.legacy ? ", Legacy" : ""}</span></span>
                         {/if}
                         {#if chromas.length}
@@ -220,7 +221,8 @@
     .art:hover {
         border-color: var(--border-strong);
     }
-    .skin.on .art {
+    .skin.on .art,
+    .skin.q.on .art {
         border-color: var(--accent);
         box-shadow: 0 0 0 1px var(--accent);
     }
@@ -263,17 +265,33 @@
         font-size: var(--fs-micro);
         font-weight: 600;
     }
-    /* the skin's tier: a band of its quality colour across the top-left corner */
+    /* the skin's tier, as a WoW item's quality: a stitched band of its colour across the corner,
+       the card's edge and a glow along its foot in it, and its name in it */
     .ribbon {
         position: absolute;
-        top: 10px;
-        left: -26px;
-        width: 88px;
-        height: 7px;
+        top: 14px;
+        left: -30px;
+        width: 104px;
+        height: 16px;
         transform: rotate(-45deg);
-        background: var(--q);
-        box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg) 60%, transparent), 0 0 8px color-mix(in srgb, var(--q) 50%, transparent);
-        pointer-events: auto;
+        background: linear-gradient(180deg, color-mix(in srgb, var(--q) 70%, white) 0, var(--q) 35%, color-mix(in srgb, var(--q) 70%, black) 100%);
+        border-top: 1px solid color-mix(in srgb, var(--q) 40%, white);
+        border-bottom: 1px solid color-mix(in srgb, var(--q) 50%, black);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55), 0 0 10px color-mix(in srgb, var(--q) 45%, transparent);
+    }
+    .ribbon::before {
+        content: "";
+        position: absolute;
+        inset: 3px 0;
+        border-top: 1px dashed color-mix(in srgb, white 35%, transparent);
+        border-bottom: 1px dashed color-mix(in srgb, black 30%, transparent);
+    }
+    .skin.q .art {
+        border-color: color-mix(in srgb, var(--q) 55%, var(--border));
+        box-shadow: inset 0 -40px 30px -30px color-mix(in srgb, var(--q) 35%, transparent);
+    }
+    .skin.q .name {
+        color: color-mix(in srgb, var(--q) 75%, var(--text));
     }
     .art.open {
         border-color: var(--accent);

@@ -335,16 +335,6 @@ pub enum Construction {
     Last32,
 }
 
-impl Construction {
-    pub fn name(self) -> &'static str {
-        match self {
-            Construction::Tail => "tail",
-            Construction::Block => "block",
-            Construction::Last32 => "last32",
-        }
-    }
-}
-
 pub fn choose_construction(prefix_len: usize, total_len: usize) -> Option<Construction> {
     if total_len <= 240 {
         return None;

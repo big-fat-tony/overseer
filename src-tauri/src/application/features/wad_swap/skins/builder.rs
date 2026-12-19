@@ -1041,15 +1041,6 @@ fn replace_all(hay: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     out
 }
 
-/// One build of every package that can be placed; the skins left out are logged.
-pub fn build(final_dir: &Path, map_id: Option<u32>, packages: &[PathBuf]) -> Result<Build> {
-    let mut b = Builder::new(final_dir, map_id)?;
-    for p in packages {
-        b.add(p);
-    }
-    b.finish()
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::wad::{decompress, make_frame};
@@ -1133,7 +1124,9 @@ mod tests {
             .unwrap();
         zip.finish().unwrap();
 
-        let build = build(&final_dir, Some(11), &[package]).unwrap();
+        let mut b = Builder::new(&final_dir, Some(11)).unwrap();
+        b.add(&package);
+        let build = b.finish().unwrap();
         assert_eq!(build.skins, vec!["1001.fantome"]);
         let rels: Vec<&str> = build.wads.iter().map(|(r, _)| r.as_str()).collect();
         assert_eq!(

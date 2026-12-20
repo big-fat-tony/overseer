@@ -38,6 +38,8 @@ use ort::session::Session;
 /// frames without the full-screen panel before the overlay comes back
 const UI_CLEAR_AFTER: u32 = 3;
 const LH_EVERY: i64 = 2;
+/// champion identity runs on every this many frames (each track votes)
+const ID_EVERY: i64 = 3;
 const MM_HZ: f64 = 5.0;
 const HOOK_WORKERS: usize = 2;
 const STATS_EVERY_S: f64 = 1.0;
@@ -56,6 +58,13 @@ pub struct Config {
     pub champions_model: PathBuf,
     /// the detector to fall back to if that one won't load
     pub champions_fallback: PathBuf,
+    /// the champion identity CNN (names each champion box; `<model>.json` holds its vocab). Off
+    /// (empty) by default for now: set it in live.config.json, e.g. "vision/models/champ_id_curve50.onnx"
+    pub identity_model: PathBuf,
+    pub identity_fallback: PathBuf,
+    /// the one-stage champion detector (one class per champion) that names the boxes when no
+    /// identity CNN is set: each track votes on its best-overlapping anchor's class scores
+    pub names_model: PathBuf,
     pub camera: PathBuf,
     /// the minimap icon YOLO and portrait CNN (tools/minimap/export_onnx.py)
     pub minimap_icons: PathBuf,
@@ -80,6 +89,11 @@ pub struct Config {
     /// the champion detector's NMS overlap
     #[serde(default = "default_champ_iou")]
     pub champ_iou: f32,
+    /// the champion tracker's motion term (bytetrack::Settings::motion_w; bar-team models only)
+    pub track_motion: f64,
+    /// the champion tracker uses time: the bar team gate, camera-pan compensation and taking our
+    /// lost track back (bar-team models only)
+    pub track_time: bool,
     pub lasthits: bool,
     pub jungle: bool,
     pub hooks: bool,
@@ -116,12 +130,22 @@ impl Config {
         Self {
             engine: "rust".into(),
             tools: tools.to_path_buf(),
-            champions_model: if vision.join("models/champ_det.onnx").is_file() {
-                vision.join("models/champ_det.onnx")
-            } else {
-                vision.join("models/champs_y11n.onnx")
-            },
-            champions_fallback: vision.join("models/champs_y11n.onnx"),
+            // newest first: v3 (yolo26s) and v2 (YOLO11n) on the one-stage labels of all 23
+            // training games, then the first ally/enemy detector, then the old three-class one
+            champions_model: first_file(&[
+                vision.join("models/champ_det_v3.onnx"),
+                vision.join("models/champ_det_v2.onnx"),
+                vision.join("models/champ_det.onnx"),
+                vision.join("models/champs_y11n.onnx"),
+            ]),
+            champions_fallback: first_file(&[
+                vision.join("models/champ_det_v2.onnx"),
+                vision.join("models/champ_det.onnx"),
+                vision.join("models/champs_y11n.onnx"),
+            ]),
+            identity_model: PathBuf::new(),
+            identity_fallback: PathBuf::new(),
+            names_model: first_file(&[vision.join("models/champ_names_v1.onnx")]),
             camera: if vision.join("camera_calib.json").exists() {
                 vision.join("camera_calib.json")
             } else {
@@ -148,11 +172,15 @@ impl Config {
             ahead: 30.0,
             chunk: 0.5,
             imgsz: 960,
-            conf: 0.35,
+            // the operating point the detectors are scored at, and the tracker's high threshold
+            conf: 0.25,
             champ_iou: default_champ_iou(),
-            lasthits: true,
+            track_motion: 0.0,
+            track_time: true,
+            // the minion layers and hook detection belong to the retired first demo
+            lasthits: false,
             jungle: true,
-            hooks: true,
+            hooks: false,
         }
     }
 
@@ -179,6 +207,9 @@ impl Config {
         for p in [
             &mut c.champions_model,
             &mut c.champions_fallback,
+            &mut c.identity_model,
+            &mut c.identity_fallback,
+            &mut c.names_model,
             &mut c.camera,
             &mut c.minimap_icons,
             &mut c.minimap_portraits,
@@ -202,7 +233,7 @@ struct ConfigPaths(Value);
 impl From<&Config> for ConfigPaths {
     fn from(c: &Config) -> Self {
         ConfigPaths(json!({
-            "engine": c.engine, "tools": c.tools, "champions_model": c.champions_model, "champions_fallback": c.champions_fallback, "camera": c.camera,
+            "engine": c.engine, "tools": c.tools, "champions_model": c.champions_model, "champions_fallback": c.champions_fallback, "identity_model": c.identity_model, "names_model": c.names_model, "camera": c.camera,
             "minimap_icons": c.minimap_icons, "minimap_portraits": c.minimap_portraits,
             "minimap_calib": c.minimap_calib, "castdet_dir": c.castdet_dir,
             "stun_template": c.stun_template, "ddragon_cache": c.ddragon_cache, "db": c.db,
@@ -215,6 +246,16 @@ impl From<&Config> for ConfigPaths {
 
 fn default_champ_iou() -> f32 {
     0.7
+}
+
+/// The first of these that exists, else the last.
+fn first_file(paths: &[PathBuf]) -> PathBuf {
+    paths
+        .iter()
+        .find(|p| p.is_file())
+        .or(paths.last())
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// A champion detector's class names -> the engine's classes (0 self, 1 ally, 2 enemy).
@@ -243,6 +284,10 @@ pub struct Models {
     pub champions: Yolo,
     /// the detector's class -> the engine's (0 self, 1 ally, 2 enemy; hb::Team::from_class)
     pub champ_classes: Vec<usize>,
+    /// names champion boxes (None: lane names only)
+    pub identity: Option<crate::identity::Identity>,
+    /// names champion boxes from the one-stage detector when there is no identity CNN
+    pub namer: Option<crate::identity::Namer>,
     pub minion_assets: Option<Arc<MinionAssets>>,
     pub device: onnx::Device,
 }
@@ -250,19 +295,27 @@ pub struct Models {
 impl Models {
     pub fn load(cfg: &Config) -> Result<Models> {
         onnx::add_dll_dirs(&cfg.cuda_dirs);
-        let load = |path: &Path| -> Result<(Session, onnx::Device, Vec<usize>)> {
+        let load = |path: &Path| -> Result<(Session, onnx::Device, Vec<usize>, usize, f32)> {
             let (session, device) = onnx::session(path, cfg.device, cfg.threads)?;
             let names = yolo::class_names(&session, path)?;
             let map = champion_classes(&names)
                 .with_context(|| format!("{}: classes {names:?}", path.display()))?;
+            // a model runs at the size it was trained at (its sidecar), else the configured one
+            let imgsz = yolo::trained_imgsz(path).unwrap_or(cfg.imgsz);
+            // and at the cutoff it was scored at, unless OVERSEER_CHAMP_CONF says otherwise
+            let conf = std::env::var("OVERSEER_CHAMP_CONF")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .or_else(|| yolo::scored_conf(path))
+                .unwrap_or(cfg.conf);
             log::info!(
-                "live overlay: champion detector {} ({names:?}) on {}",
+                "live overlay: champion detector {} ({names:?}, {imgsz} px, conf {conf}) on {}",
                 path.display(),
                 device.name()
             );
-            Ok((session, device, map))
+            Ok((session, device, map, imgsz, conf))
         };
-        let (session, device, champ_classes) = match load(&cfg.champions_model) {
+        let (session, device, champ_classes, imgsz, conf) = match load(&cfg.champions_model) {
             Ok(x) => x,
             Err(e) if cfg.champions_fallback != cfg.champions_model => {
                 log::warn!(
@@ -276,9 +329,9 @@ impl Models {
         let champions = Yolo {
             session,
             device,
-            imgsz: cfg.imgsz,
+            imgsz,
             nms: Nms {
-                conf: cfg.conf,
+                conf,
                 iou: cfg.champ_iou,
                 agnostic: true,
                 max_det: 300,
@@ -295,9 +348,47 @@ impl Models {
         } else {
             None
         };
+        let identity = [&cfg.identity_model, &cfg.identity_fallback]
+            .into_iter()
+            .filter(|p| !p.as_os_str().is_empty())
+            .find_map(
+                |p| match crate::identity::Identity::load(p, cfg.device, cfg.threads) {
+                    Ok(m) => {
+                        log::info!("live overlay: champion identity {}", p.display());
+                        Some(m)
+                    }
+                    Err(e) => {
+                        log::warn!("live overlay: champion identity {}: {e:#}", p.display());
+                        None
+                    }
+                },
+            );
+        let namer = if identity.is_some() || !cfg.names_model.is_file() {
+            None
+        } else {
+            match crate::identity::Namer::load(&cfg.names_model, cfg.device, cfg.threads) {
+                Ok(m) => {
+                    log::info!(
+                        "live overlay: champion names from {} ({} classes)",
+                        cfg.names_model.display(),
+                        m.vocab.len()
+                    );
+                    Some(m)
+                }
+                Err(e) => {
+                    log::warn!(
+                        "live overlay: champion names {}: {e:#}",
+                        cfg.names_model.display()
+                    );
+                    None
+                }
+            }
+        };
         Ok(Models {
             champions,
             champ_classes,
+            identity,
+            namer,
             minion_assets,
             device,
         })
@@ -402,9 +493,20 @@ impl MinimapWorker {
         std::thread::Builder::new()
             .name("live-minimap".into())
             .spawn(move || {
+                // OVERSEER_MM_DUMP=<file.jsonl>: each call's icons, for measuring
+                let dump = std::env::var_os("OVERSEER_MM_DUMP");
                 for (t, mm) in jobs {
                     match det.detect(&mm) {
-                        Ok(d) => w.lock_or_recover().feed(t, &d),
+                        Ok(d) => {
+                            if let Some(p) = &dump {
+                                use std::io::Write;
+                                let icons: Vec<Value> = d.iter().map(|m| json!({"c": m.champion, "x": m.px, "y": m.py, "conf": m.conf})).collect();
+                                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+                                    let _ = writeln!(f, "{}", json!({"t": t, "icons": icons}));
+                                }
+                            }
+                            w.lock_or_recover().feed(t, &d)
+                        }
                         Err(e) => log::warn!("live overlay: jungle: {e:#}"),
                     }
                     rates.lock_or_recover().entry("jungle").or_default().ran(t);
@@ -505,6 +607,13 @@ pub struct Analyzer {
     minions: Option<MinionWorker>,
     lh_job: Option<usize>,
     stats_t: f64,
+    /// our champion has been seen in a game frame: before that (loading screen, the first
+    /// seconds) the HUD readout isn't drawn
+    me_seen: bool,
+    /// the camera pan (px) at the last tracked frame
+    cam_prev: Option<[f64; 2]>,
+    /// a champion health bar has been seen (the game is on screen)
+    bar_seen: bool,
     /// steadies the minion units for drawing (minion_smooth.rs)
     msmooth: MinionSmoother,
     /// the last steadied minion units, for frames between minion steps
@@ -607,6 +716,17 @@ impl Analyzer {
             stun_template: Some(cfg.stun_template.clone()),
         });
         champ.self_from_bar = !models.champ_classes.contains(&0);
+        let names = |team: &str| -> Vec<String> {
+            side[team]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x["champion"].as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        champ.roster = [names("allies"), names("enemies")];
         let casts = if cfg.hooks {
             let enemies_lane = [lane.enemy_adc.as_deref(), lane.enemy_sup.as_deref()];
             hooks::detectors_for(
@@ -650,6 +770,9 @@ impl Analyzer {
             minions: None,
             lh_job: None,
             stats_t: -1e9,
+            me_seen: false,
+            cam_prev: None,
+            bar_seen: false,
             msmooth: MinionSmoother::new(),
             last_minions: Vec::new(),
             ui_clear: UI_CLEAR_AFTER,
@@ -668,11 +791,24 @@ impl Analyzer {
     }
 
     /// A new session: what was seen is forgotten (live.py's Analyzer.reset).
+    /// A catch-up jump: what was drawn stays, but nothing may be carried across the gap (a track
+    /// would slide its box from where the champion was seconds ago).
+    fn jumped(&mut self) {
+        self.champ.forget_tracks();
+        self.tracker = None;
+        self.cam_prev = None;
+        self.msmooth.reset();
+        self.last_minions.clear();
+    }
+
     fn reset(&mut self, models: &Models) {
         self.champ.reset();
         self.tracker = None;
         self.lh_job = None;
         self.stats_t = -1e9;
+        self.me_seen = false;
+        self.cam_prev = None;
+        self.bar_seen = false;
         self.msmooth.reset();
         self.last_minions.clear();
         self.ui_clear = UI_CLEAR_AFTER;
@@ -715,7 +851,11 @@ impl Analyzer {
                     &self.game.allies,
                     &self.game.enemies,
                     &models,
-                    MinimapSettings::default(),
+                    MinimapSettings {
+                        // OVERSEER_MM_TRACK=0 turns icon tracking off (for measuring)
+                        track: std::env::var("OVERSEER_MM_TRACK").map_or(true, |v| v != "0"),
+                        ..MinimapSettings::default()
+                    },
                     self.cfg.device,
                     self.cfg.threads,
                 ) {
@@ -770,14 +910,39 @@ impl Analyzer {
             let xy: Vec<[f32; 4]> = raw.iter().map(|d| d.xyxy).collect();
             let found = crate::bars::find(&f, &xy);
             self.champ.palette.see(&found);
-            let keep = crate::bars::keep(&xy, &crate::bars::assign(&xy, &found, f.h));
+            let of_box = crate::bars::assign(&xy, &found, f.h);
+            // each box's team from its bar, for the tracker's team gate
+            for (d, j) in raw.iter_mut().zip(&of_box) {
+                d.team = j.map(|j| match self.champ.palette.team(found[j].fill) {
+                    Team::Me => 0,
+                    Team::Ally => 1,
+                    Team::Enemy => 2,
+                });
+            }
+            let keep = crate::bars::keep(&xy, &of_box);
             let mut k = keep.into_iter();
             raw.retain(|_| k.next().unwrap_or(true));
             self.champ.bars = found;
         }
-        let tracker = self
-            .tracker
-            .get_or_insert_with(|| ByteTracker::new(TrackSettings::default()));
+        let gated = self.champ.self_from_bar && self.cfg.track_time;
+        let track_motion = self.cfg.track_motion;
+        let tracker = self.tracker.get_or_insert_with(|| {
+            ByteTracker::new(TrackSettings {
+                // tracks follow motion and keep their team through stacks (bars give the team)
+                team_gate: gated,
+                motion_w: if gated { track_motion } else { 0.0 },
+                team_reid: gated,
+                ..TrackSettings::default()
+            })
+        });
+        // the camera moved since the last frame: so did every track
+        let cam = self.champ.pan.cam_px;
+        if gated {
+            if let Some(prev) = self.cam_prev {
+                tracker.shift(cam[0] - prev[0], cam[1] - prev[1]);
+            }
+        }
+        self.cam_prev = Some(cam);
         let boxes: Vec<lc::Tracked> = tracker
             .update(&raw)
             .into_iter()
@@ -787,19 +952,43 @@ impl Analyzer {
                 id: b.id,
             })
             .collect();
+        self.champ.id_logits.clear();
+        if let Some(idm) = models.identity.as_mut().filter(|_| i % ID_EVERY == 0) {
+            let xy: Vec<[f32; 4]> = boxes.iter().map(|b| b.xyxy).collect();
+            match idm.logits(&f, &xy) {
+                Ok(l) => {
+                    self.champ.id_vocab.clone_from(&idm.vocab);
+                    self.champ.id_logits = l;
+                }
+                Err(e) => log::warn!("live overlay: champion identity: {e:#}"),
+            }
+        } else if let Some(nm) = models.namer.as_mut().filter(|_| i % ID_EVERY == 0) {
+            let xy: Vec<[f32; 4]> = boxes.iter().map(|b| b.xyxy).collect();
+            match nm.logits(&f, &xy) {
+                Ok(l) => {
+                    self.champ.id_vocab.clone_from(&nm.vocab);
+                    self.champ.id_logits = l;
+                }
+                Err(e) => log::warn!("live overlay: champion names: {e:#}"),
+            }
+        }
         let dets = self.champ.detections(i, &f, &boxes);
         self.hooks(t, &f, &dets);
         self.apply_casts()?;
         let units = self.champ.finish(t, &f, &dets);
         let mut out = json!({"t": py_round(t, 3), "units": units});
-        if let Some(u) = out["units"].as_array_mut() {
+        // "?" boxes only once a health bar has shown the game is on (the loading screen's
+        // champion cards come before)
+        self.bar_seen |= !self.champ.bars.is_empty();
+        if let Some(u) = out["units"].as_array_mut().filter(|_| self.bar_seen) {
             u.extend(self.champ.unknown_units());
         }
         self.jungle(t, mm);
         if self.minions.is_some() && i % LH_EVERY == 0 {
             self.drain(frames);
             if let Some(mw) = &self.minions {
-                let stats_now = hud.is_some() && t - self.stats_t >= STATS_EVERY_S;
+                self.me_seen |= dets.iter().any(|d| d.team == Team::Me);
+                let stats_now = hud.is_some() && self.me_seen && t - self.stats_t >= STATS_EVERY_S;
                 if stats_now {
                     self.stats_t = t;
                     out["player"] = Value::Null;
@@ -1283,6 +1472,7 @@ fn run_inner(
             }
             start = c;
             keep = true;
+            an.jumped();
             continue;
         }
         an.drain(&mut frames);
@@ -1364,6 +1554,12 @@ mod parity {
         }
         if let Some(c) = num("OVERSEER_CHAMP_IOU") {
             cfg.champ_iou = c;
+        }
+        if std::env::var("OVERSEER_TRACK_TIME").is_ok_and(|v| v == "0") {
+            cfg.track_time = false;
+        }
+        if let Some(c) = num("OVERSEER_TRACK_MOTION") {
+            cfg.track_motion = c as f64;
         }
         let t0 = Instant::now();
         let mut models = Models::load(&cfg).unwrap();

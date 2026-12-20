@@ -1327,6 +1327,11 @@ pub struct ChampSetup {
 
 /// The champion layer of live.py's Analyzer: pan, naming, rings, warnings, ability rows, casts.
 /// Per frame: `begin` (pan), `detections` (after the model + tracker), then the engine runs the
+/// Identity votes are kept per track and side: a track that changes team starts over.
+fn vote_key(id: i64, team: Team) -> i64 {
+    id * 2 + i64::from(team == Team::Enemy)
+}
+
 /// At most one champion is ours: of several yellow bars, the one nearest the centre of the
 /// screen (the camera follows us) stays, the others become allies.
 fn one_self(dets: &mut [Champ], w: f32, h: f32) {
@@ -1372,6 +1377,12 @@ pub struct ChampLayer {
     pub track_team: HashMap<i64, Team>,
     /// this frame's champions whose team can't be read (id, box in analysed px)
     pub unknown: Vec<(i64, [f32; 4])>,
+    /// display names of our team (us included) and theirs, from the game details
+    pub roster: [Vec<String>; 2],
+    /// this frame's identity logits per tracked box (empty on frames it doesn't run), and its names
+    pub id_logits: Vec<Vec<f32>>,
+    pub id_vocab: Vec<String>,
+    pub id_votes: crate::identity::Votes,
     /// frame index in this session
     pub i: i64,
     pub casts: Vec<Cast>,
@@ -1415,6 +1426,10 @@ impl ChampLayer {
             palette: Default::default(),
             track_team: HashMap::new(),
             unknown: Vec::new(),
+            roster: Default::default(),
+            id_logits: Vec::new(),
+            id_vocab: Vec::new(),
+            id_votes: Default::default(),
             i: 0,
             casts: Vec::new(),
             cast_out: Vec::new(),
@@ -1425,9 +1440,19 @@ impl ChampLayer {
 
     /// A new session (start or seek): everything seen is forgotten. The naming votes are kept, as
     /// live.py keeps its Naming across sessions.
+    /// After a jump in the video: tracks (and what hangs off their ids) start over, the rest stays.
+    pub fn forget_tracks(&mut self) {
+        self.tracks.clear();
+        self.track_team.clear();
+        self.id_votes = Default::default();
+        self.pan = Pan::new();
+        self.prev_inrange.clear();
+    }
+
     pub fn reset(&mut self) {
         self.tracks.clear();
         self.track_team.clear();
+        self.id_votes = Default::default();
         self.pan = Pan::new();
         self.prev_inrange.clear();
         self.abilities = Abilities::new(&self.g.lane, self.g.data.clone());
@@ -1497,6 +1522,14 @@ impl ChampLayer {
                     self.naming.cue_votes(b.id, cs, None);
                 }
             }
+            if b.id >= 0 {
+                if let Some(l) = self.id_logits.get(k) {
+                    // our side's five (us included) or theirs
+                    let side = &self.roster[usize::from(team == Team::Enemy)];
+                    self.id_votes
+                        .add(vote_key(b.id, team), l, &self.id_vocab, side);
+                }
+            }
             dets.push(Champ {
                 id: b.id,
                 team,
@@ -1510,9 +1543,47 @@ impl ChampLayer {
             });
         }
         if self.self_from_bar {
+            // an ally box that identity clearly calls our champion is us (whatever the bar colour)
+            let me = self.g.lane.player.clone();
+            for d in &mut dets {
+                if d.team == Team::Ally {
+                    if let Some((n, share)) = self.id_votes.answer(vote_key(d.id, d.team)) {
+                        if crate::identity::key(&n) == crate::identity::key(&me) && share >= 0.8 {
+                            d.team = Team::Me;
+                        }
+                    }
+                }
+            }
             one_self(&mut dets, f.w as f32, f.h as f32);
         }
         self.naming.name(&mut dets);
+        // identity names every ally and enemy track it has enough frames of, each name once a
+        // frame (the most certain track gets it; the others keep their lane names, unsure)
+        let mut ans: Vec<(usize, String, f64)> = dets
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.team != Team::Me)
+            .filter_map(|(i, d)| {
+                self.id_votes
+                    .answer(vote_key(d.id, d.team))
+                    .map(|(n, s)| (i, n, s))
+            })
+            .collect();
+        ans.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let mut used: Vec<String> = dets
+            .iter()
+            .filter(|d| d.team == Team::Me)
+            .map(|d| d.name.clone())
+            .collect();
+        for (i, n, share) in ans {
+            if used.contains(&n) {
+                dets[i].sure = false;
+                continue;
+            }
+            used.push(n.clone());
+            dets[i].name = n;
+            dets[i].sure = share >= 0.6;
+        }
         for d in &mut dets {
             d.range = self.g.ranges.get(&d.name).copied().unwrap_or(DEFAULT_RANGE);
             d.vel = if d.id >= 0 {

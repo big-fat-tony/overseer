@@ -14,6 +14,14 @@ pub struct Settings {
     pub track_buffer: i64,
     pub match_thresh: f64,
     pub fuse_score: bool,
+    /// a track never takes a detection whose health bar shows another team
+    pub team_gate: bool,
+    /// weight of the distance between the track's predicted centre and the detection's, in box
+    /// heights, added to the IoU cost: through a stack, the champion moving the track's way wins
+    pub motion_w: f64,
+    /// a new detection with our own bar takes our lost track back (we are one champion: after a
+    /// camera snap or a long overlap it is still us)
+    pub team_reid: bool,
 }
 
 impl Default for Settings {
@@ -25,6 +33,9 @@ impl Default for Settings {
             track_buffer: 30,
             match_thresh: 0.8,
             fuse_score: true,
+            team_gate: false,
+            motion_w: 0.0,
+            team_reid: false,
         }
     }
 }
@@ -58,6 +69,7 @@ struct STrack {
     state: State,
     score: f32,
     cls: usize,
+    team: Option<u8>,
     idx: usize,
     track_id: i64,
     frame_id: i64,
@@ -78,6 +90,7 @@ impl STrack {
             state: State::New,
             score: d.conf,
             cls: d.cls,
+            team: d.team,
             idx,
             track_id: 0,
             frame_id: 0,
@@ -427,7 +440,35 @@ impl ByteTracker {
             let scores: Vec<f32> = dets.iter().map(|&i| self.arena[i].score).collect();
             fuse_score(&mut d, &scores);
         }
+        self.gate(&mut d, tracks, dets);
         d
+    }
+
+    /// The team gate and the motion term on a cost matrix (tracks x detections).
+    fn gate(&self, d: &mut [Vec<f64>], tracks: &[usize], dets: &[usize]) {
+        let centre = |b: [f32; 4]| (((b[0] + b[2]) / 2.0) as f64, ((b[1] + b[3]) / 2.0) as f64);
+        for (r, &ti) in tracks.iter().enumerate() {
+            let t = &self.arena[ti];
+            let tb = t.xyxy();
+            let (tx, ty) = centre(tb);
+            let h = ((tb[3] - tb[1]) as f64).max(1.0);
+            for (c, &di) in dets.iter().enumerate() {
+                let q = &self.arena[di];
+                if self.s.team_gate {
+                    if let (Some(a), Some(b)) = (t.team, q.team) {
+                        if a != b {
+                            d[r][c] = 1.0;
+                            continue;
+                        }
+                    }
+                }
+                if self.s.motion_w > 0.0 {
+                    let (qx, qy) = centre(q.xyxy());
+                    let m = ((tx - qx).powi(2) + (ty - qy).powi(2)).sqrt() / h;
+                    d[r][c] = (d[r][c] + self.s.motion_w * m).min(1.0);
+                }
+            }
+        }
     }
 
     fn activate(&mut self, i: usize) {
@@ -462,8 +503,21 @@ impl ByteTracker {
         t.frame_id = frame;
         t.score = det.score;
         t.cls = det.cls;
+        if det.team.is_some() {
+            t.team = det.team;
+        }
         t.idx = det.idx;
         was_tracked
+    }
+
+    /// The camera moved: everything on screen shifted by (dx, dy) px since the last frame.
+    pub fn shift(&mut self, dx: f64, dy: f64) {
+        for &i in self.tracked.iter().chain(&self.lost) {
+            if let Some(m) = self.arena[i].mean.as_mut() {
+                m[0] += dx;
+                m[1] += dy;
+            }
+        }
     }
 
     /// One frame's detections -> the confirmed tracks (ultralytics' Results after tracking).
@@ -524,7 +578,8 @@ impl ByteTracker {
             .filter(|&i| self.arena[i].state == State::Tracked)
             .collect();
         let u_track2: Vec<usize> = if !r_tracked.is_empty() && !low.is_empty() {
-            let d = iou_distance(&self.xyxys(&r_tracked), &self.xyxys(&low));
+            let mut d = iou_distance(&self.xyxys(&r_tracked), &self.xyxys(&low));
+            self.gate(&mut d, &r_tracked, &low);
             let (m2, ut, _) = linear_assignment(&d, r_tracked.len(), low.len(), 0.5);
             for (it, id) in m2 {
                 let (ti, di) = (r_tracked[it], low[id]);
@@ -562,11 +617,35 @@ impl ByteTracker {
             }
             ud
         };
-        // new tracks
+        // new tracks (or, with team re-identification, a lost track of the same team taken back)
         for inew in u_det2 {
             let di = rest[inew];
             if self.arena[di].score < s.new_track_thresh {
                 continue;
+            }
+            if s.team_reid {
+                if let Some(team) = self.arena[di].team {
+                    let cands: Vec<usize> = self
+                        .lost
+                        .iter()
+                        .copied()
+                        .filter(|&li| {
+                            self.arena[li].state == State::Lost
+                                && self.arena[li].team == Some(team)
+                                && !refind.contains(&li)
+                        })
+                        .collect();
+                    let on_screen = self.tracked.iter().chain(&activated).any(|&ti| {
+                        self.arena[ti].state == State::Tracked && self.arena[ti].team == Some(team)
+                    });
+                    // only for us, who can't be anyone else: one lost track, none on screen
+                    if team == 0 && cands.len() == 1 && !on_screen {
+                        let li = cands[0];
+                        self.apply(li, di);
+                        refind.push(li);
+                        continue;
+                    }
+                }
             }
             self.activate(di);
             activated.push(di);
@@ -702,6 +781,7 @@ mod tests {
             xyxy: [x, 100.0, x + 60.0, 220.0],
             conf,
             cls: 2,
+            team: None,
         }
     }
 
@@ -718,6 +798,78 @@ mod tests {
             (ids[0].1 - 103.0).abs() < 3.0 && (ids[1].1 - 404.0).abs() < 3.0,
             "{ids:?}"
         );
+    }
+
+    fn timed() -> Settings {
+        Settings {
+            team_gate: true,
+            team_reid: true,
+            ..Settings::default()
+        }
+    }
+
+    fn teamed(x: f32, team: u8) -> Det {
+        Det {
+            team: Some(team),
+            ..det(x, 0.9)
+        }
+    }
+
+    fn id_at(out: &[Tracked], x: f32, y: f32) -> i64 {
+        out.iter()
+            .min_by(|a, b| {
+                let d = |t: &Tracked| (t.xyxy[0] - x).abs() + (t.xyxy[1] - y).abs();
+                d(a).total_cmp(&d(b))
+            })
+            .map(|b| b.id)
+            .expect("a box")
+    }
+
+    fn at(x: f32, y: f32, team: u8) -> Det {
+        Det {
+            xyxy: [x, y, x + 60.0, y + 120.0],
+            ..teamed(x, team)
+        }
+    }
+
+    #[test]
+    fn two_champions_crossing_keep_their_tracks_by_team() {
+        let mut t = ByteTracker::new(timed());
+        // an ally walking right and an enemy walking left through each other
+        let mut ally = 0;
+        let mut enemy = 0;
+        for k in 0..12 {
+            let (xa, xe) = (100.0 + 10.0 * k as f32, 220.0 - 10.0 * k as f32);
+            // a little apart in height, so each box can be told apart in the output
+            let out = t.update(&[at(xa, 100.0, 1), at(xe, 110.0, 2)]);
+            let ids = (id_at(&out, xa, 100.0), id_at(&out, xe, 110.0));
+            if k == 0 {
+                (ally, enemy) = ids;
+            } else {
+                assert_eq!(ids, (ally, enemy), "frame {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_camera_pan_moves_the_tracks_with_it() {
+        let mut t = ByteTracker::new(timed());
+        let a = t.update(&[teamed(100.0, 2)]);
+        // the camera snaps: the champion is 150 px further right on screen, no overlap
+        t.shift(150.0, 0.0);
+        let b = t.update(&[teamed(250.0, 2)]);
+        assert_eq!(a[0].id, b[0].id);
+    }
+
+    #[test]
+    fn our_champion_takes_its_track_back_after_a_jump() {
+        let mut t = ByteTracker::new(timed());
+        let a = t.update(&[teamed(100.0, 0)]);
+        t.update(&[]);
+        // seen again far away (a flash or a camera snap the pan missed)
+        let b = t.update(&[teamed(900.0, 0)]);
+        assert_eq!(b.len(), 1);
+        assert_eq!(a[0].id, b[0].id);
     }
 
     #[test]

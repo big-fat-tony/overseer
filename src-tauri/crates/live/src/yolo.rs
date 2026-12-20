@@ -13,6 +13,8 @@ pub struct Det {
     pub xyxy: [f32; 4],
     pub conf: f32,
     pub cls: usize,
+    /// the team its health bar shows (hb::Team as 0 self, 1 ally, 2 enemy), when it shows one
+    pub team: Option<u8>,
 }
 
 /// How the frame was put into the model's input.
@@ -121,6 +123,7 @@ pub fn postprocess(
             xyxy: [cx - bw / 2.0, cy - bh / 2.0, cx + bw / 2.0, cy + bh / 2.0],
             conf: best,
             cls,
+            team: None,
         });
     }
     // torchvision.ops.nms: by score, drop boxes overlapping a kept one by more than iou
@@ -212,6 +215,21 @@ pub fn class_names(session: &Session, model: &std::path::Path) -> Result<Vec<Str
         )
     })?;
     Ok(parse_names(&names))
+}
+
+fn sidecar(model: &std::path::Path) -> Option<serde_json::Value> {
+    let s = std::fs::read_to_string(model.with_extension("json")).ok()?;
+    serde_json::from_str(&s).ok()
+}
+
+/// The input size a detector was trained at: its sidecar's "imgsz", if it has one.
+pub fn trained_imgsz(model: &std::path::Path) -> Option<usize> {
+    sidecar(model)?["imgsz"].as_u64().map(|n| n as usize)
+}
+
+/// The confidence cutoff a detector was scored at: its sidecar's "conf", if it has one.
+pub fn scored_conf(model: &std::path::Path) -> Option<f32> {
+    sidecar(model)?["conf"].as_f64().map(|c| c as f32)
 }
 
 /// ultralytics' metadata names, `{0: 'self', 1: 'ally'}`, in index order.
@@ -312,17 +330,16 @@ mod gpu_tests {
             ),
             root.join("tools/live/.venv/Lib/site-packages/torch/lib"),
         ]);
-        let (session, device) = onnx::session(
-            &root.join("tools/vision/models/champs_y11n.onnx"),
-            onnx::Prefer::Cuda,
-            2,
-        )
-        .unwrap();
+        // OVERSEER_CHAMP_MODEL=<onnx> to time another detector
+        let model = std::env::var_os("OVERSEER_CHAMP_MODEL")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| root.join("tools/vision/models/champs_y11n.onnx"));
+        let (session, device) = onnx::session(&model, onnx::Prefer::Cuda, 2).unwrap();
         println!("device {device:?}");
         let mut y = Yolo {
             session,
             device,
-            imgsz: 960,
+            imgsz: trained_imgsz(&model).unwrap_or(960),
             nms: Nms {
                 conf: 0.35,
                 agnostic: true,

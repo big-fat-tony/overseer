@@ -72,7 +72,26 @@ pub struct MinimapSettings {
     pub min_conf: f64,
     /// a champion of the other ring's team keeps this share of its probability
     pub other_team: f64,
+    /// follow each champion's icon over time: an icon where a champion was heading counts for
+    /// it, one far from where it just was counts less, and through a stack it keeps its place
+    pub track: bool,
 }
+
+/// A champion's icon over the last calls (crop px, px per call).
+#[derive(Clone, Copy, Debug)]
+struct IconTrack {
+    x: f64,
+    y: f64,
+    vx: f64,
+    vy: f64,
+    /// calls since it was last seen
+    missing: u32,
+}
+
+/// An icon this near (crop px) a champion's predicted place is taken to be it.
+const TRACK_NEAR: f64 = 10.0;
+/// calls a stacked icon keeps the champion hidden under it
+const TRACK_HOLD: u32 = 3;
 
 impl Default for MinimapSettings {
     fn default() -> Self {
@@ -83,6 +102,7 @@ impl Default for MinimapSettings {
             min_p: 0.2,
             min_conf: 0.4,
             other_team: 0.3,
+            track: false,
         }
     }
 }
@@ -144,6 +164,7 @@ pub struct MinimapDetector {
     meta: ClsMeta,
     /// the game's champions' rows in the CNN's output (allies then enemies)
     cand: Vec<usize>,
+    tracks: std::collections::HashMap<String, IconTrack>,
 }
 
 impl MinimapDetector {
@@ -193,6 +214,7 @@ impl MinimapDetector {
             cnn,
             meta,
             cand,
+            tracks: Default::default(),
         })
     }
 
@@ -286,6 +308,24 @@ impl MinimapDetector {
                 }
             }
         }
+        if st.track {
+            for pr in &mut pairs {
+                let Some(tr) = self.tracks.get(pr.3.as_str()) else {
+                    continue;
+                };
+                if tr.missing > TRACK_HOLD {
+                    continue;
+                }
+                let k = (tr.missing + 1) as f64;
+                let (px, py) = (tr.x + tr.vx * k, tr.y + tr.vy * k);
+                let d = (dets[pr.2].0 - px).hypot(dets[pr.2].1 - py);
+                if d <= TRACK_NEAR {
+                    pr.0 *= 1.0 + 0.5 * (1.0 - d / TRACK_NEAR);
+                } else if tr.missing == 0 && d > 4.0 * TRACK_NEAR {
+                    pr.0 *= 0.6;
+                }
+            }
+        }
         // sort(reverse=True) on the tuples
         pairs.sort_by(|a, b| {
             b.0.partial_cmp(&a.0)
@@ -316,7 +356,68 @@ impl MinimapDetector {
                 cls: round_to(p, 3),
             });
         }
+        if st.track {
+            self.follow(dets, &used_d, &mut out);
+        }
         Ok(out)
+    }
+
+    /// Moves the icon tracks on with this call's champions, and puts back a champion whose icon
+    /// was just stacked under another's (its own detection lost in the stack).
+    fn follow(&mut self, dets: &[IconBox], used: &[usize], out: &mut Vec<MmDet>) {
+        let seen: Vec<String> = out.iter().map(|d| d.champion.clone()).collect();
+        for d in out.iter() {
+            let tr = self.tracks.entry(d.champion.clone()).or_insert(IconTrack {
+                x: d.px,
+                y: d.py,
+                vx: 0.0,
+                vy: 0.0,
+                missing: 0,
+            });
+            let k = (tr.missing + 1) as f64;
+            if tr.missing <= TRACK_HOLD {
+                tr.vx = 0.5 * tr.vx + 0.5 * (d.px - tr.x) / k;
+                tr.vy = 0.5 * tr.vy + 0.5 * (d.py - tr.y) / k;
+            } else {
+                (tr.vx, tr.vy) = (0.0, 0.0);
+            }
+            (tr.x, tr.y, tr.missing) = (d.px, d.py, 0);
+        }
+        let na = self.allies.len();
+        let names: Vec<String> = self.allies.iter().chain(&self.enemies).cloned().collect();
+        for (q, c) in names.iter().enumerate() {
+            if seen.contains(c) {
+                continue;
+            }
+            let Some(tr) = self.tracks.get_mut(c) else {
+                continue;
+            };
+            tr.missing += 1;
+            if tr.missing > TRACK_HOLD {
+                continue;
+            }
+            let (px, py) = (tr.x + tr.vx, tr.y + tr.vy);
+            // stacked: a used icon sits where it was heading
+            let under = used
+                .iter()
+                .any(|&j| (dets[j].0 - px).hypot(dets[j].1 - py) <= TRACK_NEAR);
+            if !under {
+                continue;
+            }
+            (tr.x, tr.y) = (px, py);
+            let (x, y) = self.cal.to_world(px, py);
+            out.push(MmDet {
+                champion: c.clone(),
+                team: if q < na { "ally" } else { "enemy" },
+                x: x.round_ties_even(),
+                y: y.round_ties_even(),
+                px: round_to(px, 1),
+                py: round_to(py, 1),
+                conf: 0.0,
+                det: 0.0,
+                cls: 0.0,
+            });
+        }
     }
 
     /// detector.detect: a 1440p frame or its minimap crop -> the named icons.

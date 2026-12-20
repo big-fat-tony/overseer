@@ -31,6 +31,7 @@ pub mod decode;
 pub mod engine;
 pub mod hb;
 pub mod hooks;
+pub mod identity;
 pub mod image;
 pub mod jungle;
 pub mod lasthits;

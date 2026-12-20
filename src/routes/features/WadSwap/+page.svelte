@@ -213,6 +213,18 @@
             </div>
         </section>
 
+        <section class="section">
+            <div class="section-head"><h3>Map</h3></div>
+            <div class="field">
+                <label class="check">
+                    <input type="checkbox" class="switch" role="switch" checked={$settings.normalMap ?? false}
+                           on:change={(e) => saveSetting("normalMap", e.currentTarget.checked)} />
+                    <span>Normal Summoner's Rift (no winter map)</span>
+                </label>
+                <span class="field-help">The usual Summoner's Rift while an event runs: no snow on the ground, and lane minions, turrets, inhibitors, the nexus and jungle monsters in their usual look. Event props, effects and the event train are hidden. Works with or without a skin chosen. The first game after a patch takes longer, while the map's files are copied once.</span>
+            </div>
+        </section>
+
         <details class="advanced">
             <summary>Advanced</summary>
             <div class="field">

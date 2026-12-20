@@ -12,7 +12,7 @@ use serde_json::Value;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
 use super::ddragon::DataDragon;
-use super::skins::{builder, generate, store};
+use super::skins::{builder, generate, normal_map, store};
 use super::swap::{BuiltWad, Swapper};
 use crate::adapters::outbound::game_window::WINDOW_PROCESS;
 use crate::adapters::outbound::live_client_api::LiveClientApi;
@@ -192,6 +192,8 @@ struct Config {
     others_default: Option<bool>,
     /// The League install folder (the one holding `Game`), set by hand; found when unset.
     game_dir: Option<PathBuf>,
+    /// Summoner's Rift in its usual look: the minions without their event (winter) skins.
+    normal_map: bool,
     swap_delay_ms: Option<u64>,
 }
 
@@ -322,6 +324,9 @@ impl WadSwapService {
         if let Some(v) = path_setting(settings, "gameDir") {
             config.game_dir = v;
         }
+        if let Some(v) = settings.get("normalMap").and_then(Value::as_bool) {
+            config.normal_map = v;
+        }
         if let Some(v) = settings.get("othersDefault").and_then(Value::as_bool) {
             config.others_default = Some(v);
         }
@@ -344,9 +349,12 @@ impl WadSwapService {
         final_dir.is_dir().then(|| install_of(&final_dir))
     }
 
-    /// Whether there is anything to swap in: a chosen skin, or others in their default skins.
+    /// Whether there is anything to swap in: a chosen skin, others in their default skins, or
+    /// the usual Summoner's Rift.
     fn wanted(config: &Config) -> bool {
-        !config.skin_choices.is_empty() || config.others_default.unwrap_or(true)
+        !config.skin_choices.is_empty()
+            || config.others_default.unwrap_or(true)
+            || config.normal_map
     }
 
     /// The swapper and the game's DATA/FINAL; None while nothing is wanted or no League found.
@@ -397,6 +405,39 @@ impl WadSwapService {
             None => log::warn!("[SKINS] {champion}'s defaults not kept: its WAD is gone"),
         }
         Ok(wad)
+    }
+
+    /// The usual Summoner's Rift (no event minions): the kept build while the game's map and
+    /// Global WADs are unchanged, else built now and kept. Run while the game's paths hold the
+    /// game's own files.
+    fn normal_map_build(&self, final_dir: &Path) -> anyhow::Result<Vec<BuiltWad>> {
+        let path = self
+            .built_dir
+            // "-ground": the build with the usual ground; older (minions only) builds are not reused
+            .join(format!("normal-map-ground-{PREBUILD_MAP}.bin"));
+        if let Some(wads) = store::load(&path, final_dir) {
+            return Ok(wads);
+        }
+        let started = Instant::now();
+        let wads = normal_map::build(final_dir)?;
+        log::info!(
+            "[MAP] Usual minions built into {} WAD(s) in {:.1} s",
+            wads.len(),
+            started.elapsed().as_secs_f32()
+        );
+        let read = [
+            "Global.wad.client".to_string(),
+            normal_map::MAP_WAD.to_string(),
+        ];
+        match store::read_set(final_dir, &read) {
+            Some(set) => {
+                if let Err(e) = store::save(&path, &set, &wads) {
+                    log::warn!("[MAP] Could not keep the usual minions' build: {e:#}");
+                }
+            }
+            None => log::warn!("[MAP] A WAD the build read is gone: the usual minions not kept"),
+        }
+        Ok(wads)
     }
 
     /// The build of one skin made from the game's files: the kept one while the game files it
@@ -500,6 +541,23 @@ impl WadSwapService {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => log::warn!("[SKINS] Not built ahead: {e:#}"),
                 Err(e) => log::warn!("[SKINS] Not built ahead: {e}"),
+            }
+        }
+        if config.normal_map && !game_phase(&self.phase()) {
+            let _busy = self.busy.lock().await;
+            let me = self.clone();
+            let dir = final_dir.clone();
+            let result = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+                if game_running() || me.restorer().is_swapped_in()? {
+                    anyhow::bail!("a game holds the game's files");
+                }
+                me.normal_map_build(&dir).map(|_| ())
+            })
+            .await;
+            match result {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => log::warn!("[MAP] Not built ahead: {e:#}"),
+                Err(e) => log::warn!("[MAP] Not built ahead: {e}"),
             }
         }
         // the kept builds of skins no longer chosen
@@ -868,6 +926,14 @@ impl WadSwapService {
                 }
             }
             me.others_wads.lock().unwrap().extend(others_wads);
+            // the usual Summoner's Rift: its WADs' chunks join the skins'
+            let normal_map = me.config.lock().unwrap().normal_map;
+            if normal_map && map_id.unwrap_or(PREBUILD_MAP) == PREBUILD_MAP {
+                match me.normal_map_build(&final_dir) {
+                    Ok(wads) => normal_map::merge_into(&mut built, wads),
+                    Err(e) => log::warn!("[MAP] The map stays as the game has it: {e:#}"),
+                }
+            }
             let ready = swapper.prepare(&built)?;
             swapper.swap_in(&ready)?;
             Ok(ready.len())

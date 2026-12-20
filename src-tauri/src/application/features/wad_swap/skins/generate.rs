@@ -237,6 +237,7 @@ fn submesh_names(wad: &Path, toc: &Toc, skn_path: Option<String>) -> HashMap<u32
 }
 
 /// The gears skin `n` of `champion` has, by name, in the game's order (empty: none).
+#[cfg(test)]
 pub fn skin_gears(final_dir: &Path, champion: &str, n: u32) -> Result<Vec<String>> {
     Ok(skins_gears(final_dir, champion, &[n])?
         .remove(&n)
@@ -622,12 +623,11 @@ fn fit(bin: &[u8], slot: &Slot, key: &str) -> Result<Vec<u8>> {
     Ok(aligned(&padded, slot, key, 3)?.0)
 }
 
-/// Skin 0's roots as another skin's, depending on `Skin0.bin` alone: that file brings in its own
-/// dependencies, so copies of them are left out and the BIN fits smaller slots.
-fn only_skin0_dep(roots: &[u8], character: &str) -> Result<Vec<u8>> {
+/// `roots` depending on `Skin<n>.bin` alone.
+fn only_dep(roots: &[u8], character: &str, n: u32) -> Result<Vec<u8>> {
     let mut bin = PropBin::parse(roots)?;
     bin.dependencies = vec![latin1(&format!(
-        "DATA/Characters/{character}/Skins/Skin0.bin"
+        "DATA/Characters/{character}/Skins/Skin{n}.bin"
     ))];
     bin.to_bytes()
 }
@@ -658,6 +658,13 @@ struct Host {
 /// Every skin of `champion` (and of its sub-characters) made to load skin 0, as the new chunks of
 /// its WAD: (path under DATA/FINAL, [(offset, bytes)]), and how many skins were changed and left.
 pub fn defaults(final_dir: &Path, champion: &str) -> Result<(BuiltWad, usize, usize)> {
+    all_as(final_dir, champion, 0)
+}
+
+/// Every other skin of `champion` (and of its sub-characters) made to load skin `src`, skin 0
+/// included: whatever skin a game or replay asks for, `src` is shown. Same result as
+/// [`defaults`] for `src` 0.
+pub fn all_as(final_dir: &Path, champion: &str, src: u32) -> Result<(BuiltWad, usize, usize)> {
     let wad = champion_wad(final_dir, champion)?;
     let toc = toc_of_file(&wad)?;
     let wad_name = wad.file_name().unwrap().to_string_lossy().into_owned();
@@ -668,17 +675,20 @@ pub fn defaults(final_dir: &Path, champion: &str) -> Result<(BuiltWad, usize, us
     // skins whose slot is too small for their roots: (their path hash, slot, roots)
     let mut small: Vec<(u64, Slot, Vec<u8>, String)> = Vec::new();
     for character in &characters {
-        let Some(slot0) = toc.get(&skin_bin_hash(character, 0)) else {
+        let Some(slot0) = toc.get(&skin_bin_hash(character, src)) else {
             continue;
         };
         let skin0 = decompress(&read_slot(&wad, slot0)?)?;
-        for n in 1..1000 {
+        for n in 0..1000 {
+            if n == src {
+                continue;
+            }
             let ph = skin_bin_hash(character, n);
             let Some(slot) = toc.get(&ph) else {
                 continue;
             };
-            let roots = match skin_as(&skin0, character, 0, n)
-                .and_then(|r| only_skin0_dep(&r, character))
+            let roots = match skin_as(&skin0, character, src, n)
+                .and_then(|r| only_dep(&r, character, src))
             {
                 Ok(r) => r,
                 Err(e) => {

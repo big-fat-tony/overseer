@@ -182,7 +182,8 @@ impl Swapper {
         }
         let tmp = with_suffix(&self.state_path, ".tmp");
         fs::write(&tmp, serde_json::to_vec_pretty(state)?)?;
-        fs::File::open(&tmp)?.sync_all()?;
+        // flushed through a writable handle: Windows refuses to flush a read-only one
+        fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()?;
         fs::rename(&tmp, &self.state_path)?;
         Ok(())
     }

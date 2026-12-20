@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { bracketState, bracketStyle, jungleMark, campsAt, campMarks, castsAt, castFade, statsLine, playerAt, available, DEFAULT_LAYERS, LAYERS } from "./overlay.js"
+import { bracketState, bracketStyle, jungleMark, campsAt, campMarks, castsAt, castFade, statsLine, playerAt, available, DEFAULT_LAYERS, LAYERS, RETIRED_LAYERS, loadLayers } from "./overlay.js"
 import { createLive, applyMessage, liveOverlay, ratesText } from "./live.js"
 
 const bar = [100, 50, 170, 56]
@@ -24,11 +24,15 @@ describe("bracket layers", () => {
     it("no bar, nothing", () => {
         expect(bracketState({ state: "hitnow" }, all)).toBe(null)
     })
-    it("new layers have switches, debug ones off", () => {
+    it("the first demo's layers are retired: no switch, off even when saved on", () => {
         const ids = LAYERS.map((l) => l.id)
-        for (const id of ["hitnow", "diesnext", "hooks", "jungle", "miniontypes", "playerstats"]) expect(ids).toContain(id)
-        expect(DEFAULT_LAYERS.hitnow && DEFAULT_LAYERS.diesnext && DEFAULT_LAYERS.hooks).toBe(true)
-        expect(DEFAULT_LAYERS.miniontypes || DEFAULT_LAYERS.playerstats).toBe(false)
+        for (const id of ["ranges", "warnings", "jungle", "camps", "legend"]) expect(ids).toContain(id)
+        for (const id of RETIRED_LAYERS) {
+            expect(ids).not.toContain(id)
+            expect(DEFAULT_LAYERS[id]).toBe(false)
+        }
+        const storage = { getItem: () => JSON.stringify({ hitnow: true, hooks: true }) }
+        expect(loadLayers(storage).hitnow || loadLayers(storage).hooks).toBe(false)
     })
 })
 

@@ -160,10 +160,16 @@ describe("live analysis trailing the video", () => {
         expect(statusText(live)).toBe("behind")
     })
 
-    it("holds the last units a moment past the data's end when asked", () => {
+    it("never draws live units older than the age limit", () => {
         const frames = [{ t: 1, units: [{ id: 1, name: "Ashe" }] }]
-        expect(unitsAt(frames, 2)).toEqual([])
-        expect(unitsAt(frames, 2, 1.5)).toHaveLength(1)
-        expect(unitsAt(frames, 3, 1.5)).toEqual([])
+        // a prepared file: a short tail
+        expect(unitsAt(frames, 1.4)).toHaveLength(1)
+        // live: at most one analysed frame old, then nothing until fresh frames come
+        expect(unitsAt(frames, 1.05, 0.08)).toHaveLength(1)
+        expect(unitsAt(frames, 1.2, 0.08)).toEqual([])
+        // a hole (a catch-up jump): the old side isn't carried into it
+        const hole = [frames[0], { t: 3, units: [{ id: 2, name: "Ashe" }] }]
+        expect(unitsAt(hole, 1.5, 0.08)).toEqual([])
+        expect(unitsAt(hole, 3.02, 0.08)[0].id).toBe(2)
     })
 })

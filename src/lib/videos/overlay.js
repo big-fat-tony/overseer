@@ -3,32 +3,33 @@
 // drawing is in ReviewOverlay.svelte.
 
 /** the layers the player can switch on and off, in the order of the menu */
+// The layers of the first demo (minions, last hits, waves, hooks, key abilities, HUD stats) ran on
+// the old models and are retired while the champion work is redone: hidden and always off.
+export const RETIRED_LAYERS = ["abilities", "waves", "hitnow", "diesnext", "lasthits", "hooks", "miniontypes", "playerstats"]
 export const LAYERS = [
     { id: "ranges", label: "Ranges", help: "Attack ranges, coloured by who reaches whom" },
-    { id: "abilities", label: "Key abilities", help: "Enemy ability icons with cooldowns" },
     { id: "warnings", label: "Warnings", help: "In hook range, free autos, stepped in" },
     { id: "jungle", label: "Jungle", help: "The enemy jungler's last sighting on the minimap, how far he could have walked since, and a warning while he could be near" },
     { id: "camps", label: "Jungle camps", help: "The enemy jungler's camps on the minimap: respawn timers (faded when unsure), where he likely is and his likely next target" },
-    { id: "waves", label: "Waves", help: "Minion waves" },
     { id: "legend", label: "Legend", help: "What the ring colours mean" },
-    { id: "hitnow", label: "Hit now", help: "White brackets: an auto started now lands and kills (exact damage from your level and items)" },
-    { id: "diesnext", label: "Dies next", help: "Grey brackets: the minion predicted to die next (ally missiles in flight, else its health trend)" },
-    { id: "lasthits", label: "Last hits", help: "Green your last hit, yellow a support item's, red missed (a guess), with +1 / -1" },
-    { id: "hooks", label: "Hooks", help: "Enemy hooks seen on video (Thresh Q today), marked at the caster" },
-    { id: "miniontypes", label: "Minion types", help: "Debug: each minion's type next to its bar (one per minion)" },
-    { id: "playerstats", label: "Player stats", help: "Debug: your level, AD, attack speed and crit as read from the HUD" },
 ]
 
-export const DEFAULT_LAYERS = { on: true, ranges: true, abilities: true, warnings: true, jungle: true, camps: true, waves: true, legend: true, lasthits: true, hitnow: true, diesnext: true, hooks: true, miniontypes: false, playerstats: false, live: false }
+export const DEFAULT_LAYERS = { on: true, ranges: true, abilities: false, warnings: true, jungle: true, camps: true, waves: false, legend: true, lasthits: false, hitnow: false, diesnext: false, hooks: false, miniontypes: false, playerstats: false, live: false }
 const LAYERS_KEY = "player.overlayLayers"
 
 /** the layer switches as the user left them */
 export function loadLayers(storage = globalThis.localStorage) {
     try {
-        return { ...DEFAULT_LAYERS, ...JSON.parse(storage?.getItem(LAYERS_KEY) ?? "{}") }
+        return retire({ ...DEFAULT_LAYERS, ...JSON.parse(storage?.getItem(LAYERS_KEY) ?? "{}") })
     } catch {
-        return { ...DEFAULT_LAYERS }
+        return retire({ ...DEFAULT_LAYERS })
     }
+}
+
+/** the layers with every retired one off */
+function retire(/** @type {Record<string, boolean>} */ layers) {
+    for (const id of RETIRED_LAYERS) layers[id] = false
+    return layers
 }
 
 export function saveLayers(/** @type {Record<string, boolean>} */ layers, storage = globalThis.localStorage) {
@@ -164,19 +165,21 @@ export const MAX_GAP_S = 0.5
  * The units (champions with their rings) at second `t`, positions interpolated between the data
  * frames either side, matched by track id. A unit in only one of the two frames shows while
  * `t` is nearer that frame. Nothing outside the data's span.
- * `hold` (live analysis) keeps the last units that long past the data's end or into a hole, so a
- * brief lag behind the playhead doesn't blank them.
+ * `maxAge` (live analysis): past the data's end or in a hole, the last units only while they are
+ * at most that old, so boxes never trail the champions (after a seek, or while the analysis
+ * catches up, nothing is drawn until fresh frames arrive).
  * @param {any[]} frames
  * @param {number} t
+ * @param {number | null} [maxAge]
  */
-export function unitsAt(frames, t, hold = 0) {
+export function unitsAt(frames, t, maxAge = null) {
     const i = frameIndex(frames, t)
     if (i < 0) return []
     const a = frames[i]
     const b = frames[i + 1]
-    if (!b) return t - a.t <= Math.max(MAX_GAP_S, hold) ? a.units : []
+    if (!b) return t - a.t <= (maxAge ?? MAX_GAP_S) ? a.units : []
     const span = b.t - a.t
-    if (span > MAX_GAP_S) return t - a.t <= Math.max(MAX_GAP_S / 2, hold) ? a.units : []
+    if (span > MAX_GAP_S) return t - a.t <= (maxAge ?? MAX_GAP_S / 2) ? a.units : []
     const k = span > 0 ? (t - a.t) / span : 0
     const byId = new Map(b.units.map((/** @type {any} */ u) => [u.id, u]))
     const out = []

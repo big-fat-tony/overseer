@@ -8,9 +8,9 @@
     import { emit, listen } from "@tauri-apps/api/event"
     import { getCurrentWindow } from "@tauri-apps/api/window"
     import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink, ListVideo, NotebookText, Layers, Radius, Zap, TriangleAlert, Trees, Waves, List, Crosshair, Radar, Tag, Target, Hourglass, Anchor, Gauge, Tent } from "@lucide/svelte"
-    import { allowVideo, hudCardsFor, youtubeVideoSource, reviewOverlay, liveOverlayStart, liveOverlaySend, liveOverlayStop } from "$lib/commands.js"
+    import { allowVideo, hudCardsFor, youtubeVideoSource, liveOverlayStart, liveOverlaySend, liveOverlayStop } from "$lib/commands.js"
     import ReviewOverlay from "$lib/components/ReviewOverlay.svelte"
-    import { LAYERS, loadLayers, saveLayers, parseOverlay, available } from "$lib/videos/overlay.js"
+    import { LAYERS, loadLayers, saveLayers, available } from "$lib/videos/overlay.js"
     import { createLive, applyMessage, liveOverlay, needsRestart, statusText, ratesText, liveWanted, loadLiveAuto, saveLiveAuto } from "$lib/videos/live.js"
     import HudView from "$lib/components/hud/HudView.svelte"
     import WindowControls from "$lib/components/WindowControls.svelte"
@@ -145,13 +145,11 @@
         playheadSent = p
         liveOverlaySend(path, "playhead", t).catch(() => {})
     }
+    // Prepared `<name>.overlay.json` files came from the old pipeline and are no longer read: the
+    // overlay is live analysis only (the files stay on disk).
     async function loadOverlay() {
-        try {
-            overlay = parseOverlay(await reviewOverlay(path))
-            syncLive()
-        } catch (e) {
-            console.warn("review overlay:", e)
-        }
+        overlay = null
+        syncLive()
     }
     /** pause while a text field on the page has focus */
     let pauseOnType = localStorage.getItem("player.pauseOnType") !== "0"
@@ -610,7 +608,7 @@
                            on:change={(e) => setLayer("on", e.currentTarget.checked)} />
                 </label>
                 {#if canLive}
-                    <label class="layer live" title="Analyses the video by itself while it plays where no prepared overlay covers it; off stays off (needs the vision service in tools/live and a GPU for real time)">
+                    <label class="layer live" title="Analyses the video by itself while it plays; off stays off (needs the vision service in tools/live and a GPU for real time)">
                         <Radar size={16} strokeWidth={1.75} aria-hidden="true" />
                         <span>Live analysis</span>
                         {#if layers.live && liveStatus}<small class="live-status" class:bad={!!live.error || liveStatus === "behind" || liveStatus === "no GPU"} title={live.error || [liveStatus, ratesText(live)].filter(Boolean).join(" · ")}>{live.error ? "unavailable" : liveStatus}</small>{:else}<small></small>{/if}

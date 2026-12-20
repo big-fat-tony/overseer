@@ -11,8 +11,8 @@
     } from "$lib/videos/overlay.js"
     import { pickSource } from "$lib/videos/live.js"
 
-    /** live analysis: how long the last units stay up when the analysis trails the video (s) */
-    const LIVE_HOLD_S = 1.5
+    /** live analysis: the oldest result still drawn (s); older ones would trail the champions */
+    const LIVE_MAX_AGE_S = 0.08
 
     /** the parsed overlay file */
     /** @type {any} */
@@ -109,7 +109,7 @@
         const k = rect.h / 1440
         const ui = Math.max(k, 0.4)
         const P = (/** @type {number[]} */ p) => toDisplay(p, rect, source)
-        const units = unitsAt(cur.frames, t, cur.live ? LIVE_HOLD_S : 0)
+        const units = unitsAt(cur.frames, t, cur.live ? LIVE_MAX_AGE_S : null)
         // only on the picture, never on the black bars or the video's controls below it
         ctx.save()
         ctx.beginPath()

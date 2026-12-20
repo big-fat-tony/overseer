@@ -6,6 +6,7 @@
 // The layers of the first demo (minions, last hits, waves, hooks, key abilities, HUD stats) ran on
 // the old models and are retired while the champion work is redone: hidden and always off.
 export const RETIRED_LAYERS = ["abilities", "waves", "hitnow", "diesnext", "lasthits", "hooks", "miniontypes", "playerstats"]
+/** @type {{ id: string, label: string, help: string, group?: string }[]} */
 export const LAYERS = [
     { id: "ranges", label: "Ranges", help: "Attack ranges, coloured by who reaches whom" },
     { id: "warnings", label: "Warnings", help: "In hook range, free autos, stepped in" },
@@ -14,7 +15,27 @@ export const LAYERS = [
     { id: "legend", label: "Legend", help: "What the ring colours mean" },
 ]
 
-export const DEFAULT_LAYERS = { on: true, ranges: true, abilities: false, warnings: true, jungle: true, camps: true, waves: false, legend: true, lasthits: false, hitnow: false, diesnext: false, hooks: false, miniontypes: false, playerstats: false, live: false }
+// The many-class object detector (DLL-labelled models): each detection carries its class name, a
+// score and its group, and each group is a layer `obj_<group>`. Its classes come from the model's
+// sidecar, so the overlay only knows the groups. The layers show in the menu only while the
+// overlay has that group (no model, no switches).
+export const OBJECT_GROUPS = [
+    { group: "champion", label: "Champions (detector)", help: "Champions found by the object detector, named by its class" },
+    { group: "minion", label: "Minions", help: "Lane minions by type (melee, caster, siege, super)" },
+    { group: "monster", label: "Monsters", help: "Jungle monsters, dragons, the herald, baron" },
+    { group: "ward", label: "Wards", help: "Stealth, control, farsight and zombie wards" },
+    { group: "companion", label: "Companions", help: "Jungle companions and champions' pets and summons" },
+    { group: "plant", label: "Plants", help: "Blast cones, scryer's blooms, honeyfruit" },
+    { group: "structure", label: "Structures", help: "Turrets, inhibitors, the nexus and turret crystals" },
+    { group: "missile", label: "Missiles", help: "Ability missiles in flight, by ability" },
+    { group: "effect", label: "Ability effects", help: "Ability effects on the ground" },
+    { group: "ping", label: "Pings", help: "Pings on the map" },
+    { group: "minimap", label: "Minimap icons", help: "Icons the minimap model finds" },
+    { group: "other", label: "Other objects", help: "Detector classes that fit no other group" },
+]
+for (const g of OBJECT_GROUPS) LAYERS.push({ id: `obj_${g.group}`, label: g.label, help: g.help, group: g.group })
+
+export const DEFAULT_LAYERS = { on: true, ranges: true, abilities: false, warnings: true, jungle: true, camps: true, waves: false, legend: true, lasthits: false, hitnow: false, diesnext: false, hooks: false, miniontypes: false, playerstats: false, live: false, ...Object.fromEntries(OBJECT_GROUPS.map((g) => [`obj_${g.group}`, g.group !== "other"])) }
 const LAYERS_KEY = "player.overlayLayers"
 
 /** the layer switches as the user left them */
@@ -133,7 +154,65 @@ export function available(/** @type {any} */ o) {
         miniontypes: hasMinions(o),
         hooks: !!o?.live || !!o?.casts?.length,
         playerstats: !!o?.live || !!o?.frames?.some((/** @type {any} */ f) => f.player),
+        ...objectLayers(o),
     }
+}
+
+/** `obj_<group>` -> whether the overlay has that group: from the live header, else the frames */
+function objectLayers(/** @type {any} */ o) {
+    const seen = new Set(o?.object_groups ?? [])
+    if (!o?.live) for (const f of o?.frames ?? []) for (const x of f.objects ?? []) seen.add(x.group)
+    return Object.fromEntries(OBJECT_GROUPS.map((g) => [`obj_${g.group}`, seen.has(g.group)]))
+}
+
+/**
+ * The detector's objects at second `t`: the last data frame's, while it is at most `maxAge` old
+ * (live), else at most MAX_GAP_S. Objects have no track ids, so they are not interpolated.
+ * @param {any[]} frames
+ * @param {number} t
+ * @param {number | null} [maxAge]
+ */
+export function objectsAt(frames, t, maxAge = null) {
+    const i = frameIndex(frames, t)
+    if (i < 0) return []
+    const a = frames[i]
+    return t - a.t <= (maxAge ?? MAX_GAP_S) ? a.objects ?? [] : []
+}
+
+/** The objects whose layer is on. */
+export function visibleObjects(/** @type {any[]} */ objects, /** @type {Record<string, boolean>} */ layers) {
+    return objects.filter((o) => layers[`obj_${o.group}`])
+}
+
+// Each group a hue (no team blue or red: the detector doesn't know teams); each class a shade of
+// it, the same every time, so a class can be told from its neighbours.
+const GROUP_HUES = {
+    champion: [45, 90], minion: [275, 70], monster: [28, 85], ward: [165, 70], companion: [320, 70],
+    plant: [100, 60], structure: [210, 25], missile: [55, 100], effect: [190, 80], ping: [60, 100],
+    minimap: [0, 0], other: [0, 0],
+}
+
+/** a small stable hash of a class name */
+function nameHash(/** @type {string} */ s) {
+    let h = 0
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0
+    return h
+}
+
+/** An object's colour: its kind's hue (a minimap icon is coloured by what it is), shaded by class. */
+export function objectColor(/** @type {any} */ o) {
+    const kind = o.kind ?? o.group
+    const [hue, sat] = GROUP_HUES[/** @type {keyof typeof GROUP_HUES} */ (kind)] ?? GROUP_HUES.other
+    const h = nameHash(String(o.name ?? ""))
+    const dh = sat ? (h % 25) - 12 : 0
+    const light = 58 + ((h >> 5) % 4) * 5
+    return `hsl(${(hue + dh + 360) % 360}, ${sat}%, ${light}%)`
+}
+
+/** An object's label: its class name readable ("minion_caster" -> "minion caster") and score. */
+export function objectLabel(/** @type {any} */ o) {
+    const name = String(o.name ?? "").replace(/_/g, " ")
+    return o.score == null ? name : `${name} ${Math.round(o.score * 100)}%`
 }
 
 function hasMinions(/** @type {any} */ o) {

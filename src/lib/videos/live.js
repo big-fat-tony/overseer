@@ -91,6 +91,7 @@ export function liveOverlay(/** @type {ReturnType<typeof createLive>} */ live) {
         jungle: [...live.jungle.values()].sort((a, b) => a.t0 - b.t0),
         casts: [...live.casts.values()].sort((a, b) => a.t0 - b.t0),
         waves: null,
+        object_groups: h.object_groups ?? [],
     }
 }
 

@@ -8,6 +8,7 @@
     import {
         unitsAt, spanAt, spansAt, pictureRect, toDisplay, ellipseToDisplay, ringStyle, abilityStyle, abilityIconUrl, TEAM_COLORS,
         bracketStyle, bracketPaths, floatStyle, bracketState, jungleMark, campsAt, campMarks, castsAt, castFade, statsLine, playerAt,
+        objectsAt, visibleObjects, objectColor, objectLabel,
     } from "$lib/videos/overlay.js"
     import { pickSource } from "$lib/videos/live.js"
 
@@ -116,6 +117,7 @@
         ctx.rect(rect.x, rect.y, rect.w, rect.h)
         ctx.clip()
 
+        drawObjects(ctx, visibleObjects(objectsAt(cur.frames, t, cur.live ? LIVE_MAX_AGE_S : null), layers), P, ui)
         if (layers.lasthits || layers.hitnow || layers.diesnext || layers.miniontypes) drawBrackets(ctx, units, P, ui)
         if (layers.ranges) drawRings(ctx, units, rect, source, ui)
         if (layers.abilities) drawRows(ctx, units, t, P, ui)
@@ -533,6 +535,26 @@
         ctx.textAlign = "left"
         ctx.textBaseline = "alphabetic"
         text(ctx, line, x, y, "#c8cdd4", 18 * ui, 600)
+    }
+
+    /** the object detector's boxes: per-class colour, the class name and score under the box
+     * (minimap icons are small: box only) */
+    function drawObjects(/** @type {CanvasRenderingContext2D} */ ctx, /** @type {any[]} */ objects, /** @type {(p: number[]) => number[]} */ P, /** @type {number} */ ui) {
+        if (!objects.length) return
+        ctx.textBaseline = "top"
+        ctx.textAlign = "left"
+        for (const o of objects) {
+            if (!o.box) continue
+            const [x0, y0] = P([o.box[0], o.box[1]])
+            const [x1, y1] = P([o.box[2], o.box[3]])
+            const color = objectColor(o)
+            ctx.globalAlpha = 0.5 + 0.5 * Math.min(1, Math.max(0, o.score ?? 1))
+            ctx.strokeStyle = color
+            ctx.lineWidth = Math.max(1, 2 * ui)
+            ctx.strokeRect(x0, y0, x1 - x0, y1 - y0)
+            ctx.globalAlpha = 1
+            if (o.group !== "minimap") text(ctx, objectLabel(o), x0, y1 + 4 * ui, color, 18 * ui, 600)
+        }
     }
 
     function drawLegend(/** @type {CanvasRenderingContext2D} */ ctx, /** @type {any} */ rect, /** @type {number} */ ui) {

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest"
 import {
+    OBJECT_GROUPS,
     frameIndex, unitsAt, spanAt, spansAt, pictureRect, toDisplay, ellipseToDisplay, ringStyle, abilityStyle,
     parseOverlay, available, loadLayers, saveLayers, DEFAULT_LAYERS, abilityIconUrl, RING_COLORS, TEAM_COLORS, MAX_GAP_S,
 } from "./overlay.js"
@@ -173,8 +174,9 @@ describe("overlay file", () => {
         expect(parseOverlay(null)).toBe(null)
     })
     it("says which layers have data", () => {
+        const noObjects = Object.fromEntries(OBJECT_GROUPS.map((g) => [`obj_${g.group}`, false]))
         expect(available({ frames: [{}], ability_rows: [{}], flags: [], jungle: null, waves: [], legend: [{}] }))
-            .toEqual({ ranges: true, abilities: true, warnings: false, jungle: false, camps: false, waves: false, legend: true, lasthits: false, hitnow: false, diesnext: false, miniontypes: false, hooks: false, playerstats: false })
+            .toEqual({ ranges: true, abilities: true, warnings: false, jungle: false, camps: false, waves: false, legend: true, lasthits: false, hitnow: false, diesnext: false, miniontypes: false, hooks: false, playerstats: false, ...noObjects })
     })
     it("remembers the layer switches", () => {
         const mem = new Map()

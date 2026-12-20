@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { bracketState, bracketStyle, jungleMark, campsAt, campMarks, castsAt, castFade, statsLine, playerAt, available, DEFAULT_LAYERS, LAYERS, RETIRED_LAYERS, loadLayers } from "./overlay.js"
+import { bracketState, bracketStyle, jungleMark, campsAt, campMarks, castsAt, castFade, statsLine, playerAt, available, DEFAULT_LAYERS, LAYERS, RETIRED_LAYERS, loadLayers, OBJECT_GROUPS, objectsAt, visibleObjects, objectColor, objectLabel } from "./overlay.js"
 import { createLive, applyMessage, liveOverlay, ratesText } from "./live.js"
 
 const bar = [100, 50, 170, 56]
@@ -140,5 +140,70 @@ describe("jungle camps", () => {
         expect(available({ live: true }).camps).toBe(true)
         expect(available({ jungle: [span(1)] }).camps).toBe(true)
         expect(available({ jungle: [{ id: 1, t0: 0, t1: 1 }] }).camps).toBe(false)
+    })
+})
+
+describe("object detector layers", () => {
+    const frames = [
+        { t: 1, units: [], objects: [
+            { cls: 0, name: "Samira", group: "champion", kind: "champion", score: 0.9, box: [10, 10, 40, 80] },
+            { cls: 3, name: "minion_caster", group: "minion", kind: "minion", score: 0.7, box: [100, 100, 120, 130] },
+            { cls: 5, name: "turret", group: "minimap", kind: "structure", score: 0.6, box: [2400, 1300, 2410, 1310] },
+        ] },
+        { t: 1.5, units: [] },
+    ]
+
+    it("one switch per group, hidden until the overlay has that group", () => {
+        const ids = LAYERS.filter((l) => l.group).map((l) => l.id)
+        for (const g of OBJECT_GROUPS) expect(ids).toContain(`obj_${g.group}`)
+        const none = available({ frames: [{ t: 0, units: [] }] })
+        expect(OBJECT_GROUPS.some((g) => none[`obj_${g.group}`])).toBe(false)
+        const prepared = available({ frames })
+        expect([prepared.obj_champion, prepared.obj_minion, prepared.obj_minimap, prepared.obj_ward]).toEqual([true, true, true, false])
+    })
+
+    it("live: the groups come from the header the engine sent", () => {
+        const live = createLive()
+        applyMessage(live, { type: "hello", source: { w: 1920, h: 1080 }, object_groups: ["ward", "structure"] })
+        const a = available(liveOverlay(live))
+        expect([a.obj_ward, a.obj_structure, a.obj_minion]).toEqual([true, true, false])
+    })
+
+    it("switches are on by default but 'other', and remembered", () => {
+        expect(DEFAULT_LAYERS.obj_minion && DEFAULT_LAYERS.obj_minimap).toBe(true)
+        expect(DEFAULT_LAYERS.obj_other).toBe(false)
+        const storage = { getItem: () => JSON.stringify({ obj_minion: false }) }
+        expect(loadLayers(storage).obj_minion).toBe(false)
+        expect(loadLayers(storage).obj_ward).toBe(true)
+    })
+
+    it("objects at a second: the last frame's while fresh, never interpolated", () => {
+        expect(objectsAt(frames, 0.5)).toEqual([])
+        expect(objectsAt(frames, 1.2)).toHaveLength(3)
+        expect(objectsAt(frames, 1.6)).toEqual([])
+        expect(objectsAt(frames, 1.05, 0.08)).toHaveLength(3)
+        expect(objectsAt(frames, 1.2, 0.08)).toEqual([])
+    })
+
+    it("only the groups switched on are drawn", () => {
+        const objs = objectsAt(frames, 1)
+        const shown = visibleObjects(objs, { ...DEFAULT_LAYERS, obj_minion: false })
+        expect(shown.map((o) => o.name)).toEqual(["Samira", "turret"])
+    })
+
+    it("each class its own stable shade of its group's hue; minimap icons by what they are", () => {
+        const hue = (/** @type {string} */ c) => Number(/hsl\((\d+)/.exec(c)?.[1])
+        const caster = objectColor({ name: "minion_caster", group: "minion" })
+        const melee = objectColor({ name: "minion_melee", group: "minion" })
+        expect(caster).toBe(objectColor({ name: "minion_caster", group: "minion" }))
+        expect(caster).not.toBe(melee)
+        expect(Math.abs(hue(caster) - 275)).toBeLessThanOrEqual(12)
+        const icon = objectColor({ name: "turret", group: "minimap", kind: "structure" })
+        expect(Math.abs(hue(icon) - 210)).toBeLessThanOrEqual(12)
+    })
+
+    it("labels: readable class name and score", () => {
+        expect(objectLabel({ name: "minion_caster", score: 0.734 })).toBe("minion caster 73%")
+        expect(objectLabel({ name: "Blue Sentinel" })).toBe("Blue Sentinel")
     })
 })

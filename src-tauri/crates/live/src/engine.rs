@@ -27,6 +27,7 @@ use super::livecore::{self as lc, ChampLayer, ChampSetup};
 use super::minimap::{MinimapDetector, MinimapModels, MinimapSettings, CROP as MINIMAP};
 use super::minion_smooth::MinionSmoother;
 use super::minions::MinionSettings;
+use super::objects::{self, Group, Obj, ObjectDetector};
 use super::onnx::{self, Prefer};
 use super::playerstats::HUD_BAND;
 use super::ui;
@@ -97,6 +98,17 @@ pub struct Config {
     pub lasthits: bool,
     pub jungle: bool,
     pub hooks: bool,
+    /// the many-class object detector (DLL labels: champions by name, minions, monsters, wards,
+    /// structures, missiles...; objects.rs), its classes from `<model>.json`. Empty: off (the
+    /// default until a model exists), e.g. "vision/models/dll_objects.onnx"
+    pub objects_model: PathBuf,
+    /// the minimap icon model (same sidecar, `"region": "minimap"` and its `crop`). Empty: off
+    pub objects_minimap_model: PathBuf,
+    /// the object detector's champions stand in for the champion detector's (teams from the
+    /// health bars, names from its classes when no identity model is set); else it runs alongside
+    pub objects_replace_champions: bool,
+    /// the object detector runs on every this many analysed frames (its boxes stay up between)
+    pub objects_every: i64,
 }
 
 impl Default for Config {
@@ -181,6 +193,10 @@ impl Config {
             lasthits: false,
             jungle: true,
             hooks: false,
+            objects_model: PathBuf::new(),
+            objects_minimap_model: PathBuf::new(),
+            objects_replace_champions: false,
+            objects_every: 1,
         }
     }
 
@@ -217,6 +233,8 @@ impl Config {
             &mut c.castdet_dir,
             &mut c.stun_template,
             &mut c.ddragon_cache,
+            &mut c.objects_model,
+            &mut c.objects_minimap_model,
         ] {
             abs(p);
         }
@@ -240,6 +258,8 @@ impl From<&Config> for ConfigPaths {
             "device": c.device, "threads": c.threads, "cuda_dirs": c.cuda_dirs, "fps": c.fps,
             "height": c.height, "ahead": c.ahead, "chunk": c.chunk, "imgsz": c.imgsz, "conf": c.conf, "champ_iou": c.champ_iou,
             "lasthits": c.lasthits, "jungle": c.jungle, "hooks": c.hooks,
+            "objects_model": c.objects_model, "objects_minimap_model": c.objects_minimap_model,
+            "objects_replace_champions": c.objects_replace_champions, "objects_every": c.objects_every,
         }))
     }
 }
@@ -289,6 +309,9 @@ pub struct Models {
     /// names champion boxes from the one-stage detector when there is no identity CNN
     pub namer: Option<crate::identity::Namer>,
     pub minion_assets: Option<Arc<MinionAssets>>,
+    /// the many-class object detector and the minimap icon model (None: off)
+    pub objects: Option<ObjectDetector>,
+    pub objects_minimap: Option<ObjectDetector>,
     pub device: onnx::Device,
 }
 
@@ -384,15 +407,48 @@ impl Models {
                 }
             }
         };
+        let objects = load_objects(cfg, &cfg.objects_model, "object detector");
+        let objects_minimap = load_objects(cfg, &cfg.objects_minimap_model, "minimap icons");
         Ok(Models {
             champions,
             champ_classes,
             identity,
             namer,
             minion_assets,
+            objects,
+            objects_minimap,
             device,
         })
     }
+}
+
+/// A many-class detector, if one is set and loads (a failure is logged, the rest runs without it).
+fn load_objects(cfg: &Config, path: &Path, what: &str) -> Option<ObjectDetector> {
+    if path.as_os_str().is_empty() {
+        return None;
+    }
+    match ObjectDetector::load(path, cfg.device, cfg.threads, cfg.imgsz, cfg.conf) {
+        Ok(d) => {
+            log::info!(
+                "live overlay: {what} {} ({} classes, groups {:?}, {} px, conf {})",
+                path.display(),
+                d.side.classes.len(),
+                d.side.groups(),
+                d.yolo.imgsz,
+                d.yolo.nms.conf
+            );
+            Some(d)
+        }
+        Err(e) => {
+            log::warn!("live overlay: {what} {}: {e:#}", path.display());
+            None
+        }
+    }
+}
+
+/// The object detector stands in for the champion detector.
+fn replaces_champions(cfg: &Config, models: &Models) -> bool {
+    cfg.objects_replace_champions && models.objects.is_some()
 }
 
 /// Achieved rate of a layer (runs per video second), for the status line.
@@ -630,6 +686,11 @@ pub struct Analyzer {
     hook_q: VecDeque<(f64, Vec<Feat>)>,
     rates: Rates,
     pub lasthits_stats: Value,
+    /// the object detector's last result, drawn on the frames between its runs
+    objs: Vec<Obj>,
+    /// the minimap icon model's last result and when it ran
+    mm_objs: Vec<Obj>,
+    mm_obj_t: f64,
 }
 
 impl Analyzer {
@@ -665,7 +726,7 @@ impl Analyzer {
         let h = cfg.height.min(src_h);
         let w = ((src_w as f64 * h as f64 / src_h as f64 / 2.0).round() as usize) * 2;
         let cam = Camera::load(&cfg.camera, w as f64, h as f64)?;
-        let header = lc::header(
+        let mut header = lc::header(
             recording,
             src_w,
             src_h,
@@ -681,6 +742,21 @@ impl Analyzer {
             0.0,
             TOOL,
         );
+        // the object layers the frontend can offer (each group once)
+        let mut groups: Vec<Group> = Vec::new();
+        for d in [&models.objects, &models.objects_minimap]
+            .into_iter()
+            .flatten()
+        {
+            for g in d.side.groups() {
+                if !groups.contains(&g) {
+                    groups.push(g);
+                }
+            }
+        }
+        if !groups.is_empty() {
+            header["object_groups"] = json!(groups);
+        }
         let ids = |team: &str| -> Vec<String> {
             side[team]
                 .as_array()
@@ -715,7 +791,8 @@ impl Analyzer {
             data: Arc::new(AbilityData::built_in()),
             stun_template: Some(cfg.stun_template.clone()),
         });
-        champ.self_from_bar = !models.champ_classes.contains(&0);
+        // the object detector has no self / ally / enemy classes: the bars give the team
+        champ.self_from_bar = replaces_champions(cfg, models) || !models.champ_classes.contains(&0);
         let names = |team: &str| -> Vec<String> {
             side[team]
                 .as_array()
@@ -786,6 +863,9 @@ impl Analyzer {
             hook_q: VecDeque::new(),
             rates: Arc::new(Mutex::new(HashMap::new())),
             lasthits_stats: Value::Null,
+            objs: Vec::new(),
+            mm_objs: Vec::new(),
+            mm_obj_t: -1e9,
         };
         Ok((an, header))
     }
@@ -794,6 +874,9 @@ impl Analyzer {
     /// A catch-up jump: what was drawn stays, but nothing may be carried across the gap (a track
     /// would slide its box from where the champion was seconds ago).
     fn jumped(&mut self) {
+        self.objs.clear();
+        self.mm_objs.clear();
+        self.mm_obj_t = -1e9;
         self.champ.forget_tracks();
         self.tracker = None;
         self.cam_prev = None;
@@ -802,6 +885,9 @@ impl Analyzer {
     }
 
     fn reset(&mut self, models: &Models) {
+        self.objs.clear();
+        self.mm_objs.clear();
+        self.mm_obj_t = -1e9;
         self.champ.reset();
         self.tracker = None;
         self.lh_job = None;
@@ -901,10 +987,27 @@ impl Analyzer {
         }
         let f = Arc::new(f);
         let i = self.champ.begin(&f);
-        let mut raw = models.champions.detect(&f)?;
-        for d in &mut raw {
-            d.cls = models.champ_classes.get(d.cls).copied().unwrap_or(2);
-        }
+        self.objects(models, i, t, &f);
+        let replace = replaces_champions(&self.cfg, models);
+        let mut raw = if replace {
+            // the object detector's champions, back in analysed pixels; the team from the bars
+            self.objs
+                .iter()
+                .filter(|o| o.group == Group::Champion)
+                .map(|o| yolo::Det {
+                    xyxy: o.bbox.map(|v| (v as f64 / self.scale) as f32),
+                    conf: o.score as f32,
+                    cls: 2,
+                    team: None,
+                })
+                .collect()
+        } else {
+            let mut raw = models.champions.detect(&f)?;
+            for d in &mut raw {
+                d.cls = models.champ_classes.get(d.cls).copied().unwrap_or(2);
+            }
+            raw
+        };
         if self.champ.self_from_bar {
             // one champion per health bar: a second box on a bar is a duplicate
             let xy: Vec<[f32; 4]> = raw.iter().map(|d| d.xyxy).collect();
@@ -971,12 +1074,23 @@ impl Analyzer {
                 }
                 Err(e) => log::warn!("live overlay: champion names: {e:#}"),
             }
+        } else if replace && i % ID_EVERY == 0 {
+            let xy: Vec<[f32; 4]> = boxes.iter().map(|b| b.xyxy).collect();
+            let (vocab, l) = objects::champion_logits(&self.objs, &xy, self.scale);
+            if !vocab.is_empty() {
+                self.champ.id_vocab = vocab;
+                self.champ.id_logits = l;
+            }
         }
         let dets = self.champ.detections(i, &f, &boxes);
         self.hooks(t, &f, &dets);
         self.apply_casts()?;
         let units = self.champ.finish(t, &f, &dets);
         let mut out = json!({"t": py_round(t, 3), "units": units});
+        if models.objects.is_some() || models.objects_minimap.is_some() {
+            let all: Vec<&Obj> = self.objs.iter().chain(&self.mm_objs).collect();
+            out["objects"] = json!(all);
+        }
         // "?" boxes only once a health bar has shown the game is on (the loading screen's
         // champion cards come before)
         self.bar_seen |= !self.champ.bars.is_empty();
@@ -1068,6 +1182,39 @@ impl Analyzer {
             Err(_) => {
                 if let Some(o) = frames[k].as_object_mut() {
                     o.remove("player");
+                }
+            }
+        }
+    }
+
+    /// The many-class detectors on this frame: the object detector every `objects_every` frames,
+    /// the minimap icon model at the minimap's rate; their last results stay up between runs.
+    fn objects(&mut self, models: &mut Models, i: i64, t: f64, f: &Image) {
+        if let Some(d) = models.objects.as_mut() {
+            if i % self.cfg.objects_every.max(1) == 0 {
+                match d.detect(f, self.scale) {
+                    Ok(o) => self.objs = o,
+                    Err(e) => {
+                        log::warn!("live overlay: object detector: {e:#}");
+                        self.objs.clear();
+                    }
+                }
+                self.rates
+                    .lock_or_recover()
+                    .entry("objects")
+                    .or_default()
+                    .ran(t);
+            }
+        }
+        if let Some(d) = models.objects_minimap.as_mut() {
+            if t - self.mm_obj_t >= 1.0 / MM_HZ {
+                self.mm_obj_t = t;
+                match d.detect(f, self.scale) {
+                    Ok(o) => self.mm_objs = o,
+                    Err(e) => {
+                        log::warn!("live overlay: minimap icons: {e:#}");
+                        self.mm_objs.clear();
+                    }
                 }
             }
         }
@@ -1223,6 +1370,10 @@ impl Analyzer {
         let mut m = Map::new();
         for k in ["minions", "jungle", "hooks"] {
             m.insert(k.into(), json!(r.get(k).map(|x| x.hz()).unwrap_or(0.0)));
+        }
+        // the object detector only when it runs (it is off by default)
+        if let Some(x) = r.get("objects") {
+            m.insert("objects".into(), json!(x.hz()));
         }
         Value::Object(m)
     }
@@ -1561,6 +1712,13 @@ mod parity {
         if let Some(c) = num("OVERSEER_TRACK_MOTION") {
             cfg.track_motion = c as f64;
         }
+        // OVERSEER_OBJECTS_MODEL=<onnx> runs the many-class detector too; OVERSEER_OBJECTS_REPLACE=1
+        // in place of the champion detector
+        if let Some(m) = std::env::var_os("OVERSEER_OBJECTS_MODEL") {
+            cfg.objects_model = m.into();
+        }
+        cfg.objects_replace_champions |=
+            std::env::var("OVERSEER_OBJECTS_REPLACE").is_ok_and(|v| v == "1");
         let t0 = Instant::now();
         let mut models = Models::load(&cfg).unwrap();
         println!(
@@ -1594,6 +1752,26 @@ mod parity {
             until - start,
             t1.elapsed().as_secs_f64()
         );
+    }
+
+    #[test]
+    fn the_object_detector_is_off_until_the_config_names_one() {
+        let dir = std::env::temp_dir().join(format!("overseer-objcfg-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("live")).unwrap();
+        let off = Config::load(&dir).unwrap();
+        assert!(off.objects_model.as_os_str().is_empty());
+        assert!(off.objects_minimap_model.as_os_str().is_empty());
+        assert!(!off.objects_replace_champions);
+        std::fs::write(
+            dir.join("live/live.config.json"),
+            r#"{"objects_model": "vision/models/dll_objects.onnx", "objects_replace_champions": true, "objects_every": 2}"#,
+        )
+        .unwrap();
+        let on = Config::load(&dir).unwrap();
+        assert_eq!(on.objects_model, dir.join("vision/models/dll_objects.onnx"));
+        assert!(on.objects_replace_champions);
+        assert_eq!(on.objects_every, 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

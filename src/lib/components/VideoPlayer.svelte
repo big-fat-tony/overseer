@@ -7,7 +7,7 @@
     import { convertFileSrc } from "@tauri-apps/api/core"
     import { emit, listen } from "@tauri-apps/api/event"
     import { getCurrentWindow } from "@tauri-apps/api/window"
-    import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink, ListVideo, NotebookText, Layers, Radius, Zap, TriangleAlert, Trees, Waves, List, Crosshair, Radar, Tag, Target, Hourglass, Anchor, Gauge, Tent } from "@lucide/svelte"
+    import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink, ListVideo, NotebookText, Layers, Radius, Zap, TriangleAlert, Trees, Waves, List, Crosshair, Radar, Tag, Target, Hourglass, Anchor, Gauge, Tent, Swords, Users, PawPrint, Eye, Dog, Sprout, Castle, Rocket, Sparkles, MapPin, Map as MapIcon, Shapes } from "@lucide/svelte"
     import { allowVideo, hudCardsFor, youtubeVideoSource, liveOverlayStart, liveOverlaySend, liveOverlayStop } from "$lib/commands.js"
     import ReviewOverlay from "$lib/components/ReviewOverlay.svelte"
     import { LAYERS, loadLayers, saveLayers, available } from "$lib/videos/overlay.js"
@@ -42,7 +42,9 @@
     let layers = { ...loadLayers(), live: loadLiveAuto() }
     let showLayers = false
     $: has = ((a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] || b[k]])))(available(overlay), available(layers.live ? liveData : null))
-    const LAYER_ICONS = { ranges: Radius, abilities: Zap, warnings: TriangleAlert, jungle: Trees, camps: Tent, waves: Waves, legend: List, lasthits: Crosshair, hitnow: Target, diesnext: Hourglass, hooks: Anchor, miniontypes: Tag, playerstats: Gauge }
+    const LAYER_ICONS = { ranges: Radius, abilities: Zap, warnings: TriangleAlert, jungle: Trees, camps: Tent, waves: Waves, legend: List, lasthits: Crosshair, hitnow: Target, diesnext: Hourglass, hooks: Anchor, miniontypes: Tag, playerstats: Gauge,
+        obj_champion: Swords, obj_minion: Users, obj_monster: PawPrint, obj_ward: Eye, obj_companion: Dog, obj_plant: Sprout,
+        obj_structure: Castle, obj_missile: Rocket, obj_effect: Sparkles, obj_ping: MapPin, obj_minimap: MapIcon, obj_other: Shapes }
     function setLayer(/** @type {string} */ id, /** @type {boolean} */ on) {
         layers = { ...layers, [id]: on }
         saveLayers(layers)
@@ -616,7 +618,8 @@
                                on:change={(e) => setLayer("live", e.currentTarget.checked)} />
                     </label>
                 {/if}
-                {#each LAYERS as l (l.id)}
+                <!-- the object detector's groups only while it has them (no model, no switches) -->
+                {#each LAYERS.filter((l) => !l.group || has[l.id]) as l (l.id)}
                     <label class="layer" class:none={!has[l.id]} title={has[l.id] ? l.help : `No ${l.label.toLowerCase()} data in this overlay yet`}>
                         <svelte:component this={LAYER_ICONS[l.id]} size={16} strokeWidth={1.75} aria-hidden="true" />
                         <span>{l.label}</span>

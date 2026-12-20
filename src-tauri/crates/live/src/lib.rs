@@ -40,6 +40,7 @@ pub mod minimap;
 pub mod minion_cv;
 pub mod minion_smooth;
 pub mod minions;
+pub mod objects;
 pub mod onnx;
 pub mod pan;
 pub mod playerstats;

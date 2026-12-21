@@ -192,7 +192,6 @@ fn skin_build(champion: &str, n: u32, gear: u32) -> anyhow::Result<Vec<BuiltWad>
 /// (nothing written to them), the other files copied, the built WADs written as new files.
 /// The game install is only read, so this works while other games or replays run.
 fn mirror(dir: &std::path::Path, built: &[BuiltWad]) -> anyhow::Result<()> {
-    use std::io::{Seek, SeekFrom, Write};
     let fd = final_dir();
     anyhow::ensure!(
         !swapper().is_swapped_in()?,
@@ -238,8 +237,16 @@ fn mirror(dir: &std::path::Path, built: &[BuiltWad]) -> anyhow::Result<()> {
             if under_final.as_ref().is_some_and(|r| keys.contains(r)) {
                 continue; // written below
             }
-            if name.ends_with(".wad.client") {
-                std::fs::hard_link(&p, &dst)?;
+            // the exe and dlls are only read: linked like the WADs (a copy cost ~0.5 GB and a hash)
+            let lname = name.to_lowercase();
+            if lname.ends_with(".wad.client")
+                || (rel_dir.as_os_str() != "Config"
+                    && (lname.ends_with(".exe") || lname.ends_with(".dll"))
+                    && std::fs::hard_link(&p, &dst).is_ok())
+            {
+                if lname.ends_with(".wad.client") {
+                    std::fs::hard_link(&p, &dst)?;
+                }
                 links += 1;
             } else {
                 copies += std::fs::copy(&p, &dst)?;
@@ -266,22 +273,91 @@ fn mirror(dir: &std::path::Path, built: &[BuiltWad]) -> anyhow::Result<()> {
         }
     }
     let t = Instant::now();
+    // a patched WAD is the same bytes in every copy with the same source file and patch, so it is
+    // written once into the pool (RS_PATCHED_POOL, default <copies>/_pool, same volume) and
+    // hard-linked into each copy; never when a later step writes into a patched WAD
+    let pool = std::env::var("RS_PATCHED_POOL")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| dir.parent().unwrap_or(dir).join("_pool"));
+    let shareable = env_u32("RS_MAP_GEO", 0) == 0 && env_u32("RS_DEFAULT_MAP", 0) == 0;
+    let mut pooled = 0;
     for (rel, chunks) in built {
         let dst = dir.join("DATA").join("FINAL").join(rel);
-        std::fs::copy(fd.join(rel), &dst)?;
-        let mut f = std::fs::OpenOptions::new().write(true).open(&dst)?;
-        for (off, data) in chunks {
-            f.seek(SeekFrom::Start(*off))?;
-            f.write_all(data)?;
+        if shareable && link_patched(&fd, rel, chunks, &pool, &dst).is_ok() {
+            pooled += 1;
+            continue;
         }
+        let _ = std::fs::remove_file(&dst);
+        write_patched(&fd.join(rel), chunks, &dst)?;
     }
     println!(
-        "mirror {}: {links} WADs linked, {:.0} MB of other files copied, {} patched WAD(s) written in {:.1} s",
+        "mirror {}: {links} files linked, {:.0} MB of other files copied, {} patched WAD(s) ({pooled} linked from the pool) in {:.1} s",
         dir.display(),
         copies as f64 / 1e6,
         built.len(),
         t.elapsed().as_secs_f32()
     );
+    Ok(())
+}
+
+/// `src` with `chunks` written over it, at `dst`.
+fn write_patched(
+    src: &std::path::Path,
+    chunks: &[(u64, Vec<u8>)],
+    dst: &std::path::Path,
+) -> anyhow::Result<()> {
+    use std::io::{Seek, SeekFrom, Write};
+    std::fs::copy(src, dst)?;
+    let mut f = std::fs::OpenOptions::new().write(true).open(dst)?;
+    for (off, data) in chunks {
+        f.seek(SeekFrom::Start(*off))?;
+        f.write_all(data)?;
+    }
+    f.sync_all()?;
+    Ok(())
+}
+
+/// The patched WAD hard-linked from the pool, written there first when it is not yet. Its name
+/// keys the source file (path, size, modified time) and the patch bytes and offsets.
+fn link_patched(
+    fd: &std::path::Path,
+    rel: &str,
+    chunks: &[(u64, Vec<u8>)],
+    pool: &std::path::Path,
+    dst: &std::path::Path,
+) -> anyhow::Result<()> {
+    use super::skins::wad::xx3;
+    let src = fd.join(rel);
+    let m = std::fs::metadata(&src)?;
+    let mtime = m
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let mut key = format!("{}|{}|{mtime}", rel.to_lowercase(), m.len()).into_bytes();
+    for (off, data) in chunks {
+        key.extend_from_slice(&off.to_le_bytes());
+        key.extend_from_slice(&xx3(data).to_le_bytes());
+        key.extend_from_slice(&(data.len() as u64).to_le_bytes());
+    }
+    let file = std::path::Path::new(rel)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let pp = pool.join(format!("patched_{:016x}_{file}", xx3(&key)));
+    if !pp.exists() {
+        std::fs::create_dir_all(pool)?;
+        let tmp = pool.join(format!(
+            "{}.tmp{}",
+            pp.file_name().unwrap().to_string_lossy(),
+            std::process::id()
+        ));
+        write_patched(&src, chunks, &tmp)?;
+        if std::fs::rename(&tmp, &pp).is_err() {
+            let _ = std::fs::remove_file(&tmp); // another build pooled it just now
+        }
+    }
+    let _ = std::fs::remove_file(dst);
+    std::fs::hard_link(&pp, dst)?;
     Ok(())
 }
 

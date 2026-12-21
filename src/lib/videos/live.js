@@ -13,6 +13,7 @@ export function createLive() {
         /** @type {Map<number, any>} */ flags: new Map(),
         /** @type {Map<number, any>} jungle spans by id */ jungle: new Map(),
         /** @type {Map<number, any>} hook casts by id */ casts: new Map(),
+        /** @type {Map<number, any>} wave spans by id */ waves: new Map(),
         status: { state: "starting", fps: 0, t: 0, lead: 0 },
         error: "",
         version: 0,
@@ -38,6 +39,7 @@ export function applyMessage(live, m) {
             live.flags = new Map()
             live.jungle = new Map()
             live.casts = new Map()
+            live.waves = new Map()
             live.version++
             return true
         case "chunk": {
@@ -54,6 +56,7 @@ export function applyMessage(live, m) {
             for (const f of m.flags ?? []) live.flags.set(f.id, f)
             for (const j of m.jungle ?? []) live.jungle.set(j.id, j)
             for (const c of m.casts ?? []) live.casts.set(c.id, c)
+            for (const w of m.waves ?? []) live.waves.set(w.id, w)
             live.version++
             return true
         }
@@ -90,7 +93,7 @@ export function liveOverlay(/** @type {ReturnType<typeof createLive>} */ live) {
         flags: [...live.flags.values()].sort((a, b) => a.t0 - b.t0),
         jungle: [...live.jungle.values()].sort((a, b) => a.t0 - b.t0),
         casts: [...live.casts.values()].sort((a, b) => a.t0 - b.t0),
-        waves: null,
+        waves: live.waves.size ? [...live.waves.values()].sort((a, b) => a.t0 - b.t0) : null,
         object_groups: h.object_groups ?? [],
     }
 }

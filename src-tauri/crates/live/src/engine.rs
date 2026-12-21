@@ -32,6 +32,7 @@ use super::objects::{self, Group, Obj, ObjectDetector};
 use super::onnx::{self, Prefer};
 use super::playerstats::HUD_BAND;
 use super::ui;
+use super::waves::{self, WaveLive, WaveModel};
 use super::yolo::{self, Nms, Yolo};
 use crate::LockExt;
 use ort::session::Session;
@@ -105,6 +106,10 @@ pub struct Config {
     /// time: 161 of 243 ganks vs 147, 5.8 a 10 min) or "circle" (the old reach circle, no model)
     #[serde(default = "default_jungle_warn")]
     pub jungle_warn: String,
+    /// the bot lane wave from the minimap and the minion bars (waves.rs), its trees in
+    /// assets/waves_live.json (overseer-training coach/waves/train_live.py); missing: off
+    pub waves: bool,
+    pub waves_model: PathBuf,
     pub hooks: bool,
     /// the many-class object detector (DLL labels: champions by name, minions, monsters, wards,
     /// structures, missiles...; objects.rs), its classes from `<model>.json`. Empty: off (the
@@ -219,6 +224,8 @@ impl Config {
             jungle: true,
             jungle_model: live_dir().join("assets/jgtrack_live.json"),
             jungle_warn: default_jungle_warn(),
+            waves: true,
+            waves_model: live_dir().join("assets/waves_live.json"),
             hooks: false,
             objects_model: PathBuf::new(),
             objects_minimap_model: PathBuf::new(),
@@ -267,6 +274,7 @@ impl Config {
             &mut c.objects_model,
             &mut c.objects_minimap_model,
             &mut c.jungle_model,
+            &mut c.waves_model,
         ] {
             abs(p);
         }
@@ -289,7 +297,7 @@ impl From<&Config> for ConfigPaths {
             "stun_template": c.stun_template, "ddragon_cache": c.ddragon_cache, "db": c.db,
             "device": c.device, "threads": c.threads, "cuda_dirs": c.cuda_dirs, "fps": c.fps,
             "height": c.height, "ahead": c.ahead, "chunk": c.chunk, "imgsz": c.imgsz, "conf": c.conf, "champ_iou": c.champ_iou,
-            "lasthits": c.lasthits, "jungle": c.jungle, "jungle_model": c.jungle_model, "jungle_warn": c.jungle_warn, "hooks": c.hooks,
+            "lasthits": c.lasthits, "jungle": c.jungle, "jungle_model": c.jungle_model, "jungle_warn": c.jungle_warn, "waves": c.waves, "waves_model": c.waves_model, "hooks": c.hooks,
             "objects_model": c.objects_model, "objects_minimap_model": c.objects_minimap_model,
             "objects_replace_champions": c.objects_replace_champions, "objects_every": c.objects_every,
         }))
@@ -596,6 +604,56 @@ fn jungler_log(side: &Value, lane: &lc::Lane) -> Option<PlayersLog> {
     Some(PlayersLog::new(files, name, start_ms, len_s, lag))
 }
 
+/// The wave reader on its own thread, skipped while busy (2 samples a second; the minimap's
+/// background median every 30 s takes longest).
+struct WaveWorker {
+    tx: Sender<(f64, Image, Image)>,
+    busy: Arc<std::sync::atomic::AtomicBool>,
+    live: Arc<Mutex<WaveLive>>,
+}
+
+impl WaveWorker {
+    fn new(live: WaveLive, rates: Rates) -> Self {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (tx, jobs) = channel::<(f64, Image, Image)>();
+        let busy = Arc::new(AtomicBool::new(false));
+        let live = Arc::new(Mutex::new(live));
+        let (b, l) = (busy.clone(), live.clone());
+        std::thread::Builder::new()
+            .name("live-waves".into())
+            .spawn(move || {
+                for (t, mm, play) in jobs {
+                    l.lock_or_recover().feed(t, &mm, Some(&play));
+                    rates.lock_or_recover().entry("waves").or_default().ran(t);
+                    b.store(false, Ordering::SeqCst);
+                }
+            })
+            .expect("waves thread");
+        Self { tx, busy, live }
+    }
+}
+
+/// The wave model, loaded once per file (checked against its own test rows).
+fn wave_model(path: &Path) -> Result<Arc<WaveModel>> {
+    static CACHE: Mutex<Option<(PathBuf, Arc<WaveModel>)>> = Mutex::new(None);
+    let mut c = CACHE.lock_or_recover();
+    if let Some((p, m)) = c.as_ref() {
+        if p == path {
+            return Ok(m.clone());
+        }
+    }
+    let m = WaveModel::load(path)?;
+    let diff = m.self_test();
+    anyhow::ensure!(
+        diff < 1e-3,
+        "{} doesn't match its test rows ({diff})",
+        path.display()
+    );
+    let m = Arc::new(m);
+    *c = Some((path.to_path_buf(), m.clone()));
+    Ok(m)
+}
+
 /// The jungle model, loaded once per file (2.7 MB of JSON; checked against its own test rows).
 fn track_model(path: &Path) -> Result<Arc<TrackModel>> {
     static CACHE: Mutex<Option<(PathBuf, Arc<TrackModel>)>> = Mutex::new(None);
@@ -766,6 +824,7 @@ pub struct Analyzer {
     ui_clear: u32,
     mm: Option<MinimapWorker>,
     mm_t: f64,
+    waves: Option<WaveWorker>,
     casts: Vec<CastDetector>,
     metas: Vec<Arc<CastMeta>>,
     hook_tx: Option<Sender<FeatJob>>,
@@ -963,6 +1022,7 @@ impl Analyzer {
             last_minions: Vec::new(),
             ui_clear: UI_CLEAR_AFTER,
             mm: None,
+            waves: None,
             mm_t: -1e9,
             casts,
             metas,
@@ -1034,6 +1094,17 @@ impl Analyzer {
                 self.rates.clone(),
             )
         });
+        self.waves = None;
+        let bot = matches!(self.game.lane.position.as_str(), "BOTTOM" | "UTILITY");
+        if self.cfg.waves && bot && self.cfg.waves_model.is_file() {
+            match wave_model(&self.cfg.waves_model) {
+                Ok(m) => {
+                    let wl = WaveLive::new(m, self.game.lane.game_start_s);
+                    self.waves = Some(WaveWorker::new(wl, self.rates.clone()));
+                }
+                Err(e) => log::warn!("live overlay: wave model: {e:#}"),
+            }
+        }
         self.mm = None;
         if self.cfg.jungle && !self.game.allies.is_empty() && !self.game.enemies.is_empty() {
             if let Some(j) = self.game.jungler.clone() {
@@ -1097,6 +1168,7 @@ impl Analyzer {
     }
 
     /// One analysed frame at recording second t -> the overlay frame {t, units}.
+    #[allow(clippy::too_many_arguments)]
     fn frame(
         &mut self,
         models: &mut Models,
@@ -1105,6 +1177,7 @@ impl Analyzer {
         f: Image,
         hud: Option<Image>,
         mm: Option<Image>,
+        play: Option<Image>,
     ) -> Result<()> {
         // the scoreboard or shop covers the game: draw nothing, read nothing (its portraits and
         // bars are not champions or minions); back once it has been gone for a few frames
@@ -1229,6 +1302,7 @@ impl Analyzer {
         if let Some(u) = out["units"].as_array_mut().filter(|_| self.bar_seen) {
             u.extend(self.champ.unknown_units());
         }
+        self.waves(t, mm.as_ref(), play);
         self.jungle(t, mm);
         if self.minions.is_some() && i % LH_EVERY == 0 {
             self.drain(frames);
@@ -1349,6 +1423,29 @@ impl Analyzer {
                     }
                 }
             }
+        }
+    }
+
+    /// A wave sample: the minimap and the screen, on the frames the decoder cut the screen for.
+    fn waves(&mut self, t: f64, mm: Option<&Image>, play: Option<Image>) {
+        use std::sync::atomic::Ordering;
+        let (Some(w), Some(mm), Some(play)) = (&self.waves, mm, play) else {
+            return;
+        };
+        if play.is_empty() || mm.is_empty() {
+            return;
+        }
+        if w.busy.load(Ordering::SeqCst) {
+            self.rates
+                .lock_or_recover()
+                .entry("waves")
+                .or_default()
+                .skipped += 1;
+            return;
+        }
+        w.busy.store(true, Ordering::SeqCst);
+        if w.tx.send((t, mm.clone(), play)).is_err() {
+            w.busy.store(false, Ordering::SeqCst);
         }
     }
 
@@ -1493,9 +1590,14 @@ impl Analyzer {
                 Value::Array(v)
             })
             .unwrap_or_else(|| json!([]));
+        let waves = self
+            .waves
+            .as_ref()
+            .map(|w| json!(w.live.lock_or_recover().flush()))
+            .unwrap_or_else(|| json!([]));
         json!({"type": "chunk", "session": session, "frames": frames,
                "rows": self.champ.segments.flush(), "flags": self.champ.spans.flush(),
-               "jungle": jungle, "casts": self.champ.casts_flush()})
+               "jungle": jungle, "waves": waves, "casts": self.champ.casts_flush()})
     }
 
     fn dirty(&self) -> bool {
@@ -1504,12 +1606,16 @@ impl Analyzer {
                 .mm
                 .as_ref()
                 .is_some_and(|w| w.watch.lock_or_recover().dirty())
+            || self
+                .waves
+                .as_ref()
+                .is_some_and(|w| w.live.lock_or_recover().dirty())
     }
 
     fn rate_status(&self) -> Value {
         let r = self.rates.lock_or_recover();
         let mut m = Map::new();
-        for k in ["minions", "jungle", "hooks"] {
+        for k in ["minions", "jungle", "waves", "hooks"] {
             m.insert(k.into(), json!(r.get(k).map(|x| x.hz()).unwrap_or(0.0)));
         }
         // the object detector only when it runs (it is off by default)
@@ -1522,7 +1628,7 @@ impl Analyzer {
     fn skipped(&self) -> Value {
         let r = self.rates.lock_or_recover();
         let mut m = Map::new();
-        for k in ["minions", "jungle", "hooks"] {
+        for k in ["minions", "jungle", "waves", "hooks"] {
             m.insert(k.into(), json!(r.get(k).map(|x| x.skipped).unwrap_or(0)));
         }
         Value::Object(m)
@@ -1610,8 +1716,16 @@ fn run_inner(
         w: (r.2 as f64 * k).round() as usize,
         h: (r.3 as f64 * k).round() as usize,
         out: (r.2, r.3),
+        per_s: 0,
     };
-    let crops = vec![rect(HUD_BAND), rect(MINIMAP)];
+    let mut crops = vec![rect(HUD_BAND), rect(MINIMAP)];
+    if cfg.waves {
+        // the screen at 1440p for the minion bars, twice a second
+        crops.push(Crop {
+            per_s: waves::SAMPLE_HZ as u32,
+            ..rect(waves::PLAY)
+        });
+    }
     let mut playhead = opts.start;
     let mut start = opts.start;
     let mut session = 0u64;
@@ -1685,7 +1799,7 @@ fn run_inner(
             let fr = item?;
             let t = fr.t;
             let mut crops = fr.crops.into_iter();
-            let (hud, mm) = (crops.next(), crops.next());
+            let (hud, mm, play) = (crops.next(), crops.next(), crops.next());
             if opts.until.is_some_and(|u| t > u) {
                 state = "ended";
                 break;
@@ -1733,7 +1847,8 @@ fn run_inner(
                 t,
                 fr.img,
                 if cfg.lasthits { hud } else { None },
-                if cfg.jungle { mm } else { None },
+                if cfg.jungle || cfg.waves { mm } else { None },
+                play,
             ) {
                 // one bad frame shouldn't end the session
                 log::warn!("live overlay: frame {t:.2}: {e:#}");

@@ -92,7 +92,7 @@
     async function startLive() {
         if (!canLive || liveRunning) return
         // what was analysed stays drawn until the new session's first lines replace it
-        live = { ...createLive(), header: live.header, frames: live.frames, rows: live.rows, flags: live.flags, jungle: live.jungle, casts: live.casts }
+        live = { ...createLive(), header: live.header, frames: live.frames, rows: live.rows, flags: live.flags, jungle: live.jungle, casts: live.casts, waves: live.waves }
         liveRunning = true
         const run = ++liveRun
         try {

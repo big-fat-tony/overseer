@@ -49,4 +49,5 @@ pub mod pan;
 pub mod playerstats;
 pub mod spacing;
 pub mod ui;
+pub mod waves;
 pub mod yolo;

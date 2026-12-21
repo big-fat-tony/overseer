@@ -3,15 +3,16 @@
 // drawing is in ReviewOverlay.svelte.
 
 /** the layers the player can switch on and off, in the order of the menu */
-// The layers of the first demo (minions, last hits, waves, hooks, key abilities, HUD stats) ran on
-// the old models and are retired while the champion work is redone: hidden and always off.
-export const RETIRED_LAYERS = ["abilities", "waves", "hitnow", "diesnext", "lasthits", "hooks", "miniontypes", "playerstats"]
+// The layers of the first demo (minions, last hits, hooks, key abilities, HUD stats) ran on the old
+// models and are retired while the champion work is redone: hidden and always off.
+export const RETIRED_LAYERS = ["abilities", "hitnow", "diesnext", "lasthits", "hooks", "miniontypes", "playerstats"]
 /** @type {{ id: string, label: string, help: string, group?: string }[]} */
 export const LAYERS = [
     { id: "ranges", label: "Ranges", help: "Attack ranges, coloured by who reaches whom" },
     { id: "warnings", label: "Warnings", help: "In hook range, free autos, stepped in" },
     { id: "jungle", label: "Jungle", help: "The enemy jungler's last sighting on the minimap, how far he could have walked since, and a warning while he could be near" },
     { id: "camps", label: "Jungle camps", help: "The enemy jungler's camps on the minimap: respawn timers (faded when unsure), where he likely is and his likely next target" },
+    { id: "waves", label: "Waves", help: "The bot lane wave: who is pushing, crashing into a tower, how many minions each side has" },
     { id: "legend", label: "Legend", help: "What the ring colours mean" },
 ]
 
@@ -35,7 +36,7 @@ export const OBJECT_GROUPS = [
 ]
 for (const g of OBJECT_GROUPS) LAYERS.push({ id: `obj_${g.group}`, label: g.label, help: g.help, group: g.group })
 
-export const DEFAULT_LAYERS = { on: true, ranges: true, abilities: false, warnings: true, jungle: true, camps: true, waves: false, legend: true, lasthits: false, hitnow: false, diesnext: false, hooks: false, miniontypes: false, playerstats: false, live: false, ...Object.fromEntries(OBJECT_GROUPS.map((g) => [`obj_${g.group}`, g.group !== "other"])) }
+export const DEFAULT_LAYERS = { on: true, ranges: true, abilities: false, warnings: true, jungle: true, camps: true, waves: true, legend: true, lasthits: false, hitnow: false, diesnext: false, hooks: false, miniontypes: false, playerstats: false, live: false, ...Object.fromEntries(OBJECT_GROUPS.map((g) => [`obj_${g.group}`, g.group !== "other"])) }
 const LAYERS_KEY = "player.overlayLayers"
 
 /** the layer switches as the user left them */

@@ -25,6 +25,8 @@ pub struct Crop {
     pub w: usize,
     pub h: usize,
     pub out: (usize, usize),
+    /// cut only this many times a second (0: every analysed frame); other frames get an empty image
+    pub per_s: u32,
 }
 
 /// One analysed frame.
@@ -33,7 +35,7 @@ pub struct Frame {
     pub t: f64,
     /// the frame scaled to the analysis size, BGR
     pub img: Image,
-    /// the crops, in the order asked for, BGR
+    /// the crops, in the order asked for, BGR (empty when a crop's `per_s` skips this frame)
     pub crops: Vec<Image>,
 }
 
@@ -153,6 +155,9 @@ fn convert(req: &Request, t: f64, p: &Nv12) -> Frame {
         .crops
         .iter()
         .map(|c| {
+            if !crop_due(req, c, t) {
+                return Image::new(0, 0, 3);
+            }
             let full = crop_to_bgr(p, c.x, c.y, c.w, c.h);
             if (full.w, full.h) == c.out {
                 full
@@ -162,6 +167,16 @@ fn convert(req: &Request, t: f64, p: &Nv12) -> Frame {
         })
         .collect();
     Frame { t, img, crops }
+}
+
+/// Whether a crop is cut at tick time t: every analysed frame, or the ticks `per_s` times a second.
+fn crop_due(req: &Request, c: &Crop, t: f64) -> bool {
+    if c.per_s == 0 || req.fps <= 0.0 {
+        return true;
+    }
+    let n = ((t - req.start) * req.fps).round() as i64;
+    let m = ((req.fps / c.per_s as f64).round() as i64).max(1);
+    n.rem_euclid(m) == 0
 }
 
 /// ffmpeg's `fps` filter after an accurate `-ss` seek: output tick n is at `start + n / fps`;
@@ -733,6 +748,44 @@ mod tests {
     }
 
     #[test]
+    fn a_crop_asked_twice_a_second_is_cut_on_every_fifth_tick_at_ten_fps() {
+        let req = Request {
+            path: String::new(),
+            start: 100.0,
+            fps: 10.0,
+            w: 4,
+            h: 2,
+            crops: vec![],
+            threads: 1,
+        };
+        let c = Crop {
+            x: 0,
+            y: 0,
+            w: 2,
+            h: 2,
+            out: (2, 2),
+            per_s: 2,
+        };
+        let due: Vec<bool> = (0..11)
+            .map(|n| crop_due(&req, &c, 100.0 + n as f64 / 10.0))
+            .collect();
+        assert_eq!(due.iter().filter(|d| **d).count(), 3);
+        assert!(due[0] && due[5] && due[10]);
+        let every = Crop { per_s: 0, ..c };
+        assert!((0..7).all(|n| crop_due(&req, &every, 100.0 + n as f64 / 10.0)));
+        // the frame still comes, with an empty image in that crop's place
+        let f = convert(
+            &Request {
+                crops: vec![c, every],
+                ..req
+            },
+            100.1,
+            &pic(126),
+        );
+        assert!(f.crops[0].is_empty() && !f.crops[1].is_empty());
+    }
+
+    #[test]
     fn grey_stays_grey_and_white_is_white() {
         assert_eq!(yuv_to_bgr(16, 128, 128), [0, 0, 0]);
         assert_eq!(yuv_to_bgr(236, 128, 128), [255, 255, 255]);
@@ -940,6 +993,7 @@ mod video_tests {
             w,
             h,
             out: (w, h),
+            per_s: 0,
         };
         let req = Request {
             path: path.into(),

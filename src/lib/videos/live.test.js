@@ -30,6 +30,19 @@ describe("live stream", () => {
         expect(o.flags).toEqual([{ id: 3, t0: 0, t1: 1.2, text: "x" }])
     })
 
+    it("keeps wave spans by id, re-sent spans replace, and no spans means no wave layer", () => {
+        const live = createLive()
+        applyMessage(live, hello)
+        applyMessage(live, { type: "reset", session: 1, start: 0 })
+        expect(liveOverlay(live).waves).toBeNull()
+        const span = (id, t0, t1, text) => ({ id, t0, t1, text, color: "#c0c0c0" })
+        applyMessage(live, { type: "chunk", session: 1, frames: [frame(0)], waves: [span(2, 10, 12, "Waves fighting"), span(1, 4, 9, "Your wave pushing")] })
+        applyMessage(live, { type: "chunk", session: 1, frames: [frame(1)], waves: [span(2, 10, 15, "Waves fighting")] })
+        expect(liveOverlay(live).waves.map((w) => [w.id, w.t1])).toEqual([[1, 9], [2, 15]])
+        applyMessage(live, { type: "reset", session: 2, start: 50 })
+        expect(liveOverlay(live).waves).toBeNull()
+    })
+
     it("has no overlay before hello, and says no GPU on a CPU service", () => {
         const live = createLive()
         expect(liveOverlay(live)).toBeNull()

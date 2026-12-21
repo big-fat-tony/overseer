@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { bracketState, bracketStyle, jungleMark, campsAt, campMarks, castsAt, castFade, statsLine, playerAt, available, DEFAULT_LAYERS, LAYERS, RETIRED_LAYERS, loadLayers, OBJECT_GROUPS, objectsAt, visibleObjects, objectColor, objectLabel } from "./overlay.js"
+import { bracketState, bracketStyle, jungleMark, heatAt, campsAt, campMarks, castsAt, castFade, statsLine, playerAt, available, DEFAULT_LAYERS, LAYERS, RETIRED_LAYERS, loadLayers, OBJECT_GROUPS, objectsAt, visibleObjects, objectColor, objectLabel } from "./overlay.js"
 import { createLive, applyMessage, liveOverlay, ratesText } from "./live.js"
 
 const bar = [100, 50, 170, 56]
@@ -33,6 +33,19 @@ describe("bracket layers", () => {
         }
         const storage = { getItem: () => JSON.stringify({ hitnow: true, hooks: true }) }
         expect(loadLayers(storage).hitnow || loadLayers(storage).hooks).toBe(false)
+    })
+})
+
+describe("jungle heat", () => {
+    const heat = (t0) => ({ id: 1e9 + t0, t0, t1: t0 + 1, kind: "heat", cells: [[2300, 1100, 100]], cell: 9, risk: 0.3, warn: true })
+    it("the newest second covering t, held 1 s over a skipped read", () => {
+        const spans = [heat(10), heat(11)]
+        expect(heatAt(spans, 11.5).t0).toBe(11)
+        expect(heatAt(spans, 12.9).t0).toBe(11)
+        expect(heatAt(spans, 13.1)).toBe(null)
+    })
+    it("heat spans draw no jungle mark", () => {
+        expect(jungleMark(heat(10), 10.5)).toBe(null)
     })
 })
 

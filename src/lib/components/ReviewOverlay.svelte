@@ -7,7 +7,7 @@
     import { onMount, onDestroy } from "svelte"
     import {
         unitsAt, spanAt, spansAt, pictureRect, toDisplay, ellipseToDisplay, ringStyle, abilityStyle, abilityIconUrl, TEAM_COLORS,
-        bracketStyle, bracketPaths, floatStyle, bracketState, jungleMark, campsAt, campMarks, castsAt, castFade, statsLine, playerAt,
+        bracketStyle, bracketPaths, floatStyle, bracketState, jungleMark, heatAt, campsAt, campMarks, castsAt, castFade, statsLine, playerAt,
         objectsAt, visibleObjects, objectColor, objectLabel,
     } from "$lib/videos/overlay.js"
     import { pickSource } from "$lib/videos/live.js"
@@ -122,6 +122,7 @@
         if (layers.ranges) drawRings(ctx, units, rect, source, ui)
         if (layers.abilities) drawRows(ctx, units, t, P, ui)
         if (layers.warnings) drawFlags(ctx, t, P, ui, rect)
+        if (layers.jungle && cur.jungle) drawHeat(ctx, cur.jungle, t, P, rect)
         if (layers.jungle && cur.jungle) drawJungle(ctx, cur.jungle, t, P, ui, rect)
         if (layers.camps && cur.jungle) drawCamps(ctx, cur.jungle, t, P, ui)
         if (layers.hooks && cur.casts) drawCasts(ctx, cur.casts, units, t, P, ui, rect)
@@ -385,6 +386,22 @@
         }
     }
 
+    /** Jungle heat: where the movement model puts the unseen jungler, as soft squares on the video's minimap,
+     *  stronger where he is likelier (red while it warns of a gank, amber otherwise) */
+    function drawHeat(/** @type {CanvasRenderingContext2D} */ ctx, /** @type {any[]} */ spans, /** @type {number} */ t, /** @type {(p: number[]) => number[]} */ P, /** @type {any} */ rect) {
+        const s = heatAt(spans, t)
+        if (!s || !Array.isArray(s.cells) || !s.cell) return
+        const half = (s.cell * rect.w) / cur.source.w / 2
+        ctx.save()
+        ctx.fillStyle = s.warn ? "#ff3c3c" : "#ff8c00"
+        for (const [x, y, w] of s.cells) {
+            const [px, py] = P([x, y])
+            ctx.globalAlpha = 0.12 + 0.43 * Math.sqrt(w / 100)
+            ctx.fillRect(px - half, py - half, half * 2, half * 2)
+        }
+        ctx.restore()
+    }
+
     /** Jungle: the jungler's last sighting on the minimap, the reach circle growing from it, his name with
      *  the seconds since, and the warning line while he is or could be near */
     function drawJungle(/** @type {CanvasRenderingContext2D} */ ctx, /** @type {any[]} */ spans, /** @type {number} */ t, /** @type {(p: number[]) => number[]} */ P, /** @type {number} */ ui, /** @type {any} */ rect) {
@@ -394,7 +411,7 @@
         for (const s of spans) {
             const m = jungleMark(s, t)
             if (!m) continue
-            if (m.pos) {
+            if (m.pos && !m.guess) {
                 const [px, py] = P(m.pos)
                 ctx.strokeStyle = m.color
                 ctx.lineWidth = Math.max(2, 3 * ui)

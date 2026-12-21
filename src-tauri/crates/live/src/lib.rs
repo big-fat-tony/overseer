@@ -34,6 +34,7 @@ pub mod hooks;
 pub mod identity;
 pub mod image;
 pub mod jungle;
+pub mod jungle_track;
 pub mod lanes;
 pub mod lasthits;
 pub mod livecore;

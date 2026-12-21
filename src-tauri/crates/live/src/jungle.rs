@@ -7,8 +7,14 @@
 //! a changed span is re-sent under its id.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
+use super::jungle_track::Tracker;
 use super::minimap::{Calib, MmDet, CROP};
+
+/// first id of the heat spans (one a second: {id, t0, t1, kind: "heat", cells: [[x, y, w]]}, source
+/// px, w = 1..100 relative to the likeliest cell)
+const HEAT_ID0: u64 = 1_000_000_000;
 
 /// jungle.py's constants.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -48,6 +54,8 @@ pub enum Kind {
     Seen,
     Could,
     Near,
+    /// the movement model's warning while his last sighting is too old to show (pos = likeliest cell)
+    Maybe,
 }
 
 impl Kind {
@@ -56,6 +64,7 @@ impl Kind {
             Kind::Seen => "#ffc828",
             Kind::Could => "#ff8c00",
             Kind::Near => "#ff3c3c",
+            Kind::Maybe => "#ff8c00",
         }
     }
 }
@@ -72,6 +81,9 @@ pub struct Span {
     pub r0: f64,
     pub grow: f64,
     pub warn: bool,
+    /// pos is the model's likeliest cell, not a sighting
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub guess: bool,
     pub color: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -97,6 +109,9 @@ pub struct JungleWatch {
     pub warn_s: f64,
     pub total_s: f64,
     last_t: Option<f64>,
+    /// the movement model + gank-risk trees (jungle_track.rs); None: the reach circle alone
+    track: Option<Tracker>,
+    heat: Vec<Value>,
 }
 
 fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
@@ -131,7 +146,23 @@ impl JungleWatch {
             warn_s: 0.0,
             total_s: 0.0,
             last_t: None,
+            track: None,
+            heat: Vec::new(),
         }
+    }
+
+    /// The movement model takes over the warning (and the reach circle gives way to its heat map).
+    pub fn with_track(mut self, track: Tracker) -> Self {
+        self.track = Some(track);
+        self
+    }
+
+    /// The model's current output, when it is fresh (game second within 2 s of t).
+    fn model(&self, t: f64) -> Option<&super::jungle_track::TrackOut> {
+        let tr = self.track.as_ref()?;
+        tr.out
+            .as_ref()
+            .filter(|o| (t - tr.game_start() - o.t).abs() <= 2.0)
     }
 
     pub fn to_src(&self, x: f64, y: f64) -> [i64; 2] {
@@ -151,11 +182,12 @@ impl JungleWatch {
     pub fn state(&self, t: f64) -> (Option<Kind>, Option<f64>) {
         let st = &self.settings;
         let Some((seen_t, sx, sy)) = self.seen else {
-            return (None, None);
+            return (self.model(t).filter(|o| o.warn).map(|_| Kind::Maybe), None);
         };
         let age = t - seen_t;
+        let model = self.model(t);
         if age > st.show_s {
-            return (None, None);
+            return (model.filter(|o| o.warn).map(|_| Kind::Maybe), None);
         }
         let Some(me) = self.me.filter(|m| t - m.0 <= 5.0) else {
             return (Some(Kind::Seen), None);
@@ -163,6 +195,9 @@ impl JungleWatch {
         let d = dist((sx, sy), (me.1, me.2));
         if age < 0.6 && d < st.seen_near {
             return (Some(Kind::Near), Some(d));
+        }
+        if let Some(o) = model {
+            return (Some(if o.warn { Kind::Could } else { Kind::Seen }), None);
         }
         let reach = st.start_r + st.reach_speed * age;
         if age <= st.max_age_s && d - reach < st.near_units {
@@ -200,22 +235,51 @@ impl JungleWatch {
                 self.me = Some((t, d.x, d.y));
             }
         }
+        let fresh = self.track.as_mut().and_then(|tr| {
+            let g0 = tr.game_start();
+            tr.feed(t, dets)
+                .then(|| tr.out.clone().map(|o| (g0, o)))
+                .flatten()
+        });
+        if let Some((g0, o)) = fresh {
+            let t0 = r2(o.t + g0);
+            let cells: Vec<[i64; 3]> = o
+                .heat
+                .iter()
+                .map(|&(x, y, w)| {
+                    let [px, py] = self.to_src(x, y);
+                    [px, py, (w * 100.0).round().max(1.0) as i64]
+                })
+                .collect();
+            let cell = r2(self.px_per_unit() * super::jungle_track::CELL_UNITS);
+            self.heat.push(json!({"id": HEAT_ID0 + o.t.max(0.0) as u64, "t0": t0, "t1": r2(t0 + 1.0),
+                                  "kind": "heat", "cells": cells, "cell": cell, "risk": r2(o.held), "warn": o.warn}));
+        }
         let (kind, _) = self.state(t);
         let Some(kind) = kind else {
             self.close(t);
             return;
         };
-        let (seen_t, sx, sy) = self.seen.expect("a state needs a sighting");
+        let guess = kind == Kind::Maybe;
+        let (seen_t, sx, sy) = if guess {
+            let o = self.model(t).expect("Maybe needs the model");
+            let (x, y, _) = o.heat.first().copied().unwrap_or((0.0, 0.0, 0.0));
+            (t, x, y)
+        } else {
+            self.seen.expect("a state needs a sighting")
+        };
+        let ring = if self.track.is_some() { 0.0 } else { 1.0 };
         let moved = self
             .cur
             .as_ref()
-            .is_some_and(|c| c.seen_t != r2(seen_t) && t - c.t0 >= st.update_s);
+            .is_some_and(|c| !guess && c.seen_t != r2(seen_t) && t - c.t0 >= st.update_s);
         if self.cur.as_ref().is_none_or(|c| c.kind != Some(kind)) || moved {
             self.close(t);
             let name = self.jungler.clone();
             let text = match kind {
                 Kind::Near => Some(format!("{name} near")),
                 Kind::Could => Some(format!("{name} could be near")),
+                Kind::Maybe => Some(format!("{name} may be coming")),
                 Kind::Seen => None,
             };
             self.nid += 1;
@@ -224,12 +288,13 @@ impl JungleWatch {
                 id: self.nid,
                 t0: r2(t),
                 t1: r2(t + 0.25),
-                champion: name,
+                champion: if guess { String::new() } else { name },
                 pos: self.to_src(sx, sy),
                 seen_t: r2(seen_t),
-                r0: (st.start_r * ppu * 10.0).round_ties_even() / 10.0,
-                grow: r2(st.reach_speed * ppu),
+                r0: (ring * st.start_r * ppu * 10.0).round_ties_even() / 10.0,
+                grow: r2(ring * st.reach_speed * ppu),
                 warn: kind != Kind::Seen,
+                guess,
                 color: kind.color(),
                 text,
                 kind: Some(kind),
@@ -265,6 +330,11 @@ impl JungleWatch {
             s.dirty = false;
         }
         out
+    }
+
+    /// Heat spans since the last flush.
+    pub fn flush_heat(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.heat)
     }
 
     pub fn dirty(&self) -> bool {

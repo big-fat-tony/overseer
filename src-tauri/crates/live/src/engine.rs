@@ -22,6 +22,7 @@ use super::hb::Team;
 use super::hooks::{self, CastDetector, CastMeta};
 use super::image::Image;
 use super::jungle::{JungleSettings, JungleWatch};
+use super::jungle_track::{Roles, TrackModel, Tracker};
 use super::lasthits::{MinionAssets, MinionLayer};
 use super::livecore::{self as lc, ChampLayer, ChampSetup};
 use super::minimap::{MinimapDetector, MinimapModels, MinimapSettings, CROP as MINIMAP};
@@ -95,6 +96,10 @@ pub struct Config {
     pub track_time: bool,
     pub lasthits: bool,
     pub jungle: bool,
+    /// the jungle layer's movement model and gank-risk trees (overseer-training
+    /// coach/jgtrack_export.py); missing: the reach circle alone
+    #[serde(default)]
+    pub jungle_model: PathBuf,
     pub hooks: bool,
     /// the many-class object detector (DLL labels: champions by name, minions, monsters, wards,
     /// structures, missiles...; objects.rs), its classes from `<model>.json`. Empty: off (the
@@ -203,6 +208,7 @@ impl Config {
             // the minion layers and hook detection belong to the retired first demo
             lasthits: false,
             jungle: true,
+            jungle_model: tools.join("coach/jgtrack_live.json"),
             hooks: false,
             objects_model: PathBuf::new(),
             objects_minimap_model: PathBuf::new(),
@@ -250,6 +256,7 @@ impl Config {
             &mut c.ddragon_cache,
             &mut c.objects_model,
             &mut c.objects_minimap_model,
+            &mut c.jungle_model,
         ] {
             abs(p);
         }
@@ -272,7 +279,7 @@ impl From<&Config> for ConfigPaths {
             "stun_template": c.stun_template, "ddragon_cache": c.ddragon_cache, "db": c.db,
             "device": c.device, "threads": c.threads, "cuda_dirs": c.cuda_dirs, "fps": c.fps,
             "height": c.height, "ahead": c.ahead, "chunk": c.chunk, "imgsz": c.imgsz, "conf": c.conf, "champ_iou": c.champ_iou,
-            "lasthits": c.lasthits, "jungle": c.jungle, "hooks": c.hooks,
+            "lasthits": c.lasthits, "jungle": c.jungle, "jungle_model": c.jungle_model, "hooks": c.hooks,
             "objects_model": c.objects_model, "objects_minimap_model": c.objects_minimap_model,
             "objects_replace_champions": c.objects_replace_champions, "objects_every": c.objects_every,
         }))
@@ -547,6 +554,27 @@ impl MinionWorker {
     }
 }
 
+/// The jungle model, loaded once per file (2.7 MB of JSON; checked against its own test rows).
+fn track_model(path: &Path) -> Result<Arc<TrackModel>> {
+    static CACHE: Mutex<Option<(PathBuf, Arc<TrackModel>)>> = Mutex::new(None);
+    let mut c = CACHE.lock_or_recover();
+    if let Some((p, m)) = c.as_ref() {
+        if p == path {
+            return Ok(m.clone());
+        }
+    }
+    let m = TrackModel::load(path)?;
+    let diff = m.self_test();
+    anyhow::ensure!(
+        diff < 1e-3,
+        "{} doesn't match its test rows ({diff})",
+        path.display()
+    );
+    let m = Arc::new(m);
+    *c = Some((path.to_path_buf(), m.clone()));
+    Ok(m)
+}
+
 /// The minimap detector on its own thread, skipped while busy (live.py's MM_POOL).
 struct MinimapWorker {
     tx: Sender<(f64, Image)>,
@@ -653,6 +681,7 @@ struct Game {
     allies: Vec<String>,
     enemies: Vec<String>,
     jungler: Option<String>,
+    roles: Roles,
     ranges: HashMap<String, i64>,
 }
 
@@ -792,6 +821,24 @@ impl Analyzer {
                 .map(|n| champ_id(n, &champions))
         });
         let me_id = champ_id(&lane.player, &champions);
+        let at = |team: &str, p: &str| -> Option<String> {
+            side[team].as_array().and_then(|a| {
+                a.iter()
+                    .find(|x| x["position"].as_str() == Some(p))
+                    .and_then(|x| x["champion"].as_str())
+                    .map(|n| champ_id(n, &champions))
+            })
+        };
+        let roles = Roles {
+            me: me_id.clone(),
+            support: lane.support.as_deref().map(|n| champ_id(n, &champions)),
+            my_jungler: at("allies", "JUNGLE"),
+            jungler: jungler.clone().unwrap_or_default(),
+            enemy_adc: lane.enemy_adc.as_deref().map(|n| champ_id(n, &champions)),
+            enemy_support: lane.enemy_sup.as_deref().map(|n| champ_id(n, &champions)),
+            enemy_mid: at("enemies", "MIDDLE"),
+            enemy_top: at("enemies", "TOP"),
+        };
         let mut champ = ChampLayer::new(ChampSetup {
             lane: lane.clone(),
             cam,
@@ -847,6 +894,7 @@ impl Analyzer {
             allies,
             enemies,
             jungler,
+            roles,
             ranges,
         };
         let an = Analyzer {
@@ -961,13 +1009,27 @@ impl Analyzer {
                     self.cfg.threads,
                 ) {
                     Ok(det) => {
-                        let watch = JungleWatch::new(
+                        let mut watch = JungleWatch::new(
                             &j,
                             &self.game.me_id,
                             det.cal,
                             self.scale * self.s,
                             JungleSettings::default(),
                         );
+                        // the movement model warns for bot lane players only (it learned bot lane ganks)
+                        let bot = matches!(self.game.lane.position.as_str(), "BOTTOM" | "UTILITY");
+                        if bot && self.cfg.jungle_model.is_file() {
+                            match track_model(&self.cfg.jungle_model) {
+                                Ok(m) => {
+                                    watch = watch.with_track(Tracker::new(
+                                        m,
+                                        self.game.roles.clone(),
+                                        self.game.lane.game_start_s,
+                                    ))
+                                }
+                                Err(e) => log::warn!("live overlay: jungle model: {e:#}"),
+                            }
+                        }
                         self.mm = Some(MinimapWorker::new(det, watch, self.rates.clone()));
                     }
                     Err(e) => log::warn!("live overlay: minimap detector: {e:#}"),
@@ -1365,7 +1427,16 @@ impl Analyzer {
         let jungle = self
             .mm
             .as_ref()
-            .map(|w| serde_json::to_value(w.watch.lock_or_recover().flush()).unwrap_or(Value::Null))
+            .map(|w| {
+                let mut w = w.watch.lock_or_recover();
+                let mut v: Vec<Value> = w
+                    .flush()
+                    .iter()
+                    .filter_map(|s| serde_json::to_value(s).ok())
+                    .collect();
+                v.extend(w.flush_heat());
+                Value::Array(v)
+            })
             .unwrap_or_else(|| json!([]));
         json!({"type": "chunk", "session": session, "frames": frames,
                "rows": self.champ.segments.flush(), "flags": self.champ.spans.flush(),

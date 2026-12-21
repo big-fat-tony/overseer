@@ -487,11 +487,28 @@ export function bracketPaths(bar, gap, pop = 1) {
  * @param {number} t
  */
 export function jungleMark(s, t) {
-    if (!s || t < s.t0 || t >= s.t1) return null
+    if (!s || s.kind || t < s.t0 || t >= s.t1) return null
     const age = s.seen_t != null ? Math.max(0, t - s.seen_t) : null
     const radius = s.pos && s.r0 != null && age != null ? s.r0 + (s.grow ?? 0) * age : null
     const label = s.champion && age != null ? (age < 1 ? s.champion : `${s.champion} ${Math.round(age)}s`) : ""
-    return { pos: s.pos ?? null, radius, label, warn: s.warn ? (s.text ?? "") : "", color: s.color ?? "#ffc828" }
+    return { pos: s.pos ?? null, radius, label, warn: s.warn ? (s.text ?? "") : "", color: s.color ?? "#ffc828", guess: !!s.guess }
+}
+
+// Jungle heat (live; Overseer's movement model, src-tauri crates/live/src/jungle_track.rs): "heat" spans in the
+// jungle list, one a game second, with the likeliest cells of the unseen jungler (`cells`: [x, y, w] source px,
+// w 1..100 relative to the likeliest), the cell size (`cell`, source px) and the held gank risk (`risk`, `warn`).
+
+/**
+ * The heat span to draw at `t`: the newest covering it, else one at most 1 s old (live reads can skip a second).
+ * @param {any[]} spans
+ * @param {number} t
+ */
+export function heatAt(spans, t) {
+    let best = null
+    for (const s of spans ?? []) {
+        if (s?.kind === "heat" && s.t0 <= t && t < s.t1 + 1 && (!best || s.t0 > best.t0)) best = s
+    }
+    return best
 }
 
 // Jungle camps layer (live; Overseer's camp tracker, src-tauri application/jungle_camps_live.rs): "camps"

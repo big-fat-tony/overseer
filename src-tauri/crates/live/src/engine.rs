@@ -22,7 +22,7 @@ use super::hb::Team;
 use super::hooks::{self, CastDetector, CastMeta};
 use super::image::Image;
 use super::jungle::{JungleSettings, JungleWatch};
-use super::jungle_track::{Roles, TrackModel, Tracker};
+use super::jungle_track::{PlayersLog, Roles, TrackModel, Tracker};
 use super::lasthits::{MinionAssets, MinionLayer};
 use super::livecore::{self as lc, ChampLayer, ChampSetup};
 use super::minimap::{MinimapDetector, MinimapModels, MinimapSettings, CROP as MINIMAP};
@@ -564,44 +564,36 @@ impl MinionWorker {
     }
 }
 
-/// The enemy jungler's deaths in this recording's game, from the app's in-game players log
-/// (`<APPDATA>/bigfatlp.overseer/logs/players-<day>.jsonl`, the start day and the next).
-fn jungler_deaths(side: &Value, lane: &lc::Lane) -> Vec<(f64, f64)> {
-    let Some(name) = side["enemies"].as_array().and_then(|a| {
+/// The enemy jungler's deaths in this recording's game come from the app's in-game players log
+/// (`<APPDATA>/bigfatlp.overseer/logs/players-<day>.jsonl`, the start day and the next), read as
+/// it grows.
+fn jungler_log(side: &Value, lane: &lc::Lane) -> Option<PlayersLog> {
+    let name = side["enemies"].as_array().and_then(|a| {
         a.iter()
             .find(|x| x["position"].as_str() == Some("JUNGLE"))
             .and_then(|x| x["champion"].as_str())
-    }) else {
-        return Vec::new();
-    };
-    let (Some(start_ms), Some(day)) = (
-        lc::started_ms(side, lane),
-        side["startedAt"]
-            .as_str()
-            .and_then(|s| chrono::NaiveDate::parse_from_str(s.get(..10)?, "%Y-%m-%d").ok()),
-    ) else {
-        return Vec::new();
-    };
-    let Some(dir) = std::env::var_os("APPDATA")
-        .map(|a| PathBuf::from(a).join("bigfatlp.overseer").join("logs"))
-    else {
-        return Vec::new();
-    };
-    let len_s = side["durationS"].as_f64().unwrap_or(3600.0);
-    let lines = [Some(day), day.succ_opt()]
+    })?;
+    let start_ms = lc::started_ms(side, lane)?;
+    let day = side["startedAt"]
+        .as_str()
+        .and_then(|s| chrono::NaiveDate::parse_from_str(s.get(..10)?, "%Y-%m-%d").ok())?;
+    let dir = PathBuf::from(std::env::var_os("APPDATA")?)
+        .join("bigfatlp.overseer")
+        .join("logs");
+    // a game in progress has no length yet: allow a long one
+    let len_s = side["durationS"].as_f64().unwrap_or(4.0 * 3600.0);
+    let files = [Some(day), day.succ_opt()]
         .into_iter()
         .flatten()
-        .filter_map(|d| {
-            std::fs::read_to_string(dir.join(format!("players-{}.jsonl", d.format("%Y-%m-%d"))))
-                .ok()
-        })
-        .flat_map(|s| s.lines().map(String::from).collect::<Vec<_>>());
-    let d = super::jungle_track::deaths_from_log(lines, name, start_ms, len_s);
-    log::info!(
-        "live overlay: jungle: {} deaths of {name} from the players log",
-        d.len()
-    );
-    d
+        .map(|d| dir.join(format!("players-{}.jsonl", d.format("%Y-%m-%d"))))
+        .collect();
+    let known = side["gameStartS"].as_f64().is_some_and(|v| v != 0.0);
+    let lag = if known {
+        super::jungle_track::KNOWN_START
+    } else {
+        super::jungle_track::RECORDING_START
+    };
+    Some(PlayersLog::new(files, name, start_ms, len_s, lag))
 }
 
 /// The jungle model, loaded once per file (2.7 MB of JSON; checked against its own test rows).
@@ -732,8 +724,8 @@ struct Game {
     enemies: Vec<String>,
     jungler: Option<String>,
     roles: Roles,
-    /// the enemy jungler's deaths (game s), from the in-game players log
-    jungler_deaths: Vec<(f64, f64)>,
+    /// the enemy jungler's deaths come from the app's in-game players log
+    jungler_log: Option<PlayersLog>,
     ranges: HashMap<String, i64>,
 }
 
@@ -891,7 +883,7 @@ impl Analyzer {
             enemy_mid: at("enemies", "MIDDLE"),
             enemy_top: at("enemies", "TOP"),
         };
-        let jungler_deaths = jungler_deaths(&side, &lane);
+        let jungler_log = jungler_log(&side, &lane);
         let mut champ = ChampLayer::new(ChampSetup {
             lane: lane.clone(),
             cam,
@@ -948,7 +940,7 @@ impl Analyzer {
             enemies,
             jungler,
             roles,
-            jungler_deaths,
+            jungler_log,
             ranges,
         };
         let an = Analyzer {
@@ -1078,15 +1070,17 @@ impl Analyzer {
                         {
                             match track_model(&self.cfg.jungle_model) {
                                 Ok(m) => {
-                                    watch = watch.with_track(
-                                        Tracker::new(
-                                            m,
-                                            self.game.roles.clone(),
-                                            self.game.lane.game_start_s,
-                                        )
-                                        .with_level(&self.cfg.jungle_warn)
-                                        .with_deaths(self.game.jungler_deaths.clone()),
+                                    let track = Tracker::new(
+                                        m,
+                                        self.game.roles.clone(),
+                                        self.game.lane.game_start_s,
                                     )
+                                    .with_level(&self.cfg.jungle_warn);
+                                    let track = match self.game.jungler_log.clone() {
+                                        Some(log) => track.with_log(log),
+                                        None => track,
+                                    };
+                                    watch = watch.with_track(track);
                                 }
                                 Err(e) => log::warn!("live overlay: jungle model: {e:#}"),
                             }

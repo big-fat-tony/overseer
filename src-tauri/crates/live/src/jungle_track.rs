@@ -52,6 +52,8 @@ const HOLD_ALLY_S: f64 = 3.0;
 const HEAT_CELLS: usize = 40;
 /// icon reads of each team before our side is decided
 const TEAM_VOTES: usize = 100;
+/// game seconds between reads of the players log
+const LOG_POLL_S: i64 = 5;
 
 #[derive(Deserialize)]
 struct TreeJson {
@@ -288,6 +290,8 @@ pub struct Tracker {
     threshold: f64,
     /// when he was dead (game s, from the in-game players log): the filter waits at his fountain
     deaths: Vec<(f64, f64)>,
+    /// the players log, polled every LOG_POLL_S game seconds for new deaths
+    log: Option<PlayersLog>,
     pub out: Option<TrackOut>,
 }
 
@@ -311,6 +315,7 @@ impl Tracker {
             risks: VecDeque::new(),
             threshold: m.threshold,
             deaths: Vec::new(),
+            log: None,
             out: None,
             m,
         }
@@ -327,6 +332,20 @@ impl Tracker {
     /// His deaths: (died, back at his fountain), game seconds.
     pub fn with_deaths(mut self, deaths: Vec<(f64, f64)>) -> Self {
         self.deaths = deaths;
+        self
+    }
+
+    /// Reads his deaths from the players log as it grows.
+    pub fn with_log(mut self, mut log: PlayersLog) -> Self {
+        log.poll();
+        self.deaths = log.deaths();
+        log::info!(
+            "live overlay: jungle: {} players-log rows, {} deaths of {}",
+            log.rows(),
+            self.deaths.len(),
+            log.champion
+        );
+        self.log = Some(log);
         self
     }
 
@@ -524,6 +543,13 @@ impl Tracker {
     }
 
     fn tick(&mut self, s: i64) -> bool {
+        if s % LOG_POLL_S == 0 {
+            if let Some(log) = &mut self.log {
+                if log.poll() {
+                    self.deaths = log.deaths();
+                }
+            }
+        }
         let Some(team) = self.team else {
             return false;
         };
@@ -789,64 +815,151 @@ impl Tracker {
     }
 }
 
-/// One champion's deaths from the app's in-game players log (`players-<day>.jsonl`, a scoreboard a
-/// second: gameTime, and per player champion, dead, respawn), for the game that started at
-/// `start_ms` (epoch ms): (died, back) in game seconds. Lines from other games are told apart by
-/// their game time agreeing with their wall clock.
+/// wall clock minus game time for the lines of this game: the game's start known, or only the
+/// recording's (the loading screen comes between)
+pub const KNOWN_START: (f64, f64) = (-10.0, 10.0);
+pub const RECORDING_START: (f64, f64) = (-10.0, 180.0);
+
+/// One players-log line (`players-<day>.jsonl`: a scoreboard a second with gameTime, and per
+/// player champion, dead, respawn) of the game that started at `start_ms` (epoch ms), for one
+/// champion: (game s, dead, respawn s). Lines of other games are told apart by their game time
+/// agreeing with their wall clock.
+/// `lag`: how far the wall clock may run ahead of the game time, in s: about 0 when the start is
+/// known; when only the recording's start is known (a game in progress), up to the loading screen.
+fn log_row(
+    line: &str,
+    champion: &str,
+    start_ms: f64,
+    len_s: f64,
+    lag: (f64, f64),
+) -> Option<(f64, bool, f64)> {
+    let v = serde_json::from_str::<serde_json::Value>(line).ok()?;
+    let (ts, gt) = (v["ts"].as_f64()?, v["payload"]["gameTime"].as_f64()?);
+    let wall = (ts - start_ms) / 1000.0;
+    if wall < -5.0 || wall > len_s + lag.1 + 60.0 || wall - gt < lag.0 || wall - gt > lag.1 {
+        return None;
+    }
+    let p = v["payload"]["players"]
+        .as_array()?
+        .iter()
+        .find(|p| p["champion"].as_str() == Some(champion))?;
+    Some((
+        gt,
+        p["dead"].as_bool().unwrap_or(false),
+        p["respawn"].as_f64().unwrap_or(0.0),
+    ))
+}
+
+/// Death intervals (died, back at his fountain) from scoreboard rows; a death still running at the
+/// last row ends at its respawn timer.
+fn deaths_from_rows(rows: &[(f64, bool, f64)]) -> Vec<(f64, f64)> {
+    let mut rows = rows.to_vec();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    let mut open = false;
+    for (gt, dead, respawn) in rows {
+        match (dead, open) {
+            (true, false) => {
+                open = true;
+                out.push((gt, gt + respawn.max(1.0)));
+            }
+            (true, true) => {
+                if let Some(last) = out.last_mut() {
+                    last.1 = last.1.max(gt + respawn.max(0.0));
+                }
+            }
+            (false, true) => {
+                if let Some(last) = out.last_mut() {
+                    last.1 = last.1.min(gt);
+                }
+                open = false;
+            }
+            (false, false) => {}
+        }
+    }
+    out
+}
+
+/// One champion's deaths from players-log lines, for the game that started at `start_ms`.
 pub fn deaths_from_log(
     lines: impl Iterator<Item = String>,
     champion: &str,
     start_ms: f64,
     len_s: f64,
 ) -> Vec<(f64, f64)> {
-    let mut out: Vec<(f64, f64)> = Vec::new();
-    let mut open: Option<f64> = None;
-    let mut rows: Vec<(f64, bool, f64)> = Vec::new();
-    for l in lines {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&l) else {
-            continue;
-        };
-        let (Some(ts), Some(gt)) = (v["ts"].as_f64(), v["payload"]["gameTime"].as_f64()) else {
-            continue;
-        };
-        let wall = (ts - start_ms) / 1000.0;
-        if wall < -5.0 || wall > len_s + 60.0 || (gt - wall).abs() > 10.0 {
-            continue;
-        }
-        let Some(p) = v["payload"]["players"]
-            .as_array()
-            .and_then(|a| a.iter().find(|p| p["champion"].as_str() == Some(champion)))
-        else {
-            continue;
-        };
-        rows.push((
-            gt,
-            p["dead"].as_bool().unwrap_or(false),
-            p["respawn"].as_f64().unwrap_or(0.0),
-        ));
-    }
-    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (gt, dead, respawn) in rows {
-        match (dead, open) {
-            (true, None) => {
-                open = Some(gt);
-                out.push((gt, gt + respawn.max(1.0)));
-            }
-            (true, Some(_)) => {
-                if let Some(last) = out.last_mut() {
-                    last.1 = last.1.max(gt + respawn.max(0.0));
-                }
-            }
-            (false, Some(_)) => {
-                if let Some(last) = out.last_mut() {
-                    last.1 = last.1.min(gt);
-                }
-                open = None;
-            }
-            (false, None) => {}
+    let rows: Vec<_> = lines
+        .filter_map(|l| log_row(&l, champion, start_ms, len_s, KNOWN_START))
+        .collect();
+    deaths_from_rows(&rows)
+}
+
+/// The app's players log, read as it grows (the app writes it once a second during a game): a
+/// recording reviewed after the game reads it whole at the first poll, a game in progress picks up
+/// new deaths within a poll.
+#[derive(Clone, Debug)]
+pub struct PlayersLog {
+    files: Vec<std::path::PathBuf>,
+    offsets: Vec<u64>,
+    champion: String,
+    start_ms: f64,
+    len_s: f64,
+    lag: (f64, f64),
+    rows: Vec<(f64, bool, f64)>,
+}
+
+impl PlayersLog {
+    pub fn new(
+        files: Vec<std::path::PathBuf>,
+        champion: &str,
+        start_ms: f64,
+        len_s: f64,
+        lag: (f64, f64),
+    ) -> Self {
+        Self {
+            lag,
+            offsets: vec![0; files.len()],
+            files,
+            champion: champion.to_string(),
+            start_ms,
+            len_s,
+            rows: Vec::new(),
         }
     }
-    out
+
+    /// Reads the lines added since the last poll; true when this game got new rows.
+    pub fn poll(&mut self) -> bool {
+        use std::io::{Read, Seek, SeekFrom};
+        let n0 = self.rows.len();
+        for (k, path) in self.files.iter().enumerate() {
+            let Ok(mut f) = std::fs::File::open(path) else {
+                continue;
+            };
+            let mut buf = Vec::new();
+            if f.seek(SeekFrom::Start(self.offsets[k])).is_err() || f.read_to_end(&mut buf).is_err()
+            {
+                continue;
+            }
+            // only whole lines: a line being written stays for the next poll
+            let Some(end) = buf.iter().rposition(|&b| b == b'\n') else {
+                continue;
+            };
+            self.offsets[k] += end as u64 + 1;
+            for l in String::from_utf8_lossy(&buf[..end]).lines() {
+                if let Some(r) = log_row(l, &self.champion, self.start_ms, self.len_s, self.lag) {
+                    self.rows.push(r);
+                }
+            }
+        }
+        self.rows.len() > n0
+    }
+
+    pub fn deaths(&self) -> Vec<(f64, f64)> {
+        deaths_from_rows(&self.rows)
+    }
+
+    pub fn rows(&self) -> usize {
+        self.rows.len()
+    }
 }
 
 #[cfg(test)]
@@ -913,6 +1026,31 @@ mod tests {
         ];
         let d = deaths_from_log(lines.into_iter(), "Lee Sin", start, 1800.0);
         assert_eq!(d, vec![(300.0, 318.0)]);
+    }
+
+    #[test]
+    fn the_players_log_is_read_as_it_grows() {
+        use std::io::Write;
+        let line = |gt: f64, dead: bool, respawn: f64| {
+            format!(
+                r#"{{"source":"players","ts":{},"payload":{{"gameTime":{gt},"players":[{{"champion":"Ekko","dead":{dead},"respawn":{respawn}}}]}}}}"#,
+                1000.0 * gt
+            )
+        };
+        let path =
+            std::env::temp_dir().join(format!("jgtrack-log-test-{}.jsonl", std::process::id()));
+        let mut f = std::fs::File::create(&path).unwrap();
+        writeln!(f, "{}", line(99.0, false, 0.0)).unwrap();
+        let mut log = PlayersLog::new(vec![path.clone()], "Ekko", 0.0, 1800.0, KNOWN_START);
+        assert!(log.poll());
+        assert!(log.deaths().is_empty());
+        // he dies; half a line is still being written
+        writeln!(f, "{}", line(100.0, true, 20.0)).unwrap();
+        write!(f, "{{\"source\":\"pla").unwrap();
+        f.flush().unwrap();
+        assert!(log.poll());
+        assert_eq!(log.deaths(), vec![(100.0, 120.0)]);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

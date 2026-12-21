@@ -46,6 +46,8 @@ pub struct Bar {
     pub y: f32,
     /// the centre of the whole bar (level box included), which sits over the champion
     pub cx: f32,
+    /// the health fraction: the fill's width over the full bar's (126 px at 1440p, hb.py)
+    pub hp: f32,
 }
 
 /// Which colour our own bar has in this video, learnt from the bars seen so far.
@@ -201,6 +203,7 @@ fn bars_in(hsv: &Image, ox: i64, oy: i64, s: f32) -> Vec<Bar> {
                 x,
                 y: (oy + p.y0 as i64) as f32,
                 cx: x + 49.0 * s,
+                hp: (pw as f32 / (126.0 * s)).min(1.0),
             });
         }
     }
@@ -342,6 +345,7 @@ mod tests {
             x: 0.0,
             y: 0.0,
             cx: 0.0,
+            hp: 1.0,
         };
         let mut p = Palette::default();
         assert_eq!(p.team(Fill::Green), Team::Me);
@@ -360,6 +364,7 @@ mod tests {
             x: 1258.0,
             y: 192.0,
             cx: 1307.0,
+            hp: 1.0,
         }];
         // the 3:28 stack: our box (its yellow bar left out here), Nautilus, and a box between
         let boxes = [

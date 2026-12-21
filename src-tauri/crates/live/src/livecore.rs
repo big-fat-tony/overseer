@@ -98,6 +98,8 @@ pub fn flag_color(kind: &str) -> &'static str {
         "good_triangle" => "#3ce13c",
         "stepped_in" | "danger" => "#ff8c00",
         "hook_range" => "#ff3cdc",
+        "your_turn" => "#30a46c",
+        "their_turn" => "#e5484d",
         _ => "#ffffff",
     }
 }
@@ -1388,6 +1390,8 @@ pub struct ChampLayer {
     pub casts: Vec<Cast>,
     cast_out: Vec<CastSpan>,
     pub cast_dirty: bool,
+    /// whose turn it is in the 2v2 lane (lanes.rs); None without a full lane
+    pub turn: Option<crate::lanes::LaneTurn>,
 }
 
 impl ChampLayer {
@@ -1434,6 +1438,7 @@ impl ChampLayer {
             casts: Vec::new(),
             cast_out: Vec::new(),
             cast_dirty: false,
+            turn: crate::lanes::LaneTurn::new(&g.lane),
             g,
         }
     }
@@ -1463,6 +1468,7 @@ impl ChampLayer {
         self.casts.clear();
         self.cast_out.clear();
         self.cast_dirty = false;
+        self.turn = crate::lanes::LaneTurn::new(&self.g.lane);
     }
 
     /// The start of a frame: the camera pan. Returns this frame's index.
@@ -1672,7 +1678,21 @@ impl ChampLayer {
         let game_t = t - self.g.lane.game_start_s;
         self.stun_cue(f, dets, game_t);
         let (ab_states, know) = self.abilities.states(&self.g.levels, game_t);
-        let (state, flags) = relations(dets, &self.g.lane, &ab_states, &mut self.prev_inrange);
+        let (state, mut flags) = relations(dets, &self.g.lane, &ab_states, &mut self.prev_inrange);
+        if let Some(turn) = self.turn.as_mut() {
+            // each named laner's bar this frame, then whose turn it is (lanes.rs)
+            let xy: Vec<[f32; 4]> = dets.iter().map(|d| d.bbox).collect();
+            let of = crate::bars::assign(&xy, &self.bars, f.h);
+            for (d, j) in dets.iter().zip(of) {
+                if let Some(j) = j.filter(|_| d.sure) {
+                    turn.see(&d.name, self.bars[j].hp as f64, game_t);
+                }
+            }
+            if let Some(c) = turn.call(game_t, &self.g.levels) {
+                let (kind, text) = crate::lanes::flag_text(c);
+                flags.push(flag(kind, text));
+            }
+        }
         self.spans.feed(t, &flags);
         for (champ, sts) in &ab_states {
             let (level, abil) = self.abilities.row_abilities(

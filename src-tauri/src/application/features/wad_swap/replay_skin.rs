@@ -755,6 +755,14 @@ fn replay_skin_in() {
     // replay's roster in default skins, one mirror; tools/replay/capture.py)
     if let Ok(list) = std::env::var("RS_DEFAULTS_ALL") {
         for c in list.split(',').map(str::trim).filter(|c| !c.is_empty()) {
+            // RS_DEFAULTS_LENIENT=1 (the one copy with every champion): a WAD that is no champion (TFTChampion) is
+            // left as the game's; a replay roster's champion must always build
+            if env_u32("RS_DEFAULTS_LENIENT", 0) == 1 {
+                if let Err(e) = generate::all_as(&fd, c, 0) {
+                    println!("{c}: left as the game's ({e})");
+                    continue;
+                }
+            }
             let wads = cached(&format!("default_{c}"), || {
                 let (wad, changed, left) = generate::all_as(&fd, c, 0).unwrap();
                 println!("{c}: {changed} skin slots load skin 0 ({left} left)");

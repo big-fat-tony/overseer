@@ -46,6 +46,98 @@ fn swapper() -> Swapper {
     Swapper::new(final_dir(), data_dir().join("wad-swap.json"))
 }
 
+/// A WAD build's chunks, cached by name and the game build (`RS_WAD_CACHE`, default
+/// tools/replay/mirrors/_wadcache): the same champion in default skins and the usual map give the same
+/// bytes in every replay copy, so only a new champion or a new game build is generated (about 0.7 s a
+/// champion and 7 s for the map otherwise).
+fn cached(name: &str, gen: impl FnOnce() -> Vec<BuiltWad>) -> Vec<BuiltWad> {
+    use std::io::{Read, Write};
+    let fd = final_dir();
+    let exe = fd
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("League of Legends.exe");
+    let stamp = std::fs::metadata(&exe).ok().and_then(|m| {
+        Some((
+            m.len(),
+            m.modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_secs(),
+        ))
+    });
+    let Some((len, secs)) = stamp else {
+        return gen();
+    };
+    let dir = std::env::var("RS_WAD_CACHE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("tools")
+                .join("replay")
+                .join("mirrors")
+                .join("_wadcache")
+        });
+    let f = dir.join(format!("{name}_{len}_{secs}.bin"));
+    let rd = |b: &[u8], i: &mut usize| -> Option<u64> {
+        let v = u64::from_le_bytes(b.get(*i..*i + 8)?.try_into().ok()?);
+        *i += 8;
+        Some(v)
+    };
+    if let Ok(mut fh) = std::fs::File::open(&f) {
+        let mut b = Vec::new();
+        if fh.read_to_end(&mut b).is_ok() {
+            let parse = || -> Option<Vec<BuiltWad>> {
+                let mut i = 0;
+                let mut out = Vec::new();
+                for _ in 0..rd(&b, &mut i)? {
+                    let n = rd(&b, &mut i)? as usize;
+                    let rel = String::from_utf8(b.get(i..i + n)?.to_vec()).ok()?;
+                    i += n;
+                    let mut chunks = Vec::new();
+                    for _ in 0..rd(&b, &mut i)? {
+                        let off = rd(&b, &mut i)?;
+                        let n = rd(&b, &mut i)? as usize;
+                        chunks.push((off, b.get(i..i + n)?.to_vec()));
+                        i += n;
+                    }
+                    out.push((rel, chunks));
+                }
+                (i == b.len()).then_some(out)
+            };
+            if let Some(v) = parse() {
+                return v;
+            }
+        }
+    }
+    let v = gen();
+    let mut b: Vec<u8> = Vec::new();
+    b.extend((v.len() as u64).to_le_bytes());
+    for (rel, chunks) in &v {
+        b.extend((rel.len() as u64).to_le_bytes());
+        b.extend(rel.as_bytes());
+        b.extend((chunks.len() as u64).to_le_bytes());
+        for (off, d) in chunks {
+            b.extend(off.to_le_bytes());
+            b.extend((d.len() as u64).to_le_bytes());
+            b.extend(d);
+        }
+    }
+    let tmp = f.with_extension(format!("tmp{}", std::process::id()));
+    if std::fs::create_dir_all(&dir).is_ok()
+        && std::fs::File::create(&tmp)
+            .and_then(|mut h| h.write_all(&b))
+            .is_ok()
+    {
+        let _ = std::fs::rename(&tmp, &f);
+    }
+    v
+}
+
 fn env_u32(key: &str, default: u32) -> u32 {
     std::env::var(key)
         .ok()
@@ -587,15 +679,21 @@ fn replay_skin_in() {
     // replay's roster in default skins, one mirror; tools/replay/capture.py)
     if let Ok(list) = std::env::var("RS_DEFAULTS_ALL") {
         for c in list.split(',').map(str::trim).filter(|c| !c.is_empty()) {
-            let (wad, changed, left) = generate::all_as(&fd, c, 0).unwrap();
-            println!("{c}: {changed} skin slots load skin 0 ({left} left)");
-            normal_map::merge_into(&mut built, vec![wad]);
+            let wads = cached(&format!("default_{c}"), || {
+                let (wad, changed, left) = generate::all_as(&fd, c, 0).unwrap();
+                println!("{c}: {changed} skin slots load skin 0 ({left} left)");
+                vec![wad]
+            });
+            normal_map::merge_into(&mut built, wads);
         }
     }
     // the usual Summoner's Rift (usual ground and minions) unless RS_NORMAL_MAP=0: the default
     // for every replay copy, so labels never see the event map
     if env_u32("RS_NORMAL_MAP", 1) == 1 {
-        normal_map::merge_into(&mut built, normal_map::build(&fd).unwrap());
+        normal_map::merge_into(
+            &mut built,
+            cached("normal_map", || normal_map::build(&fd).unwrap()),
+        );
     }
     for (rel, chunks) in &built {
         let bytes: usize = chunks.iter().map(|(_, d)| d.len()).sum();

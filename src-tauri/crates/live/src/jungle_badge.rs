@@ -3,7 +3,7 @@
 //! On top of the movement model's second (jungle_track.rs `TrackOut`):
 //! - green "Jungle cover: <ours> N s": our jungler within `cover_s` of walking, or within `cover_approach_s` and
 //!   coming (`approach_units` closer than 3 s ago);
-//! - red "2v3: <ours> N s away, <theirs> unseen": ours over `exposed_s` away, the gank model warns, their jungler
+//! - red "2v3: <ours> N s away, <theirs> unseen": ours over `exposed_s` away, the gank model's risk over `risk`, their jungler
 //!   not on the minimap for over `unseen_s` (and alive), and the player stands past the middle of bot lane;
 //! - nothing otherwise (a seen jungler is the jungle layer's own "near" warning).
 //!
@@ -30,6 +30,10 @@ pub struct BadgeSettings {
     pub cover_approach_s: f64,
     pub approach_units: f64,
     pub exposed_s: f64,
+    /// the gank model's held risk for red: its own level, not the warning's (tuned on Overseer's detections over
+    /// 22 games, overseer-training coach/jgcover_badge_live.py: their jungler arrives within 15 s in 15 % of red
+    /// seconds vs 6 % with no badge, 1.4 shows per 10 min; the warning's 0.24 gives 11 %, 1.0 per 10 min)
+    pub risk: f64,
     pub unseen_s: f64,
     /// x + y in our frame past which the player stands forward (bot lane's middle is 15000)
     pub forward: f64,
@@ -46,6 +50,7 @@ impl Default for BadgeSettings {
             cover_approach_s: 13.0,
             approach_units: 600.0,
             exposed_s: 15.0,
+            risk: 0.15,
             unseen_s: 1.0,
             forward: 15000.0,
             rise_s: 2,
@@ -142,7 +147,7 @@ impl LaneBadge {
             return (Some(BadgeKind::Cover), eta);
         }
         let forward = o.me.0 + o.me.1 > st.forward;
-        if e > st.exposed_s && o.warn && !o.dead && o.sage > st.unseen_s && forward {
+        if e > st.exposed_s && o.held >= st.risk && !o.dead && o.sage > st.unseen_s && forward {
             return (Some(BadgeKind::TwoVThree), eta);
         }
         (None, eta)
@@ -192,7 +197,7 @@ mod tests {
         TrackOut {
             t,
             risk: 0.0,
-            held: 0.0,
+            held: if warn { 0.5 } else { 0.0 },
             warn,
             heat: vec![],
             x: vec![],

@@ -380,6 +380,21 @@ pub fn ranges_for(
 }
 
 /// The champion's resource ("Mana", "Energy", "" ...), None when Data Dragon doesn't know it.
+/// The laners' mana costs (spacing.rs's mana-size spell split), for those that use mana.
+pub fn mana_costs(
+    champs: &[Option<String>],
+    champions: &serde_json::Map<String, Value>,
+) -> HashMap<String, crate::spacing::ManaCost> {
+    champs
+        .iter()
+        .flatten()
+        .filter_map(|c| {
+            let m = crate::spacing::ManaCost::from_ddragon(find_champ(c, champions)?)?;
+            Some((c.clone(), m))
+        })
+        .collect()
+}
+
 pub fn resource_of(champ: &str, champions: &serde_json::Map<String, Value>) -> Option<String> {
     find_champ(champ, champions).map(|c| c["partype"].as_str().unwrap_or_default().to_string())
 }
@@ -1310,6 +1325,13 @@ pub struct Tracked {
     pub id: i64,
 }
 
+fn spacing_for(g: &ChampSetup) -> Option<crate::spacing::Spacing> {
+    crate::spacing::Spacing::new(&g.lane).map(|mut s| {
+        s.costs = g.mana_costs.clone();
+        s
+    })
+}
+
 /// Fixed per-game inputs of the champion layer.
 pub struct ChampSetup {
     pub lane: Lane,
@@ -1318,6 +1340,8 @@ pub struct ChampSetup {
     pub ranges: HashMap<String, i64>,
     pub resources: HashMap<String, Option<String>>,
     pub icons: HashMap<String, HashMap<String, String>>,
+    /// the laners' mana costs (Data Dragon) for the spacing read's mana-size spell split
+    pub mana_costs: HashMap<String, crate::spacing::ManaCost>,
     pub fps: f64,
     /// analysed frame size
     pub w: usize,
@@ -1444,7 +1468,7 @@ impl ChampLayer {
             cast_out: Vec::new(),
             cast_dirty: false,
             turn: crate::lanes::LaneTurn::new(&g.lane),
-            spacing: crate::spacing::Spacing::new(&g.lane),
+            spacing: spacing_for(&g),
             minimap: None,
             g,
         }
@@ -1476,7 +1500,7 @@ impl ChampLayer {
         self.cast_out.clear();
         self.cast_dirty = false;
         self.turn = crate::lanes::LaneTurn::new(&self.g.lane);
-        self.spacing = crate::spacing::Spacing::new(&self.g.lane);
+        self.spacing = spacing_for(&self.g);
     }
 
     /// The start of a frame: the camera pan. Returns this frame's index.
@@ -2245,6 +2269,7 @@ mod parity {
             ranges,
             resources,
             icons,
+            mana_costs: HashMap::new(),
             fps: 30.0,
             w,
             h,

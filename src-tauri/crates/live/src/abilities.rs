@@ -148,7 +148,7 @@ pub fn knowledge_at(
 }
 
 /// KeyAbility.state(t): one key ability's cooldown state.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct KeyState {
     pub key: String,
     pub level: i64,

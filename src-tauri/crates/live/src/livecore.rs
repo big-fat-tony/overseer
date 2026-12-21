@@ -1392,6 +1392,8 @@ pub struct ChampLayer {
     pub cast_dirty: bool,
     /// whose turn it is in the 2v2 lane (lanes.rs); None without a full lane
     pub turn: Option<crate::lanes::LaneTurn>,
+    /// the lane triangle (spacing.rs); None without a full lane
+    pub spacing: Option<crate::spacing::Spacing>,
 }
 
 impl ChampLayer {
@@ -1439,6 +1441,7 @@ impl ChampLayer {
             cast_out: Vec::new(),
             cast_dirty: false,
             turn: crate::lanes::LaneTurn::new(&g.lane),
+            spacing: crate::spacing::Spacing::new(&g.lane),
             g,
         }
     }
@@ -1469,6 +1472,7 @@ impl ChampLayer {
         self.cast_out.clear();
         self.cast_dirty = false;
         self.turn = crate::lanes::LaneTurn::new(&self.g.lane);
+        self.spacing = crate::spacing::Spacing::new(&self.g.lane);
     }
 
     /// The start of a frame: the camera pan. Returns this frame's index.
@@ -1690,6 +1694,11 @@ impl ChampLayer {
             }
             if let Some(c) = turn.call(game_t, &self.g.levels) {
                 let (kind, text) = crate::lanes::flag_text(c);
+                flags.push(flag(kind, text));
+            }
+        }
+        if let Some(sp) = self.spacing.as_mut() {
+            if let Some((kind, text)) = sp.flag(game_t, dets, &ab_states) {
                 flags.push(flag(kind, text));
             }
         }

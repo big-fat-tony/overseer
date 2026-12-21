@@ -295,6 +295,15 @@ pub fn read(
     Some(mk(state))
 }
 
+/// A laner on the minimap: lane name, position relative to him (map units = ground units, same
+/// axes), attack range.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MmPlace {
+    pub name: String,
+    pub rel: [f64; 2],
+    pub range: i64,
+}
+
 /// Flags a bad triangle once it held `hold_s`.
 pub struct Spacing {
     pub cfg: SpacingSettings,
@@ -334,8 +343,14 @@ impl Spacing {
         t: f64,
         dets: &[Champ],
         ab: &[(String, Vec<KeyState>)],
-        mm_sup: Option<([f64; 2], i64)>,
+        mm: &[MmPlace],
     ) -> Option<(&'static str, String)> {
+        let mm_sup = self
+            .lane
+            .support
+            .as_deref()
+            .and_then(|n| mm.iter().find(|m| m.name == n))
+            .map(|m| (m.rel, m.range));
         let c = self.cfg;
         let r = if t < c.from_s || t > c.until_s {
             None
@@ -368,7 +383,12 @@ impl Spacing {
                             .map(move |k| format!("{c}.{}={}", k.key, k.status))
                     })
                     .collect();
-                eprintln!("SPACING {t:.2} [{}] ab[{}]", who.join("; "), ab_s.join(" "));
+                eprintln!(
+                    "SPACING {t:.2} [{}] ab[{}] mm_sup {:?}",
+                    who.join("; "),
+                    ab_s.join(" "),
+                    mm_sup
+                );
             }
             let me = dets.iter().find(|d| d.name == self.lane.player);
             let sup = self
@@ -408,7 +428,33 @@ impl Spacing {
                     }),
                 _ => None,
             };
-            read(dets, &self.lane, &spells, &c, held.as_ref())
+            // enemy laners the detector missed, where the minimap shows them (it does only while they
+            // are in his team's vision; the video version gained 51% -> 64% agreement from this)
+            let mut all = dets.to_vec();
+            if let Some(p) = me {
+                for n in [&self.lane.enemy_adc, &self.lane.enemy_sup]
+                    .into_iter()
+                    .flatten()
+                {
+                    if dets.iter().any(|d| d.sure && &d.name == n) {
+                        continue;
+                    }
+                    if let Some(m) = mm.iter().find(|m| &m.name == n) {
+                        all.push(Champ {
+                            id: -1,
+                            team: crate::hb::Team::Enemy,
+                            bbox: [0.0; 4],
+                            feet: (0.0, 0.0),
+                            ground: [p.ground[0] + m.rel[0], p.ground[1] + m.rel[1]],
+                            name: n.clone(),
+                            sure: true,
+                            range: m.range,
+                            vel: None,
+                        });
+                    }
+                }
+            }
+            read(&all, &self.lane, &spells, &c, held.as_ref())
         };
         let Some(r) = r else {
             self.run = None;
@@ -600,26 +646,31 @@ mod tests {
             champ("Braum", Team::Ally, -500.0, 0.0, 125),
             champ("Caitlyn", Team::Enemy, 700.0, 0.0, 650),
         ];
-        assert_eq!(sp.flag(200.0, &d, &[], None), None);
-        assert_eq!(sp.flag(200.5, &d, &[], None), None);
+        assert_eq!(sp.flag(200.0, &d, &[], &[]), None);
+        assert_eq!(sp.flag(200.5, &d, &[], &[]), None);
         // Braum drops out of the detections: held where he was, relative to Ashe
         let (kind, text) = sp
-            .flag(200.8, &[d[0].clone(), d[2].clone()], &[], None)
+            .flag(200.8, &[d[0].clone(), d[2].clone()], &[], &[])
             .unwrap();
         assert_eq!(kind, "spacing_alone");
         assert!(text.contains("Caitlyn") && text.contains("Braum"));
         // unseen past the hold: no call
         assert_eq!(
-            sp.flag(202.5, &[d[0].clone(), d[2].clone()], &[], None),
+            sp.flag(202.5, &[d[0].clone(), d[2].clone()], &[], &[]),
             None
         );
         // the minimap puts Braum 2000 units behind: support away, once it held
-        let (ac, mm) = ([d[0].clone(), d[2].clone()], Some(([-2000.0, 0.0], 125)));
-        assert_eq!(sp.flag(203.0, &ac, &[], mm), None);
-        let (kind, _) = sp.flag(203.8, &ac, &[], mm).unwrap();
+        let ac = [d[0].clone(), d[2].clone()];
+        let mm = [MmPlace {
+            name: "Braum".into(),
+            rel: [-2000.0, 0.0],
+            range: 125,
+        }];
+        assert_eq!(sp.flag(203.0, &ac, &[], &mm), None);
+        let (kind, _) = sp.flag(203.8, &ac, &[], &mm).unwrap();
         assert_eq!(kind, "spacing_sup_away");
         // out of the lane phase: nothing
-        assert_eq!(sp.flag(900.0, &d, &[], None), None);
+        assert_eq!(sp.flag(900.0, &d, &[], &[]), None);
     }
 
     #[test]

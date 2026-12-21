@@ -1710,25 +1710,38 @@ impl ChampLayer {
                     sp.mana.see(&d.name, mp, game_t);
                 }
             }
-            // his support from the minimap (map units are ground units, same axes), when fresh
-            let mm_sup = self
+            // his support and the enemy laners from the minimap (map units are ground units, same
+            // axes), when fresh
+            let lane = &self.g.lane;
+            let mut mm: Vec<crate::spacing::MmPlace> = Vec::new();
+            if let Some((_, icons)) = self
                 .minimap
                 .as_ref()
                 .filter(|(tm, _)| (t - tm).abs() <= 0.5)
-                .and_then(|(_, icons)| {
-                    let n = |s: &str| crate::spacing::norm(s);
-                    let sup = self.g.lane.support.as_deref()?;
-                    let at = |c: &str| {
-                        icons
-                            .iter()
-                            .find(|m| n(&m.champion) == n(c))
-                            .map(|m| [m.x, m.y])
-                    };
-                    let (me, s) = (at(&self.g.lane.player)?, at(sup)?);
-                    let range = self.g.ranges.get(sup).copied().unwrap_or(DEFAULT_RANGE);
-                    Some(([s[0] - me[0], s[1] - me[1]], range))
-                });
-            if let Some((kind, text)) = sp.flag(game_t, dets, &ab_states, mm_sup) {
+            {
+                let n = crate::spacing::norm;
+                let at = |c: &str| {
+                    icons
+                        .iter()
+                        .find(|m| n(&m.champion) == n(c))
+                        .map(|m| [m.x, m.y])
+                };
+                if let Some(me) = at(&lane.player) {
+                    for c in [&lane.support, &lane.enemy_adc, &lane.enemy_sup]
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let Some(p) = at(c) {
+                            mm.push(crate::spacing::MmPlace {
+                                name: c.clone(),
+                                rel: [p[0] - me[0], p[1] - me[1]],
+                                range: self.g.ranges.get(c).copied().unwrap_or(DEFAULT_RANGE),
+                            });
+                        }
+                    }
+                }
+            }
+            if let Some((kind, text)) = sp.flag(game_t, dets, &ab_states, &mm) {
                 flags.push(flag(kind, text));
             }
         }

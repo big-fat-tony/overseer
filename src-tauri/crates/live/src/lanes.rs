@@ -38,6 +38,9 @@ pub struct TurnSettings {
     pub until_s: f64,
     /// only while an enemy laner was seen this recently
     pub seen_s: f64,
+    /// the model's input is smoothed over about this long, so one bar misread or a single hit
+    /// doesn't flip the call for a moment (a 45 s check flipped for 2 s without it)
+    pub smooth_s: f64,
 }
 
 impl Default for TurnSettings {
@@ -52,6 +55,7 @@ impl Default for TurnSettings {
             from_s: 90.0,
             until_s: 840.0,
             seen_s: 3.0,
+            smooth_s: 1.5,
         }
     }
 }
@@ -88,6 +92,9 @@ pub fn matchup(pk: &Value, me: &str, them: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
+/// the shortest fill read as HP (hb.py: bw < 32 of 126 px at 1440p)
+pub const MIN_READ: f64 = 0.25;
+
 const PICK_KNOWLEDGE: &str =
     include_str!("../../../src/application/features/auto_pick_ban/pick_knowledge.json");
 
@@ -98,6 +105,8 @@ pub struct LaneTurn {
     matchup: f64,
     /// champion -> (HP fraction, game second) when its bar was last read
     hp: HashMap<String, (f64, f64)>,
+    /// the smoothed model input and the game second it was last updated
+    smoothed: Option<(f64, f64)>,
 }
 
 impl LaneTurn {
@@ -117,11 +126,17 @@ impl LaneTurn {
             them,
             matchup,
             hp: HashMap::new(),
+            smoothed: None,
         })
     }
 
-    /// A laner's bar read at game second `t`.
+    /// A laner's bar read at game second `t`. A fill under `MIN_READ` is not taken (hb.py's rule:
+    /// short fills are mostly false hits; on a 45 s check they read 8-20% on full-HP laners and
+    /// flipped the call): the last good read stands.
     pub fn see(&mut self, champ: &str, hp: f64, t: f64) {
+        if hp < MIN_READ {
+            return;
+        }
         if self.us.iter().chain(&self.them).any(|c| c == champ) {
             self.hp.insert(champ.to_string(), (hp.clamp(0.0, 1.0), t));
         }
@@ -134,10 +149,12 @@ impl LaneTurn {
         }
     }
 
-    /// Whose turn it is at game second `t`, if anyone's.
-    pub fn call(&self, t: f64, levels: &dyn LevelSource) -> Option<Call> {
-        let c = &self.cfg;
+    /// Whose turn it is at game second `t`, if anyone's. Called once per analysed frame, in time
+    /// order: it smooths the model input over `smooth_s`.
+    pub fn call(&mut self, t: f64, levels: &dyn LevelSource) -> Option<Call> {
+        let c = self.cfg;
         if t < c.from_s || t > c.until_s {
+            self.smoothed = None;
             return None;
         }
         let near = self
@@ -145,6 +162,7 @@ impl LaneTurn {
             .iter()
             .any(|e| self.hp.get(e).is_some_and(|&(_, s)| t - s <= c.seen_s));
         if !near {
+            self.smoothed = None;
             return None;
         }
         let lvl = |cs: &[String; 2]| cs.iter().map(|x| levels.level(x, t) as f64).sum::<f64>();
@@ -152,6 +170,13 @@ impl LaneTurn {
         let x = c.w_level * (lvl(&self.us) - lvl(&self.them))
             + c.w_hp * (hp(&self.us) - hp(&self.them))
             + c.w_matchup * self.matchup / 30.0;
+        let x = match self.smoothed {
+            Some((xs, ts)) if t >= ts && t - ts <= c.seen_s => {
+                xs + (x - xs) * ((t - ts) / c.smooth_s.max(1e-6)).min(1.0)
+            }
+            _ => x,
+        };
+        self.smoothed = Some((x, t));
         let sig = |z: f64| 1.0 / (1.0 + (-z).exp());
         let (ours, theirs) = (sig(c.bias + x), sig(c.bias - x));
         if ours >= c.hi {
@@ -231,37 +256,70 @@ mod tests {
 
     #[test]
     fn levels_and_hp_decide_whose_turn() {
-        let mut lt = LaneTurn::with(&lane(), &json!({}), TurnSettings::default()).unwrap();
-        for c in ["Ashe", "Braum", "Caitlyn", "Thresh"] {
-            lt.see(c, 1.0, 200.0);
-        }
+        // each case a fresh lane (the call smooths over time)
+        let at = |us_hp: f64, lv: Lv| {
+            let mut lt = LaneTurn::with(&lane(), &json!({}), TurnSettings::default()).unwrap();
+            for c in ["Caitlyn", "Thresh"] {
+                lt.see(c, 1.0, 200.0);
+            }
+            for c in ["Ashe", "Braum"] {
+                lt.see(c, us_hp, 200.0);
+            }
+            lt.call(200.0, &lv)
+        };
         // even: the opener's edge alone (59%) is no one's turn
-        assert_eq!(lt.call(200.0, &levels(3, 3)), None);
+        assert_eq!(at(1.0, levels(3, 3)), None);
         // a level up on both: ours
-        let c = lt.call(200.0, &levels(4, 3)).unwrap();
+        let c = at(1.0, levels(4, 3)).unwrap();
         assert_eq!(c.side, Side::Ours);
         assert!(c.p > 0.75);
         // they are a level up each and we are half HP: theirs
-        lt.see("Ashe", 0.5, 200.0);
-        lt.see("Braum", 0.5, 200.0);
-        assert_eq!(lt.call(200.0, &levels(3, 4)).unwrap().side, Side::Theirs);
+        assert_eq!(at(0.5, levels(3, 4)).unwrap().side, Side::Theirs);
     }
 
     #[test]
     fn stale_hp_is_full_and_no_call_without_the_enemy_in_view() {
         let mut lt = LaneTurn::with(&lane(), &json!({}), TurnSettings::default()).unwrap();
-        lt.see("Caitlyn", 0.2, 100.0);
-        lt.see("Thresh", 0.2, 100.0);
+        lt.see("Caitlyn", 0.3, 100.0);
+        lt.see("Thresh", 0.3, 100.0);
         assert_eq!(lt.call(101.0, &levels(3, 3)).unwrap().side, Side::Ours);
         // not seen for 3 s: no call
         assert_eq!(lt.call(104.0, &levels(3, 3)), None);
         // seen again, the low bars long stale: back to full, even
         lt.see("Ashe", 1.0, 120.0);
-        lt.hp.insert("Thresh".into(), (0.2, 100.0));
+        lt.hp.insert("Thresh".into(), (0.3, 100.0));
         lt.see("Caitlyn", 1.0, 120.0);
         assert_eq!(lt.call(120.0, &levels(3, 3)), None);
         // lane phase only
         assert_eq!(lt.call(60.0, &levels(9, 1)), None);
+    }
+
+    #[test]
+    fn one_odd_frame_does_not_flip_the_call() {
+        let mut lt = LaneTurn::with(&lane(), &json!({}), TurnSettings::default()).unwrap();
+        for c in ["Ashe", "Braum", "Caitlyn", "Thresh"] {
+            lt.see(c, 1.0, 200.0);
+        }
+        assert_eq!(lt.call(200.0, &levels(4, 3)).unwrap().side, Side::Ours);
+        // a fill under MIN_READ is not taken
+        lt.see("Ashe", 0.1, 200.05);
+        assert_eq!(lt.hp["Ashe"].0, 1.0);
+        // one frame of theirs (we are low, they are up a level): still ours
+        let low = |lt: &mut LaneTurn, t: f64| {
+            lt.see("Ashe", 0.3, t);
+            lt.see("Braum", 0.3, t);
+            lt.see("Caitlyn", 1.0, t);
+        };
+        low(&mut lt, 200.1);
+        assert_eq!(lt.call(200.1, &levels(3, 4)).unwrap().side, Side::Ours);
+        // held for a few seconds: theirs
+        for k in 2..=40 {
+            let t = 200.0 + k as f64 * 0.1;
+            low(&mut lt, t);
+            let _ = lt.call(t, &levels(3, 4));
+        }
+        low(&mut lt, 204.1);
+        assert_eq!(lt.call(204.1, &levels(3, 4)).unwrap().side, Side::Theirs);
     }
 
     #[test]

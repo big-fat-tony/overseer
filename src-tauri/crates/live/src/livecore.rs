@@ -99,7 +99,8 @@ pub fn flag_color(kind: &str) -> &'static str {
         "stepped_in" | "danger" => "#ff8c00",
         "hook_range" => "#ff3cdc",
         "your_turn" => "#30a46c",
-        "their_turn" => "#e5484d",
+        "their_turn" | "spacing_1v2" => "#e5484d",
+        "spacing_alone" | "spacing_sup_away" => "#ff8c00",
         _ => "#ffffff",
     }
 }

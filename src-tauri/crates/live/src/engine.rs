@@ -96,8 +96,8 @@ pub struct Config {
     pub track_time: bool,
     pub lasthits: bool,
     pub jungle: bool,
-    /// the jungle layer's movement model and gank-risk trees (overseer-training
-    /// coach/jgtrack_export.py); missing: the reach circle alone
+    /// the jungle layer's movement model and gank-risk trees (assets/jgtrack_live.json, from
+    /// overseer-training coach/jgtrack_export.py); missing: the reach circle alone
     #[serde(default)]
     pub jungle_model: PathBuf,
     pub hooks: bool,
@@ -208,7 +208,7 @@ impl Config {
             // the minion layers and hook detection belong to the retired first demo
             lasthits: false,
             jungle: true,
-            jungle_model: tools.join("coach/jgtrack_live.json"),
+            jungle_model: live_dir().join("assets/jgtrack_live.json"),
             hooks: false,
             objects_model: PathBuf::new(),
             objects_minimap_model: PathBuf::new(),

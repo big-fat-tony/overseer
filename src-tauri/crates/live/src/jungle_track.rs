@@ -1,5 +1,5 @@
 //! Where the unseen enemy jungler is, and the gank risk for the player, from the minimap alone
-//! (overseer-training coach/jgtrack*.py; model file from coach/jgtrack_export.py).
+//! (overseer-training coach/jgtrack*.py; the model is assets/jgtrack_live.json, from coach/jgtrack_export.py).
 //!
 //! Each game second:
 //! - a movement filter over a 48x48 map grid, learned from decoded games: where junglers step
@@ -856,9 +856,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs <tools>/coach/jgtrack_live.json (coach/jgtrack_export.py)"]
-    fn the_exported_trees_match_the_exporter() {
-        let p = crate::engine::default_tools().join("coach/jgtrack_live.json");
+    fn the_shipped_trees_match_the_exporter() {
+        let p = crate::engine::live_dir().join("assets/jgtrack_live.json");
         let m = TrackModel::load(&p).unwrap();
         assert!(m.self_test() < 1e-4, "max diff {}", m.self_test());
     }

@@ -175,6 +175,8 @@ pub struct SpacingSettings {
     pub sup_away: f64,
     /// a state is flagged once it held this long (game seconds)
     pub hold_s: f64,
+    /// an unseen support stays where it was last seen (relative to him) this long
+    pub sup_hold_s: f64,
     /// only in the lane phase (game seconds)
     pub from_s: f64,
     pub until_s: f64,
@@ -186,6 +188,7 @@ impl Default for SpacingSettings {
             step: 150.0,
             sup_away: 1800.0,
             hold_s: 0.7,
+            sup_hold_s: 1.5,
             from_s: 90.0,
             until_s: 840.0,
         }
@@ -228,10 +231,20 @@ fn spell_reach(ab: &[(String, Vec<KeyState>)], name: &str) -> f64 {
 
 /// This frame's triangle, None when he is not engaged (no enemy laner threatens him and he can't
 /// reach one with a step) or is not on screen.
-pub fn read(dets: &[Champ], lane: &Lane, spells: &Spells, cfg: &SpacingSettings) -> Option<Read> {
+pub fn read(
+    dets: &[Champ],
+    lane: &Lane,
+    spells: &Spells,
+    cfg: &SpacingSettings,
+    held_sup: Option<&Champ>,
+) -> Option<Read> {
     let by = |n: &str| dets.iter().find(|d| d.sure && d.name == n);
     let p = dets.iter().find(|d| d.name == lane.player)?;
-    let sup = lane.support.as_deref().and_then(by);
+    // his support where it is seen, else where it was last seen (relative to him) within the hold;
+    // never seen lately: no call (on recordings the detector often misses an on-screen support, and
+    // counting it out of reach made most "alone" flags wrong)
+    let sup = lane.support.as_deref().and_then(by).or(held_sup)?;
+    let sup = Some(sup);
     let theirs: Vec<&Champ> = [&lane.enemy_adc, &lane.enemy_sup]
         .into_iter()
         .filter_map(|n| n.as_deref().and_then(by))
@@ -290,6 +303,8 @@ pub struct Spacing {
     run: Option<(State, f64)>,
     table: HashMap<String, Vec<Threat>>,
     pub mana: ManaCasts,
+    /// his support when last seen, its position relative to him, and the game second
+    last_sup: Option<(Champ, [f64; 2], f64)>,
 }
 
 impl Spacing {
@@ -308,6 +323,7 @@ impl Spacing {
             run: None,
             table: threats(),
             mana: ManaCasts::default(),
+            last_sup: None,
         })
     }
 
@@ -329,7 +345,54 @@ impl Spacing {
                 mana: &self.mana,
                 t,
             };
-            read(dets, &self.lane, &spells, &c)
+            if std::env::var_os("SPACING_DEBUG").is_some() {
+                let who: Vec<String> = dets
+                    .iter()
+                    .map(|d| {
+                        format!(
+                            "{}{}@{:.0},{:.0} r{} sp{:.0}",
+                            d.name,
+                            if d.sure { "" } else { "?" },
+                            d.ground[0],
+                            d.ground[1],
+                            d.range,
+                            spells.reach(&d.name)
+                        )
+                    })
+                    .collect();
+                let ab_s: Vec<String> = ab
+                    .iter()
+                    .flat_map(|(c, ks)| {
+                        ks.iter()
+                            .map(move |k| format!("{c}.{}={}", k.key, k.status))
+                    })
+                    .collect();
+                eprintln!("SPACING {t:.2} [{}] ab[{}]", who.join("; "), ab_s.join(" "));
+            }
+            let me = dets.iter().find(|d| d.name == self.lane.player);
+            let sup = self
+                .lane
+                .support
+                .as_deref()
+                .and_then(|n| dets.iter().find(|d| d.sure && d.name == n));
+            let held = match (me, sup) {
+                (Some(p), Some(s)) => {
+                    let rel = [s.ground[0] - p.ground[0], s.ground[1] - p.ground[1]];
+                    self.last_sup = Some((s.clone(), rel, t));
+                    None
+                }
+                (Some(p), None) => self
+                    .last_sup
+                    .as_ref()
+                    .filter(|(_, _, t0)| t - t0 <= c.sup_hold_s && t >= *t0)
+                    .map(|(s, rel, _)| {
+                        let mut s = s.clone();
+                        s.ground = [p.ground[0] + rel[0], p.ground[1] + rel[1]];
+                        s
+                    }),
+                _ => None,
+            };
+            read(dets, &self.lane, &spells, &c, held.as_ref())
         };
         let Some(r) = r else {
             self.run = None;
@@ -409,7 +472,7 @@ mod tests {
             mana: &mana,
             t: 200.0,
         };
-        read(d, &lane(), &sp, &cfg())
+        read(d, &lane(), &sp, &cfg(), None)
     }
 
     #[test]
@@ -508,11 +571,8 @@ mod tests {
             champ("Caitlyn", Team::Enemy, 700.0, 0.0, 650),
         ];
         assert_eq!(rd(&d, &[]).unwrap().state, State::SupAway);
-        // off screen: out of reach, not away
+        // not seen: no call
         d.remove(1);
-        assert_eq!(rd(&d, &[]).unwrap().state, State::Alone);
-        // not engaged: no read
-        d[1].ground = [3000.0, 0.0];
         assert_eq!(rd(&d, &[]), None);
     }
 
@@ -521,13 +581,17 @@ mod tests {
         let mut sp = Spacing::new(&lane()).unwrap();
         let d = [
             champ("Ashe", Team::Me, 0.0, 0.0, 600),
+            champ("Braum", Team::Ally, -500.0, 0.0, 125),
             champ("Caitlyn", Team::Enemy, 700.0, 0.0, 650),
         ];
         assert_eq!(sp.flag(200.0, &d, &[]), None);
         assert_eq!(sp.flag(200.5, &d, &[]), None);
-        let (kind, text) = sp.flag(200.8, &d, &[]).unwrap();
+        // Braum drops out of the detections: held where he was, relative to Ashe
+        let (kind, text) = sp.flag(200.8, &[d[0].clone(), d[2].clone()], &[]).unwrap();
         assert_eq!(kind, "spacing_alone");
         assert!(text.contains("Caitlyn") && text.contains("Braum"));
+        // unseen past the hold: no call
+        assert_eq!(sp.flag(202.5, &[d[0].clone(), d[2].clone()], &[]), None);
         // out of the lane phase: nothing
         assert_eq!(sp.flag(900.0, &d, &[]), None);
     }

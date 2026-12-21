@@ -1,5 +1,6 @@
 //! Runs the live engine on a recording flat out and writes its `jungle` spans (reach circle,
-//! warnings, heat), one JSON line each, for checking the jungle layer without the app.
+//! warnings, heat) and `waves` spans (as {"waves": span}), one JSON line each, for checking those
+//! layers without the app.
 //!
 //!     live_run <recording.mp4> <start s> <until s> <out.jsonl>
 use std::io::Write;
@@ -35,6 +36,11 @@ fn main() -> anyhow::Result<()> {
         if let Some(j) = v["jungle"].as_array() {
             for s in j {
                 let _ = writeln!(out, "{s}");
+            }
+        }
+        if let Some(w) = v["waves"].as_array() {
+            for s in w {
+                let _ = writeln!(out, "{}", serde_json::json!({ "waves": s }));
             }
         }
     })?;

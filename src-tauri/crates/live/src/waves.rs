@@ -39,6 +39,8 @@ const CAL: (f64, f64, f64, f64) = (
 const BOX_W: i64 = 138;
 const BOX_H: i64 = 76;
 const MM_S: i64 = 560;
+/// a rectangle edge this close to the crop's side is the map border clipping it
+const EDGE: i64 = 40;
 const DOT_AREA: f64 = 40.0;
 const BG_EVERY_S: f64 = 2.0;
 const BG_KEEP_S: f64 = 120.0;
@@ -49,6 +51,8 @@ const STATIC_SHARE: f64 = 0.25;
 const STATIC_MIN: usize = 40;
 const CRASH_TOL: f64 = 1100.0;
 pub const SAMPLE_HZ: f64 = 2.0;
+/// the shown state: the mean of the last this many seconds' probabilities (train_live.py's SMOOTH)
+pub const SMOOTH_S: i64 = 3;
 /// a side's base colour this many pixels ahead of the other's decides our team
 const SIDE_MARGIN: i64 = 150;
 
@@ -335,9 +339,16 @@ pub fn camera(c: &Image) -> Option<(f64, f64)> {
         .iter()
         .copied()
         .find(|&r| rows.iter().any(|&r2| (r2 - r - BOX_H).abs() <= 2));
+    // near the map's edge the game clips the rectangle at the border (~22 / ~537 here): the edge
+    // to trust is the one away from the border (coach-deaths' mm_cam.py found the old rule put the
+    // camera 1000-4000 units off in dives at the edge)
     if top.is_none() {
         if let (Some(&f), Some(&l)) = (rows.first(), rows.last()) {
-            if f > MM_S - BOX_H {
+            if l >= MM_S - EDGE && f < l - 2 {
+                top = Some(f);
+            } else if f <= EDGE && l > f + 2 {
+                top = Some(l - BOX_H);
+            } else if f > MM_S - BOX_H {
                 top = Some(f);
             } else if l < BOX_H {
                 top = Some(l - BOX_H);
@@ -345,7 +356,21 @@ pub fn camera(c: &Image) -> Option<(f64, f64)> {
         }
     }
     let top = top?;
-    let (b0, b1) = (top.max(0) as usize, ((top.max(0) + BOX_H) as usize).min(h));
+    // the rows the rectangle shows (a clipped one is shorter): from its first to its last edge line
+    let lo = rows
+        .iter()
+        .copied()
+        .find(|&r| r >= top - 2)
+        .unwrap_or(top)
+        .max(0);
+    let hi = rows
+        .iter()
+        .copied()
+        .rev()
+        .find(|&r| r <= top + BOX_H + 2)
+        .unwrap_or(top + BOX_H)
+        .min(h as i64 - 1);
+    let (b0, b1) = (lo as usize, (hi + 1).max(lo + 1) as usize);
     let bh = (b1 - b0) as f64;
     let cols: Vec<i64> = (0..w)
         .filter(|&x| (b0..b1).filter(|&y| wm[y * w + x]).count() as f64 >= 0.7 * bh)
@@ -357,7 +382,15 @@ pub fn camera(c: &Image) -> Option<(f64, f64)> {
         .find(|&cc| cols.iter().any(|&c2| (c2 - cc - BOX_W).abs() <= 2));
     if left.is_none() {
         if let (Some(&f), Some(&l)) = (cols.first(), cols.last()) {
-            left = Some(if f < MM_S - BOX_W { f } else { l - BOX_W });
+            left = Some(if l >= MM_S - EDGE {
+                f
+            } else if f <= EDGE {
+                l - BOX_W
+            } else if f < MM_S - BOX_W {
+                f
+            } else {
+                l - BOX_W
+            });
         }
     }
     let left = left?;
@@ -695,6 +728,7 @@ pub struct WaveLive {
     cells: HashMap<(usize, i64, i64), usize>,
     pub base: BTreeMap<i64, Vec<f64>>,
     counts: BTreeMap<i64, (i64, i64)>,
+    probs: BTreeMap<i64, Vec<f64>>,
     spans: Vec<WaveSpan>,
     open: Option<(usize, i64)>,
     next_id: i64,
@@ -715,6 +749,7 @@ impl WaveLive {
             cells: HashMap::new(),
             base: BTreeMap::new(),
             counts: BTreeMap::new(),
+            probs: BTreeMap::new(),
             spans: Vec::new(),
             open: None,
             next_id: 1,
@@ -899,7 +934,11 @@ impl WaveLive {
         if x.len() != self.model.n_features {
             return;
         }
-        let p = self.model.proba(&x);
+        self.probs.insert(sec, self.model.proba(&x));
+        let mut p = vec![0.0; STATES.len()];
+        for q in self.probs.range(sec - SMOOTH_S + 1..=sec).map(|(_, q)| q) {
+            p.iter_mut().zip(q).for_each(|(a, b)| *a += b);
+        }
         let st = (0..p.len()).fold(0, |b, i| if p[i] > p[b] { i } else { b });
         let (na, ne) = self.counts.get(&sec).copied().unwrap_or((0, 0));
         let at = |s: i64| s as f64 + self.game_start;
@@ -935,6 +974,13 @@ impl WaveLive {
         {
             self.base.pop_first();
             self.counts.pop_first();
+        }
+        while self
+            .probs
+            .first_key_value()
+            .is_some_and(|(k, _)| *k < sec - 40)
+        {
+            self.probs.pop_first();
         }
     }
 
@@ -1060,6 +1106,43 @@ mod tests {
         bar(&mut v, 1000, 610, 70, [200, 150, 60]);
         let b = screen_bars(&v);
         assert!(b[1].is_empty(), "{b:?}");
+    }
+
+    fn rect(c: &mut Image, x0: usize, y0: usize, x1: usize, y1: usize) {
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                if y == y0 || y == y1 || x == x0 || x == x1 {
+                    let i = (y * 560 + x) * 3;
+                    c.data[i..i + 3].copy_from_slice(&[255, 255, 255]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_camera_box_clipped_at_the_map_edge_keeps_its_real_edges() {
+        let centre = |left: f64, top: f64| to_world(left + 69.0, top + 38.0);
+        // whole box
+        let mut c = Image::filled(560, 560, 3, 40);
+        rect(&mut c, 300, 200, 438, 276);
+        let (x, z) = camera(&c).unwrap();
+        let (ex, ez) = centre(300.0, 200.0);
+        assert!((x - ex).abs() < 1.0 && (z - ez).abs() < 1.0);
+        // clipped at the right and the bottom (the blue bot turret's corner): the border lines at
+        // 537 are not the far edges
+        let mut c = Image::filled(560, 560, 3, 40);
+        rect(&mut c, 450, 480, 537, 537);
+        let (x, z) = camera(&c).unwrap();
+        let (ex, ez) = centre(450.0, 480.0);
+        assert!(
+            (x - ex).abs() < 1.0 && (z - ez).abs() < 1.0,
+            "{x} {z} vs {ex} {ez}"
+        );
+        // clipped at the top: the bottom edge is real
+        let mut c = Image::filled(560, 560, 3, 40);
+        rect(&mut c, 300, 22, 438, 60);
+        let (_, z) = camera(&c).unwrap();
+        assert!((z - centre(300.0, 60.0 - 76.0).1).abs() < 1.0);
     }
 
     #[test]

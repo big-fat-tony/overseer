@@ -50,6 +50,8 @@ const CONFIRM_S: f64 = 1.0;
 const CONFIRM_UNITS: f64 = 1500.0;
 const HOLD_ALLY_S: f64 = 3.0;
 const HEAT_CELLS: usize = 40;
+/// icon reads of each team before our side is decided
+const TEAM_VOTES: usize = 100;
 
 #[derive(Deserialize)]
 struct TreeJson {
@@ -245,8 +247,9 @@ pub struct Tracker {
     roles: Roles,
     game_start: f64,
     team: Option<i32>,
-    votes: f64,
-    nvotes: usize,
+    /// which side of the map our and their icons are on: (sum, count) of x + y - size
+    side_ally: (f64, usize),
+    side_enemy: (f64, usize),
     /// world frame, n*n
     belief: Option<Vec<f64>>,
     last_tick: Option<i64>,
@@ -269,8 +272,8 @@ impl Tracker {
             roles,
             game_start,
             team: None,
-            votes: 0.0,
-            nvotes: 0,
+            side_ally: (0.0, 0),
+            side_enemy: (0.0, 0),
             belief: None,
             last_tick: None,
             ally: HashMap::new(),
@@ -326,15 +329,11 @@ impl Tracker {
             let side = p.0 + p.1 - size;
             if d.team == "ally" {
                 self.ally.insert(d.champion.clone(), (gt, p));
-                if self.team.is_none() {
-                    self.votes += side;
-                    self.nvotes += 1;
-                }
+                self.side_ally.0 += side;
+                self.side_ally.1 += 1;
             } else {
-                if self.team.is_none() {
-                    self.votes -= side;
-                    self.nvotes += 1;
-                }
+                self.side_enemy.0 += side;
+                self.side_enemy.1 += 1;
                 if let Some((t0, q)) = self.cand.get(&d.champion) {
                     if gt - t0 <= CONFIRM_S && hyp(*q, p) <= CONFIRM_UNITS {
                         self.sighted.insert(d.champion.clone(), (gt, p));
@@ -343,8 +342,16 @@ impl Tracker {
                 self.cand.insert(d.champion.clone(), (gt, p));
             }
         }
-        if self.team.is_none() && self.nvotes >= 40 {
-            self.team = Some(if self.votes < 0.0 { 100 } else { 200 });
+        // our team: our icons sit nearer our base than theirs, on average (a sum would be swayed by the
+        // side lanes: red's top laner walks up the blue half of the map)
+        if self.team.is_none() && self.side_ally.1 >= TEAM_VOTES && self.side_enemy.1 >= TEAM_VOTES
+        {
+            let mean = |s: (f64, usize)| s.0 / s.1 as f64;
+            self.team = Some(if mean(self.side_ally) < mean(self.side_enemy) {
+                100
+            } else {
+                200
+            });
         }
         let mut scored = false;
         let to = gt.floor() as i64;
@@ -831,10 +838,15 @@ mod tests {
             ..Default::default()
         };
         let mut tr = Tracker::new(m, roles, 0.0);
-        for i in 0..40 {
+        // our top laner walks up the blue half: the means still say red
+        for i in 0..100 {
             tr.feed(
                 1.0 + i as f64 * 0.1,
-                &[det("Ashe", "ally", 13000.0, 12000.0)],
+                &[
+                    det("Ashe", "ally", 13000.0, 12000.0),
+                    det("Garen", "ally", 1500.0, 9000.0),
+                    det("Ekko", "enemy", 2000.0, 2000.0),
+                ],
             );
         }
         assert_eq!(tr.team(), Some(200));

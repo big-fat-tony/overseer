@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Once;
 
 use anyhow::{anyhow, Context, Result};
+#[cfg(any(windows, target_os = "macos"))]
 use ort::ep;
 use ort::session::{builder::GraphOptimizationLevel, Session};
 
@@ -14,6 +15,9 @@ use ort::session::{builder::GraphOptimizationLevel, Session};
 pub enum Device {
     Cuda,
     DirectMl,
+    /// Apple's Core ML (macOS builds only, for scoring on the Mac)
+    #[cfg(target_os = "macos")]
+    CoreMl,
     Cpu,
 }
 
@@ -23,6 +27,8 @@ impl Device {
         match self {
             Device::Cuda => "cuda",
             Device::DirectMl => "directml",
+            #[cfg(target_os = "macos")]
+            Device::CoreMl => "coreml",
             Device::Cpu => "cpu",
         }
     }
@@ -65,7 +71,10 @@ pub fn session(path: &Path, prefer: Prefer, threads: usize) -> Result<(Session, 
         return Err(anyhow!("no model at {}", path.display()));
     }
     let order: &[Device] = match prefer {
+        #[cfg(not(target_os = "macos"))]
         Prefer::Gpu => &[Device::Cuda, Device::DirectMl, Device::Cpu],
+        #[cfg(target_os = "macos")]
+        Prefer::Gpu => &[Device::CoreMl, Device::Cpu],
         Prefer::Cuda => &[Device::Cuda, Device::Cpu],
         Prefer::DirectMl => &[Device::DirectMl, Device::Cpu],
         Prefer::Cpu => &[Device::Cpu],
@@ -113,9 +122,11 @@ fn build(path: &Path, dev: Device, threads: usize) -> Result<Session> {
         .with_inter_threads(1)
         .map_err(|e| anyhow!("{e}"))?;
     b = match dev {
+        #[cfg(windows)]
         Device::Cuda => b
             .with_execution_providers([ep::CUDA::default().build().error_on_failure()])
             .map_err(|e| anyhow!("{e}"))?,
+        #[cfg(windows)]
         Device::DirectMl => b
             // DirectML needs sequential execution and no memory pattern
             .with_memory_pattern(false)
@@ -124,6 +135,12 @@ fn build(path: &Path, dev: Device, threads: usize) -> Result<Session> {
             .map_err(|e| anyhow!("{e}"))?
             .with_execution_providers([ep::DirectML::default().build().error_on_failure()])
             .map_err(|e| anyhow!("{e}"))?,
+        #[cfg(target_os = "macos")]
+        Device::CoreMl => b
+            .with_execution_providers([ep::CoreML::default().build().error_on_failure()])
+            .map_err(|e| anyhow!("{e}"))?,
+        #[cfg(not(windows))]
+        Device::Cuda | Device::DirectMl => return Err(anyhow!("{} is Windows only", dev.name())),
         Device::Cpu => b,
     };
     b.commit_from_file(path)

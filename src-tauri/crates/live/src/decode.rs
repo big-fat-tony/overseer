@@ -123,12 +123,26 @@ impl Drop for Decoder {
 }
 
 /// The video's size (w, h).
+#[cfg(windows)]
 pub fn probe(path: &str) -> Result<(usize, usize)> {
     let r = mf::Reader::open(path, 1)?;
     Ok(r.size())
 }
 
+/// The video's size (w, h) (ffprobe; builds without Media Foundation).
+#[cfg(not(windows))]
+pub fn probe(path: &str) -> Result<(usize, usize)> {
+    ffpipe::probe(path)
+}
+
+/// Decodes `req` with ffmpeg (builds without Media Foundation, e.g. scoring on the Mac).
+#[cfg(not(windows))]
+pub fn run(req: &Request, alive: &AtomicBool, out: &mut dyn FnMut(Frame) -> bool) -> Result<()> {
+    ffpipe::run(req, alive, out)
+}
+
 /// Decodes `req` and hands each analysed frame to `out` until it returns false or the video ends.
+#[cfg(windows)]
 pub fn run(req: &Request, alive: &AtomicBool, out: &mut dyn FnMut(Frame) -> bool) -> Result<()> {
     let mut reader = mf::Reader::open(&req.path, req.threads)?;
     reader.seek(req.start)?;
@@ -644,6 +658,91 @@ mod mf {
     }
 }
 
+/// The decoder for builds without Media Foundation: an ffmpeg process gives the full-resolution
+/// NV12 picture of each analysed tick (its `fps` filter after an accurate `-ss` seek, which is
+/// what [`Picker`] does for Media Foundation's frames), and the same [`convert`] scales and crops
+/// it. `ffmpeg` and `ffprobe` come from PATH. Built on Windows for tests only (it is compared
+/// against Media Foundation there).
+#[cfg(any(not(windows), test))]
+pub mod ffpipe {
+    use super::*;
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    pub fn probe(path: &str) -> Result<(usize, usize)> {
+        let o = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height",
+                "-of",
+                "csv=p=0",
+                path,
+            ])
+            .output()
+            .context("running ffprobe")?;
+        let s = String::from_utf8_lossy(&o.stdout);
+        let mut it = s.trim().split(',').map(|v| v.trim().parse::<usize>());
+        match (it.next(), it.next()) {
+            (Some(Ok(w)), Some(Ok(h))) => Ok((w, h)),
+            _ => Err(anyhow!("ffprobe gave no size for {path}: {s:?}")),
+        }
+    }
+
+    pub fn run(
+        req: &Request,
+        alive: &AtomicBool,
+        out: &mut dyn FnMut(Frame) -> bool,
+    ) -> Result<()> {
+        let (w, h) = probe(&req.path)?;
+        let mut child = Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-threads",
+                &req.threads.to_string(),
+                "-ss",
+                &format!("{:.6}", req.start),
+                "-i",
+                &req.path,
+                "-an",
+                "-vf",
+                &format!("fps={}", req.fps),
+                "-pix_fmt",
+                "nv12",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .context("running ffmpeg")?;
+        let mut so = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;
+        let (ny, nuv) = (w * h, w * h / 2);
+        let mut n = 0u64;
+        while alive.load(Ordering::SeqCst) {
+            let mut y = vec![0u8; ny];
+            let mut uv = vec![0u8; nuv];
+            if so.read_exact(&mut y).is_err() || so.read_exact(&mut uv).is_err() {
+                break;
+            }
+            let t = req.start + n as f64 / req.fps;
+            n += 1;
+            if !out(convert(req, t, &Nv12 { w, h, y, uv })) {
+                break;
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        Ok(())
+    }
+}
+
 /// Tests only: live.py's own ffmpeg graph (the Python pipeline's exact input), to tell decoder
 /// differences from logic differences. Never used by the app.
 #[cfg(test)]
@@ -982,6 +1081,61 @@ mod video_tests {
 
     /// Against live.py's ffmpeg graph (the Python pipeline's input), 2 s of the Ashe recording:
     /// `cargo test --release --lib live::decode::video_tests::matches -- --ignored --nocapture`
+    /// The ffmpeg decoder (`ffpipe`, the builds without Media Foundation) gives the same bytes as
+    /// Media Foundation: every analysed frame and crop over 2 s, from a seek and with 1 s crops.
+    /// OVERSEER_TEST_RECORDING / OVERSEER_TEST_START pick another recording.
+    #[test]
+    #[ignore]
+    fn ffpipe_matches_media_foundation() {
+        let path = std::env::var("OVERSEER_TEST_RECORDING")
+            .unwrap_or_else(|_| r"A:\Videos\league_recordings\2026-12-18_17-03 Ashe.mp4".into());
+        let start: f64 = std::env::var("OVERSEER_TEST_START")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(300.0);
+        let secs = 2.0;
+        let crop = |x, y, w, h, per_s| Crop {
+            x,
+            y,
+            w,
+            h,
+            out: (w, h),
+            per_s,
+        };
+        let req = Request {
+            path,
+            start,
+            fps: 30.0,
+            w: 1920,
+            h: 1080,
+            crops: vec![crop(640, 1288, 992, 144, 0), crop(2000, 880, 560, 560, 1)],
+            threads: 2,
+        };
+        let grab = |f: DecodeFn| {
+            let mut v = Vec::new();
+            f(&req, &AtomicBool::new(true), &mut |fr| {
+                let keep = fr.t < start + secs - 1e-6;
+                if keep {
+                    v.push(fr);
+                }
+                keep
+            })
+            .unwrap();
+            v
+        };
+        let mf = grab(run);
+        let ff = grab(ffpipe::run);
+        assert_eq!(mf.len(), ff.len());
+        assert_eq!(mf.len(), 60);
+        for (a, b) in mf.iter().zip(&ff) {
+            assert!((a.t - b.t).abs() < 1e-9, "tick {} vs {}", a.t, b.t);
+            assert!(a.img.data == b.img.data, "frame at {} differs", a.t);
+            for (ca, cb) in a.crops.iter().zip(&b.crops) {
+                assert!(ca.data == cb.data, "crop at {} differs", a.t);
+            }
+        }
+    }
+
     #[test]
     #[ignore]
     fn matches_ffmpeg_on_the_ashe_recording() {

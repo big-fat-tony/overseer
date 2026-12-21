@@ -100,6 +100,11 @@ pub struct Config {
     /// overseer-training coach/jgtrack_export.py); missing: the reach circle alone
     #[serde(default)]
     pub jungle_model: PathBuf,
+    /// how readily the jungle layer warns of a gank: "fewer" (as many ganks as the old reach
+    /// circle, about 4.9 warnings per 10 lane-minutes vs its 6.8), "more" (the circle's warned
+    /// time: 161 of 243 ganks vs 147, 5.8 a 10 min) or "circle" (the old reach circle, no model)
+    #[serde(default = "default_jungle_warn")]
+    pub jungle_warn: String,
     pub hooks: bool,
     /// the many-class object detector (DLL labels: champions by name, minions, monsters, wards,
     /// structures, missiles...; objects.rs), its classes from `<model>.json`. Empty: off (the
@@ -118,6 +123,10 @@ impl Default for Config {
     fn default() -> Self {
         Self::in_tools(&default_tools())
     }
+}
+
+fn default_jungle_warn() -> String {
+    "fewer".into()
 }
 
 /// The app's own live files: `live.config.json` and `assets/` (digit, popup and stun templates,
@@ -209,6 +218,7 @@ impl Config {
             lasthits: false,
             jungle: true,
             jungle_model: live_dir().join("assets/jgtrack_live.json"),
+            jungle_warn: default_jungle_warn(),
             hooks: false,
             objects_model: PathBuf::new(),
             objects_minimap_model: PathBuf::new(),
@@ -279,7 +289,7 @@ impl From<&Config> for ConfigPaths {
             "stun_template": c.stun_template, "ddragon_cache": c.ddragon_cache, "db": c.db,
             "device": c.device, "threads": c.threads, "cuda_dirs": c.cuda_dirs, "fps": c.fps,
             "height": c.height, "ahead": c.ahead, "chunk": c.chunk, "imgsz": c.imgsz, "conf": c.conf, "champ_iou": c.champ_iou,
-            "lasthits": c.lasthits, "jungle": c.jungle, "jungle_model": c.jungle_model, "hooks": c.hooks,
+            "lasthits": c.lasthits, "jungle": c.jungle, "jungle_model": c.jungle_model, "jungle_warn": c.jungle_warn, "hooks": c.hooks,
             "objects_model": c.objects_model, "objects_minimap_model": c.objects_minimap_model,
             "objects_replace_champions": c.objects_replace_champions, "objects_every": c.objects_every,
         }))
@@ -554,6 +564,46 @@ impl MinionWorker {
     }
 }
 
+/// The enemy jungler's deaths in this recording's game, from the app's in-game players log
+/// (`<APPDATA>/bigfatlp.overseer/logs/players-<day>.jsonl`, the start day and the next).
+fn jungler_deaths(side: &Value, lane: &lc::Lane) -> Vec<(f64, f64)> {
+    let Some(name) = side["enemies"].as_array().and_then(|a| {
+        a.iter()
+            .find(|x| x["position"].as_str() == Some("JUNGLE"))
+            .and_then(|x| x["champion"].as_str())
+    }) else {
+        return Vec::new();
+    };
+    let (Some(start_ms), Some(day)) = (
+        lc::started_ms(side, lane),
+        side["startedAt"]
+            .as_str()
+            .and_then(|s| chrono::NaiveDate::parse_from_str(s.get(..10)?, "%Y-%m-%d").ok()),
+    ) else {
+        return Vec::new();
+    };
+    let Some(dir) = std::env::var_os("APPDATA")
+        .map(|a| PathBuf::from(a).join("bigfatlp.overseer").join("logs"))
+    else {
+        return Vec::new();
+    };
+    let len_s = side["durationS"].as_f64().unwrap_or(3600.0);
+    let lines = [Some(day), day.succ_opt()]
+        .into_iter()
+        .flatten()
+        .filter_map(|d| {
+            std::fs::read_to_string(dir.join(format!("players-{}.jsonl", d.format("%Y-%m-%d"))))
+                .ok()
+        })
+        .flat_map(|s| s.lines().map(String::from).collect::<Vec<_>>());
+    let d = super::jungle_track::deaths_from_log(lines, name, start_ms, len_s);
+    log::info!(
+        "live overlay: jungle: {} deaths of {name} from the players log",
+        d.len()
+    );
+    d
+}
+
 /// The jungle model, loaded once per file (2.7 MB of JSON; checked against its own test rows).
 fn track_model(path: &Path) -> Result<Arc<TrackModel>> {
     static CACHE: Mutex<Option<(PathBuf, Arc<TrackModel>)>> = Mutex::new(None);
@@ -682,6 +732,8 @@ struct Game {
     enemies: Vec<String>,
     jungler: Option<String>,
     roles: Roles,
+    /// the enemy jungler's deaths (game s), from the in-game players log
+    jungler_deaths: Vec<(f64, f64)>,
     ranges: HashMap<String, i64>,
 }
 
@@ -839,6 +891,7 @@ impl Analyzer {
             enemy_mid: at("enemies", "MIDDLE"),
             enemy_top: at("enemies", "TOP"),
         };
+        let jungler_deaths = jungler_deaths(&side, &lane);
         let mut champ = ChampLayer::new(ChampSetup {
             lane: lane.clone(),
             cam,
@@ -895,6 +948,7 @@ impl Analyzer {
             enemies,
             jungler,
             roles,
+            jungler_deaths,
             ranges,
         };
         let an = Analyzer {
@@ -1018,14 +1072,21 @@ impl Analyzer {
                         );
                         // the movement model warns for bot lane players only (it learned bot lane ganks)
                         let bot = matches!(self.game.lane.position.as_str(), "BOTTOM" | "UTILITY");
-                        if bot && self.cfg.jungle_model.is_file() {
+                        if bot
+                            && self.cfg.jungle_warn != "circle"
+                            && self.cfg.jungle_model.is_file()
+                        {
                             match track_model(&self.cfg.jungle_model) {
                                 Ok(m) => {
-                                    watch = watch.with_track(Tracker::new(
-                                        m,
-                                        self.game.roles.clone(),
-                                        self.game.lane.game_start_s,
-                                    ))
+                                    watch = watch.with_track(
+                                        Tracker::new(
+                                            m,
+                                            self.game.roles.clone(),
+                                            self.game.lane.game_start_s,
+                                        )
+                                        .with_level(&self.cfg.jungle_warn)
+                                        .with_deaths(self.game.jungler_deaths.clone()),
+                                    )
                                 }
                                 Err(e) => log::warn!("live overlay: jungle model: {e:#}"),
                             }

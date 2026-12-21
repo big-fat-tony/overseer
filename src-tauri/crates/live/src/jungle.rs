@@ -169,7 +169,7 @@ impl JungleWatch {
         let tr = self.track.as_ref()?;
         tr.out
             .as_ref()
-            .filter(|o| (t - tr.game_start() - o.t).abs() <= 2.0)
+            .filter(|o| (t - tr.game_start() - o.t).abs() <= 2.0 && !o.dead)
     }
 
     pub fn to_src(&self, x: f64, y: f64) -> [i64; 2] {

@@ -73,6 +73,12 @@ struct HmmJson {
 }
 
 #[derive(Deserialize)]
+struct LevelJson {
+    #[serde(default)]
+    threshold: Option<f64>,
+}
+
+#[derive(Deserialize)]
 struct TestJson {
     x: Vec<Vec<f64>>,
     p: Vec<f64>,
@@ -87,6 +93,9 @@ struct ModelJson {
     trees: Vec<TreeJson>,
     threshold: f64,
     hold_s: usize,
+    /// named warning levels ("fewer", "more"): their thresholds and what they did on the decoded games
+    #[serde(default)]
+    levels: std::collections::BTreeMap<String, LevelJson>,
     hmm: HmmJson,
     walk: Vec<Vec<f64>>,
     prior: Vec<Vec<Vec<f64>>>,
@@ -102,6 +111,7 @@ pub struct TrackModel {
     trees: Vec<TreeJson>,
     pub threshold: f64,
     pub hold_s: usize,
+    levels: Vec<(String, f64)>,
     /// [phase][iy][ix][offset], the jungler's own-side frame
     trans: Vec<f64>,
     pd_in: Vec<f64>,
@@ -143,6 +153,11 @@ impl TrackModel {
             trees: m.trees,
             threshold: m.threshold,
             hold_s: m.hold_s.max(1),
+            levels: m
+                .levels
+                .iter()
+                .filter_map(|(k, v)| v.threshold.map(|t| (k.clone(), t)))
+                .collect(),
             trans,
             pd_in: flat2(&m.hmm.pd_in),
             pd_out: flat2(&m.hmm.pd_out),
@@ -151,6 +166,12 @@ impl TrackModel {
             prior,
             test: m.test,
         })
+    }
+
+    /// The warning threshold of a named level ("fewer": as many ganks as the reach circle with fewer
+    /// warnings, the default; "more": the circle's warned time, more ganks), if the model has it.
+    pub fn level(&self, name: &str) -> Option<f64> {
+        self.levels.iter().find(|(k, _)| k == name).map(|(_, t)| *t)
     }
 
     /// P(near): the ensemble's raw score through the logistic.
@@ -212,6 +233,8 @@ pub struct TrackOut {
     pub heat: Vec<(f64, f64, f64)>,
     /// the feature row (the model's order), for checking against the Python
     pub x: Vec<f64>,
+    /// he is dead (players log)
+    pub dead: bool,
 }
 
 type Pt = (f64, f64);
@@ -262,13 +285,15 @@ pub struct Tracker {
     seen_bot: VecDeque<i64>,
     lastp: HashMap<String, (f64, Pt)>,
     risks: VecDeque<(i64, f64)>,
+    threshold: f64,
+    /// when he was dead (game s, from the in-game players log): the filter waits at his fountain
+    deaths: Vec<(f64, f64)>,
     pub out: Option<TrackOut>,
 }
 
 impl Tracker {
     pub fn new(m: Arc<TrackModel>, roles: Roles, game_start: f64) -> Self {
         Self {
-            m,
             roles,
             game_start,
             team: None,
@@ -284,8 +309,29 @@ impl Tracker {
             seen_bot: VecDeque::new(),
             lastp: HashMap::new(),
             risks: VecDeque::new(),
+            threshold: m.threshold,
+            deaths: Vec::new(),
             out: None,
+            m,
         }
+    }
+
+    /// Warn at this level of the model's (see TrackModel::level); unknown names keep the default.
+    pub fn with_level(mut self, name: &str) -> Self {
+        if let Some(t) = self.m.level(name) {
+            self.threshold = t;
+        }
+        self
+    }
+
+    /// His deaths: (died, back at his fountain), game seconds.
+    pub fn with_deaths(mut self, deaths: Vec<(f64, f64)>) -> Self {
+        self.deaths = deaths;
+        self
+    }
+
+    fn dead(&self, t: f64) -> bool {
+        self.deaths.iter().any(|(a, b)| *a <= t && t < *b)
     }
 
     pub fn game_start(&self) -> f64 {
@@ -536,6 +582,7 @@ impl Tracker {
             .filter_map(|k| held(&self.ally, k))
             .collect();
         let b = match (jpos, self.belief.take()) {
+            _ if self.dead(t) => self.onehot(FOUNTAIN[if enemy == 100 { 0 } else { 1 }]),
             (Some(p), _) => self.onehot(p),
             (None, None) => self.init_belief(t, enemy),
             (None, Some(b)) => {
@@ -733,12 +780,73 @@ impl Tracker {
             t,
             risk,
             held: held_risk,
-            warn: held_risk >= self.m.threshold,
+            warn: held_risk >= self.threshold,
             heat,
             x: feats,
+            dead: self.dead(t),
         });
         true
     }
+}
+
+/// One champion's deaths from the app's in-game players log (`players-<day>.jsonl`, a scoreboard a
+/// second: gameTime, and per player champion, dead, respawn), for the game that started at
+/// `start_ms` (epoch ms): (died, back) in game seconds. Lines from other games are told apart by
+/// their game time agreeing with their wall clock.
+pub fn deaths_from_log(
+    lines: impl Iterator<Item = String>,
+    champion: &str,
+    start_ms: f64,
+    len_s: f64,
+) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    let mut open: Option<f64> = None;
+    let mut rows: Vec<(f64, bool, f64)> = Vec::new();
+    for l in lines {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&l) else {
+            continue;
+        };
+        let (Some(ts), Some(gt)) = (v["ts"].as_f64(), v["payload"]["gameTime"].as_f64()) else {
+            continue;
+        };
+        let wall = (ts - start_ms) / 1000.0;
+        if wall < -5.0 || wall > len_s + 60.0 || (gt - wall).abs() > 10.0 {
+            continue;
+        }
+        let Some(p) = v["payload"]["players"]
+            .as_array()
+            .and_then(|a| a.iter().find(|p| p["champion"].as_str() == Some(champion)))
+        else {
+            continue;
+        };
+        rows.push((
+            gt,
+            p["dead"].as_bool().unwrap_or(false),
+            p["respawn"].as_f64().unwrap_or(0.0),
+        ));
+    }
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (gt, dead, respawn) in rows {
+        match (dead, open) {
+            (true, None) => {
+                open = Some(gt);
+                out.push((gt, gt + respawn.max(1.0)));
+            }
+            (true, Some(_)) => {
+                if let Some(last) = out.last_mut() {
+                    last.1 = last.1.max(gt + respawn.max(0.0));
+                }
+            }
+            (false, Some(_)) => {
+                if let Some(last) = out.last_mut() {
+                    last.1 = last.1.min(gt);
+                }
+                open = None;
+            }
+            (false, None) => {}
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -760,6 +868,7 @@ mod tests {
             trees: vec![],
             threshold: 0.5,
             hold_s: 4,
+            levels: vec![("more".into(), 0.4)],
             trans,
             pd_in: vec![0.9; n * n],
             pd_out: vec![0.0; n * n],
@@ -785,6 +894,34 @@ mod tests {
             det: 0.9,
             cls: 0.9,
         }
+    }
+
+    #[test]
+    fn deaths_come_from_the_players_log_of_this_game_only() {
+        let line = |ts: f64, gt: f64, dead: bool, respawn: f64| {
+            format!(
+                r#"{{"source":"players","ts":{ts},"payload":{{"gameTime":{gt},"players":[{{"champion":"Lee Sin","dead":{dead},"respawn":{respawn}}}]}}}}"#
+            )
+        };
+        let start = 1_000_000.0;
+        let lines = vec![
+            line(start - 3_600_000.0, 300.0, true, 20.0), // another game
+            line(start + 299_000.0, 299.0, false, 0.0),
+            line(start + 300_000.0, 300.0, true, 18.0),
+            line(start + 301_000.0, 301.0, true, 17.0),
+            line(start + 318_000.0, 318.0, false, 0.0),
+        ];
+        let d = deaths_from_log(lines.into_iter(), "Lee Sin", start, 1800.0);
+        assert_eq!(d, vec![(300.0, 318.0)]);
+    }
+
+    #[test]
+    fn a_level_picks_its_threshold() {
+        let m = Arc::new(tiny());
+        let tr = Tracker::new(m.clone(), Roles::default(), 0.0).with_level("more");
+        assert_eq!(tr.threshold, 0.4);
+        let tr = Tracker::new(m, Roles::default(), 0.0).with_level("nonsense");
+        assert_eq!(tr.threshold, 0.5);
     }
 
     #[test]

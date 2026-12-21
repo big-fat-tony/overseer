@@ -1699,6 +1699,14 @@ impl ChampLayer {
             }
         }
         if let Some(sp) = self.spacing.as_mut() {
+            // each named champion's mana bar this frame: drops are casts (spacing.rs)
+            let xy: Vec<[f32; 4]> = dets.iter().map(|d| d.bbox).collect();
+            let of = crate::bars::assign(&xy, &self.bars, f.h);
+            for (d, j) in dets.iter().zip(of) {
+                if let Some(mp) = j.filter(|_| d.sure).and_then(|j| self.bars[j].mp) {
+                    sp.mana.see(&d.name, mp, game_t);
+                }
+            }
             if let Some((kind, text)) = sp.flag(game_t, dets, &ab_states) {
                 flags.push(flag(kind, text));
             }

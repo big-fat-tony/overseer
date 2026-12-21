@@ -12,12 +12,160 @@
 //!   does and his support reaches neither; `sup_away`: his support is over 1800 units away.
 //!   A support off screen counts as out of reach (the screen is ~2900 units wide).
 //!
+//! Key abilities: abilities.rs's tracked ones (6 supports) where it has them; else the 39 supports'
+//! threat spells (assets/support_threats.json, Data Dragon ranges and cooldowns), assumed up until a
+//! cast is seen. A cast is seen as a drop in the champion's mana bar (bars.rs) that holds at the next
+//! read: it puts the longest threat spell on cooldown (rank from game time, flip_switch.rank_at).
+//! On the replay this found 58% of enemy supports' on-screen casts, half the drops being casts, and
+//! took the video triangle from 61.6% to 71.1% agreement (74.6% with every on-screen cast known).
+//!
 //! Scored against the replay over his 24 games, the video form agrees with the replay on 70% of
 //! engaged lane samples. Out: a warning flag once `one_v_two`, `alone` or `sup_away` has held for
 //! `hold_s` (the replay detector's shortest moment, 0.7 s).
 
+use std::collections::HashMap;
+
+use serde_json::Value;
+
 use super::abilities::KeyState;
 use super::livecore::{Champ, Lane, HITBOX};
+
+const SUPPORT_THREATS: &str = include_str!("../assets/support_threats.json");
+
+/// a drop in the mana fraction this big, holding at the next read, is a cast
+pub const MANA_DROP: f32 = 0.03;
+/// reads further apart than this don't make a drop
+pub const MANA_GAP_S: f64 = 0.5;
+
+fn norm(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+/// A threat spell: slot, range (units), cooldown per rank (s).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Threat {
+    pub key: String,
+    pub range: f64,
+    pub cooldowns: Vec<f64>,
+}
+
+/// support_threats.json by normalised champion name.
+pub fn threats() -> HashMap<String, Vec<Threat>> {
+    let v: Value = serde_json::from_str(SUPPORT_THREATS).unwrap_or(Value::Null);
+    let mut out = HashMap::new();
+    if let Some(m) = v["threats"].as_object() {
+        for (champ, rows) in m {
+            let ts: Vec<Threat> = rows
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|r| {
+                    Some(Threat {
+                        key: r["key"].as_str()?.to_string(),
+                        range: r["range"].as_f64()?,
+                        cooldowns: r["cooldowns"]
+                            .as_array()?
+                            .iter()
+                            .filter_map(Value::as_f64)
+                            .collect(),
+                    })
+                })
+                .filter(|t| t.range > 0.0 && t.range <= 1500.0 && !t.cooldowns.is_empty())
+                .collect();
+            out.insert(norm(champ), ts);
+        }
+    }
+    out
+}
+
+/// Ability rank from game time (coach flip_switch.rank_at: basics max around level 9-13, ults at
+/// 6/11/16).
+pub fn rank_at(key: &str, t: f64) -> usize {
+    let m = t / 60.0;
+    if key == "R" {
+        if m < 15.0 {
+            1
+        } else if m < 24.0 {
+            2
+        } else {
+            3
+        }
+    } else {
+        (1.0 + ((m - 2.0) / 3.0).floor()).clamp(1.0, 5.0) as usize
+    }
+}
+
+/// Mana reads per champion, and the casts they show.
+#[derive(Default, Debug)]
+pub struct ManaCasts {
+    reads: HashMap<String, Vec<(f64, f32)>>,
+    casts: HashMap<String, Vec<f64>>,
+}
+
+impl ManaCasts {
+    /// A champion's mana fraction read at game second `t`, in time order.
+    pub fn see(&mut self, champ: &str, mp: f32, t: f64) {
+        let r = self.reads.entry(champ.to_string()).or_default();
+        r.push((t, mp));
+        if r.len() > 3 {
+            r.remove(0);
+        }
+        if let [(t0, m0), (t1, m1), (t2, m2)] = r[..] {
+            if t1 - t0 <= MANA_GAP_S
+                && t2 - t1 <= MANA_GAP_S
+                && m1 - m0 <= -MANA_DROP
+                && m2 - m0 <= -MANA_DROP
+            {
+                let c = self.casts.entry(champ.to_string()).or_default();
+                if c.last() != Some(&t1) {
+                    c.push(t1);
+                }
+            }
+        }
+    }
+
+    /// the last cast seen at or before `t`
+    pub fn last(&self, champ: &str, t: f64) -> Option<f64> {
+        self.casts
+            .get(champ)
+            .and_then(|c| c.iter().rev().find(|&&x| x <= t).copied())
+    }
+}
+
+/// Key-ability reach per champion: abilities.rs's tracked states where it has the champion, else
+/// the threat table with the longest spell down after a mana-drop cast.
+pub struct Spells<'a> {
+    pub ab: &'a [(String, Vec<KeyState>)],
+    pub table: &'a HashMap<String, Vec<Threat>>,
+    pub mana: &'a ManaCasts,
+    pub t: f64,
+}
+
+impl Spells<'_> {
+    pub fn reach(&self, name: &str) -> f64 {
+        if self.ab.iter().any(|(c, _)| c == name) {
+            return spell_reach(self.ab, name);
+        }
+        let Some(ts) = self.table.get(&norm(name)).filter(|ts| !ts.is_empty()) else {
+            return 0.0;
+        };
+        let longest = ts
+            .iter()
+            .max_by(|a, b| a.range.total_cmp(&b.range))
+            .expect("not empty");
+        let down = self.mana.last(name, self.t).is_some_and(|c| {
+            let r = rank_at(&longest.key, c).min(longest.cooldowns.len());
+            self.t - c < longest.cooldowns[r - 1]
+        });
+        ts.iter()
+            .filter(|k| !(down && std::ptr::eq(*k, longest)))
+            .map(|k| k.range + HITBOX)
+            .fold(0.0, f64::max)
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct SpacingSettings {
@@ -80,12 +228,7 @@ fn spell_reach(ab: &[(String, Vec<KeyState>)], name: &str) -> f64 {
 
 /// This frame's triangle, None when he is not engaged (no enemy laner threatens him and he can't
 /// reach one with a step) or is not on screen.
-pub fn read(
-    dets: &[Champ],
-    lane: &Lane,
-    ab: &[(String, Vec<KeyState>)],
-    cfg: &SpacingSettings,
-) -> Option<Read> {
+pub fn read(dets: &[Champ], lane: &Lane, spells: &Spells, cfg: &SpacingSettings) -> Option<Read> {
     let by = |n: &str| dets.iter().find(|d| d.sure && d.name == n);
     let p = dets.iter().find(|d| d.name == lane.player)?;
     let sup = lane.support.as_deref().and_then(by);
@@ -97,7 +240,7 @@ pub fn read(
         return None;
     }
     let auto = |x: &Champ| x.range as f64 + HITBOX;
-    let threat = |x: &Champ| (auto(x) + cfg.step).max(spell_reach(ab, &x.name));
+    let threat = |x: &Champ| (auto(x) + cfg.step).max(spells.reach(&x.name));
     let my_r = auto(p);
     let threats: Vec<&Champ> = theirs
         .iter()
@@ -145,6 +288,8 @@ pub struct Spacing {
     lane: Lane,
     /// the current state and the game second it started
     run: Option<(State, f64)>,
+    table: HashMap<String, Vec<Threat>>,
+    pub mana: ManaCasts,
 }
 
 impl Spacing {
@@ -161,6 +306,8 @@ impl Spacing {
             cfg,
             lane: lane.clone(),
             run: None,
+            table: threats(),
+            mana: ManaCasts::default(),
         })
     }
 
@@ -176,7 +323,13 @@ impl Spacing {
         let r = if t < c.from_s || t > c.until_s {
             None
         } else {
-            read(dets, &self.lane, ab, &c)
+            let spells = Spells {
+                ab,
+                table: &self.table,
+                mana: &self.mana,
+                t,
+            };
+            read(dets, &self.lane, &spells, &c)
         };
         let Some(r) = r else {
             self.run = None;
@@ -247,6 +400,58 @@ mod tests {
         SpacingSettings::default()
     }
 
+    /// read with abilities.rs states `ab` only (no threat table, no mana)
+    fn rd(d: &[Champ], ab: &[(String, Vec<KeyState>)]) -> Option<Read> {
+        let (table, mana) = (HashMap::new(), ManaCasts::default());
+        let sp = Spells {
+            ab,
+            table: &table,
+            mana: &mana,
+            t: 200.0,
+        };
+        read(d, &lane(), &sp, &cfg())
+    }
+
+    #[test]
+    fn the_threat_table_loads_and_mana_drops_put_the_longest_spell_down() {
+        let table = threats();
+        assert_eq!(table.len(), 39);
+        let lux = &table["lux"];
+        assert!(lux.iter().any(|t| t.key == "Q" && t.range == 1175.0));
+        let mut mana = ManaCasts::default();
+        // a drop that springs back is no cast; one that holds is
+        for (t, m) in [(100.0, 0.8), (100.2, 0.7), (100.4, 0.8)] {
+            mana.see("Lux", m, t);
+        }
+        assert_eq!(mana.last("Lux", 101.0), None);
+        for (t, m) in [(200.0, 0.8), (200.2, 0.7), (200.4, 0.7)] {
+            mana.see("Lux", m, t);
+        }
+        assert_eq!(mana.last("Lux", 201.0), Some(200.2));
+        let sp = |t| {
+            Spells {
+                ab: &[],
+                table: &table,
+                mana: &mana,
+                t,
+            }
+            .reach("Lux")
+        };
+        // Q (1175, Data Dragon) down for its 10 s cooldown: E (1100) is the reach
+        assert_eq!(sp(150.0), 1175.0 + HITBOX);
+        assert_eq!(sp(205.0), 1100.0 + HITBOX);
+        assert_eq!(sp(211.0), 1175.0 + HITBOX);
+        // a champion abilities.rs tracks uses its states, not the table
+        let ab = vec![("Lux".to_string(), vec![])];
+        let sp2 = Spells {
+            ab: &ab,
+            table: &table,
+            mana: &mana,
+            t: 150.0,
+        };
+        assert_eq!(sp2.reach("Lux"), 0.0);
+    }
+
     #[test]
     fn good_one_threat_both_reach_the_target() {
         // Ashe at 0, Braum beside her; Caitlyn 700 away (reaches Ashe: 650+65+150), Thresh far
@@ -256,12 +461,12 @@ mod tests {
             champ("Caitlyn", Team::Enemy, 700.0, 0.0, 650),
             champ("Thresh", Team::Enemy, 0.0, 2000.0, 450),
         ];
-        let r = read(&d, &lane(), &[], &cfg()).unwrap();
+        let r = rd(&d, &[]).unwrap();
         // Braum: 125+65+150 = 340 >= 400? no -> his support does not reach: alone
         assert_eq!(r.state, State::Alone);
         let mut d2 = d.clone();
         d2[1].ground = [450.0, 0.0];
-        assert_eq!(read(&d2, &lane(), &[], &cfg()).unwrap().state, State::Good);
+        assert_eq!(rd(&d2, &[]).unwrap().state, State::Good);
     }
 
     #[test]
@@ -273,7 +478,7 @@ mod tests {
             champ("Thresh", Team::Enemy, 900.0, 300.0, 450),
         ];
         // Thresh at ~949: auto 450+65+150 = 665, out of reach without a spell
-        assert_eq!(read(&d, &lane(), &[], &cfg()).unwrap().state, State::Alone);
+        assert_eq!(rd(&d, &[]).unwrap().state, State::Alone);
         let q = KeyState {
             key: "Q".into(),
             status: "up".into(),
@@ -281,7 +486,7 @@ mod tests {
             ..Default::default()
         };
         let ab = vec![("Thresh".to_string(), vec![q.clone()])];
-        let r = read(&d, &lane(), &ab, &cfg()).unwrap();
+        let r = rd(&d, &ab).unwrap();
         assert_eq!(r.state, State::OneVTwo);
         assert_eq!(r.threats, vec!["Caitlyn", "Thresh"]);
         // the hook on cooldown: Thresh does not threaten
@@ -292,7 +497,7 @@ mod tests {
                 ..q
             }],
         )];
-        assert_eq!(read(&d, &lane(), &ab, &cfg()).unwrap().state, State::Alone);
+        assert_eq!(rd(&d, &ab).unwrap().state, State::Alone);
     }
 
     #[test]
@@ -302,16 +507,13 @@ mod tests {
             champ("Braum", Team::Ally, -2500.0, 0.0, 125),
             champ("Caitlyn", Team::Enemy, 700.0, 0.0, 650),
         ];
-        assert_eq!(
-            read(&d, &lane(), &[], &cfg()).unwrap().state,
-            State::SupAway
-        );
+        assert_eq!(rd(&d, &[]).unwrap().state, State::SupAway);
         // off screen: out of reach, not away
         d.remove(1);
-        assert_eq!(read(&d, &lane(), &[], &cfg()).unwrap().state, State::Alone);
+        assert_eq!(rd(&d, &[]).unwrap().state, State::Alone);
         // not engaged: no read
         d[1].ground = [3000.0, 0.0];
-        assert_eq!(read(&d, &lane(), &[], &cfg()), None);
+        assert_eq!(rd(&d, &[]), None);
     }
 
     #[test]

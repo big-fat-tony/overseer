@@ -1,0 +1,916 @@
+{
+ "source": "Data Dragon 16.24.1 championFull.json, slots curated in make_support_threats.py",
+ "threats": {
+  "Annie": [
+   {
+    "key": "Q",
+    "name": "Disintegrate",
+    "range": 625,
+    "cooldowns": [
+     4,
+     4,
+     4,
+     4,
+     4
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "W",
+    "name": "Incinerate",
+    "range": 600,
+    "cooldowns": [
+     7,
+     7,
+     7,
+     7,
+     7
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "AurelionSol": [
+   {
+    "key": "Q",
+    "name": "Breath of Light",
+    "range": 750,
+    "cooldowns": [
+     3,
+     3,
+     3,
+     3,
+     3
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "E",
+    "name": "Singularity",
+    "range": 750,
+    "cooldowns": [
+     12,
+     12,
+     12,
+     12,
+     12
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Bard": [
+   {
+    "key": "Q",
+    "name": "Cosmic Binding",
+    "range": 25000,
+    "cooldowns": [
+     11,
+     10,
+     9,
+     8,
+     7
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Blitzcrank": [
+   {
+    "key": "Q",
+    "name": "Rocket Grab",
+    "range": 1079,
+    "cooldowns": [
+     20,
+     19,
+     18,
+     17,
+     16
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Braum": [
+   {
+    "key": "Q",
+    "name": "Winter's Bite",
+    "range": 1000,
+    "cooldowns": [
+     8,
+     7.5,
+     7,
+     6.5,
+     6
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Brand": [
+   {
+    "key": "Q",
+    "name": "Sear",
+    "range": 1050,
+    "cooldowns": [
+     8,
+     7.5,
+     7,
+     6.5,
+     6
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "W",
+    "name": "Pillar of Flame",
+    "range": 900,
+    "cooldowns": [
+     10,
+     9.5,
+     9,
+     8.5,
+     8
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "E",
+    "name": "Conflagration",
+    "range": 625,
+    "cooldowns": [
+     13,
+     12,
+     11,
+     10,
+     9
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Camille": [
+   {
+    "key": "E",
+    "name": "Hookshot",
+    "range": 800,
+    "cooldowns": [
+     16,
+     15,
+     14,
+     13,
+     12
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Galio": [
+   {
+    "key": "Q",
+    "name": "Winds of War",
+    "range": 825,
+    "cooldowns": [
+     11,
+     10,
+     9,
+     8,
+     7
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "E",
+    "name": "Justice Punch",
+    "range": 650,
+    "cooldowns": [
+     11,
+     10,
+     9,
+     8,
+     7
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Janna": [
+   {
+    "key": "Q",
+    "name": "Howling Gale",
+    "range": 1075,
+    "cooldowns": [
+     14,
+     14,
+     14,
+     14,
+     14
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Karma": [
+   {
+    "key": "Q",
+    "name": "Inner Flame",
+    "range": 950,
+    "cooldowns": [
+     9,
+     8,
+     7,
+     6,
+     5
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Leona": [
+   {
+    "key": "E",
+    "name": "Zenith Blade",
+    "range": 875,
+    "cooldowns": [
+     12,
+     10.5,
+     9,
+     7.5,
+     6
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Lulu": [
+   {
+    "key": "Q",
+    "name": "Glitterlance",
+    "range": 925,
+    "cooldowns": [
+     7,
+     7,
+     7,
+     7,
+     7
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "E",
+    "name": "Help, Pix!",
+    "range": 650,
+    "cooldowns": [
+     10,
+     9.5,
+     9,
+     8.5,
+     8
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Lux": [
+   {
+    "key": "Q",
+    "name": "Light Binding",
+    "range": 1175,
+    "cooldowns": [
+     10,
+     10,
+     10,
+     10,
+     10
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "E",
+    "name": "Lucent Singularity",
+    "range": 1100,
+    "cooldowns": [
+     10,
+     9.5,
+     9,
+     8.5,
+     8
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Maokai": [
+   {
+    "key": "Q",
+    "name": "Bramble Smash",
+    "range": 600,
+    "cooldowns": [
+     7,
+     6.5,
+     6,
+     5.5,
+     5
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "E",
+    "name": "Sapling Toss",
+    "range": 1100,
+    "cooldowns": [
+     18,
+     17,
+     16,
+     15,
+     14
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Milio": [
+   {
+    "key": "Q",
+    "name": "Ultra Mega Fire Kick",
+    "range": 1200,
+    "cooldowns": [
+     10,
+     10,
+     10,
+     10,
+     10
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Morgana": [
+   {
+    "key": "Q",
+    "name": "Dark Binding",
+    "range": 1250,
+    "cooldowns": [
+     10,
+     10,
+     10,
+     10,
+     10
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Nami": [
+   {
+    "key": "Q",
+    "name": "Aqua Prison",
+    "range": 875,
+    "cooldowns": [
+     12,
+     11,
+     10,
+     9,
+     8
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "W",
+    "name": "Ebb and Flow",
+    "range": 725,
+    "cooldowns": [
+     10,
+     10,
+     10,
+     10,
+     10
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Nasus": [
+   {
+    "key": "W",
+    "name": "Wither",
+    "range": 700,
+    "cooldowns": [
+     15,
+     14,
+     13,
+     12,
+     11
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "E",
+    "name": "Spirit Fire",
+    "range": 650,
+    "cooldowns": [
+     12,
+     12,
+     12,
+     12,
+     12
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Nautilus": [
+   {
+    "key": "Q",
+    "name": "Dredge Line",
+    "range": 1150,
+    "cooldowns": [
+     14,
+     13,
+     12,
+     11,
+     10
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Neeko": [
+   {
+    "key": "Q",
+    "name": "Blooming Burst",
+    "range": 800,
+    "cooldowns": [
+     9,
+     8.5,
+     8,
+     7.5,
+     7
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "E",
+    "name": "Tangle-Barbs",
+    "range": 1000,
+    "cooldowns": [
+     12,
+     11.5,
+     11,
+     10.5,
+     10
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Pantheon": [
+   {
+    "key": "Q",
+    "name": "Comet Spear",
+    "range": 1200,
+    "cooldowns": [
+     11,
+     10.25,
+     9.5,
+     8.75,
+     8
+    ],
+    "range_from": "override"
+   },
+   {
+    "key": "W",
+    "name": "Shield Vault",
+    "range": 600,
+    "cooldowns": [
+     13,
+     12,
+     11,
+     10,
+     9
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Pyke": [
+   {
+    "key": "Q",
+    "name": "Bone Skewer",
+    "range": 1100,
+    "cooldowns": [
+     10,
+     9.5,
+     9,
+     8.5,
+     8
+    ],
+    "range_from": "override"
+   },
+   {
+    "key": "E",
+    "name": "Phantom Undertow",
+    "range": 550,
+    "cooldowns": [
+     15,
+     14,
+     13,
+     12,
+     11
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Rakan": [
+   {
+    "key": "Q",
+    "name": "Gleaming Quill",
+    "range": 850,
+    "cooldowns": [
+     11,
+     10,
+     9,
+     8,
+     7
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "W",
+    "name": "Grand Entrance",
+    "range": 600,
+    "cooldowns": [
+     14,
+     13,
+     12,
+     11,
+     10
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Rell": [
+   {
+    "key": "Q",
+    "name": "Shattering Strike",
+    "range": 600,
+    "cooldowns": [
+     11,
+     10.5,
+     10,
+     9.5,
+     9
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "W",
+    "name": "Ferromancy: Crash Down",
+    "range": 450,
+    "cooldowns": [
+     10,
+     10,
+     10,
+     10,
+     10
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Renata": [
+   {
+    "key": "Q",
+    "name": "Handshake",
+    "range": 900,
+    "cooldowns": [
+     16,
+     16,
+     16,
+     16,
+     16
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Senna": [
+   {
+    "key": "Q",
+    "name": "Piercing Darkness",
+    "range": 600,
+    "cooldowns": [
+     15,
+     15,
+     15,
+     15,
+     15
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "W",
+    "name": "Last Embrace",
+    "range": 1250,
+    "cooldowns": [
+     11,
+     11,
+     11,
+     11,
+     11
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Seraphine": [
+   {
+    "key": "Q",
+    "name": "High Note",
+    "range": 900,
+    "cooldowns": [
+     8,
+     7.5,
+     7,
+     6.5,
+     6
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "E",
+    "name": "Beat Drop",
+    "range": 1300,
+    "cooldowns": [
+     11,
+     11,
+     11,
+     11,
+     11
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Singed": [
+   {
+    "key": "W",
+    "name": "Mega Adhesive",
+    "range": 1000,
+    "cooldowns": [
+     17,
+     16,
+     15,
+     14,
+     13
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Sona": [
+   {
+    "key": "Q",
+    "name": "Hymn of Valor",
+    "range": 825,
+    "cooldowns": [
+     8,
+     8,
+     8,
+     8,
+     8
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Soraka": [
+   {
+    "key": "Q",
+    "name": "Starcall",
+    "range": 810,
+    "cooldowns": [
+     8,
+     7,
+     6,
+     5,
+     4
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "E",
+    "name": "Equinox",
+    "range": 925,
+    "cooldowns": [
+     20,
+     19,
+     18,
+     17,
+     16
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Swain": [
+   {
+    "key": "Q",
+    "name": "Death's Hand",
+    "range": 750,
+    "cooldowns": [
+     7,
+     6,
+     5,
+     4,
+     3
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "E",
+    "name": "Nevermove",
+    "range": 850,
+    "cooldowns": [
+     12,
+     11.5,
+     11,
+     10.5,
+     10
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Sylas": [
+   {
+    "key": "Q",
+    "name": "Chain Lash",
+    "range": 775,
+    "cooldowns": [
+     10,
+     9,
+     8,
+     7,
+     6
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Taric": [
+   {
+    "key": "E",
+    "name": "Dazzle",
+    "range": 610,
+    "cooldowns": [
+     16,
+     15,
+     14,
+     13,
+     12
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Thresh": [
+   {
+    "key": "Q",
+    "name": "Death Sentence",
+    "range": 1075,
+    "cooldowns": [
+     19,
+     16.5,
+     14,
+     11.5,
+     9
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "E",
+    "name": "Flay",
+    "range": 500,
+    "cooldowns": [
+     13,
+     12.25,
+     11.5,
+     10.75,
+     10
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Velkoz": [
+   {
+    "key": "Q",
+    "name": "Plasma Fission",
+    "range": 1050,
+    "cooldowns": [
+     7,
+     7,
+     7,
+     7,
+     7
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "W",
+    "name": "Void Rift",
+    "range": 1050,
+    "cooldowns": [
+     1.5,
+     1.5,
+     1.5,
+     1.5,
+     1.5
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "E",
+    "name": "Tectonic Disruption",
+    "range": 810,
+    "cooldowns": [
+     12,
+     11.5,
+     11,
+     10.5,
+     10
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Xerath": [
+   {
+    "key": "Q",
+    "name": "Arcanopulse",
+    "range": 1450,
+    "cooldowns": [
+     9,
+     8,
+     7,
+     6,
+     5
+    ],
+    "range_from": "override"
+   },
+   {
+    "key": "W",
+    "name": "Eye of Destruction",
+    "range": 1000,
+    "cooldowns": [
+     14,
+     13,
+     12,
+     11,
+     10
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "E",
+    "name": "Shocking Orb",
+    "range": 1050,
+    "cooldowns": [
+     13,
+     12.5,
+     12,
+     11.5,
+     11
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Yuumi": [
+   {
+    "key": "Q",
+    "name": "Prowling Projectile",
+    "range": 25000,
+    "cooldowns": [
+     6.5,
+     6.5,
+     6.5,
+     6.5,
+     6.5,
+     6.5
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Zilean": [
+   {
+    "key": "Q",
+    "name": "Time Bomb",
+    "range": 900,
+    "cooldowns": [
+     10,
+     9.5,
+     9,
+     8.5,
+     8
+    ],
+    "range_from": "ddragon"
+   }
+  ],
+  "Zyra": [
+   {
+    "key": "Q",
+    "name": "Deadly Spines",
+    "range": 800,
+    "cooldowns": [
+     7,
+     6.5,
+     6,
+     5.5,
+     5
+    ],
+    "range_from": "ddragon"
+   },
+   {
+    "key": "E",
+    "name": "Grasping Roots",
+    "range": 1100,
+    "cooldowns": [
+     11,
+     11,
+     11,
+     11,
+     11
+    ],
+    "range_from": "ddragon"
+   }
+  ]
+ }
+}

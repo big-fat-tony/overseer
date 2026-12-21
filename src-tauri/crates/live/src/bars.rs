@@ -48,6 +48,9 @@ pub struct Bar {
     pub cx: f32,
     /// the health fraction: the fill's width over the full bar's (126 px at 1440p, hb.py)
     pub hp: f32,
+    /// the mana fraction: the blue part of the resource strip under the fill; None without a blue
+    /// strip (energy, fury, no resource) or when the strip is out of the crop
+    pub mp: Option<f32>,
 }
 
 /// Which colour our own bar has in this video, learnt from the bars seen so far.
@@ -204,10 +207,40 @@ fn bars_in(hsv: &Image, ox: i64, oy: i64, s: f32) -> Vec<Bar> {
                 y: (oy + p.y0 as i64) as f32,
                 cx: x + 49.0 * s,
                 hp: (pw as f32 / (126.0 * s)).min(1.0),
+                mp: mana(hsv, p.x0, p.y0, s),
             });
         }
     }
     out
+}
+
+/// The resource strip under a fill whose top-left is (x0, y0) in the crop: the fraction of its
+/// 126 px (1440p) that is mana blue, read on its rows 16-18 px below the fill top (coach
+/// video_spacing.py's mana_fill: a column counts when most of its rows are blue).
+fn mana(hsv: &Image, x0: usize, y0: usize, s: f32) -> Option<f32> {
+    let (ya, yb) = (
+        y0 + (16.0 * s).round() as usize,
+        y0 + (19.0 * s).round() as usize,
+    );
+    let n = (126.0 * s).round() as usize;
+    if yb > hsv.h || x0 + n > hsv.w || yb <= ya {
+        return None;
+    }
+    let blue = |x: usize| {
+        let k = (ya..yb)
+            .filter(|&y| {
+                let p = &hsv.data[(y * hsv.w + x) * 3..(y * hsv.w + x) * 3 + 3];
+                (95..=112).contains(&p[0]) && p[1] >= 120 && p[2] >= 150
+            })
+            .count();
+        2 * k > yb - ya
+    };
+    let cols: Vec<bool> = (x0..x0 + n).map(blue).collect();
+    let last = cols.iter().rposition(|&b| b)?;
+    if !cols[..3].iter().any(|&b| b) {
+        return Some(0.0);
+    }
+    Some((last + 1) as f32 / n as f32)
 }
 
 /// The bars over the champion boxes `boxes` (frame px, x0 y0 x1 y1) in `frame`.
@@ -318,6 +351,27 @@ mod tests {
     }
 
     #[test]
+    fn the_mana_strip_is_read_under_the_fill() {
+        let mut im = scene([40, 40, 220], 100, 120, 80);
+        // a mana strip 3 px tall, 16 px under the fill top, 60% full
+        for y in 136..139 {
+            for x in 100..176 {
+                let i = (y * 400 + x) * 3;
+                im.data[i..i + 3].copy_from_slice(&[230, 160, 40]);
+            }
+        }
+        let b = found(&im);
+        assert_eq!(b.len(), 1);
+        assert!(
+            (b[0].mp.unwrap() - 76.0 / 126.0).abs() < 0.01,
+            "{:?}",
+            b[0].mp
+        );
+        // no strip: no mana
+        assert_eq!(found(&scene([40, 40, 220], 100, 120, 80))[0].mp, None);
+    }
+
+    #[test]
     fn a_coloured_strip_without_the_frame_is_no_bar() {
         let mut im = Image::filled(400, 300, 3, 90);
         for y in 100..112 {
@@ -346,6 +400,7 @@ mod tests {
             y: 0.0,
             cx: 0.0,
             hp: 1.0,
+            mp: None,
         };
         let mut p = Palette::default();
         assert_eq!(p.team(Fill::Green), Team::Me);
@@ -365,6 +420,7 @@ mod tests {
             y: 192.0,
             cx: 1307.0,
             hp: 1.0,
+            mp: None,
         }];
         // the 3:28 stack: our box (its yellow bar left out here), Nautilus, and a box between
         let boxes = [

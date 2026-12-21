@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { bracketState, bracketStyle, jungleMark, heatAt, campsAt, campMarks, castsAt, castFade, statsLine, playerAt, available, DEFAULT_LAYERS, LAYERS, RETIRED_LAYERS, loadLayers, OBJECT_GROUPS, objectsAt, visibleObjects, objectColor, objectLabel } from "./overlay.js"
+import { bracketState, bracketStyle, jungleMark, heatAt, badgeAt, campsAt, campMarks, castsAt, castFade, statsLine, playerAt, available, DEFAULT_LAYERS, LAYERS, RETIRED_LAYERS, loadLayers, OBJECT_GROUPS, objectsAt, visibleObjects, objectColor, objectLabel } from "./overlay.js"
 import { createLive, applyMessage, liveOverlay, ratesText } from "./live.js"
 
 const bar = [100, 50, 170, 56]
@@ -46,6 +46,17 @@ describe("jungle heat", () => {
     })
     it("heat spans draw no jungle mark", () => {
         expect(jungleMark(heat(10), 10.5)).toBe(null)
+    })
+})
+
+describe("lane badge", () => {
+    const badge = (t0) => ({ id: 2e9 + t0, t0, t1: t0 + 1, kind: "badge", badge: "2v3", text: "2v3: Lee Sin 25 s away, Ekko unseen", color: "#e5484d" })
+    it("the newest second covering t, held 1 s over a skipped read, and no jungle mark", () => {
+        const spans = [badge(10), badge(11)]
+        expect(badgeAt(spans, 11.5).t0).toBe(11)
+        expect(badgeAt(spans, 13.1)).toBe(null)
+        expect(heatAt(spans, 11.5)).toBe(null)
+        expect(jungleMark(badge(10), 10.5)).toBe(null)
     })
 })
 

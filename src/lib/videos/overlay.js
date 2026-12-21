@@ -511,6 +511,22 @@ export function heatAt(spans, t) {
     return best
 }
 
+// Lane badge (live; play to your jungler's position, src-tauri crates/live/src/jungle_badge.rs): "badge" spans in
+// the jungle list, one a game second while a badge is up: `badge` "cover" | "2v3", `text`, `color`.
+
+/**
+ * The badge span to show at `t`: the newest covering it, else one at most 1 s old (live reads can skip a second).
+ * @param {any[]} spans
+ * @param {number} t
+ */
+export function badgeAt(spans, t) {
+    let best = null
+    for (const s of spans ?? []) {
+        if (s?.kind === "badge" && s.t0 <= t && t < s.t1 + 1 && (!best || s.t0 > best.t0)) best = s
+    }
+    return best
+}
+
 // Jungle camps layer (live; Overseer's camp tracker, src-tauri application/jungle_camps_live.rs): "camps"
 // spans in the jungle list, one a second, with the enemy jungler's camps (`pos` source px, `text` "1:40" /
 // "up" / "up?", `alpha` = confidence), his likely place (`jungler`) and next targets (`next`, with p).

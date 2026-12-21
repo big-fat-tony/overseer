@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::jungle_badge::{BadgeSettings, LaneBadge};
 use super::jungle_track::Tracker;
 use super::minimap::{Calib, MmDet, CROP};
 
@@ -18,6 +19,9 @@ const HEAT_ID0: u64 = 1_000_000_000;
 /// the calm "missing" line after this long unseen (and from this game second when never seen)
 const UNSEEN_S: f64 = 45.0;
 const UNSEEN_FROM_GAME_S: f64 = 90.0;
+/// first id of the lane badge spans (one a second while a badge is up: {id, t0, t1, kind: "badge", badge:
+/// "cover" | "2v3", text, color}; jungle_badge.rs)
+const BADGE_ID0: u64 = 2_000_000_000;
 
 /// jungle.py's constants.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -118,6 +122,8 @@ pub struct JungleWatch {
     last_t: Option<f64>,
     /// the movement model + gank-risk trees (jungle_track.rs); None: the reach circle alone
     track: Option<Tracker>,
+    /// the lane badge (play to your jungler's position), with the movement model only
+    badge: Option<LaneBadge>,
     heat: Vec<Value>,
 }
 
@@ -154,6 +160,7 @@ impl JungleWatch {
             total_s: 0.0,
             last_t: None,
             track: None,
+            badge: None,
             heat: Vec::new(),
         }
     }
@@ -161,6 +168,7 @@ impl JungleWatch {
     /// The movement model takes over the warning (and the reach circle gives way to its heat map).
     pub fn with_track(mut self, track: Tracker) -> Self {
         self.track = Some(track);
+        self.badge = Some(LaneBadge::new(BadgeSettings::default()));
         self
     }
 
@@ -271,6 +279,17 @@ impl JungleWatch {
             let cell = r2(self.px_per_unit() * super::jungle_track::CELL_UNITS);
             self.heat.push(json!({"id": HEAT_ID0 + o.t.max(0.0) as u64, "t0": t0, "t1": r2(t0 + 1.0),
                                   "kind": "heat", "cells": cells, "cell": cell, "risk": r2(o.held), "warn": o.warn}));
+            if let Some(b) = self.badge.as_mut().and_then(|lb| lb.step(&o)) {
+                let ours = self
+                    .track
+                    .as_ref()
+                    .and_then(|tr| tr.my_jungler())
+                    .unwrap_or("Your jungler")
+                    .to_string();
+                self.heat.push(json!({"id": BADGE_ID0 + o.t.max(0.0) as u64, "t0": t0, "t1": r2(t0 + 1.0),
+                                      "kind": "badge", "badge": b.kind.name(), "color": b.kind.color(),
+                                      "text": b.text(&ours, &self.jungler)}));
+            }
         }
         let (kind, _) = self.state(t);
         let Some(kind) = kind else {

@@ -7,7 +7,7 @@
     import { onMount, onDestroy } from "svelte"
     import {
         unitsAt, spanAt, spansAt, pictureRect, toDisplay, ellipseToDisplay, ringStyle, abilityStyle, abilityIconUrl, TEAM_COLORS,
-        bracketStyle, bracketPaths, floatStyle, bracketState, jungleMark, heatAt, campsAt, campMarks, castsAt, castFade, statsLine, playerAt,
+        bracketStyle, bracketPaths, floatStyle, bracketState, jungleMark, heatAt, badgeAt, campsAt, campMarks, castsAt, castFade, statsLine, playerAt,
         objectsAt, visibleObjects, objectColor, objectLabel,
     } from "$lib/videos/overlay.js"
     import { pickSource } from "$lib/videos/live.js"
@@ -124,6 +124,7 @@
         if (layers.warnings) drawFlags(ctx, t, P, ui, rect)
         if (layers.jungle && cur.jungle) drawHeat(ctx, cur.jungle, t, P, rect)
         if (layers.jungle && cur.jungle) drawJungle(ctx, cur.jungle, t, P, ui, rect)
+        if (layers.jungle && cur.jungle) drawBadge(ctx, cur.jungle, t, ui, rect)
         if (layers.camps && cur.jungle) drawCamps(ctx, cur.jungle, t, P, ui)
         if (layers.hooks && cur.casts) drawCasts(ctx, cur.casts, units, t, P, ui, rect)
         if (layers.playerstats) drawStats(ctx, t, P, ui)
@@ -442,6 +443,30 @@
                 y += 34 * ui
             }
         }
+    }
+
+    /** Lane badge: "Jungle cover: <ours> N s" (green) or "2v3: <ours> N s away, <theirs> unseen" (red), a pill
+     *  centred near the top of the game */
+    function drawBadge(/** @type {CanvasRenderingContext2D} */ ctx, /** @type {any[]} */ spans, /** @type {number} */ t, /** @type {number} */ ui, /** @type {any} */ rect) {
+        const s = badgeAt(spans, t)
+        if (!s?.text) return
+        const px = 24 * ui
+        ctx.save()
+        ctx.font = `700 ${px}px sans-serif`
+        const w = ctx.measureText(s.text).width + 32 * ui
+        const h = px + 18 * ui
+        const x = rect.x + (rect.w - w) / 2
+        const y = rect.y + rect.h * 0.11
+        ctx.globalAlpha = 0.9
+        ctx.fillStyle = s.color ?? "#e5484d"
+        ctx.beginPath()
+        ctx.roundRect(x, y, w, h, 10 * ui)
+        ctx.fill()
+        ctx.globalAlpha = 1
+        ctx.textAlign = "center"
+        ctx.textBaseline = "middle"
+        text(ctx, s.text, x + w / 2, y + h / 2, "#ffffff", px)
+        ctx.restore()
     }
 
     /** Jungle camps: on the video's minimap, each of the enemy jungler's camps with its respawn timer

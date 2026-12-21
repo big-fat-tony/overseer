@@ -237,6 +237,12 @@ pub struct TrackOut {
     pub x: Vec<f64>,
     /// he is dead (players log)
     pub dead: bool,
+    /// the player, our frame (as if blue: bot lane's middle is x + y = 15000)
+    pub me: Pt,
+    /// walking distance (units) from the player to our jungler on the walkable mask; None: not on the minimap
+    pub my_jg_walk: Option<f64>,
+    /// seconds since the enemy jungler was last confirmed on the minimap (999: never)
+    pub sage: f64,
 }
 
 type Pt = (f64, f64);
@@ -353,6 +359,11 @@ impl Tracker {
         self.deaths.iter().any(|(a, b)| *a <= t && t < *b)
     }
 
+    /// Our jungler's Data Dragon id, when known.
+    pub fn my_jungler(&self) -> Option<&str> {
+        self.roles.my_jungler.as_deref()
+    }
+
     pub fn game_start(&self) -> f64 {
         self.game_start
     }
@@ -428,6 +439,72 @@ impl Tracker {
             self.last_tick = Some(to);
         }
         scored
+    }
+
+    /// Walking distance (units, world frame) between two points: 8-neighbour Dijkstra over the walkable cells,
+    /// from the walkable cell nearest each end (jgcover.py's geodesic, on this model's grid).
+    fn walk_dist(&self, a: Pt, b: Pt) -> Option<f64> {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        let n = self.m.n;
+        let cell = self.m.cell();
+        let ok = |i: usize| self.m.walk[i] > 0.0;
+        let nearest = |p: Pt| -> Option<usize> {
+            let (iy, ix) = self.ci(p);
+            if ok(iy * n + ix) {
+                return Some(iy * n + ix);
+            }
+            (0..n * n).filter(|&i| ok(i)).min_by(|&i, &j| {
+                let d = |k: usize| ((k / n) as f64 - iy as f64).hypot((k % n) as f64 - ix as f64);
+                d(i).total_cmp(&d(j))
+            })
+        };
+        let (s, g) = (nearest(a)?, nearest(b)?);
+        let mut dist = vec![f64::INFINITY; n * n];
+        let mut q = BinaryHeap::new();
+        dist[s] = 0.0;
+        q.push(Reverse((0u64, s)));
+        // the heap orders by the distance in micro-cells; the distances themselves stay exact
+        while let Some(Reverse((dk, i))) = q.pop() {
+            if i == g {
+                return Some(dist[g] * cell);
+            }
+            if dk > (dist[i] * 1e6).round() as u64 {
+                continue;
+            }
+            let d0 = dist[i];
+            let (y, x) = ((i / n) as i64, (i % n) as i64);
+            for (dy, dx) in [
+                (-1, -1),
+                (-1, 0),
+                (-1, 1),
+                (0, -1),
+                (0, 1),
+                (1, -1),
+                (1, 0),
+                (1, 1),
+            ] {
+                let (yy, xx) = (y + dy, x + dx);
+                if yy < 0 || xx < 0 || yy >= n as i64 || xx >= n as i64 {
+                    continue;
+                }
+                let j = yy as usize * n + xx as usize;
+                if !ok(j) {
+                    continue;
+                }
+                let nd = d0
+                    + if dy != 0 && dx != 0 {
+                        std::f64::consts::SQRT_2
+                    } else {
+                        1.0
+                    };
+                if nd < dist[j] {
+                    dist[j] = nd;
+                    q.push(Reverse(((nd * 1e6).round() as u64, j)));
+                }
+            }
+        }
+        None
     }
 
     fn cf(&self, p: Pt) -> Pt {
@@ -802,6 +879,11 @@ impl Tracker {
                 )
             })
             .collect();
+        let my_jg_walk = roles
+            .my_jungler
+            .as_ref()
+            .and_then(|x| held(&self.ally, x))
+            .and_then(|p| self.walk_dist(me, p));
         self.out = Some(TrackOut {
             t,
             risk,
@@ -810,6 +892,9 @@ impl Tracker {
             heat,
             x: feats,
             dead: self.dead(t),
+            me: a,
+            my_jg_walk,
+            sage,
         });
         true
     }
@@ -1077,6 +1162,30 @@ mod tests {
         assert!((m.predict(&[1.0]) - 1.0 / (1.0 + 1f64.exp())).abs() < 1e-12);
         assert!((m.predict(&[2.0]) - 1.0 / (1.0 + (-1f64).exp())).abs() < 1e-12);
         assert!(m.predict(&[f64::NAN]) < 0.5);
+    }
+
+    #[test]
+    fn walking_distance_goes_around_a_wall() {
+        // 4x4 cells of 3717.5 units; the second row is a wall but for its last cell
+        let mut m = tiny();
+        m.walk = vec![
+            1.0, 1.0, 1.0, 1.0, //
+            0.0, 0.0, 0.0, 1.0, //
+            1.0, 1.0, 1.0, 1.0, //
+            1.0, 1.0, 1.0, 1.0,
+        ];
+        let c = 14870.0 / 4.0;
+        let tr = Tracker::new(Arc::new(m), Roles::default(), 0.0);
+        let at = |ix: f64, iy: f64| ((ix + 0.5) * c, (iy + 0.5) * c);
+        // straight up is 2 cells; around the wall through its gap: 4 straight + 2 diagonal
+        let d = tr.walk_dist(at(0.0, 0.0), at(0.0, 2.0)).unwrap();
+        assert!(
+            (d - (4.0 + 2.0 * std::f64::consts::SQRT_2) * c).abs() < 1.0,
+            "{d}"
+        );
+        assert!((tr.walk_dist(at(0.0, 0.0), at(3.0, 0.0)).unwrap() - 3.0 * c).abs() < 1.0);
+        // a point on the wall starts from the nearest walkable cell
+        assert!(tr.walk_dist(at(1.0, 1.0), at(1.0, 0.0)).unwrap() < 1.0);
     }
 
     #[test]

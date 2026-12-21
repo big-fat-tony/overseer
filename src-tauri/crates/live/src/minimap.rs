@@ -97,7 +97,9 @@ impl Default for MinimapSettings {
     fn default() -> Self {
         Self {
             det_conf: 0.25,
-            det_iou: 0.5,
+            // 0.6, not detector.py's 0.5: two icons 12-18 px apart overlap their 40 px boxes past 0.5, and NMS kept
+            // one (held out per game, < 12 px apart: 67% -> 71% read, precision unchanged)
+            det_iou: 0.6,
             imgsz: 576,
             min_p: 0.2,
             min_conf: 0.4,
@@ -121,7 +123,16 @@ impl MinimapModels {
     pub fn in_tools(tools: &Path) -> Self {
         let mm = tools.join("minimap");
         Self {
-            icons: mm.join("runs/icons_all/weights/best.onnx"),
+            // icons_stack22: fine-tuned on 22 more games' stacked icons (overseer-training coach/jgcover_stacktrain.py;
+            // held out per game: all champions' recall 86.0% -> 88.6%, precision 98.3% -> 98.3%). Rollback: drop
+            // that line and icons_all (the 2-game model) is used again.
+            icons: [
+                mm.join("runs/icons_stack22/weights/best.onnx"),
+                mm.join("runs/icons_all/weights/best.onnx"),
+            ]
+            .into_iter()
+            .find(|p| p.exists())
+            .unwrap_or_else(|| mm.join("runs/icons_all/weights/best.onnx")),
             portraits: mm.join("runs/cls_8080396888.onnx"),
             calib: mm.join("calib.json"),
         }

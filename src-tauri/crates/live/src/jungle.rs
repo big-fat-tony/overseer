@@ -124,6 +124,8 @@ pub struct JungleWatch {
     track: Option<Tracker>,
     /// the lane badge (play to your jungler's position), with the movement model only
     badge: Option<LaneBadge>,
+    /// the wave reader's newest state, for the badge's "forward" (waves.rs)
+    wave: Option<super::waves::WaveNow>,
     heat: Vec<Value>,
 }
 
@@ -161,8 +163,15 @@ impl JungleWatch {
             last_t: None,
             track: None,
             badge: None,
+            wave: None,
             heat: Vec::new(),
         }
+    }
+
+    /// The badge reads the lane's wave from here.
+    pub fn with_wave(mut self, wave: super::waves::WaveNow) -> Self {
+        self.wave = Some(wave);
+        self
     }
 
     /// The movement model takes over the warning (and the reach circle gives way to its heat map).
@@ -279,7 +288,11 @@ impl JungleWatch {
             let cell = r2(self.px_per_unit() * super::jungle_track::CELL_UNITS);
             self.heat.push(json!({"id": HEAT_ID0 + o.t.max(0.0) as u64, "t0": t0, "t1": r2(t0 + 1.0),
                                   "kind": "heat", "cells": cells, "cell": cell, "risk": r2(o.held), "warn": o.warn}));
-            if let Some(b) = self.badge.as_mut().and_then(|lb| lb.step(&o)) {
+            let wave = self
+                .wave
+                .as_ref()
+                .and_then(|w| *w.lock().unwrap_or_else(|e| e.into_inner()));
+            if let Some(b) = self.badge.as_mut().and_then(|lb| lb.step(&o, wave)) {
                 let ours = self
                     .track
                     .as_ref()

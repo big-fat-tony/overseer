@@ -4,7 +4,9 @@
 //! - green "Jungle cover: <ours> N s": our jungler within `cover_s` of walking, or within `cover_approach_s` and
 //!   coming (`approach_units` closer than 3 s ago);
 //! - red "2v3: <ours> N s away, <theirs> unseen": ours over `exposed_s` away, the gank model's risk over `risk`, their jungler
-//!   not on the minimap for over `unseen_s` (and alive), and the player stands past the middle of bot lane;
+//!   not on the minimap for over `unseen_s` (and alive), and the lane forward: our wave pushing or crashing into
+//!   their tower (waves.rs, read within `wave_fresh_s`), or with waves fighting or unread, the player past bot
+//!   lane's middle;
 //! - nothing otherwise (a seen jungler is the jungle layer's own "near" warning).
 //!
 //! WTL: "if your jungler is near, it's not a 2v3" (Early game fundamentals: Win 2v2 survive); "if you can get
@@ -37,6 +39,8 @@ pub struct BadgeSettings {
     pub unseen_s: f64,
     /// x + y in our frame past which the player stands forward (bot lane's middle is 15000)
     pub forward: f64,
+    /// a wave state older than this (game s) is not used
+    pub wave_fresh_s: f64,
     pub rise_s: u32,
     pub hold_s: u32,
     pub fall_s: u32,
@@ -53,6 +57,7 @@ impl Default for BadgeSettings {
             risk: 0.15,
             unseen_s: 1.0,
             forward: 15000.0,
+            wave_fresh_s: 3.0,
             rise_s: 2,
             hold_s: 4,
             fall_s: 3,
@@ -124,7 +129,11 @@ impl LaneBadge {
     }
 
     /// The raw state of one model second.
-    fn raw(&mut self, o: &TrackOut) -> (Option<BadgeKind>, Option<f64>) {
+    fn raw(
+        &mut self,
+        o: &TrackOut,
+        wave: Option<(i64, usize)>,
+    ) -> (Option<BadgeKind>, Option<f64>) {
         let st = self.settings;
         while self
             .hist
@@ -146,17 +155,23 @@ impl LaneBadge {
         if e <= st.cover_s || (approach && e <= st.cover_approach_s) {
             return (Some(BadgeKind::Cover), eta);
         }
-        let forward = o.me.0 + o.me.1 > st.forward;
+        let spot = o.me.0 + o.me.1 > st.forward;
+        // waves.rs STATES: 0 crash_enemy, 2 push_ally = our wave forward; 1 crash_own, 3 push_enemy = back
+        let forward = match wave.filter(|(s, _)| (o.t - *s as f64).abs() <= st.wave_fresh_s) {
+            Some((_, 0 | 2)) => true,
+            Some((_, 1 | 3)) => false,
+            _ => spot,
+        };
         if e > st.exposed_s && o.held >= st.risk && !o.dead && o.sage > st.unseen_s && forward {
             return (Some(BadgeKind::TwoVThree), eta);
         }
         (None, eta)
     }
 
-    /// One model second in; the badge to show for it.
-    pub fn step(&mut self, o: &TrackOut) -> Option<Badge> {
+    /// One model second in, with the newest wave state (game s, waves::STATES index) if any; the badge to show.
+    pub fn step(&mut self, o: &TrackOut, wave: Option<(i64, usize)>) -> Option<Badge> {
         let st = self.settings;
-        let (r, eta) = self.raw(o);
+        let (r, eta) = self.raw(o, wave);
         if r == self.cand {
             self.cand_n += 1;
         } else {
@@ -212,19 +227,28 @@ mod tests {
     fn cover_shows_after_two_seconds_and_holds() {
         let mut b = LaneBadge::new(BadgeSettings::default());
         let fwd = (13000.0, 3000.0);
-        assert_eq!(b.step(&out(100.0, Some(2000.0), false, 999.0, fwd)), None);
+        assert_eq!(
+            b.step(&out(100.0, Some(2000.0), false, 999.0, fwd), None),
+            None
+        );
         let s = b
-            .step(&out(101.0, Some(2000.0), false, 999.0, fwd))
+            .step(&out(101.0, Some(2000.0), false, 999.0, fwd), None)
             .unwrap();
         assert_eq!(s.kind, BadgeKind::Cover);
         assert_eq!(s.text("Lee Sin", "Ekko"), "Jungle cover: Lee Sin 4 s");
         // he walks off: the badge stays for its hold, then goes after 3 s without cover
         for k in 0..3 {
             assert!(b
-                .step(&out(102.0 + k as f64, Some(12000.0), false, 999.0, fwd))
+                .step(
+                    &out(102.0 + k as f64, Some(12000.0), false, 999.0, fwd),
+                    None
+                )
                 .is_some());
         }
-        assert_eq!(b.step(&out(105.0, Some(12000.0), false, 999.0, fwd)), None);
+        assert_eq!(
+            b.step(&out(105.0, Some(12000.0), false, 999.0, fwd), None),
+            None
+        );
     }
 
     #[test]
@@ -234,23 +258,50 @@ mod tests {
         let back = (8000.0, 1000.0);
         for k in 0..4 {
             assert_eq!(
-                b.step(&out(200.0 + k as f64, Some(12000.0), true, 999.0, back)),
+                b.step(
+                    &out(200.0 + k as f64, Some(12000.0), true, 999.0, back),
+                    None
+                ),
                 None
             );
         }
         for k in 0..4 {
             assert_eq!(
-                b.step(&out(210.0 + k as f64, Some(12000.0), true, 0.5, fwd)),
+                b.step(&out(210.0 + k as f64, Some(12000.0), true, 0.5, fwd), None),
                 None
             );
         }
-        b.step(&out(220.0, Some(12000.0), true, 30.0, fwd));
-        let s = b.step(&out(221.0, Some(12000.0), true, 31.0, fwd)).unwrap();
+        b.step(&out(220.0, Some(12000.0), true, 30.0, fwd), None);
+        let s = b
+            .step(&out(221.0, Some(12000.0), true, 31.0, fwd), None)
+            .unwrap();
         assert_eq!(s.kind, BadgeKind::TwoVThree);
         assert_eq!(
             s.text("Lee Sin", "Ekko"),
             "2v3: Lee Sin 25 s away, Ekko unseen"
         );
+    }
+
+    #[test]
+    fn the_wave_decides_forward_when_read() {
+        let mut b = LaneBadge::new(BadgeSettings::default());
+        let back = (8000.0, 1000.0);
+        // the player stands back, but our wave pushes: red
+        b.step(&out(400.0, Some(12000.0), true, 30.0, back), Some((400, 2)));
+        let s = b.step(&out(401.0, Some(12000.0), true, 31.0, back), Some((401, 2)));
+        assert_eq!(s.map(|s| s.kind), Some(BadgeKind::TwoVThree));
+        // the player stands forward, but their wave pushes to us (a stale read is ignored)
+        let mut b = LaneBadge::new(BadgeSettings::default());
+        let fwd = (13000.0, 3000.0);
+        b.step(&out(500.0, Some(12000.0), true, 30.0, fwd), Some((500, 3)));
+        assert_eq!(
+            b.step(&out(501.0, Some(12000.0), true, 31.0, fwd), Some((501, 3))),
+            None
+        );
+        b.step(&out(510.0, Some(12000.0), true, 40.0, fwd), Some((501, 3)));
+        assert!(b
+            .step(&out(511.0, Some(12000.0), true, 41.0, fwd), Some((501, 3)))
+            .is_some());
     }
 
     #[test]
@@ -262,7 +313,7 @@ mod tests {
             .iter()
             .enumerate()
         {
-            last = b.step(&out(300.0 + k as f64, Some(*d), false, 999.0, fwd));
+            last = b.step(&out(300.0 + k as f64, Some(*d), false, 999.0, fwd), None);
         }
         // 5600 units = 11.5 s: not cover by distance alone, but he came 1400 closer in 3 s
         assert_eq!(last.map(|s| s.kind), Some(BadgeKind::Cover));

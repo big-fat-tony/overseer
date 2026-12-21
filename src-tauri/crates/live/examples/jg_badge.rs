@@ -52,7 +52,7 @@ fn main() -> anyhow::Result<()> {
             .collect();
         if tr.feed(t, &dets) {
             if let Some(o) = &tr.out {
-                let b = lb.step(o);
+                let b = lb.step(o, None);
                 writeln!(
                     out,
                     "{}",

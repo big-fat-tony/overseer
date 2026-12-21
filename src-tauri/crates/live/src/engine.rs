@@ -1156,6 +1156,9 @@ impl Analyzer {
                                 Err(e) => log::warn!("live overlay: jungle model: {e:#}"),
                             }
                         }
+                        if let Some(w) = &self.waves {
+                            watch = watch.with_wave(w.live.lock_or_recover().now());
+                        }
                         self.mm = Some(MinimapWorker::new(det, watch, self.rates.clone()));
                     }
                     Err(e) => log::warn!("live overlay: minimap detector: {e:#}"),

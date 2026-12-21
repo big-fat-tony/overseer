@@ -714,6 +714,9 @@ fn text_of(st: usize, na: i64, ne: i64) -> (String, &'static str) {
     (format!("{t} ({na} v {ne})"), c)
 }
 
+/// The newest smoothed wave state: (game second, index in STATES), for other layers (the lane badge).
+pub type WaveNow = std::sync::Arc<std::sync::Mutex<Option<(i64, usize)>>>;
+
 /// The live wave reader for one session.
 pub struct WaveLive {
     model: std::sync::Arc<WaveModel>,
@@ -733,6 +736,7 @@ pub struct WaveLive {
     open: Option<(usize, i64)>,
     next_id: i64,
     dirty: Vec<i64>,
+    now: WaveNow,
 }
 
 impl WaveLive {
@@ -754,7 +758,13 @@ impl WaveLive {
             open: None,
             next_id: 1,
             dirty: Vec::new(),
+            now: WaveNow::default(),
         }
+    }
+
+    /// The handle other layers read the newest state from.
+    pub fn now(&self) -> WaveNow {
+        self.now.clone()
     }
 
     /// For tests and the trainer's check: a known side.
@@ -940,6 +950,7 @@ impl WaveLive {
             p.iter_mut().zip(q).for_each(|(a, b)| *a += b);
         }
         let st = (0..p.len()).fold(0, |b, i| if p[i] > p[b] { i } else { b });
+        *self.now.lock().unwrap_or_else(|e| e.into_inner()) = Some((sec, st));
         let (na, ne) = self.counts.get(&sec).copied().unwrap_or((0, 0));
         let at = |s: i64| s as f64 + self.game_start;
         match self.open {

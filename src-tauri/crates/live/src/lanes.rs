@@ -18,7 +18,8 @@ use serde_json::Value;
 use super::abilities::LevelSource;
 use super::livecore::Lane;
 
-/// turn_model.py's level + HP + matchup fit (LOGO AUC 0.70 on his openings; p >= 0.62 won 79%).
+/// turn_model.py's level + HP + matchup fit on his all-ins and 28 other players' games (430 clean 2v2 all-ins).
+/// Each of his games held out in turn: AUC 0.665 on his 199 all-ins (0.653 trained on his alone), p >= 0.62 won 72%.
 #[derive(Clone, Copy, Debug)]
 pub struct TurnSettings {
     /// per level of the summed lane-level difference
@@ -46,10 +47,10 @@ pub struct TurnSettings {
 impl Default for TurnSettings {
     fn default() -> Self {
         Self {
-            w_level: 0.511,
-            w_hp: 0.736,
-            w_matchup: 0.197,
-            bias: 0.353,
+            w_level: 0.503,
+            w_hp: 0.437,
+            w_matchup: 0.230,
+            bias: 0.439,
             hi: 0.62,
             stale_s: 10.0,
             from_s: 90.0,

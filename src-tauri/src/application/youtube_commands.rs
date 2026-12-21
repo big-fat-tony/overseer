@@ -196,7 +196,7 @@ pub async fn youtube_rebuild_details(
 }
 
 /// Where a recording's review overlay lives: beside it, `<name>.overlay.json` (see
-/// tools/overlay/README.md for the format).
+/// docs/overlay-format.md for the format).
 fn overlay_path(recording: &std::path::Path) -> std::path::PathBuf {
     recording.with_extension("overlay.json")
 }

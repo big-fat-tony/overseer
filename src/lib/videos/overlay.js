@@ -1,4 +1,4 @@
-// The review overlay (format v1, see tools/overlay/README.md): what is drawn over a recording
+// The review overlay (format v1, see docs/overlay-format.md): what is drawn over a recording
 // while it plays, from per-frame data keyed by the recording's second. Pure helpers here; the
 // drawing is in ReviewOverlay.svelte.
 
@@ -399,7 +399,7 @@ export function abilityIconUrl(/** @type {string} */ version, /** @type {string}
     return version && image ? `https://ddragon.leagueoflegends.com/cdn/${version}/img/spell/${image}` : ""
 }
 
-// Last-hit brackets (tools/overlay/README.md, "Minion units"): `>` left and `<` right of an enemy
+// Last-hit brackets (docs/overlay-format.md, "Minion units"): `>` left and `<` right of an enemy
 // minion's health bar. Grey: next to last-hit; white: one auto kills it now; green: your last hit;
 // yellow: a support item's execute gave it to you; red: missed (a guess).
 export const BRACKET_COLORS = {

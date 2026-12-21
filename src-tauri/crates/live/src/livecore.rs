@@ -1395,6 +1395,8 @@ pub struct ChampLayer {
     pub turn: Option<crate::lanes::LaneTurn>,
     /// the lane triangle (spacing.rs); None without a full lane
     pub spacing: Option<crate::spacing::Spacing>,
+    /// the minimap detector's latest icons and their recording second (engine.rs sets it)
+    pub minimap: Option<(f64, Vec<crate::minimap::MmDet>)>,
 }
 
 impl ChampLayer {
@@ -1443,6 +1445,7 @@ impl ChampLayer {
             cast_dirty: false,
             turn: crate::lanes::LaneTurn::new(&g.lane),
             spacing: crate::spacing::Spacing::new(&g.lane),
+            minimap: None,
             g,
         }
     }
@@ -1707,7 +1710,25 @@ impl ChampLayer {
                     sp.mana.see(&d.name, mp, game_t);
                 }
             }
-            if let Some((kind, text)) = sp.flag(game_t, dets, &ab_states) {
+            // his support from the minimap (map units are ground units, same axes), when fresh
+            let mm_sup = self
+                .minimap
+                .as_ref()
+                .filter(|(tm, _)| (t - tm).abs() <= 0.5)
+                .and_then(|(_, icons)| {
+                    let n = |s: &str| crate::spacing::norm(s);
+                    let sup = self.g.lane.support.as_deref()?;
+                    let at = |c: &str| {
+                        icons
+                            .iter()
+                            .find(|m| n(&m.champion) == n(c))
+                            .map(|m| [m.x, m.y])
+                    };
+                    let (me, s) = (at(&self.g.lane.player)?, at(sup)?);
+                    let range = self.g.ranges.get(sup).copied().unwrap_or(DEFAULT_RANGE);
+                    Some(([s[0] - me[0], s[1] - me[1]], range))
+                });
+            if let Some((kind, text)) = sp.flag(game_t, dets, &ab_states, mm_sup) {
                 flags.push(flag(kind, text));
             }
         }

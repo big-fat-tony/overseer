@@ -37,7 +37,7 @@ pub const MANA_DROP: f32 = 0.03;
 /// reads further apart than this don't make a drop
 pub const MANA_GAP_S: f64 = 0.5;
 
-fn norm(s: &str) -> String {
+pub fn norm(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .flat_map(|c| c.to_lowercase())
@@ -334,6 +334,7 @@ impl Spacing {
         t: f64,
         dets: &[Champ],
         ab: &[(String, Vec<KeyState>)],
+        mm_sup: Option<([f64; 2], i64)>,
     ) -> Option<(&'static str, String)> {
         let c = self.cfg;
         let r = if t < c.from_s || t > c.until_s {
@@ -389,6 +390,21 @@ impl Spacing {
                         let mut s = s.clone();
                         s.ground = [p.ground[0] + rel[0], p.ground[1] + rel[1]];
                         s
+                    })
+                    // else where the minimap shows it (median ~50 units off on his recordings)
+                    .or_else(|| {
+                        let (rel, range) = mm_sup?;
+                        Some(Champ {
+                            id: -1,
+                            team: crate::hb::Team::Ally,
+                            bbox: [0.0; 4],
+                            feet: (0.0, 0.0),
+                            ground: [p.ground[0] + rel[0], p.ground[1] + rel[1]],
+                            name: self.lane.support.clone()?,
+                            sure: true,
+                            range,
+                            vel: None,
+                        })
                     }),
                 _ => None,
             };
@@ -584,16 +600,26 @@ mod tests {
             champ("Braum", Team::Ally, -500.0, 0.0, 125),
             champ("Caitlyn", Team::Enemy, 700.0, 0.0, 650),
         ];
-        assert_eq!(sp.flag(200.0, &d, &[]), None);
-        assert_eq!(sp.flag(200.5, &d, &[]), None);
+        assert_eq!(sp.flag(200.0, &d, &[], None), None);
+        assert_eq!(sp.flag(200.5, &d, &[], None), None);
         // Braum drops out of the detections: held where he was, relative to Ashe
-        let (kind, text) = sp.flag(200.8, &[d[0].clone(), d[2].clone()], &[]).unwrap();
+        let (kind, text) = sp
+            .flag(200.8, &[d[0].clone(), d[2].clone()], &[], None)
+            .unwrap();
         assert_eq!(kind, "spacing_alone");
         assert!(text.contains("Caitlyn") && text.contains("Braum"));
         // unseen past the hold: no call
-        assert_eq!(sp.flag(202.5, &[d[0].clone(), d[2].clone()], &[]), None);
+        assert_eq!(
+            sp.flag(202.5, &[d[0].clone(), d[2].clone()], &[], None),
+            None
+        );
+        // the minimap puts Braum 2000 units behind: support away, once it held
+        let (ac, mm) = ([d[0].clone(), d[2].clone()], Some(([-2000.0, 0.0], 125)));
+        assert_eq!(sp.flag(203.0, &ac, &[], mm), None);
+        let (kind, _) = sp.flag(203.8, &ac, &[], mm).unwrap();
+        assert_eq!(kind, "spacing_sup_away");
         // out of the lane phase: nothing
-        assert_eq!(sp.flag(900.0, &d, &[]), None);
+        assert_eq!(sp.flag(900.0, &d, &[], None), None);
     }
 
     #[test]

@@ -675,11 +675,17 @@ fn track_model(path: &Path) -> Result<Arc<TrackModel>> {
     Ok(m)
 }
 
+/// a minimap call's icons and its recording second
+type MmLatest = (f64, Vec<crate::minimap::MmDet>);
+
 /// The minimap detector on its own thread, skipped while busy (live.py's MM_POOL).
 struct MinimapWorker {
     tx: Sender<(f64, Image)>,
     busy: Arc<std::sync::atomic::AtomicBool>,
     watch: Arc<Mutex<JungleWatch>>,
+    /// the last call's icons and its recording second (the lane triangle places an unseen support
+    /// from them, spacing.rs)
+    latest: Arc<Mutex<Option<MmLatest>>>,
 }
 
 impl MinimapWorker {
@@ -688,7 +694,8 @@ impl MinimapWorker {
         let (tx, jobs) = channel::<(f64, Image)>();
         let busy = Arc::new(AtomicBool::new(false));
         let watch = Arc::new(Mutex::new(watch));
-        let (b, w) = (busy.clone(), watch.clone());
+        let latest = Arc::new(Mutex::new(None));
+        let (b, w, l) = (busy.clone(), watch.clone(), latest.clone());
         std::thread::Builder::new()
             .name("live-minimap".into())
             .spawn(move || {
@@ -704,7 +711,8 @@ impl MinimapWorker {
                                     let _ = writeln!(f, "{}", json!({"t": t, "icons": icons}));
                                 }
                             }
-                            w.lock_or_recover().feed(t, &d)
+                            w.lock_or_recover().feed(t, &d);
+                            *l.lock_or_recover() = Some((t, d));
                         }
                         Err(e) => log::warn!("live overlay: jungle: {e:#}"),
                     }
@@ -713,7 +721,12 @@ impl MinimapWorker {
                 }
             })
             .expect("minimap thread");
-        Self { tx, busy, watch }
+        Self {
+            tx,
+            busy,
+            watch,
+            latest,
+        }
     }
 }
 
@@ -1293,6 +1306,9 @@ impl Analyzer {
         let dets = self.champ.detections(i, &f, &boxes);
         self.hooks(t, &f, &dets);
         self.apply_casts()?;
+        if let Some(w) = &self.mm {
+            self.champ.minimap = w.latest.lock_or_recover().clone();
+        }
         let units = self.champ.finish(t, &f, &dets);
         let mut out = json!({"t": py_round(t, 3), "units": units});
         if models.objects.is_some() || models.objects_minimap.is_some() {

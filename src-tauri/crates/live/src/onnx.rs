@@ -135,12 +135,26 @@ fn build(path: &Path, dev: Device, threads: usize) -> Result<Session> {
             .map_err(|e| anyhow!("{e}"))?
             .with_execution_providers([ep::DirectML::default().build().error_on_failure()])
             .map_err(|e| anyhow!("{e}"))?,
+        // ort's builder turns on automatic device selection (MaxEfficiency), which on macOS
+        // always adds Core ML: the CPU device asks for the CPU, Core ML for its MLProgram format
         #[cfg(target_os = "macos")]
         Device::CoreMl => b
-            .with_execution_providers([ep::CoreML::default().build().error_on_failure()])
+            // on the GPU, and only for models with fixed input shapes (symbolic dims split the
+            // graph and make Core ML slower than the CPU); other models run on the CPU
+            .with_execution_providers([ep::CoreML::default()
+                .with_model_format(ep::coreml::ModelFormat::MLProgram)
+                .with_compute_units(ep::coreml::ComputeUnits::CPUAndGPU)
+                .with_static_input_shapes(true)
+                .build()
+                .error_on_failure()])
+            .map_err(|e| anyhow!("{e}"))?,
+        #[cfg(target_os = "macos")]
+        Device::Cpu => b
+            .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
             .map_err(|e| anyhow!("{e}"))?,
         #[cfg(not(windows))]
         Device::Cuda | Device::DirectMl => return Err(anyhow!("{} is Windows only", dev.name())),
+        #[cfg(not(target_os = "macos"))]
         Device::Cpu => b,
     };
     b.commit_from_file(path)

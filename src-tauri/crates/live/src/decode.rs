@@ -898,7 +898,8 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+// Media Foundation against ffmpeg: Windows only
+#[cfg(all(test, windows))]
 mod video_tests {
     use super::*;
 

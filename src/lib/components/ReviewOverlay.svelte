@@ -436,7 +436,7 @@
                     ctx.textBaseline = "alphabetic"
                 }
             }
-            const line = m.warn || (!m.pos && s.text ? s.text : "")
+            const line = m.warn || ((!m.pos || m.guess) && s.text ? s.text : "")
             if (line) {
                 text(ctx, m.warn ? line : `Jungle: ${line}`, rect.x + 20 * ui, y, m.color, 26 * ui)
                 y += 34 * ui

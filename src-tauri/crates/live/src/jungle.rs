@@ -15,6 +15,9 @@ use super::minimap::{Calib, MmDet, CROP};
 /// first id of the heat spans (one a second: {id, t0, t1, kind: "heat", cells: [[x, y, w]]}, source
 /// px, w = 1..100 relative to the likeliest cell)
 const HEAT_ID0: u64 = 1_000_000_000;
+/// the calm "missing" line after this long unseen (and from this game second when never seen)
+const UNSEEN_S: f64 = 45.0;
+const UNSEEN_FROM_GAME_S: f64 = 90.0;
 
 /// jungle.py's constants.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -56,6 +59,9 @@ pub enum Kind {
     Near,
     /// the movement model's warning while his last sighting is too old to show (pos = likeliest cell)
     Maybe,
+    /// no warning, but he has not been seen for a while: a calm line, not an alarm (the model
+    /// can't see fog ganks coming; WTL: infer him from where he isn't, play safe while he's missing)
+    Unseen,
 }
 
 impl Kind {
@@ -65,6 +71,7 @@ impl Kind {
             Kind::Could => "#ff8c00",
             Kind::Near => "#ff3c3c",
             Kind::Maybe => "#ff8c00",
+            Kind::Unseen => "#9ba3ae",
         }
     }
 }
@@ -182,12 +189,22 @@ impl JungleWatch {
     pub fn state(&self, t: f64) -> (Option<Kind>, Option<f64>) {
         let st = &self.settings;
         let Some((seen_t, sx, sy)) = self.seen else {
-            return (self.model(t).filter(|o| o.warn).map(|_| Kind::Maybe), None);
+            let k = self.model(t).and_then(|o| {
+                if o.warn {
+                    Some(Kind::Maybe)
+                } else {
+                    (o.t >= UNSEEN_FROM_GAME_S).then_some(Kind::Unseen)
+                }
+            });
+            return (k, None);
         };
         let age = t - seen_t;
         let model = self.model(t);
-        if age > st.show_s {
-            return (model.filter(|o| o.warn).map(|_| Kind::Maybe), None);
+        if age > st.show_s.min(UNSEEN_S) {
+            let k = model.map(|o| if o.warn { Kind::Maybe } else { Kind::Unseen });
+            if k.is_some() || age > st.show_s {
+                return (k, None);
+            }
         }
         let Some(me) = self.me.filter(|m| t - m.0 <= 5.0) else {
             return (Some(Kind::Seen), None);
@@ -260,7 +277,7 @@ impl JungleWatch {
             self.close(t);
             return;
         };
-        let guess = kind == Kind::Maybe;
+        let guess = matches!(kind, Kind::Maybe | Kind::Unseen);
         let (seen_t, sx, sy) = if guess {
             let o = self.model(t).expect("Maybe needs the model");
             let (x, y, _) = o.heat.first().copied().unwrap_or((0.0, 0.0, 0.0));
@@ -280,6 +297,7 @@ impl JungleWatch {
                 Kind::Near => Some(format!("{name} near")),
                 Kind::Could => Some(format!("{name} could be near")),
                 Kind::Maybe => Some(format!("{name} may be coming")),
+                Kind::Unseen => Some(format!("{name} missing, play safe")),
                 Kind::Seen => None,
             };
             self.nid += 1;
@@ -293,7 +311,7 @@ impl JungleWatch {
                 seen_t: r2(seen_t),
                 r0: (ring * st.start_r * ppu * 10.0).round_ties_even() / 10.0,
                 grow: r2(ring * st.reach_speed * ppu),
-                warn: kind != Kind::Seen,
+                warn: !matches!(kind, Kind::Seen | Kind::Unseen),
                 guess,
                 color: kind.color(),
                 text,
@@ -383,5 +401,45 @@ mod tests {
             Some("Ekko could be near")
         );
         assert!(w.warn_s > 0.0);
+    }
+
+    #[test]
+    fn with_the_model_a_long_unseen_jungler_gets_a_calm_line_not_a_warning() {
+        use crate::jungle_track::{Roles, TrackModel, Tracker};
+        let p = crate::engine::live_dir().join("assets/jgtrack_live.json");
+        let m = std::sync::Arc::new(TrackModel::load(&p).unwrap());
+        let roles = Roles {
+            me: "Ashe".into(),
+            jungler: "Ekko".into(),
+            ..Default::default()
+        };
+        let mut w = JungleWatch::new(
+            "Ekko",
+            "Ashe",
+            Calib::default(),
+            1.0,
+            JungleSettings::default(),
+        )
+        .with_track(Tracker::new(m, roles, 0.0));
+        // our team at our base side, theirs at theirs: we are blue; he is never seen
+        let (me, foe) = (
+            det("Ashe", "ally", 3000.0, 3000.0),
+            det("Ahri", "enemy", 12000.0, 12000.0),
+        );
+        let mut texts = Vec::new();
+        for i in 0..(200 * 5) {
+            let t = i as f64 * 0.2;
+            w.feed(t, &[me.clone(), foe.clone()]);
+            texts.extend(
+                w.flush()
+                    .into_iter()
+                    .filter_map(|s| s.text.map(|x| (s.warn, x))),
+            );
+        }
+        assert!(
+            texts.contains(&(false, "Ekko missing, play safe".to_string())),
+            "{texts:?}"
+        );
+        assert!(!w.flush_heat().is_empty());
     }
 }

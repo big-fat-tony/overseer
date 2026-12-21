@@ -1321,7 +1321,7 @@ pub struct ChampSetup {
     pub h: usize,
     pub src_h: usize,
     pub data: std::sync::Arc<AbilityData>,
-    /// tools/live/assets/tpl_stunned.png (None: no stun cue)
+    /// crates/live/assets/tpl_stunned.png (None: no stun cue)
     pub stun_template: Option<PathBuf>,
 }
 
@@ -2178,7 +2178,7 @@ mod parity {
             h,
             src_h: 1440,
             data: std::sync::Arc::new(AbilityData::built_in()),
-            stun_template: Some(repo().join("tools/live/assets/tpl_stunned.png")),
+            stun_template: Some(crate::engine::live_dir().join("assets/tpl_stunned.png")),
         });
         // the stun template as cv2 made it
         let tpl = &fx["tpl"];

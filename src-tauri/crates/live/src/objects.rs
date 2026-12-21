@@ -584,13 +584,13 @@ mod tests {
     /// The trial model from the Mac (tools/vision/models/dll_trial.onnx, champions by name on one
     /// game) on a frame of its own game: proves the plumbing, not accuracy.
     #[test]
-    #[ignore = "needs tools/vision/models/dll_trial.onnx and tools/live/testdata/dll_trial_frame.png"]
+    #[ignore = "needs tools/vision/models/dll_trial.onnx and tools/vision/testdata/dll_trial_frame.png"]
     fn the_trial_model_finds_samira_on_its_own_frame() {
         let tools = crate::engine::default_tools();
         let model = tools.join("vision/models/dll_trial.onnx");
         let mut det = ObjectDetector::load(&model, onnx::Prefer::Cpu, 2, 1280, 0.25).unwrap();
         assert_eq!(det.side.classes.len(), 112);
-        let png = tools.join("live/testdata/dll_trial_frame.png");
+        let png = tools.join("vision/testdata/dll_trial_frame.png");
         let img = crate::pan::read_png_bgr(&png).unwrap();
         let objs = det.detect(&img, 1.0).unwrap();
         eprintln!("{objs:?}");

@@ -129,7 +129,7 @@ fn read_json<T: serde::de::DeserializeOwned>(p: &Path) -> Result<T> {
 }
 
 impl OwnAttacks {
-    /// `tools`: the repo's tools folder (own_attacks/ and live/assets/ under it).
+    /// `tools`: the repo's tools folder (own_attacks/ under it); the digits are in the app's assets.
     pub fn load(tools: &Path) -> Result<Self> {
         let oa = tools.join("own_attacks");
         let m: ModelFile = read_json(&oa.join("attack_model.json"))?;
@@ -162,7 +162,11 @@ impl OwnAttacks {
         }
         let feats: Feats = read_json(&oa.join("ddragon").join("icon_feats.json"))?;
         let lv: Knn = read_json(&oa.join("level_tpl.json"))?;
-        let dg: Digits = read_json(&tools.join("live").join("assets").join("stat_digits.json"))?;
+        let dg: Digits = read_json(
+            &crate::engine::live_dir()
+                .join("assets")
+                .join("stat_digits.json"),
+        )?;
         Ok(Self {
             champions: m.champions,
             max_hp: m.minions.max_hp,

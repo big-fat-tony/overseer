@@ -46,13 +46,11 @@ const HOOK_WORKERS: usize = 2;
 const STATS_EVERY_S: f64 = 1.0;
 pub const TOOL: &str = "overseer (in-process)";
 
-/// What the session loads and how it runs. Defaults are live.py's; `tools/live/live.config.json`
-/// (optional) overrides any of them, paths relative to the tools folder.
+/// What the session loads and how it runs. `live.config.json` next to this crate (optional;
+/// `OVERSEER_LIVE_DIR` moves it) overrides any of the defaults, paths relative to the tools folder.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// "rust" (this module) or "python" (tools/live/live.py, the research service)
-    pub engine: String,
     pub tools: PathBuf,
     /// the champion detector: class names from its sidecar JSON or ONNX metadata, any of "self",
     /// "ally", "enemy" (a model without "self" finds our champion by its yellow health bar)
@@ -117,7 +115,16 @@ impl Default for Config {
     }
 }
 
-/// `OVERSEER_TOOLS_DIR`, else the tools folder of the source tree this app was built from.
+/// The app's own live files: `live.config.json` and `assets/` (digit, popup and stun templates,
+/// the minion-type table). `OVERSEER_LIVE_DIR`, else this crate's folder in the source tree.
+pub fn live_dir() -> PathBuf {
+    std::env::var_os("OVERSEER_LIVE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+}
+
+/// The training repo's folder with the models (overseer-training, at `tools/` in the source
+/// tree): `OVERSEER_TOOLS_DIR`, else the tools folder of the source tree this app was built from.
 pub fn default_tools() -> PathBuf {
     std::env::var_os("OVERSEER_TOOLS_DIR")
         .map(PathBuf::from)
@@ -137,10 +144,12 @@ impl Config {
             .iter()
             .flat_map(|c| [c.join("bin").join("x64"), c.join("bin")])
             .collect();
-        // cuDNN 9: the research venv's copy (torch) until one is installed system-wide
+        // cuDNN 9: CUDNN_PATH (a system-wide install), else the old research venv's copy (torch)
+        if let Some(c) = std::env::var_os("CUDNN_PATH").map(PathBuf::from) {
+            cuda_dirs.extend([c.join("bin").join("x64"), c.join("bin")]);
+        }
         cuda_dirs.push(tools.join("live/.venv/Lib/site-packages/torch/lib"));
         Self {
-            engine: "rust".into(),
             tools: tools.to_path_buf(),
             // newest first: v3 (yolo26s) and v2 (YOLO11n) on the one-stage labels of all 23
             // training games, then the first ally/enemy detector, then the old three-class one
@@ -167,8 +176,10 @@ impl Config {
             minimap_portraits: mm.portraits,
             minimap_calib: mm.calib,
             castdet_dir: vision.join("out/castdet"),
-            stun_template: tools.join("live/assets/tpl_stunned.png"),
-            ddragon_cache: tools.join("live/cache"),
+            stun_template: live_dir().join("assets/tpl_stunned.png"),
+            ddragon_cache: std::env::var_os("APPDATA")
+                .map(|a| PathBuf::from(a).join("bigfatlp.overseer").join("ddragon"))
+                .unwrap_or_else(|| std::env::temp_dir().join("overseer-ddragon")),
             db: std::env::var_os("APPDATA")
                 .map(|a| {
                     PathBuf::from(a)
@@ -200,13 +211,17 @@ impl Config {
         }
     }
 
-    /// The defaults with `tools/live/live.config.json` on top (relative paths from the tools folder).
+    /// The defaults with the app's `live.config.json` on top (relative paths from the tools folder).
     pub fn load(tools: &Path) -> Result<Self> {
+        Self::load_from(tools, &live_dir().join("live.config.json"))
+    }
+
+    /// The defaults with the config file at `path` on top (if it exists).
+    pub fn load_from(tools: &Path, path: &Path) -> Result<Self> {
         let base = serde_json::to_value(ConfigPaths::from(&Self::in_tools(tools)))?;
-        let path = tools.join("live").join("live.config.json");
         let mut v = base;
         if path.is_file() {
-            let over: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)
+            let over: Value = serde_json::from_str(&std::fs::read_to_string(path)?)
                 .with_context(|| format!("reading {}", path.display()))?;
             if let (Some(b), Some(o)) = (v.as_object_mut(), over.as_object()) {
                 for (k, x) in o {
@@ -251,7 +266,7 @@ struct ConfigPaths(Value);
 impl From<&Config> for ConfigPaths {
     fn from(c: &Config) -> Self {
         ConfigPaths(json!({
-            "engine": c.engine, "tools": c.tools, "champions_model": c.champions_model, "champions_fallback": c.champions_fallback, "identity_model": c.identity_model, "names_model": c.names_model, "camera": c.camera,
+            "tools": c.tools, "champions_model": c.champions_model, "champions_fallback": c.champions_fallback, "identity_model": c.identity_model, "names_model": c.names_model, "camera": c.camera,
             "minimap_icons": c.minimap_icons, "minimap_portraits": c.minimap_portraits,
             "minimap_calib": c.minimap_calib, "castdet_dir": c.castdet_dir,
             "stun_template": c.stun_template, "ddragon_cache": c.ddragon_cache, "db": c.db,
@@ -1757,17 +1772,18 @@ mod parity {
     #[test]
     fn the_object_detector_is_off_until_the_config_names_one() {
         let dir = std::env::temp_dir().join(format!("overseer-objcfg-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("live")).unwrap();
-        let off = Config::load(&dir).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("live.config.json");
+        let off = Config::load_from(&dir, &file).unwrap();
         assert!(off.objects_model.as_os_str().is_empty());
         assert!(off.objects_minimap_model.as_os_str().is_empty());
         assert!(!off.objects_replace_champions);
         std::fs::write(
-            dir.join("live/live.config.json"),
+            &file,
             r#"{"objects_model": "vision/models/dll_objects.onnx", "objects_replace_champions": true, "objects_every": 2}"#,
         )
         .unwrap();
-        let on = Config::load(&dir).unwrap();
+        let on = Config::load_from(&dir, &file).unwrap();
         assert_eq!(on.objects_model, dir.join("vision/models/dll_objects.onnx"));
         assert!(on.objects_replace_champions);
         assert_eq!(on.objects_every, 2);

@@ -327,7 +327,7 @@ struct PopTemplate {
     glyph: Vec<f32>,
 }
 
-/// Popup glyph templates (tools/live/assets/pop_templates.json): (char, 12x18 mask).
+/// Popup glyph templates (crates/live/assets/pop_templates.json): (char, 12x18 mask).
 pub struct PopTemplates(Vec<(char, Vec<f32>)>);
 
 impl PopTemplates {
@@ -618,7 +618,7 @@ pub struct MinionAssets {
 impl MinionAssets {
     /// `tools`: the repo's tools folder. The type kNN is optional (a missing file leaves types out).
     pub fn load(tools: &Path, set: &MinionSettings) -> Result<Self> {
-        let assets = tools.join("live").join("assets");
+        let assets = crate::engine::live_dir().join("assets");
         let types = match TypeModel::load(&assets.join("minion_types.json"), set.knn_k) {
             Ok(t) => Some(t),
             Err(e) => {

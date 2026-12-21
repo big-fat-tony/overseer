@@ -108,7 +108,7 @@ struct KnnFile {
     y: Vec<usize>,
 }
 
-/// The type kNN (tools/live/assets/minion_types.json, from minion_types.npz).
+/// The type kNN (crates/live/assets/minion_types.json, from minion_types.npz).
 pub struct TypeModel {
     x: Vec<Vec<f32>>,
     y: Vec<usize>,

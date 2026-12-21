@@ -435,7 +435,7 @@ pub struct StunLabel {
 }
 
 impl StunLabel {
-    /// Loads tools/live/assets/tpl_stunned.png (1440p) scaled for an analysed height `h`.
+    /// Loads assets/tpl_stunned.png (1440p) scaled for an analysed height `h`.
     pub fn load(path: &Path, h: usize) -> Result<Self> {
         let s = h as f64 / 1440.0;
         let tpl = grey_cv(&read_png_bgr(path)?);

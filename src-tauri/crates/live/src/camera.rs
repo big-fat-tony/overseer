@@ -20,6 +20,10 @@ pub struct Camera {
     pub feet_offset_1440p: (f64, f64),
     /// how much bigger than the attack range the game draws the range ring
     pub ring_radius_extra: f64,
+    /// the ring in ground units is (range + extra) * ring_scale: the game's indicator was fitted at
+    /// one px/unit (k_px_per_unit_1440p), ground positions at another (ground_k_px_per_unit_1440p,
+    /// fitted to replay positions); the scale keeps the ring where the game draws it
+    pub ring_scale: f64,
 }
 
 impl Camera {
@@ -36,6 +40,7 @@ impl Camera {
             d: f / k,
             feet_offset_1440p: (0.0, -30.0),
             ring_radius_extra: 0.0,
+            ring_scale: 1.0,
         }
     }
 
@@ -46,13 +51,10 @@ impl Camera {
         let p: serde_json::Value = serde_json::from_str(&text)?;
         let num =
             |k: &str| -> Result<f64> { p[k].as_f64().with_context(|| format!("camera: no {k}")) };
-        let mut cam = Self::new(
-            w,
-            h,
-            num("k_px_per_unit_1440p")?,
-            num("pitch_deg")?,
-            num("vfov_deg")?,
-        );
+        let k_ring = num("k_px_per_unit_1440p")?;
+        let k = p["ground_k_px_per_unit_1440p"].as_f64().unwrap_or(k_ring);
+        let mut cam = Self::new(w, h, k, num("pitch_deg")?, num("vfov_deg")?);
+        cam.ring_scale = k_ring / k;
         if let Some(a) = p["feet_offset_1440p"].as_array() {
             cam.feet_offset_1440p = (a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(-30.0));
         }
@@ -104,7 +106,7 @@ impl Camera {
 
     /// Radius (units) of the ring the game draws for this attack range.
     pub fn ring_radius(&self, attack_range: f64) -> f64 {
-        attack_range + self.ring_radius_extra
+        (attack_range + self.ring_radius_extra) * self.ring_scale
     }
 }
 
@@ -126,7 +128,9 @@ mod tests {
         let p =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/vision/camera_calib.json");
         let cam = Camera::load(&p, 1920.0, 1080.0).unwrap();
-        assert_eq!(cam.ring_radius(600.0), 665.0);
+        // ground at the replay-fitted px/unit, rings as the game's indicator was fitted
+        let k_ring = 0.8713 * 1080.0 / 1440.0;
+        assert!((cam.ring_radius(600.0) * cam.k - 665.0 * k_ring).abs() < 1e-6);
         assert_eq!(cam.feet_offset_1440p, (-10.5, -30.2));
     }
 }

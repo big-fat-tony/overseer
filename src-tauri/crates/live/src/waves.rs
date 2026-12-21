@@ -348,10 +348,24 @@ pub fn camera(c: &Image) -> Option<(f64, f64)> {
                 top = Some(f);
             } else if f <= EDGE && l > f + 2 {
                 top = Some(l - BOX_H);
-            } else if f > MM_S - BOX_H {
-                top = Some(f);
-            } else if l < BOX_H {
-                top = Some(l - BOX_H);
+            } else {
+                // one edge line: the rectangle's sides run below it (its top) or above it (its
+                // bottom); the clipped side is not drawn, so the extent says which edge it is
+                let n = |y0: i64, y1: i64| -> usize {
+                    (y0.max(0)..y1.min(h as i64))
+                        .map(|y| {
+                            wm[y as usize * w..(y as usize + 1) * w]
+                                .iter()
+                                .filter(|&&b| b)
+                                .count()
+                        })
+                        .sum()
+                };
+                top = Some(if n(f + 3, f + 20) >= n(f - 19, f - 2) {
+                    f
+                } else {
+                    f - BOX_H
+                });
             }
         }
     }
@@ -382,14 +396,22 @@ pub fn camera(c: &Image) -> Option<(f64, f64)> {
         .find(|&cc| cols.iter().any(|&c2| (c2 - cc - BOX_W).abs() <= 2));
     if left.is_none() {
         if let (Some(&f), Some(&l)) = (cols.first(), cols.last()) {
-            left = Some(if l >= MM_S - EDGE {
+            left = Some(if l >= MM_S - EDGE && f < l - 2 {
                 f
-            } else if f <= EDGE {
+            } else if f <= EDGE && l > f + 2 {
                 l - BOX_W
-            } else if f < MM_S - BOX_W {
-                f
             } else {
-                l - BOX_W
+                // one side line: the top / bottom edges run right of it (its left side) or left
+                let n = |x0: i64, x1: i64| -> usize {
+                    (x0.max(0)..x1.min(w as i64))
+                        .map(|x| (b0..b1).filter(|&y| wm[y * w + x as usize]).count())
+                        .sum()
+                };
+                if n(f + 3, f + 20) >= n(f - 19, f - 2) {
+                    f
+                } else {
+                    f - BOX_W
+                }
             });
         }
     }
@@ -1149,6 +1171,16 @@ mod tests {
             (x - ex).abs() < 1.0 && (z - ez).abs() < 1.0,
             "{x} {z} vs {ex} {ez}"
         );
+        // clipped on the right with the clipped side not drawn, the left side past 560 - 138:
+        // the top and bottom edges run right of it, so it is the left side
+        let mut c = Image::filled(560, 560, 3, 40);
+        rect(&mut c, 430, 345, 537, 421);
+        for y in 345..=421 {
+            let i = (y * 560 + 537) * 3;
+            c.data[i..i + 3].copy_from_slice(&[40, 40, 40]);
+        }
+        let (x, _) = camera(&c).unwrap();
+        assert!((x - centre(430.0, 345.0).0).abs() < 1.0, "{x}");
         // clipped at the top: the bottom edge is real
         let mut c = Image::filled(560, 560, 3, 40);
         rect(&mut c, 300, 22, 438, 60);

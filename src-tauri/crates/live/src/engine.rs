@@ -963,6 +963,7 @@ impl Analyzer {
             ranges: ranges.clone(),
             resources,
             icons,
+            mana_costs: lc::mana_costs(&champs, &champions),
             fps: cfg.fps,
             w,
             h,

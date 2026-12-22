@@ -98,11 +98,67 @@ pub fn rank_at(key: &str, t: f64) -> usize {
     }
 }
 
-/// Mana reads per champion, and the casts they show.
+/// drops read this share of cost / max mana at the median (coach/mana_split.py, all 25 games)
+pub const MANA_SCALE: f64 = 0.91;
+
+/// A champion's mana from Data Dragon: base, growth per level, and Q/W/E/R costs per rank.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ManaCost {
+    pub mp: f64,
+    pub per_level: f64,
+    pub costs: Vec<Vec<f64>>,
+}
+
+impl ManaCost {
+    /// From a championFull.json entry; None unless the champion uses mana.
+    pub fn from_ddragon(c: &Value) -> Option<Self> {
+        if c["partype"].as_str() != Some("Mana") {
+            return None;
+        }
+        let costs: Vec<Vec<f64>> = c["spells"]
+            .as_array()?
+            .iter()
+            .map(|s| {
+                s["cost"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(Value::as_f64).collect())
+                    .unwrap_or_default()
+            })
+            .collect();
+        (costs.len() == 4).then(|| Self {
+            mp: c["stats"]["mp"].as_f64().unwrap_or(0.0),
+            per_level: c["stats"]["mpperlevel"].as_f64().unwrap_or(0.0),
+            costs,
+        })
+    }
+
+    /// Max mana at game second `t`, the level a support has then (mana_split.level_at; the
+    /// replays carry no levels): 1 + 0.62 a minute.
+    pub fn max_at(&self, t: f64) -> f64 {
+        let lv = (1.0 + t / 60.0 * 0.62).floor().clamp(1.0, 18.0);
+        self.mp + self.per_level * (lv - 1.0) * (0.7025 + 0.0175 * (lv - 1.0))
+    }
+
+    /// The slot whose cost / max mana is nearest a drop of `size` (a share of the bar) at `t`.
+    pub fn slot_of(&self, t: f64, size: f32) -> Option<&'static str> {
+        let mx = self.max_at(t);
+        ["Q", "W", "E", "R"]
+            .into_iter()
+            .zip(&self.costs)
+            .filter_map(|(k, c)| {
+                let cost = *c.get(rank_at(k, t).min(c.len()).checked_sub(1)?)?;
+                (cost > 0.0).then(|| (k, (MANA_SCALE * cost / mx - size as f64).abs()))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(k, _)| k)
+    }
+}
+
+/// Mana reads per champion, and the casts they show (game second, drop size).
 #[derive(Default, Debug)]
 pub struct ManaCasts {
     reads: HashMap<String, Vec<(f64, f32)>>,
-    casts: HashMap<String, Vec<f64>>,
+    casts: HashMap<String, Vec<(f64, f32)>>,
 }
 
 impl ManaCasts {
@@ -120,8 +176,8 @@ impl ManaCasts {
                 && m2 - m0 <= -MANA_DROP
             {
                 let c = self.casts.entry(champ.to_string()).or_default();
-                if c.last() != Some(&t1) {
-                    c.push(t1);
+                if c.last().map(|x| x.0) != Some(t1) {
+                    c.push((t1, m0 - m1.min(m2)));
                 }
             }
         }
@@ -129,18 +185,28 @@ impl ManaCasts {
 
     /// the last cast seen at or before `t`
     pub fn last(&self, champ: &str, t: f64) -> Option<f64> {
-        self.casts
-            .get(champ)
-            .and_then(|c| c.iter().rev().find(|&&x| x <= t).copied())
+        self.last_where(champ, t, |_, _| true)
+    }
+
+    /// the last cast at or before `t` that `keep(t, size)` accepts
+    pub fn last_where(&self, champ: &str, t: f64, keep: impl Fn(f64, f32) -> bool) -> Option<f64> {
+        self.casts.get(champ).and_then(|c| {
+            c.iter()
+                .rev()
+                .find(|&&(x, size)| x <= t && keep(x, size))
+                .map(|x| x.0)
+        })
     }
 }
 
 /// Key-ability reach per champion: abilities.rs's tracked states where it has the champion, else
-/// the threat table with the longest spell down after a mana-drop cast.
+/// the threat table with the longest spell down after a mana-drop cast (one whose size says it
+/// was that spell, when the champion's mana costs are known).
 pub struct Spells<'a> {
     pub ab: &'a [(String, Vec<KeyState>)],
     pub table: &'a HashMap<String, Vec<Threat>>,
     pub mana: &'a ManaCasts,
+    pub costs: &'a HashMap<String, ManaCost>,
     pub t: f64,
 }
 
@@ -156,7 +222,12 @@ impl Spells<'_> {
             .iter()
             .max_by(|a, b| a.range.total_cmp(&b.range))
             .expect("not empty");
-        let down = self.mana.last(name, self.t).is_some_and(|c| {
+        let cost = self.costs.get(name);
+        let was_it = |t: f64, size: f32| {
+            cost.and_then(|c| c.slot_of(t, size))
+                .is_none_or(|k| k == longest.key)
+        };
+        let down = self.mana.last_where(name, self.t, was_it).is_some_and(|c| {
             let r = rank_at(&longest.key, c).min(longest.cooldowns.len());
             self.t - c < longest.cooldowns[r - 1]
         });
@@ -312,6 +383,8 @@ pub struct Spacing {
     run: Option<(State, f64)>,
     table: HashMap<String, Vec<Threat>>,
     pub mana: ManaCasts,
+    /// the laners' mana costs (Data Dragon), by champion name; empty: every drop is the threat spell
+    pub costs: HashMap<String, ManaCost>,
     /// his support when last seen, its position relative to him, and the game second
     last_sup: Option<(Champ, [f64; 2], f64)>,
 }
@@ -332,6 +405,7 @@ impl Spacing {
             run: None,
             table: threats(),
             mana: ManaCasts::default(),
+            costs: HashMap::new(),
             last_sup: None,
         })
     }
@@ -359,6 +433,7 @@ impl Spacing {
                 ab,
                 table: &self.table,
                 mana: &self.mana,
+                costs: &self.costs,
                 t,
             };
             if std::env::var_os("SPACING_DEBUG").is_some() {
@@ -527,11 +602,12 @@ mod tests {
 
     /// read with abilities.rs states `ab` only (no threat table, no mana)
     fn rd(d: &[Champ], ab: &[(String, Vec<KeyState>)]) -> Option<Read> {
-        let (table, mana) = (HashMap::new(), ManaCasts::default());
+        let (table, mana, costs) = (HashMap::new(), ManaCasts::default(), HashMap::new());
         let sp = Spells {
             ab,
             table: &table,
             mana: &mana,
+            costs: &costs,
             t: 200.0,
         };
         read(d, &lane(), &sp, &cfg(), None)
@@ -543,6 +619,7 @@ mod tests {
         assert_eq!(table.len(), 39);
         let lux = &table["lux"];
         assert!(lux.iter().any(|t| t.key == "Q" && t.range == 1175.0));
+        let costs = HashMap::new();
         let mut mana = ManaCasts::default();
         // a drop that springs back is no cast; one that holds is
         for (t, m) in [(100.0, 0.8), (100.2, 0.7), (100.4, 0.8)] {
@@ -558,6 +635,7 @@ mod tests {
                 ab: &[],
                 table: &table,
                 mana: &mana,
+                costs: &costs,
                 t,
             }
             .reach("Lux")
@@ -572,9 +650,49 @@ mod tests {
             ab: &ab,
             table: &table,
             mana: &mana,
+            costs: &costs,
             t: 150.0,
         };
         assert_eq!(sp2.reach("Lux"), 0.0);
+    }
+
+    #[test]
+    fn a_drops_size_says_which_spell_it_was() {
+        // Data Dragon 16.24.1 Lux: 440 mana + 23.5 a level; Q 50, W 60-80, E 70-110
+        let lux = ManaCost::from_ddragon(&serde_json::json!({
+            "partype": "Mana", "stats": {"mp": 440.0, "mpperlevel": 23.5},
+            "spells": [{"cost": [50, 50, 50, 50, 50]}, {"cost": [60, 65, 70, 75, 80]},
+                       {"cost": [70, 80, 90, 100, 110]}, {"cost": [100, 100, 100]}]
+        }))
+        .unwrap();
+        assert!(ManaCost::from_ddragon(&serde_json::json!({"partype": "Energy"})).is_none());
+        // minute 2: level 2, 440 + 23.5 * 0.72 = 456.9 max; Q reads 0.91 * 50 / 456.9 = 0.0996
+        assert!((lux.max_at(120.0) - 456.92).abs() < 0.01);
+        assert_eq!(lux.slot_of(120.0, 0.10), Some("Q"));
+        assert_eq!(lux.slot_of(120.0, 0.14), Some("E"));
+        assert_eq!(lux.slot_of(120.0, 0.20), Some("R"));
+        // a Lux E-sized drop leaves Q (the longest threat spell) up; a Q-sized one puts it down
+        let table = threats();
+        let costs = HashMap::from([("Lux".to_string(), lux)]);
+        let mut mana = ManaCasts::default();
+        for (t, m) in [(200.0, 0.8), (200.2, 0.66), (200.4, 0.66)] {
+            mana.see("Lux", m, t);
+        }
+        let sp = |mana: &ManaCasts| {
+            Spells {
+                ab: &[],
+                table: &table,
+                mana,
+                costs: &costs,
+                t: 205.0,
+            }
+            .reach("Lux")
+        };
+        assert_eq!(sp(&mana), 1175.0 + HITBOX);
+        for (t, m) in [(203.0, 0.66), (203.2, 0.56), (203.4, 0.56)] {
+            mana.see("Lux", m, t);
+        }
+        assert_eq!(sp(&mana), 1100.0 + HITBOX);
     }
 
     #[test]

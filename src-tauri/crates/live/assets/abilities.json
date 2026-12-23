@@ -1,0 +1,124 @@
+{
+ "_note": "Key abilities to track per champion. cooldowns are base seconds per rank, range in game units. Only Thresh Q is used and checked so far; the other rows are patch values to re-check before use.",
+ "key_abilities": {
+  "Thresh": [
+   {
+    "key": "Q",
+    "name": "Death Sentence",
+    "cooldowns": [
+     19,
+     16.5,
+     14,
+     11.5,
+     9
+    ],
+    "range": 1040,
+    "_source": "cooldowns: Data Dragon 16.24.1; range 1040 as briefed (Data Dragon lists 1075)"
+   }
+  ],
+  "Lux": [
+   {
+    "key": "Q",
+    "name": "Light Binding",
+    "cooldowns": [
+     11,
+     10.5,
+     10,
+     9.5,
+     9
+    ],
+    "range": 1240
+   },
+   {
+    "key": "E",
+    "name": "Lucent Singularity",
+    "cooldowns": [
+     10,
+     9.5,
+     9,
+     8.5,
+     8
+    ],
+    "range": 1100
+   }
+  ],
+  "Leona": [
+   {
+    "key": "E",
+    "name": "Zenith Blade",
+    "cooldowns": [
+     12,
+     10.5,
+     9,
+     7.5,
+     6
+    ],
+    "range": 900
+   }
+  ],
+  "Blitzcrank": [
+   {
+    "key": "Q",
+    "name": "Rocket Grab",
+    "cooldowns": [
+     20,
+     19,
+     18,
+     17,
+     16
+    ],
+    "range": 1079
+   }
+  ],
+  "Nautilus": [
+   {
+    "key": "Q",
+    "name": "Dredge Line",
+    "cooldowns": [
+     14,
+     13,
+     12,
+     11,
+     10
+    ],
+    "range": 1122
+   }
+  ],
+  "Morgana": [
+   {
+    "key": "Q",
+    "name": "Dark Binding",
+    "cooldowns": [
+     10,
+     10,
+     10,
+     10,
+     10
+    ],
+    "range": 1300
+   }
+  ]
+ },
+ "_skill_orders_note": "Overseer's shape: start = skills at levels 1-3, max = order to max basic abilities. R at 6/11/16.",
+ "skill_orders": {
+  "Thresh": {
+   "start": [
+    "E",
+    "Q",
+    "W"
+   ],
+   "max": [
+    "Q",
+    "E",
+    "W"
+   ],
+   "source": "WTL Thresh guide"
+  }
+ },
+ "_item_haste_note": "Ability haste of the items bought in game 8080358014 (others in that game carry none).",
+ "item_haste": {
+  "3110": 20
+ },
+ "assume_key_learned_early": true,
+ "_assume_key_learned_early": "Default for enemy key abilities: until a cast is seen, treat them as learned as early as possible (basic level 1, R level 6); cooldown rank from the usual order, min 1. Override per champion with key_abilities.<Champ>[i].assume_learned_early."
+}

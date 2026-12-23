@@ -1,6 +1,6 @@
 //! Enemy key-ability cooldowns as the player could know them (tools/vision/src/abilities.py:
 //! skill orders, SkillKnowledge, KeyAbility) and the overlay's ability states
-//! (tools/overlay/convert.py `ability_state`). The data is tools/vision/src/abilities.json.
+//! (tools/overlay/convert.py `ability_state`). The data is assets/abilities.json, a copy of tools/vision/src/abilities.json.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 /// abilities.json as built in; `AbilityData::load` reads a newer file.
-const BUILT_IN: &str = include_str!("../../../../tools/vision/src/abilities.json");
+const BUILT_IN: &str = include_str!("../assets/abilities.json");
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct KeyAbilityData {

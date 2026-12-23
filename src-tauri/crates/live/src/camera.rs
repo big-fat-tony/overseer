@@ -125,8 +125,7 @@ mod tests {
 
     #[test]
     fn the_calibration_file_loads() {
-        let p =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/vision/camera_calib.json");
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/camera_calib.json");
         let cam = Camera::load(&p, 1920.0, 1080.0).unwrap();
         // ground at the replay-fitted px/unit, rings as the game's indicator was fitted
         let k_ring = 0.8713 * 1080.0 / 1440.0;

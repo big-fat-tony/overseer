@@ -1,0 +1,125 @@
+{
+ "k_px_per_unit_1440p": 0.8713,
+ "ground_k_px_per_unit_1440p": 0.91,
+ "ground_k_method": "px/unit for ground positions, fitted to replay positions (coach-spacing, 2026-12-21): health-bar feet of other champions relative to his own, against the replay's relative positions, 26,370 matches in 24 games came out 3.5% long at 0.8713 (best scale 1.035; 23 of 24 games 1.02-1.06). A sweep over 6 games: median position error 42 -> 31 units at 0.91 (0.89: 34, 0.90: 30, 0.92: 33); on the 18 other games triangle-state agreement with the replay 69.3% -> 73.1%. k_px_per_unit_1440p stays the indicator fit and sizes the rings (ring_scale = k / ground_k), so rings draw as before.",
+ "pitch_deg": 56.004,
+ "vfov_deg": 39.935,
+ "ring_radius_extra": 65,
+ "feet_offset_1440p": [
+  -10.5,
+  -30.2
+ ],
+ "method": "fit to League's own attack-range indicator (A held) in 898 frames of 2026-12-18_17-03 Ashe.mp4 (tools/vision/src/ring_scan.py, ring_fit.py, calib_indicator.py); the indicator is a ground circle of attack range + own gameplay radius (600+65); RMS 1.51 px. feet = box bottom-centre + feet_offset_1440p * h/1440. Ring radius = range + ring_radius_extra so the overlay matches the game's indicator. If the indicator were the bare 600: k 0.9657, pitch 56.00, vfov 39.93.",
+ "previous": {
+  "k_px_per_unit_1440p": 0.93,
+  "pitch_deg": 55.0,
+  "vfov_deg": 35.0,
+  "feet_offset_1440p": [
+   0,
+   -30
+  ],
+  "ring_radius_extra": 0
+ },
+ "summary": {
+  "frames_used": 898,
+  "frames_dropped_as_outliers": [
+   11593,
+   11898,
+   12002,
+   12092,
+   18972,
+   20564,
+   24460,
+   25138,
+   26032,
+   26077,
+   29673,
+   29674,
+   29842,
+   30006,
+   30007,
+   31242,
+   31367,
+   31368,
+   31384,
+   31385,
+   31386,
+   31387,
+   31388,
+   31401,
+   31402,
+   31403,
+   31404,
+   31405,
+   31420,
+   31421,
+   31422,
+   31423,
+   31424,
+   31440,
+   31441,
+   31442,
+   31443,
+   31460,
+   31461,
+   31462,
+   31463,
+   31464,
+   31481,
+   31482,
+   31483,
+   31484,
+   31485,
+   31546,
+   31547,
+   31548,
+   31549,
+   31568,
+   31569,
+   31570,
+   31571,
+   31605,
+   31606,
+   31607,
+   31608,
+   31627,
+   31628,
+   31629,
+   31630,
+   31645,
+   31646,
+   31647,
+   31648,
+   31649
+  ],
+  "frames_with_feet": 158,
+  "shape_only (best centre)": {
+   "old": {
+    "n": 898,
+    "median_rms_px": 14.43,
+    "mean_rms_px": 14.95
+   },
+   "new": {
+    "n": 898,
+    "median_rms_px": 1.45,
+    "mean_rms_px": 1.49
+   }
+  },
+  "at_feet (analysis frames)": {
+   "old": {
+    "n": 158,
+    "median_rms_px": 19.16,
+    "mean_rms_px": 19.86
+   },
+   "new": {
+    "n": 158,
+    "median_rms_px": 7.9,
+    "mean_rms_px": 7.99
+   }
+  },
+  "global_rms_px": {
+   "old_cam_600": 15.59,
+   "new": 1.51
+  }
+ }
+}

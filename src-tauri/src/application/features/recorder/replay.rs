@@ -11,6 +11,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -20,6 +21,7 @@ use tokio::time::{sleep, Instant};
 
 use super::game_info;
 use crate::domain::ports::LcuApiPort;
+use crate::domain::sync_ext::LockExt;
 
 /// The "new games" list beside the recordings: one JSON object per line.
 pub const MANIFEST: &str = "new-games.jsonl";
@@ -55,6 +57,22 @@ pub struct ManifestEntry {
     pub rofl: String,
     /// When the replay was linked, RFC 3339 with the local offset.
     pub time: String,
+}
+
+/// The last download request, by game id and who made it.
+static LAST_REQUEST: Mutex<Option<(i64, &str, std::time::Instant)>> = Mutex::new(None);
+
+/// Whether `who` should ask the client to download this replay: not when someone else in
+/// overseer (the recorder, or the replays service) did in the last minute.
+pub fn claim_request(game_id: i64, who: &'static str) -> bool {
+    let mut last = LAST_REQUEST.lock_or_recover();
+    let taken = last.is_some_and(|(id, by, at)| {
+        id == game_id && by != who && at.elapsed() < Duration::from_secs(60)
+    });
+    if !taken {
+        *last = Some((game_id, who, std::time::Instant::now()));
+    }
+    !taken
 }
 
 /// The game id of the game in progress or just ended: the end-of-game stats first, then the
@@ -109,7 +127,9 @@ pub async fn download(
             .and_then(|m| m.get("state").and_then(Value::as_str).map(str::to_string));
         match state.as_deref() {
             Some("watch") => break,
-            Some("download") | Some("retryDownload") | Some("error") => {
+            Some("download") | Some("retryDownload") | Some("error")
+                if claim_request(game_id, "recorder") =>
+            {
                 if requested >= timing.attempts {
                     bail!("the replay of game {game_id} did not download after {requested} tries");
                 }

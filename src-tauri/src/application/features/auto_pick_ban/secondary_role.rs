@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use tokio::time::{sleep, Duration};
 
+use crate::application::features::auto_pick_ban::draft_pick_strategy::PickConditions;
 use crate::domain::ports::LcuApiPort;
 
 const LOBBY: &str = "/lol-lobby/v2/lobby";
@@ -86,15 +87,18 @@ struct State {
 
 pub struct SecondaryRole {
     api: Arc<dyn LcuApiPort>,
+    /// Says when nothing may be written in chat (the pick list order is forced).
+    conditions: Arc<PickConditions>,
     state: Mutex<State>,
     /// The champ select the support was last asked in: once per champ select.
     asked_support: Mutex<String>,
 }
 
 impl SecondaryRole {
-    pub fn new(api: Arc<dyn LcuApiPort>) -> Arc<Self> {
+    pub fn new(api: Arc<dyn LcuApiPort>, conditions: Arc<PickConditions>) -> Arc<Self> {
         Arc::new(Self {
             api,
+            conditions,
             state: Mutex::new(State::default()),
             asked_support: Mutex::new(String::new()),
         })
@@ -162,6 +166,9 @@ impl SecondaryRole {
         if key.is_empty() || !assigned.eq_ignore_ascii_case("bottom") || support_hovered {
             return;
         }
+        if !self.conditions.chat_allowed() {
+            return;
+        }
         {
             let mut asked = self.asked_support.lock().unwrap();
             if *asked == key {
@@ -181,10 +188,14 @@ impl SecondaryRole {
     }
 
     /// Sends `lines` to the champ select chat, one message each, in order. False when there
-    /// was no chat to send to or a message failed.
+    /// was no chat to send to, a message failed, or the list order is forced (then nothing is
+    /// written, also when that is switched on between two lines).
     async fn send(&self, lines: &[&str]) -> bool {
         // The champ select chat room joins a moment after champ select starts.
         for _ in 0..10 {
+            if !self.conditions.chat_allowed() {
+                return false;
+            }
             if let Ok(conversations) = self.api.get(CONVERSATIONS).await {
                 let id = conversations.as_array().and_then(|cs| {
                     cs.iter()
@@ -197,6 +208,9 @@ impl SecondaryRole {
                         if i > 0 {
                             // 1 to 2 seconds apart, at random, like someone typing
                             sleep(typing_pause()).await;
+                        }
+                        if !self.conditions.chat_allowed() {
+                            return false;
                         }
                         let body = json!({ "body": line, "type": "chat" });
                         let path = format!("{CONVERSATIONS}/{id}/messages");
@@ -256,6 +270,11 @@ mod tests {
     #[async_trait::async_trait]
     impl LcuApiPort for Chat {
         async fn get(&self, path: &str) -> anyhow::Result<Value> {
+            if path == LOBBY {
+                return Ok(json!({ "localMember": {
+                    "firstPositionPreference": "BOTTOM", "secondPositionPreference": "MIDDLE"
+                }}));
+            }
             assert_eq!(path, CONVERSATIONS);
             Ok(json!([{ "id": "cs1", "type": "championSelect" }]))
         }
@@ -291,7 +310,7 @@ mod tests {
     #[tokio::test]
     async fn asks_the_support_once_per_champ_select_when_we_play_bot() {
         let chat = Arc::new(Chat::default());
-        let r = SecondaryRole::new(chat.clone());
+        let r = SecondaryRole::new(chat.clone(), Arc::new(PickConditions::new()));
         let sent = || chat.0.lock().unwrap().clone();
 
         r.ask_support("cs1", "MIDDLE", false).await;
@@ -307,6 +326,27 @@ mod tests {
 
         r.ask_support("cs2", "BOTTOM", false).await;
         assert_eq!(sent().len(), 6, "a new champ select asks again");
+    }
+
+    #[tokio::test]
+    async fn writes_nothing_while_the_list_order_is_forced() {
+        let chat = Arc::new(Chat::default());
+        let conditions = Arc::new(PickConditions::new());
+        let r = SecondaryRole::new(chat.clone(), conditions.clone());
+        let sent = || chat.0.lock().unwrap().clone();
+
+        conditions.set_ignored(true);
+        r.ask_support("cs1", "BOTTOM", false).await;
+        r.on_session("cs1", "MIDDLE").await;
+        assert!(sent().is_empty());
+        assert!(r.is_secondary_now("cs1"), "the pick still waits for a swap");
+
+        // the other modes write as before
+        conditions.set_ignored(false);
+        r.on_session("cs2", "MIDDLE").await;
+        assert_eq!(sent().len(), 1);
+        r.ask_support("cs2", "BOTTOM", false).await;
+        assert_eq!(sent().len(), 1 + SUPPORT_ASK.len());
     }
 
     #[test]

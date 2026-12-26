@@ -14,7 +14,8 @@
     export let champions = new Map()
 
     $: mine = (board?.myTeam ?? []).find((/** @type {any} */ p) => p.cellId === board?.localPlayerCellId)
-    $: championId = board?.active ? Number(mine?.championId ?? 0) : 0
+    // through the game too, to see what went in; it can only be changed in champ select
+    $: championId = board?.active || board?.lockedIn ? Number(mine?.championId ?? 0) : 0
     $: champion = champions.get(championId) ?? ""
 
     /** @type {{ skinId: number, gear: number, overridden: boolean } | null} */
@@ -75,6 +76,7 @@
                     {#if gearName}{gearName} · {/if}{current?.overridden ? "For this game only" : "Your Skins page choice"}
                 </span>
             </div>
+            {#if board?.active}
             <div class="actions">
                 {#if current?.overridden}
                     <button class="btn btn-sm" on:click={() => set(null, 0)} title="Back to your Skins page choice">
@@ -85,9 +87,10 @@
                     {#if picking}<ChevronUp size={14} aria-hidden="true" />{:else}<ChevronDown size={14} aria-hidden="true" />{/if}Change
                 </button>
             </div>
+            {/if}
         </div>
         {#if error}<span class="field-help warn">{error}</span>{/if}
-        {#if picking}
+        {#if picking && board?.active}
             <div class="picker">
                 <SkinPicker {champion} {championId} chosen={current?.skinId ?? championId * 1000} gear={current?.gear ?? 0}
                             on:choose={(e) => set(e.detail, 0)}

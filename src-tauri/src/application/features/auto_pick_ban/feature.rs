@@ -48,7 +48,7 @@ impl AutoPickBanFeature {
             picker.clone(),
             banner.clone(),
             delays.clone(),
-            SecondaryRole::new(lcu.clone()),
+            SecondaryRole::new(lcu.clone(), pick_conditions.clone()),
             lcu,
         );
 

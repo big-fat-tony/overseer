@@ -4,6 +4,8 @@
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::domain::gameflow::{game_active, in_game};
+
 pub const EVENT: &str = "champ-select";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -47,8 +49,10 @@ pub struct Action {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Board {
-    /// Still in champ select; false once it ended (the last one stays for the page).
+    /// Still in champ select.
     pub active: bool,
+    /// Champ select is over and its game runs: the board stays up as it was locked in.
+    pub locked_in: bool,
     pub local_player_cell_id: i64,
     pub queue_id: i64,
     /// The client's timer phase: "PLANNING", "BAN_PICK", "FINALIZATION", "GAME_STARTING".
@@ -90,6 +94,17 @@ fn team(session: &Value, key: &str) -> Vec<Cell> {
 }
 
 impl Board {
+    /// The board once the client is in gameflow `phase`: locked in while the game runs, gone
+    /// when there is no game (it ended, or the champ select was dodged).
+    pub fn in_phase(mut self, phase: &str) -> Option<Board> {
+        if !game_active(phase) {
+            return None;
+        }
+        self.locked_in = in_game(phase);
+        self.active = !self.locked_in;
+        Some(self)
+    }
+
     /// Our support's likely pick while they haven't locked one (not when we are the support).
     pub fn likely_support(&self) -> Option<&LikelyPick> {
         self.my_team
@@ -156,6 +171,7 @@ impl Board {
             .unwrap_or_default();
         Some(Board {
             active: true,
+            locked_in: false,
             local_player_cell_id: local,
             queue_id: num(session, "queueId"),
             phase: timer
@@ -232,6 +248,43 @@ mod tests {
         assert!(!taken.contains(&89)); // a hover isn't taken
         let open: Vec<i64> = b.open_ally_cells().iter().map(|c| c.cell_id).collect();
         assert_eq!(open, vec![1]); // not us, not the locked jungler
+    }
+
+    /// The board after each phase the client goes through, from champ select on.
+    fn follow(phases: &[&str]) -> Option<Board> {
+        let start = Board::from_session(&json!({ "localPlayerCellId": 0 }), 0);
+        phases
+            .iter()
+            .fold(start, |b, p| b.and_then(|b| b.in_phase(p)))
+    }
+
+    #[test]
+    fn stays_locked_in_until_the_game_is_over() {
+        let b = follow(&["ChampSelect"]).unwrap();
+        assert!(b.active && !b.locked_in);
+        for game in [
+            &["ChampSelect", "GameStart"][..],
+            &["ChampSelect", "GameStart", "InProgress"],
+            &["ChampSelect", "GameStart", "InProgress", "Reconnect"],
+            &[
+                "ChampSelect",
+                "GameStart",
+                "InProgress",
+                "Reconnect",
+                "InProgress",
+            ],
+        ] {
+            let b = follow(game).unwrap();
+            assert!(b.locked_in && !b.active, "{game:?}");
+        }
+        assert!(follow(&["ChampSelect", "GameStart", "InProgress", "WaitingForStats"]).is_none());
+    }
+
+    #[test]
+    fn a_dodge_clears_it() {
+        for next in ["Matchmaking", "Lobby", "None", ""] {
+            assert!(follow(&["ChampSelect", next]).is_none(), "{next}");
+        }
     }
 
     #[test]

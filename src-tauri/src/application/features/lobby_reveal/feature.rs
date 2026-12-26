@@ -5,6 +5,7 @@ use crate::application::features::hud::service::{HudService, LikelySupport};
 use crate::application::features::lobby_reveal::service::LobbyRevealService;
 use crate::domain::events::{EventType, LeagueEvent};
 use crate::domain::feature::{Feature, FeatureId};
+use crate::domain::gameflow::game_active;
 use crate::domain::ports::{LeagueEventPublisherPort, LeagueEventSubscriber};
 
 struct GameflowSubscriber {
@@ -19,11 +20,8 @@ impl LeagueEventSubscriber for GameflowSubscriber {
         match event.event_type {
             EventType::GameflowSession => {
                 let phase = event.data.get("phase").and_then(|p| p.as_str());
-                // keep champ select up through the game; a new queue clears it
-                if matches!(
-                    phase,
-                    None | Some("None" | "Lobby" | "Matchmaking" | "ReadyCheck")
-                ) {
+                // keep champ select up through the game; its end (or a dodge) clears it
+                if !game_active(phase.unwrap_or("")) {
                     self.preview.clear();
                 }
                 self.hud.on_phase(phase.unwrap_or(""));

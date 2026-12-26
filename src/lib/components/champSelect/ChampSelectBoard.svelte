@@ -49,7 +49,7 @@
     const name = (/** @type {number} */ id) => (id ? champions.get(id) ?? "" : "")
 </script>
 
-<div class="board" class:ended={board && !board.active}>
+<div class="board">
     <!-- bans and the timer -->
     <div class="band">
         <div class="bans ours" aria-label="Our bans">
@@ -60,7 +60,7 @@
             {/each}
         </div>
         <div class="clock" class:mine={myTurn}>
-            <span class="phase">{board ? (board.active ? phase || "Champ select" : "Last champ select") : "Champ select"}</span>
+            <span class="phase">{board?.lockedIn ? "Locked in" : phase || "Champ select"}</span>
             {#if board?.active && left != null}
                 <span class="time"><Timer size={16} strokeWidth={2} aria-hidden="true" />{left}</span>
             {/if}

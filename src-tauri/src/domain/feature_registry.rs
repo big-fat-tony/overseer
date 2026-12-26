@@ -88,6 +88,7 @@ impl FeatureRegistry {
             traits,
         ));
         pick_preview.attach(pick_strategy.clone());
+        lobby_reveal.attach(pick_conditions.clone());
         let ban_strategy = Arc::new(PriorityBanStrategy::new(
             ban_prefs.clone(),
             pick_strategy.clone(),

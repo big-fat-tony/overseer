@@ -4,6 +4,7 @@ pub mod events;
 pub(crate) mod feature;
 pub(crate) mod feature_manager;
 pub mod feature_registry;
+pub(crate) mod gameflow;
 pub(crate) mod ingame_event_publisher;
 pub mod item_build;
 pub mod item_build_manager;

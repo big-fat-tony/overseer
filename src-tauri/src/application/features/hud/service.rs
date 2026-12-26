@@ -328,11 +328,9 @@ impl HudService {
         *self.likely_support.lock().unwrap() = likely;
     }
 
-    /// Champ select is over and no game came of it, or a new queue starts: the matchup goes.
+    /// The game is over, or no game came of the champ select: the matchup goes.
     pub fn on_phase(&self, phase: &str) {
-        if matches!(phase, "None" | "Lobby" | "Matchmaking" | "ReadyCheck")
-            && self.matchup().is_some()
-        {
+        if !crate::domain::gameflow::game_active(phase) && self.matchup().is_some() {
             self.draft_generation.fetch_add(1, Ordering::SeqCst);
             *self.draft.lock().unwrap() = None;
             *self.likely_support.lock().unwrap() = None;

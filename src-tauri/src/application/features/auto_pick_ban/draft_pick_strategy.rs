@@ -143,6 +143,11 @@ impl PickConditions {
         self.ignored.store(ignored, Ordering::SeqCst);
     }
 
+    /// Whether Overseer may write in the champ select chat: never while the list order is forced.
+    pub fn chat_allowed(&self) -> bool {
+        !self.ignored.load(Ordering::SeqCst)
+    }
+
     /// Empty while the ratings are ignored.
     pub async fn get_for_role(&self, role: &str) -> HashMap<i32, Scoring> {
         if self.ignored.load(Ordering::SeqCst) {

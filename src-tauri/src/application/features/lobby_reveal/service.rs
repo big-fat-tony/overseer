@@ -6,16 +6,18 @@
 //! client. The lobby is sent to the page as soon as the names are known, and again as each
 //! player's stats come in.
 
+use crate::application::features::auto_pick_ban::draft_pick_strategy::PickConditions;
 use crate::application::features::lobby_reveal::board::{self, Board};
 use crate::application::features::lobby_reveal::stats::{
     chat_line, pick_rank, summarize, Rank, Recent,
 };
+use crate::domain::gameflow::in_game;
 use crate::domain::ports::LcuApiPort;
 use futures_util::future::join_all;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 
@@ -194,9 +196,13 @@ pub struct LobbyRevealService {
     riot_client: Arc<dyn LcuApiPort>,
     lobby: Mutex<Option<Lobby>>,
     in_champ_select: AtomicBool,
+    /// The last gameflow phase seen.
+    phase: Mutex<String>,
     /// Bumped for every champ select, so a slow lookup from the last one is dropped.
     generation: AtomicU64,
     post_to_chat: AtomicBool,
+    /// Says when nothing may be written in chat (the pick list order is forced).
+    pick_conditions: OnceLock<Arc<PickConditions>>,
     /// The League client's champ select chat room, one entry per member: the ids it lists
     /// for them, to tie a slot's obfuscated ids to its alias.
     room: Mutex<Vec<Vec<String>>>,
@@ -216,11 +222,22 @@ impl LobbyRevealService {
             riot_client,
             lobby: Mutex::new(None),
             in_champ_select: AtomicBool::new(false),
+            phase: Mutex::new(String::new()),
             generation: AtomicU64::new(0),
             post_to_chat: AtomicBool::new(false),
+            pick_conditions: OnceLock::new(),
             room: Mutex::new(Vec::new()),
             board: Mutex::new(None),
         })
+    }
+
+    pub fn attach(&self, conditions: Arc<PickConditions>) {
+        let _ = self.pick_conditions.set(conditions);
+    }
+
+    fn may_write_in_chat(&self) -> bool {
+        self.post_to_chat.load(Ordering::SeqCst)
+            && self.pick_conditions.get().is_none_or(|c| c.chat_allowed())
     }
 
     pub fn set_post_to_chat(&self, on: bool) {
@@ -238,9 +255,10 @@ impl LobbyRevealService {
 
     fn set_board(&self, f: impl FnOnce(&mut Option<Board>)) {
         let mut slot = self.board.lock().unwrap();
+        let had = slot.is_some();
         f(&mut slot);
-        if let Some(b) = slot.as_ref() {
-            let _ = self.app.emit(board::EVENT, b);
+        if had || slot.is_some() {
+            let _ = self.app.emit(board::EVENT, slot.as_ref());
         }
     }
 
@@ -258,6 +276,15 @@ impl LobbyRevealService {
     /// Called with every gameflow session update.
     pub fn on_gameflow_session(self: &Arc<Self>, session: &Value) {
         let phase = session.get("phase").and_then(Value::as_str).unwrap_or("");
+        let changed = {
+            let mut last = self.phase.lock().unwrap();
+            let changed = *last != phase;
+            *last = phase.to_string();
+            changed
+        };
+        if changed {
+            self.set_board(|b| *b = b.take().and_then(|b| b.in_phase(phase)));
+        }
         let now = phase == "ChampSelect";
         let was = self.in_champ_select.swap(now, Ordering::SeqCst);
         if now && !was {
@@ -265,11 +292,6 @@ impl LobbyRevealService {
         } else if was && !now {
             let generation = self.generation.load(Ordering::SeqCst);
             self.publish(generation, |l| l.active = false);
-            self.set_board(|b| {
-                if let Some(b) = b.as_mut() {
-                    b.active = false;
-                }
-            });
         }
     }
 
@@ -327,6 +349,13 @@ impl LobbyRevealService {
     pub fn on_champ_select(&self, session: &Value) {
         if let Some(mut b) = Board::from_session(session, now_ms()) {
             self.fill_likely(&mut b, session);
+            // a last update can come in after the game started: that board is locked in already.
+            // (A new champ select's first one comes in before its phase does.)
+            let phase = self.phase.lock().unwrap().clone();
+            if in_game(&phase) {
+                b.locked_in = true;
+                b.active = false;
+            }
             self.set_board(|slot| *slot = Some(b));
         }
         use crate::application::features::lobby_reveal::predict::{assign, Slot};
@@ -602,7 +631,7 @@ impl LobbyRevealService {
         });
         join_all(lookups).await;
 
-        if self.post_to_chat.load(Ordering::SeqCst) {
+        if self.may_write_in_chat() {
             if let Some(lobby) = self.current() {
                 if self.generation.load(Ordering::SeqCst) == generation && lobby.active {
                     self.post(&lobby).await;
@@ -660,6 +689,9 @@ impl LobbyRevealService {
         };
         let path = format!("{CONVERSATIONS}/{id}/messages");
         for p in &lobby.players {
+            if !self.may_write_in_chat() {
+                return;
+            }
             let body = json!({
                 "body": chat_line(&p.game_name, p.rank.as_ref(), p.recent.as_ref()),
                 "type": "celebration",

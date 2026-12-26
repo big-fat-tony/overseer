@@ -5,9 +5,11 @@
 //! readers saw in each chunk (`jungle_obs`, see `ObsIn`). This feeds the tracker and adds one "camps"
 //! span a second to the chunk's `jungle` list (so the player's live state needs no change):
 //!
-//!     {id, t0, t1, kind: "camps", camps: [{id, pos, text, alpha, his}],
-//!      jungler: {champion, pos, place, p} | null, places: [{label, p}], next: [{label, p, pos}],
-//!      cs: {camp, lane}, route: [{id, p, pos}], tab_hint: text | null}
+//! ```text
+//! {id, t0, t1, kind: "camps", camps: [{id, pos, text, alpha, his}],
+//!  jungler: {champion, pos, place, p} | null, places: [{label, p}], next: [{label, p, pos}],
+//!  cs: {camp, lane}, route: [{id, p, pos}], tab_hint: text | null}
+//! ```
 //!
 //! positions in source px (the overlay's frame), times in recording seconds.
 //!

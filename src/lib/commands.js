@@ -208,6 +208,19 @@ export function champSelectCurrent() {
     return invoke("champ_select_current");
 }
 
+/** A log page opened: its entries so far, oldest first; new ones come as `log-entry` until closed. */
+export function logFeedOpen(source) {
+    return invoke("log_feed_open", { source });
+}
+
+export function logFeedClose(source) {
+    return invoke("log_feed_close", { source });
+}
+
+export function logFeedClear() {
+    return invoke("log_feed_clear");
+}
+
 export function openLogFolder() {
     return invoke("open_log_folder");
 }

@@ -36,11 +36,16 @@ impl JsonlLogWriter {
         Arc::new(Self { tx })
     }
 
-    pub fn write(&self, entry: &LogEntry) {
+    /// Queues `entry` for its file. Returns its length as JSON, in bytes.
+    pub fn write(&self, entry: &LogEntry) -> usize {
         let json = match serde_json::to_string(entry) {
             Ok(j) => j,
-            Err(e) => return log::warn!("[JsonlLogWriter] Could not serialize entry: {e}"),
+            Err(e) => {
+                log::warn!("[JsonlLogWriter] Could not serialize entry: {e}");
+                return 0;
+            }
         };
+        let bytes = json.len();
         let day = DateTime::from_timestamp_millis(entry.ts)
             .map(|t| t.with_timezone(&Local).date_naive())
             .unwrap_or_else(|| Local::now().date_naive());
@@ -49,6 +54,7 @@ impl JsonlLogWriter {
             day,
             json,
         });
+        bytes
     }
 }
 

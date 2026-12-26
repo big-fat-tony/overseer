@@ -1,8 +1,11 @@
 <script>
-    import { ingameLogs } from "$lib/stores/logs.js";
+    import { onMount } from "svelte";
+    import { ingameLogs, watchLogs } from "$lib/stores/logs.js";
     import JsonLogViewer from "$lib/components/JsonLogViewer.svelte";
     import PageHead from "$lib/components/PageHead.svelte";
     import { SquareTerminal } from "@lucide/svelte";
+
+    onMount(() => watchLogs("ingame"));
 </script>
 
 <div class="page log-page">

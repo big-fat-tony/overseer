@@ -6,6 +6,7 @@ pub mod jungle_camps_live;
 pub(crate) mod league_lifetime_manager;
 pub mod live_overlay_commands;
 pub mod lobby_reveal_commands;
+pub mod log_commands;
 pub mod match_stats_commands;
 pub mod recorder_commands;
 pub mod review_commands;

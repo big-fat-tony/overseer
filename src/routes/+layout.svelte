@@ -1,6 +1,5 @@
 <script>
     import { page } from '$app/stores'
-    import { initLogsListener } from '$lib/stores/logs.js'
     import { features } from '$lib/stores/features.js'
     import { update } from '$lib/stores/update.js'
     import { version } from '$lib/stores/version.js'
@@ -52,7 +51,6 @@
     const hud = window.location.pathname.startsWith('/hud') || window.location.pathname.startsWith('/player')
 
     if (!hud) {
-        initLogsListener()
         features.refresh()
         update.check()
         update.loadChannel()

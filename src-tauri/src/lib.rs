@@ -19,6 +19,7 @@ use crate::application::live_overlay_commands::{
     live_overlay_send, live_overlay_start, live_overlay_stop, LiveOverlay,
 };
 use crate::application::lobby_reveal_commands::*;
+use crate::application::log_commands::*;
 use crate::application::match_stats_commands::*;
 use crate::application::recorder_commands::*;
 use crate::application::review_commands::*;
@@ -49,6 +50,7 @@ use crate::adapters::outbound::data_dragon_champion_resolver::DataDragonChampion
 use crate::adapters::outbound::jsonl_log_writer::JsonlLogWriter;
 use crate::adapters::outbound::lcu_api::LcuApiAdapter;
 use crate::adapters::outbound::league_lockfile_reader::LeagueLockfileReader;
+use crate::adapters::outbound::log_feed::LogFeed;
 use crate::adapters::outbound::tauri_log_publisher::TauriLogPublisherAdapter;
 
 use crate::adapters::inbound::league_lockfile_provider::LeagueLockfileProvider;
@@ -134,9 +136,11 @@ fn setup_services(
     let dd_api = Arc::new(DataDragonApiAdapter::new());
     let dd_api_for_items: Arc<dyn domain::ports::DataDragonApiPort> = dd_api.clone();
     let resolver = DataDragonChampionResolver::new(dd_api.clone());
+    let log_feed = Arc::new(LogFeed::default());
     let log_pub = TauriLogPublisherAdapter::new(
         app.handle().clone(),
         JsonlLogWriter::start(app.path().app_data_dir()?.join("logs")),
+        log_feed.clone(),
     );
     let recorder_status = Arc::new(RecorderStatus::new());
     let match_stats = MatchStatsService::new(
@@ -217,6 +221,7 @@ fn setup_services(
     let feature_manager = Arc::new(FeatureManager::new(registry, store.clone()));
 
     app.manage(log_pub);
+    app.manage(log_feed);
     app.manage(feature_manager);
     app.manage(league_pub);
     app.manage(ingame_pub);
@@ -285,6 +290,9 @@ pub fn run() {
             recorder_default_folder,
             reveal_in_explorer,
             open_log_folder,
+            log_feed_open,
+            log_feed_close,
+            log_feed_clear,
             default_pick_conditions,
             list_match_stats,
             import_match_history,

@@ -10,4 +10,5 @@ pub mod lcu_champion_hoverer;
 pub mod lcu_champion_picker;
 pub mod league_lockfile_reader;
 pub(crate) mod live_client_api;
+pub(crate) mod log_feed;
 pub(crate) mod tauri_log_publisher;

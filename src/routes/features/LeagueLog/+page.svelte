@@ -1,8 +1,11 @@
 <script>
-    import { leagueLogs } from "$lib/stores/logs.js";
+    import { onMount } from "svelte";
+    import { leagueLogs, watchLogs } from "$lib/stores/logs.js";
     import JsonLogViewer from "$lib/components/JsonLogViewer.svelte";
     import PageHead from "$lib/components/PageHead.svelte";
     import { ScrollText } from "@lucide/svelte";
+
+    onMount(() => watchLogs("league"));
 </script>
 
 <div class="page log-page">

@@ -10,6 +10,7 @@ use crate::application::features::hud::service::HudService;
 use crate::application::features::lobby_reveal::service::LobbyRevealService;
 use crate::application::features::match_stats::service::MatchStatsService;
 use crate::application::features::recorder::status::RecorderStatus;
+use crate::application::features::replays::service::{ReplayService, ReplaySubscriber};
 use crate::application::features::review::service::ReviewService;
 use crate::application::features::wad_swap::service::WadSwapService;
 use crate::application::features::youtube::service::YouTubeService;
@@ -149,6 +150,21 @@ fn setup_services(
             &app.path().app_data_dir()?.join("match-stats.db"),
         )?),
     );
+
+    // Every own game's replay, by itself; the switch is the one on the Game Recorder page.
+    let settings = store.clone();
+    let replays = ReplayService::new(
+        lcu_api.clone(),
+        match_stats.store().clone(),
+        Box::new(move || {
+            settings
+                .get("feature.Recorder.downloadReplay")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true)
+        }),
+    );
+    league_pub.subscribe(Arc::new(ReplaySubscriber(replays.clone())));
+    tauri::async_runtime::spawn(replays.run());
 
     let youtube = YouTubeService::new(
         &app.path().app_data_dir()?,

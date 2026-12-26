@@ -7,6 +7,7 @@ pub(crate) mod lobby_reveal;
 pub(crate) mod match_ready;
 pub(crate) mod match_stats;
 pub(crate) mod recorder;
+pub(crate) mod replays;
 pub(crate) mod review;
 pub(crate) mod wad_swap;
 

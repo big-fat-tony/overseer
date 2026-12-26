@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
+pub mod replays;
+
 /// Each entry moves the schema one version up; `PRAGMA user_version` says how many have run.
 const MIGRATIONS: &[&str] = &["
     CREATE TABLE games (
@@ -79,6 +81,22 @@ const MIGRATIONS: &[&str] = &["
 ", "
     -- Placement games: JSON of domain::match_stats::Placement, set instead of the LP columns.
     ALTER TABLE games ADD COLUMN placement TEXT;
+", "
+    -- The replay file of each own game, also of games not in `games` yet (see `replays`).
+    CREATE TABLE replays (
+        game_id      INTEGER PRIMARY KEY,
+        platform     TEXT    NOT NULL,  -- EUW1, EUN1, ...
+        queue_id     INTEGER NOT NULL,
+        patch        TEXT,              -- 16.24
+        status       TEXT    NOT NULL,  -- pending | done | unavailable
+        client_state TEXT,              -- the League client's last word on it
+        tries        INTEGER NOT NULL DEFAULT 0,
+        first_try_at INTEGER,           -- times in Unix ms
+        requested_at INTEGER,
+        next_try_at  INTEGER NOT NULL,
+        path         TEXT,              -- the .rofl, once done
+        size         INTEGER
+    );
 "];
 
 /// What a stored timeline holds; older ones are fetched again by the next import.

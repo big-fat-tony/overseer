@@ -147,7 +147,7 @@
                            on:change={(e) => saveSetting("downloadReplay", e.currentTarget.checked)} />
                     <span>Download the replay after each game</span>
                 </label>
-                <span class="field-help">Saves the game's replay (.rofl) from the League client beside the recording, a minute or two after the game.</span>
+                <span class="field-help">Saves the replay (.rofl) of every game you play in the League client's replays folder, a minute or two after the game. Recorded games also get a copy beside the video.</span>
             </div>
         </section>
     {:else}

@@ -8,3 +8,7 @@ license.workspace = true
 [dependencies]
 ovr-scene = { workspace = true }
 ovr-map = { workspace = true }
+
+[dev-dependencies]
+ovr-format = { workspace = true }
+png = "0.18"

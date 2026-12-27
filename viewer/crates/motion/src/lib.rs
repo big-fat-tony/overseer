@@ -11,6 +11,7 @@ mod tests;
 mod unit;
 
 pub use spells::outside;
+pub use unit::name as unit_name;
 
 use ovr_player::format::{Team, What};
 use ovr_player::Replay;

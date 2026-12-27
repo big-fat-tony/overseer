@@ -89,6 +89,9 @@ fn locked_picks(session: &Value) -> Option<std::collections::HashMap<i64, i32>> 
 /// champions the cells show.
 pub fn draft_lane(session: &Value) -> Option<DraftLane> {
     let me = session.get("localPlayerCellId").and_then(Value::as_i64)?;
+    if crate::domain::gameflow::is_blank_champ_select(session) {
+        return None;
+    }
     let locked = locked_picks(session);
     let id = |p: &Value| {
         let cell = p.get("cellId").and_then(Value::as_i64).unwrap_or(-1);
@@ -330,11 +333,14 @@ impl HudService {
 
     /// The game is over, or no game came of the champ select: the matchup goes.
     pub fn on_phase(&self, phase: &str) {
-        if !crate::domain::gameflow::game_active(phase) && self.matchup().is_some() {
+        if !crate::domain::gameflow::game_active(phase) {
+            // also a matchup still being worked out
             self.draft_generation.fetch_add(1, Ordering::SeqCst);
             *self.draft.lock().unwrap() = None;
             *self.likely_support.lock().unwrap() = None;
-            self.set_matchup(None);
+            if self.matchup().is_some() {
+                self.set_matchup(None);
+            }
         }
     }
 
@@ -746,6 +752,17 @@ mod tests {
         let lane = bot_lane(&p, "Me#EUW").unwrap();
         assert_eq!(lane.own, "Miss Fortune");
         assert_eq!(lane.enemy_adc, "");
+    }
+
+    /// The client sends this as champ select closes, right after the game starts: the matchup
+    /// stays as it was.
+    #[test]
+    fn a_blank_session_is_no_draft() {
+        let blank = json!({
+            "localPlayerCellId": -1, "myTeam": [], "theirTeam": [], "actions": [],
+            "timer": { "phase": "" }
+        });
+        assert_eq!(draft_lane(&blank), None);
     }
 
     #[test]

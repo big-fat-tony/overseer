@@ -7,11 +7,10 @@
 //! player's stats come in.
 
 use crate::application::features::auto_pick_ban::draft_pick_strategy::PickConditions;
-use crate::application::features::lobby_reveal::board::{self, Board};
+use crate::application::features::lobby_reveal::board::{self, Board, Shown};
 use crate::application::features::lobby_reveal::stats::{
     chat_line, pick_rank, summarize, Rank, Recent,
 };
-use crate::domain::gameflow::in_game;
 use crate::domain::ports::LcuApiPort;
 use futures_util::future::join_all;
 use serde::Serialize;
@@ -196,8 +195,6 @@ pub struct LobbyRevealService {
     riot_client: Arc<dyn LcuApiPort>,
     lobby: Mutex<Option<Lobby>>,
     in_champ_select: AtomicBool,
-    /// The last gameflow phase seen.
-    phase: Mutex<String>,
     /// Bumped for every champ select, so a slow lookup from the last one is dropped.
     generation: AtomicU64,
     post_to_chat: AtomicBool,
@@ -207,7 +204,7 @@ pub struct LobbyRevealService {
     /// for them, to tie a slot's obfuscated ids to its alias.
     room: Mutex<Vec<Vec<String>>>,
     /// The last champ select session, trimmed for the page.
-    board: Mutex<Option<Board>>,
+    shown: Mutex<Shown>,
 }
 
 impl LobbyRevealService {
@@ -222,12 +219,11 @@ impl LobbyRevealService {
             riot_client,
             lobby: Mutex::new(None),
             in_champ_select: AtomicBool::new(false),
-            phase: Mutex::new(String::new()),
             generation: AtomicU64::new(0),
             post_to_chat: AtomicBool::new(false),
             pick_conditions: OnceLock::new(),
             room: Mutex::new(Vec::new()),
-            board: Mutex::new(None),
+            shown: Mutex::new(Shown::default()),
         })
     }
 
@@ -250,16 +246,7 @@ impl LobbyRevealService {
 
     /// The last champ select session as the page shows it, if any.
     pub fn board(&self) -> Option<Board> {
-        self.board.lock().unwrap().clone()
-    }
-
-    fn set_board(&self, f: impl FnOnce(&mut Option<Board>)) {
-        let mut slot = self.board.lock().unwrap();
-        let had = slot.is_some();
-        f(&mut slot);
-        if had || slot.is_some() {
-            let _ = self.app.emit(board::EVENT, slot.as_ref());
-        }
+        self.shown.lock().unwrap().board().cloned()
     }
 
     fn publish(&self, generation: u64, f: impl FnOnce(&mut Lobby)) {
@@ -276,14 +263,11 @@ impl LobbyRevealService {
     /// Called with every gameflow session update.
     pub fn on_gameflow_session(self: &Arc<Self>, session: &Value) {
         let phase = session.get("phase").and_then(Value::as_str).unwrap_or("");
-        let changed = {
-            let mut last = self.phase.lock().unwrap();
-            let changed = *last != phase;
-            *last = phase.to_string();
-            changed
-        };
-        if changed {
-            self.set_board(|b| *b = b.take().and_then(|b| b.in_phase(phase)));
+        {
+            let mut shown = self.shown.lock().unwrap();
+            if shown.on_phase(phase) {
+                let _ = self.app.emit(board::EVENT, shown.board());
+            }
         }
         let now = phase == "ChampSelect";
         let was = self.in_champ_select.swap(now, Ordering::SeqCst);
@@ -349,14 +333,9 @@ impl LobbyRevealService {
     pub fn on_champ_select(&self, session: &Value) {
         if let Some(mut b) = Board::from_session(session, now_ms()) {
             self.fill_likely(&mut b, session);
-            // a last update can come in after the game started: that board is locked in already.
-            // (A new champ select's first one comes in before its phase does.)
-            let phase = self.phase.lock().unwrap().clone();
-            if in_game(&phase) {
-                b.locked_in = true;
-                b.active = false;
-            }
-            self.set_board(|slot| *slot = Some(b));
+            let mut shown = self.shown.lock().unwrap();
+            shown.on_board(b);
+            let _ = self.app.emit(board::EVENT, shown.board());
         }
         use crate::application::features::lobby_reveal::predict::{assign, Slot};
         let slots: Vec<Slot> = session

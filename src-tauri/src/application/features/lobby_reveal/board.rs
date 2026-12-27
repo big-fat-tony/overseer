@@ -4,7 +4,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::domain::gameflow::{game_active, in_game};
+use crate::domain::gameflow::{game_active, in_game, is_blank_champ_select};
 
 pub const EVENT: &str = "champ-select";
 
@@ -138,9 +138,13 @@ impl Board {
             .collect()
     }
 
-    /// Reads a `/lol-champ-select/v1/session`; None when it isn't one.
+    /// Reads a `/lol-champ-select/v1/session`; None when it isn't one, or is the blank one the
+    /// client sends as champ select closes.
     pub fn from_session(session: &Value, at: i64) -> Option<Board> {
         let local = session.get("localPlayerCellId")?.as_i64()?;
+        if is_blank_champ_select(session) {
+            return None;
+        }
         let timer = session.get("timer");
         let actions = session
             .get("actions")
@@ -190,6 +194,43 @@ impl Board {
             actions,
             at,
         })
+    }
+}
+
+/// What the page shows: the last champ select's board, kept through its game.
+#[derive(Debug, Default)]
+pub struct Shown {
+    /// The last gameflow phase seen.
+    phase: String,
+    board: Option<Board>,
+}
+
+impl Shown {
+    pub fn board(&self) -> Option<&Board> {
+        self.board.as_ref()
+    }
+
+    /// The client's gameflow phase, with every gameflow session. True when the page has
+    /// something new to show.
+    pub fn on_phase(&mut self, phase: &str) -> bool {
+        if self.phase == phase {
+            return false;
+        }
+        self.phase = phase.to_string();
+        let had = self.board.is_some();
+        self.board = self.board.take().and_then(|b| b.in_phase(phase));
+        had
+    }
+
+    /// A champ select update's board.
+    pub fn on_board(&mut self, mut board: Board) {
+        // a last update can come in after the game started: that board is locked in already.
+        // (A new champ select's first one comes in before its phase does.)
+        if in_game(&self.phase) {
+            board.locked_in = true;
+            board.active = false;
+        }
+        self.board = Some(board);
     }
 }
 
@@ -250,40 +291,117 @@ mod tests {
         assert_eq!(open, vec![1]); // not us, not the locked jungler
     }
 
-    /// The board after each phase the client goes through, from champ select on.
-    fn follow(phases: &[&str]) -> Option<Board> {
-        let start = Board::from_session(&json!({ "localPlayerCellId": 0 }), 0);
-        phases
+    /// Our champ select with everyone locked in.
+    fn locked_session() -> Value {
+        json!({
+            "localPlayerCellId": 3,
+            "queueId": 420,
+            "timer": { "phase": "GAME_STARTING", "adjustedTimeLeftInPhase": 0, "totalTimeInPhase": 0 },
+            "myTeam": [
+                { "cellId": 3, "assignedPosition": "bottom", "championId": 42 },
+                { "cellId": 4, "assignedPosition": "utility", "championId": 117 }
+            ],
+            "theirTeam": [{ "cellId": 5, "assignedPosition": "", "championId": 147 }],
+            "actions": [[{ "actorCellId": 3, "championId": 42, "type": "pick", "completed": true }]]
+        })
+    }
+
+    /// What the client sends as champ select closes, 5 to 140 ms after the phase moved on: at
+    /// every game start and every dodge, up to five times.
+    fn blank_session() -> Value {
+        json!({
+            "actions": [], "bans": { "myTeamBans": [], "numBans": 0, "theirTeamBans": [] },
+            "gameId": 0, "localPlayerCellId": -1, "myTeam": [], "queueId": 0, "theirTeam": [],
+            "timer": { "adjustedTimeLeftInPhase": 0, "phase": "", "totalTimeInPhase": 0 }
+        })
+    }
+
+    enum Sent {
+        Phase(&'static str),
+        Session(Value),
+    }
+    use Sent::{Phase, Session};
+
+    fn send(shown: &mut Shown, events: impl IntoIterator<Item = Sent>) {
+        for e in events {
+            match e {
+                Phase(p) => {
+                    shown.on_phase(p);
+                }
+                Session(s) => {
+                    if let Some(b) = Board::from_session(&s, 0) {
+                        shown.on_board(b);
+                    }
+                }
+            }
+        }
+    }
+
+    fn assert_locked_in(shown: &Shown, when: &str) {
+        let b = shown.board().unwrap_or_else(|| panic!("gone {when}"));
+        assert!(b.locked_in && !b.active, "{when}");
+        let me = b
+            .my_team
             .iter()
-            .fold(start, |b, p| b.and_then(|b| b.in_phase(p)))
+            .find(|c| c.cell_id == b.local_player_cell_id);
+        assert_eq!(me.map(|c| c.champion_id), Some(42), "{when}");
+        assert_eq!(b.their_team.len(), 1, "{when}");
+    }
+
+    /// The order the client sent it in, in the games of 2026-12-27.
+    #[test]
+    fn stays_locked_in_until_the_game_is_over() {
+        let mut shown = Shown::default();
+        send(
+            &mut shown,
+            [
+                Phase("ReadyCheck"),
+                Phase("ChampSelect"),
+                Session(locked_session()),
+                Phase("ChampSelect"),
+            ],
+        );
+        assert!(shown.board().is_some_and(|b| b.active && !b.locked_in));
+        send(
+            &mut shown,
+            [
+                Phase("GameStart"),
+                Phase("InProgress"),
+                Phase("InProgress"),
+                Session(blank_session()),
+                Session(blank_session()),
+            ],
+        );
+        assert_locked_in(&shown, "at the game start");
+        send(&mut shown, [Phase("Reconnect"), Session(blank_session())]);
+        assert_locked_in(&shown, "when the connection drops");
+        send(&mut shown, [Phase("InProgress")]);
+        assert_locked_in(&shown, "back in the game");
+        send(&mut shown, [Phase("WaitingForStats")]);
+        assert!(shown.board().is_none());
     }
 
     #[test]
-    fn stays_locked_in_until_the_game_is_over() {
-        let b = follow(&["ChampSelect"]).unwrap();
-        assert!(b.active && !b.locked_in);
-        for game in [
-            &["ChampSelect", "GameStart"][..],
-            &["ChampSelect", "GameStart", "InProgress"],
-            &["ChampSelect", "GameStart", "InProgress", "Reconnect"],
-            &[
-                "ChampSelect",
-                "GameStart",
-                "InProgress",
-                "Reconnect",
-                "InProgress",
-            ],
-        ] {
-            let b = follow(game).unwrap();
-            assert!(b.locked_in && !b.active, "{game:?}");
-        }
-        assert!(follow(&["ChampSelect", "GameStart", "InProgress", "WaitingForStats"]).is_none());
+    fn a_last_full_update_in_the_game_is_locked_in() {
+        let mut shown = Shown::default();
+        send(&mut shown, [Phase("InProgress"), Session(locked_session())]);
+        assert_locked_in(&shown, "after a late update");
     }
 
     #[test]
     fn a_dodge_clears_it() {
         for next in ["Matchmaking", "Lobby", "None", ""] {
-            assert!(follow(&["ChampSelect", next]).is_none(), "{next}");
+            let mut shown = Shown::default();
+            send(
+                &mut shown,
+                [
+                    Phase("ChampSelect"),
+                    Session(locked_session()),
+                    Phase(next),
+                    Session(blank_session()),
+                ],
+            );
+            assert!(shown.board().is_none(), "{next}");
         }
     }
 

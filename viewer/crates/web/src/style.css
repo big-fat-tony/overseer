@@ -9,7 +9,7 @@
   background: var(--o-bg); color: var(--o-text); font: 400 13px/1.4 var(--font-ui, "Barlow", "Segoe UI", system-ui, sans-serif); font-feature-settings: "tnum"; outline: none;
 }
 .ovr *, .ovr *::before { box-sizing: border-box; }
-.ovr button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; text-align: left; border-radius: 4px; }
+.ovr button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; text-align: left; white-space: normal; line-height: inherit; justify-content: normal; align-items: normal; border-radius: 4px; }
 .ovr button:focus-visible, .ovr-track:focus-visible { outline: 2px solid #f2d9a0; outline-offset: 1px; }
 .ovr p, .ovr h3, .ovr dl, .ovr dd { margin: 0; }
 .ovr h3 { font: 700 11px/14px inherit; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--o-muted); }

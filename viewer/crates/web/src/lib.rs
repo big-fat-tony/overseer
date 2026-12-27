@@ -280,7 +280,7 @@ impl App {
                     let at = x.renderer.unproject(&eye, p.map(|v| (v * ratio) as f32));
                     *s = at.map_or(*s, |a| [a[0] as f64, a[2] as f64]);
                 }
-                x.draw(&self.replay, t, &self.camera3, self.sight, self.painter.ctx(), size).map(|more| self.dirty.set(self.dirty.get() || more))
+                x.draw(&self.replay, t, &self.camera3, self.sight, &self.painter, size).map(|more| self.dirty.set(self.dirty.get() || more))
             }
             None => self.painter.paint(&self.view()),
         };

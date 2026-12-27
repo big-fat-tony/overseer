@@ -3,7 +3,7 @@
 use crate::dom::*;
 use crate::eye::Camera3;
 use crate::over::{self, Bar, Over};
-use crate::paint::{player_team, team_colour, Sight};
+use crate::paint::{player_team, team_colour, Painter, Sight};
 use ovr_player::format::*;
 use ovr_player::{ChampionNow, Replay};
 use ovr_render::{Options, Renderer, Target};
@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{spawn_local, JsFuture};
-use web_sys::{CanvasRenderingContext2d as Ctx, HtmlCanvasElement, Response};
+use web_sys::{HtmlCanvasElement, Response};
 
 const YOU: &str = "#3ddc97";
 /// Files under way at the same time.
@@ -167,7 +167,7 @@ impl World {
     }
     /// True if there is more to come and the picture should be made again.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, r: &Replay, t: f64, camera: &Camera3, sight: Sight, over: &Ctx, size: (f64, f64, f64)) -> Result<bool, JsValue> {
+    pub fn draw(&mut self, r: &Replay, t: f64, camera: &Camera3, sight: Sight, painter: &Painter, size: (f64, f64, f64)) -> Result<bool, JsValue> {
         let began = now();
         let more = self.tend();
         self.darken(r, t, sight);
@@ -198,7 +198,7 @@ impl World {
         let decided = now();
         self.renderer.draw(&stage, &eye);
         self.stage = stage;
-        self.bars(r, t, &eye, &champions, over, size)?;
+        self.bars(r, t, &eye, &champions, painter, size)?;
         self.ms = [decided - began, now() - decided];
         Ok(more)
     }
@@ -263,7 +263,8 @@ impl World {
         let seen = self.cover.soft(&self.cover.seen(&watchers));
         self.renderer.set_vision(Some(&seen));
     }
-    fn bars(&self, r: &Replay, t: f64, eye: &Eye, champions: &[ChampionNow], c: &Ctx, (w, h, ratio): (f64, f64, f64)) -> Result<(), JsValue> {
+    fn bars(&self, r: &Replay, t: f64, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64)) -> Result<(), JsValue> {
+        let c = painter.ctx();
         c.set_transform(ratio, 0., 0., ratio, 0., 0.)?;
         c.clear_rect(0., 0., w, h);
         let Some(m) = r.meta() else { return Ok(()) };
@@ -318,7 +319,10 @@ impl World {
             let words = eye.distance < 7000.;
             let Some(at) = place(x.player as u32, 20. * k.max(0.6)) else { continue };
             let back = x.dead.then(|| x.back.map_or("-".into(), |b| ((b as f64 - t) / 1000.).ceil().max(0.).to_string()));
-            let bar = Bar::Champion { name: if words { &m.players[x.player as usize].name } else { "" }, level: x.level, mana: x.mana.zip(x.mana_max), shield: x.shield.unwrap_or(0), control: if words { control } else { "" }, back, recall: x.recall.map(|r| r.0) };
+            // a figure of our own is shared by many, and from far away nobody is recognised
+            let own = self.stage.actors.iter().any(|a| a.id == x.player as u32 && a.model.starts_with(OWN));
+            let face = if own || !words { painter.pictures.get(&painter.champion_icon(m, x.player)) } else { None };
+            let bar = Bar::Champion { face, name: if words { &m.players[x.player as usize].name } else { "" }, level: x.level, mana: x.mana.zip(x.mana_max), shield: x.shield.unwrap_or(0), control: if words { control } else { "" }, back, recall: x.recall.map(|r| r.0) };
             list.push(Over { at, colour: if m.pov == Some(x.player) { YOU } else { team_colour(player_team(x.player)) }, hp: x.hp.zip(x.hp_max), bar });
         }
         // the nearer ones over the farther ones

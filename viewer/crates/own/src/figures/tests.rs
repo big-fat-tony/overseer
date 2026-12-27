@@ -26,7 +26,7 @@ fn every_name_has_a_whole_model() {
         assert!((100..=1500).contains(&triangles), "{name}: {triangles} triangles");
         assert!(indices.iter().all(|i| (u16::from_le_bytes(*i) as usize) < vertices.len()), "{name}");
         assert!(vertices.iter().all(|v| (v[20] as usize) < m.skeleton.bones.len()), "{name}");
-        assert!(m.vertices.len() % MODEL_STRIDE == 0 && m.parts.len() == 1 && m.parts[0].count as usize == indices.len(), "{name}");
+        assert!(m.vertices.len().is_multiple_of(MODEL_STRIDE) && m.parts.len() == 1 && m.parts[0].count as usize == indices.len(), "{name}");
         assert!(m.skeleton.bones.iter().enumerate().all(|(i, b)| b.parent.is_none_or(|p| (p as usize) < i)), "{name}");
         assert!(m.size.radius > 5. && m.size.tall > 40. && m.size.bar_height > 20., "{name}");
         let mut skin = vec![];

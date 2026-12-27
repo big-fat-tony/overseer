@@ -1,10 +1,11 @@
 //! Health bars over the 3D picture, drawn as the game does.
 use ovr_player::room::{apart, pairs, Room};
 use wasm_bindgen::JsValue;
-use web_sys::CanvasRenderingContext2d as Ctx;
+use web_sys::{CanvasRenderingContext2d as Ctx, HtmlImageElement};
 
 pub enum Bar<'a> {
-    Champion { name: &'a str, level: Option<i32>, mana: Option<(i32, i32)>, shield: i32, control: &'a str, back: Option<String>, recall: Option<f64> },
+    /// `face`: its portrait, before the level.
+    Champion { name: &'a str, face: Option<HtmlImageElement>, level: Option<i32>, mana: Option<(i32, i32)>, shield: i32, control: &'a str, back: Option<String>, recall: Option<f64> },
     Unit { width: f64, height: f64 },
     /// Turrets, inhibitors, the nexus: with a golden frame, in thirds.
     Building,
@@ -19,6 +20,8 @@ pub struct Over<'a> {
 }
 const FONT: &str = "Barlow, 'Segoe UI', system-ui, sans-serif";
 const DARK: &str = "#0b1014";
+/// A portrait is this wide and high.
+const FACE: f64 = 27.;
 
 pub fn words(c: &Ctx, s: &str, x: f64, y: f64, size: f64, colour: &str) -> Result<(), JsValue> {
     c.set_font(&format!("700 {size}px {FONT}"));
@@ -51,7 +54,7 @@ fn health(c: &Ctx, o: &Over, shield: i32, x: f64, y: f64, w: f64, h: f64) -> f64
     all
 }
 fn room(c: &Ctx, o: &Over, k: f64) -> Option<Room> {
-    let Bar::Champion { name, control, back, recall, .. } = &o.bar else { return None };
+    let Bar::Champion { name, face, control, back, recall, .. } = &o.bar else { return None };
     let [x, y] = o.at.map(f64::round);
     let wide = |s: &str, size: f64| {
         c.set_font(&format!("700 {size}px {FONT}"));
@@ -62,7 +65,7 @@ fn room(c: &Ctx, o: &Over, k: f64) -> Option<Room> {
         return Some([x - w, y - 11. * k, x + w, y + 11. * k]);
     }
     let k = k.max(0.6);
-    let w = [131. * k + 4., wide(name, 12. * k), wide(control, 13. * k)].into_iter().fold(0., f64::max) / 2.;
+    let w = [131. * k + 4. + if face.is_some() { 2. * FACE * k } else { 0. }, wide(name, 12. * k), wide(control, 13. * k)].into_iter().fold(0., f64::max) / 2.;
     let top = if !control.is_empty() { 33. } else if !name.is_empty() { 17. } else { 3. };
     let bottom = if recall.is_some() { 24. } else { 19. };
     Some([x - w, y - top * k, x + w, y + bottom * k])
@@ -92,7 +95,7 @@ pub fn paint(c: &Ctx, all: &[Over], k: f64) -> Result<[u32; 2], JsValue> {
                 health(c, o, 0, left, y, w, h);
                 (1..3).for_each(|i| fill(c, DARK, left + w * i as f64 / 3. - 1., y, 2., h));
             }
-            Bar::Champion { name, level, mana, shield, control, back, recall } => {
+            Bar::Champion { name, face, level, mana, shield, control, back, recall } => {
                 if let Some(b) = back {
                     words(c, b, x, y, 20. * k, "#ece9e1")?;
                     continue;
@@ -101,6 +104,11 @@ pub fn paint(c: &Ctx, all: &[Over], k: f64) -> Result<[u32; 2], JsValue> {
                 let (w, h, box_w) = (108. * k, 11. * k, 23. * k);
                 let left = x - (w + box_w) / 2.;
                 fill(c, DARK, left - 1.5, y - 1.5, box_w + w + 4., h + 6. * k + 3.);
+                if let Some(f) = face {
+                    let s = FACE * k;
+                    fill(c, o.colour, left - 1.5 - s, y - 5. * k, s, s);
+                    c.draw_image_with_html_image_element_and_dw_and_dh(f, left + 0.5 - s, y - 5. * k + 2., s - 4., s - 4.)?;
+                }
                 words(c, &level.map_or("?".into(), |l| l.to_string()), left + box_w / 2., y + (h + 5. * k) / 2. + 0.5, 13. * k, "#ece9e1")?;
                 let bx = left + box_w;
                 let all = health(c, o, *shield, bx, y, w, h);

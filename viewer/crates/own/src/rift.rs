@@ -28,7 +28,9 @@ const LANES: [&[P2]; 3] = [
     &[[1700., 1700.], [13100., 13100.]],
     &[[1700., 1300.], [10400., 1300.], [12300., 1900.], [13150., 2900.], [13550., 4400.], [13550., 13100.]],
 ];
-const RIVER: &[P2] = &[[2300., 12500.], [3900., 10950.], [5900., 8900.], [MID, MID], [8900., 5900.], [10900., 3850.], [12500., 2300.]];
+const RIVER: &[P2] = &[[2300., 12500.], [3500., 11150.], [4600., 10250.], [5700., 9000.], [6600., 8300.], [MID, MID], [8200., 6500.], [9100., 5800.], [10200., 4550.], [11300., 3650.], [12500., 2300.]];
+/// Where the great monsters live, beside the river.
+const PITS: [P2; 2] = [[4950., 10450.], [9850., 4400.]];
 
 const GRASS: P3 = [0.33, 0.47, 0.25];
 const PATH: P3 = [0.60, 0.52, 0.37];
@@ -47,9 +49,10 @@ pub fn map() -> RiftMap {
     let (low, high) = (-60, 14860);
     let mut walls = vec![vec![[low, low], [high, low], [high, high], [low, high]]];
     walls.extend(OPEN.iter().map(|o| o.to_vec()));
-    // the river as one band
-    let side = |k: f32| -> Vec<[i16; 2]> { RIVER.iter().map(|p| [(p[0] + k) as i16, (p[1] + k) as i16]).collect() };
-    let water = side(520.).into_iter().chain(side(-520.).into_iter().rev()).collect();
+    // the river as one band, wider at the pits
+    let wide = |p: &P2| if PITS.iter().any(|c| (p[0] - c[0]).hypot(p[1] - c[1]) < 900.) { 480. } else { 340. };
+    let side = |k: f32| -> Vec<[i16; 2]> { RIVER.iter().map(|p| [(p[0] + k * wide(p)) as i16, (p[1] + k * wide(p)) as i16]).collect() };
+    let water = side(1.).into_iter().chain(side(-1.).into_iter().rev()).collect();
     RiftMap { min: [low, low], max: [high, high], walls, brush: vec![], water: vec![water] }
 }
 
@@ -66,6 +69,7 @@ pub fn terrain() -> Terrain {
         }
     }
     trees(&edge, &mut m);
+    m.beyond();
     let mut t = Terrain {
         look: "own".into(),
         materials: vec![Material::default()],
@@ -132,6 +136,11 @@ fn beside(p: P2, a: P2, b: P2) -> f32 {
     let k = ((d[0] * e[0] + d[1] * e[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-3)).clamp(0., 1.);
     (e[0] - d[0] * k).hypot(e[1] - d[1] * k)
 }
+/// From the middle of the river, whose banks come and go; its pits belong to it.
+fn stream(p: P2) -> f32 {
+    let pit = PITS.iter().map(|c| (p[0] - c[0]).hypot(p[1] - c[1]) - 130.).fold(f32::MAX, f32::min);
+    (along(p, RIVER) + 90. * ((p[0] - p[1]) * 0.0031).sin() + 45. * ((p[0] - p[1]) * 0.0083 + 1.).sin()).min(pit)
+}
 fn along(p: P2, way: &[P2]) -> f32 {
     way.windows(2).map(|w| beside(p, w[0], w[1])).fold(f32::MAX, f32::min)
 }
@@ -155,7 +164,7 @@ fn mix(a: P3, b: P3, k: f32) -> P3 {
 }
 /// Height of the open ground: the river lies lower, the bases a step higher.
 fn floor(p: P2) -> f32 {
-    let river = 1. - ease(380., 720., along(p, RIVER));
+    let river = 1. - ease(380., 720., stream(p));
     let base = 1. - ease(3500., 3800., home(p));
     base * 45. - river * 45. + rolling(p) * 10. * (1. - base)
 }
@@ -166,13 +175,13 @@ fn home(p: P2) -> f32 {
 }
 fn paint(p: P2) -> P3 {
     let lane = LANES.iter().map(|l| along(p, l)).fold(f32::MAX, f32::min);
-    let river = along(p, RIVER);
+    let river = stream(p);
     let mut c = mix(GRASS, [0.27, 0.42, 0.24], rolling([p[0] * 3., p[1] * 3.]) * 0.5 + 0.5);
     c = mix(c, PATH, 1. - ease(260., 520., lane));
     c = mix(c, BANK, 1. - ease(560., 760., river));
     c = mix(c, WATER, 1. - ease(430., 560., river));
     let team = if p[0] + p[1] < 2. * MID { BLUE } else { RED };
-    c = mix(c, mix(STONE, team, 0.35), 1. - ease(3450., 3800., home(p)));
+    c = mix(c, mix(STONE, team, 0.35), 1. - ease(3300., 3900., home(p)));
     mix(c, team, 1. - ease(450., 700., home(p)))
 }
 
@@ -256,6 +265,17 @@ impl Mesh {
         let rock = ROCK.map(|x| x * (0.9 + 0.25 * chance(e.at[0] as i32, e.at[1] as i32, 5)));
         self.face([e0, e1, f1], to, rock);
         self.face([e0, f1, f0], to, rock);
+    }
+    /// Forest without trees, far around everything.
+    fn beyond(&mut self) {
+        const FAR: f32 = 26_000.;
+        let (low, high, y) = (LOW + CELL, LOW + (SIDE - 2) as f32 * CELL, WALL + 70.);
+        for [a, b, c, d] in [[-FAR, -FAR, FAR + high, low], [-FAR, high, FAR + high, FAR + high], [-FAR, low, low, high], [high, low, FAR + high, high]] {
+            let p = [[a, y, b], [a, y, d], [c, y, d], [c, y, b]];
+            let colour = mix(MOSS, LEAVES[0], 0.5).map(|c| c * 0.85);
+            self.face([p[0], p[1], p[2]], [0., 1., 0.], colour);
+            self.face([p[0], p[2], p[3]], [0., 1., 0.], colour);
+        }
     }
     /// A cone of `sides` faces.
     fn cone(&mut self, at: P3, radius: f32, tall: f32, sides: usize, turn: f32, colour: P3) {

@@ -115,10 +115,7 @@ fn answer(status: StatusCode, body: Vec<u8>) -> Response<Cow<'static, [u8]>> {
     *r.status_mut() = status;
     let h = r.headers_mut();
     let plain = header::HeaderValue::from_static;
-    h.insert(
-        header::CONTENT_TYPE,
-        plain("application/octet-stream"),
-    );
+    h.insert(header::CONTENT_TYPE, plain("application/octet-stream"));
     // the page's own address is another one than this scheme's
     h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, plain("*"));
     // private files: not into the web view's cache on disk

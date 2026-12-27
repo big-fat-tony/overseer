@@ -4,10 +4,12 @@
 //! Colours are not taken to linear light on purpose, see shader.wgsl.
 use glam::{Mat4, Vec3};
 use ovr_scene::act::{self, Matrix};
+use ovr_scene::land::Land;
 use ovr_scene::stage::{Act, Actor, Eye, Stage};
 use ovr_scene::{name_hash, Blend, Ground, Light, Model, Terrain, Texture, MODEL_STRIDE, TERRAIN_STRIDE};
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
 
@@ -134,7 +136,7 @@ struct Mesh {
     indices: wgpu::Buffer,
     paint: Paint,
 }
-struct Land {
+struct OnCard {
     mesh: Mesh,
     pieces: Vec<ovr_scene::Piece>,
 }
@@ -146,6 +148,8 @@ struct Body {
     reach: f32,
     /// Parts in the order they are drawn: solid ones first.
     order: Vec<usize>,
+    /// On the graphics card.
+    bytes: usize,
 }
 /// Copies of one model that show the same parts.
 struct Batch {
@@ -182,7 +186,7 @@ pub struct Renderer {
     white: wgpu::TextureView,
     light: Light,
     ground: Ground,
-    land: Option<Land>,
+    land: Option<OnCard>,
     things: Vec<Actor>,
     thing_names: Vec<String>,
     bodies: Vec<Body>,
@@ -192,7 +196,58 @@ pub struct Renderer {
     stats: Stats,
     made: usize,
     wrong: Arc<Mutex<Option<String>>>,
+    gone: Arc<AtomicBool>,
+    #[cfg(target_arch = "wasm32")]
+    watch: Option<Watch>,
     backend: String,
+}
+
+/// What the graphics card complains about in a page, asked for now and then instead of listened to.
+#[cfg(target_arch = "wasm32")]
+struct Watch {
+    scopes: Vec<wgpu::ErrorScopeGuard>,
+    draws: u32,
+}
+#[cfg(target_arch = "wasm32")]
+impl Watch {
+    const EVERY: u32 = 30;
+    fn open(device: &wgpu::Device) -> Vec<wgpu::ErrorScopeGuard> {
+        [wgpu::ErrorFilter::Validation, wgpu::ErrorFilter::OutOfMemory, wgpu::ErrorFilter::Internal].map(|f| device.push_error_scope(f)).into()
+    }
+    fn new(device: &wgpu::Device) -> Watch {
+        Watch { scopes: Self::open(device), draws: 0 }
+    }
+    fn look(&mut self, device: &wgpu::Device, wrong: &Arc<Mutex<Option<String>>>) {
+        self.draws += 1;
+        if self.draws % Self::EVERY != 1 {
+            return;
+        }
+        // (the last one opened is closed first)
+        while let Some(s) = self.scopes.pop() {
+            let (got, keep) = (s.pop(), wrong.clone());
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Some(e) = got.await {
+                    keep.lock().unwrap().get_or_insert_with(|| e.to_string());
+                }
+            });
+        }
+        self.scopes = Self::open(device);
+    }
+}
+#[cfg(target_arch = "wasm32")]
+impl Drop for Watch {
+    fn drop(&mut self) {
+        while self.scopes.pop().is_some() {}
+    }
+}
+
+/// In a page the card keeps everything until the garbage collector comes by, which knows nothing of how much that is: it is given back at once.
+#[cfg(target_arch = "wasm32")]
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        self.watch = None;
+        self.device.destroy();
+    }
 }
 
 const LAND: usize = usize::MAX;
@@ -242,10 +297,19 @@ impl Renderer {
             .await
             .map_err(|e| e.to_string())?;
         let wrong = Arc::new(Mutex::new(None));
-        let keep = wrong.clone();
-        device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
-            keep.lock().unwrap().get_or_insert_with(|| e.to_string());
-        }));
+        // (Safari and the web view of macOS never let go of a device that has had a listener, not even after it is destroyed: 14 MB for each closed viewer)
+        let listen = info.backend != wgpu::Backend::BrowserWebGpu;
+        if listen {
+            let keep = wrong.clone();
+            device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
+                keep.lock().unwrap().get_or_insert_with(|| e.to_string());
+            }));
+        }
+        #[cfg(target_arch = "wasm32")]
+        let watch = (!listen).then(|| Watch::new(&device));
+        let gone = Arc::new(AtomicBool::new(false));
+        let tell = gone.clone();
+        device.set_device_lost_callback(move |_, _| tell.store(true, Ordering::Relaxed));
         let (surface, format) = match surface {
             None => (None, wgpu::TextureFormat::Rgba8Unorm),
             Some(s) => {
@@ -306,6 +370,9 @@ impl Renderer {
             stats: Stats::default(),
             made: 0,
             wrong,
+            gone,
+            #[cfg(target_arch = "wasm32")]
+            watch,
             backend: format!("{} ({:?})", info.name, info.backend),
             device,
             queue,
@@ -318,6 +385,10 @@ impl Renderer {
     /// "Apple M5 Max (Metal)"
     pub fn backend(&self) -> &str {
         &self.backend
+    }
+    /// The graphics card still has what was loaded (WebGPU; WebGL tells the canvas).
+    pub fn alive(&self) -> bool {
+        !self.gone.load(Ordering::Relaxed)
     }
     /// The first thing the graphics card complained about since the last call.
     pub fn error(&self) -> Option<String> {
@@ -349,10 +420,14 @@ impl Renderer {
     }
 
     // -------------------------------------------------------------------------------------------- loading
-    pub fn set_terrain(&mut self, mut t: Terrain) {
+    pub fn set_terrain(&mut self, t: Terrain) {
+        self.set_land(Land { terrain: t, finer: vec![] });
+    }
+    /// The map with small pictures; [`Self::lacking`] says which finer ones to bring next.
+    pub fn set_land(&mut self, Land { terrain: mut t, finer }: Land) {
         self.jobs.retain(|j| j.owner != LAND);
         let pieces: Vec<_> = std::mem::take(&mut t.pieces).into_iter().filter(|p| (p.material as usize) < t.materials.len()).collect();
-        let paint = self.paint(LAND, &t.materials, std::mem::take(&mut t.textures), 1.);
+        let paint = self.paint(LAND, &t.materials, std::mem::take(&mut t.textures), &finer, 1.);
         let mesh = self.mesh(&t.vertices, &t.indices, TERRAIN_STRIDE, paint);
         self.things = t
             .things
@@ -374,7 +449,29 @@ impl Renderer {
         self.thing_names = t.things.into_iter().map(|x| x.name).collect();
         self.light = t.light;
         self.ground = t.ground;
-        self.land = Some(Land { mesh, pieces });
+        self.land = Some(OnCard { mesh, pieces });
+    }
+    /// Pictures of the map that lack their finer levels, and how far from a place the nearest piece is that shows them.
+    pub fn lacking(&self, at: [f32; 2]) -> Vec<(usize, f32)> {
+        let Some(land) = &self.land else { return vec![] };
+        let paint = &land.mesh.paint;
+        let mut far = vec![f32::MAX; paint.pictures.len()];
+        for p in &land.pieces {
+            let d = [0, 2].map(|k| (p.low[k] - at[k / 2]).max(at[k / 2] - p.high[k]).max(0.));
+            let u = &paint.all[p.material as usize];
+            for n in [u.texture, u.glow].into_iter().flatten() {
+                if let Some(f) = far.get_mut(n as usize) {
+                    *f = f.min(d[0].hypot(d[1]));
+                }
+            }
+        }
+        far.into_iter().enumerate().filter(|(n, _)| paint.pictures[*n].lacks > 0).collect()
+    }
+    /// The finer levels of a picture of the map.
+    pub fn add_finer(&mut self, picture: usize, t: Texture) {
+        let Some(p) = self.land.as_mut().and_then(|l| l.mesh.paint.pictures.get_mut(picture)) else { return };
+        self.made += t.data.len();
+        self.jobs.extend(pictures::more(p, t, LAND, picture));
     }
     /// Shows or hides the map's own things (buildings, shop keepers) by the game's name of them.
     pub fn show_things(&mut self, shown: impl Fn(&str) -> bool) {
@@ -387,6 +484,10 @@ impl Renderer {
         v.dedup();
         v
     }
+    /// Names of all that are loaded.
+    pub fn models(&self) -> impl Iterator<Item = &str> {
+        self.names.keys().map(String::as_str)
+    }
     pub fn has_model(&self, name: &str) -> bool {
         self.names.contains_key(name)
     }
@@ -397,8 +498,9 @@ impl Renderer {
     pub fn add_model(&mut self, name: &str, mut m: Model) {
         let i = self.names.get(name).copied().unwrap_or(self.bodies.len());
         self.jobs.retain(|j| j.owner != i);
+        let before = self.made;
         m.parts.retain(|p| (p.material as usize) < m.materials.len());
-        let paint = self.paint(i, &m.materials, std::mem::take(&mut m.textures), m.self_light);
+        let paint = self.paint(i, &m.materials, std::mem::take(&mut m.textures), &[], m.self_light);
         let (vertices, indices) = (std::mem::take(&mut m.vertices), std::mem::take(&mut m.indices));
         let mesh = self.mesh(&vertices, &indices, MODEL_STRIDE, paint);
         let far = vertices
@@ -409,13 +511,39 @@ impl Renderer {
             .fold(0., f32::max);
         let mut order: Vec<usize> = (0..m.parts.len()).collect();
         order.sort_by_key(|&p| mesh.paint.all[m.parts[p].material as usize].kind);
-        let body = Body { mesh, reach: far.sqrt() * if m.scale > 0. { m.scale } else { 1. }, model: m, order };
+        let body = Body { mesh, reach: far.sqrt() * if m.scale > 0. { m.scale } else { 1. }, model: m, order, bytes: self.made - before };
         if i < self.bodies.len() {
+            self.made = self.made.saturating_sub(self.bodies[i].bytes);
             self.bodies[i] = body;
         } else {
             self.bodies.push(body);
             self.names.insert(name.into(), i);
         }
+    }
+    /// Leaves out the models that `keep` does not want.
+    pub fn keep_models(&mut self, keep: impl Fn(&str) -> bool) {
+        let mut stay = vec![false; self.bodies.len()];
+        self.names.retain(|n, i| {
+            stay[*i] = keep(n);
+            stay[*i]
+        });
+        // where each that stays goes: as many places on as there are before it
+        let (mut n, mut to) = (0, vec![]);
+        for &s in &stay {
+            to.push(n);
+            n += usize::from(s);
+        }
+        self.names.values_mut().for_each(|i| *i = to[*i]);
+        self.jobs.retain(|j| j.owner == LAND || stay[j.owner]);
+        self.jobs.iter_mut().filter(|j| j.owner != LAND).for_each(|j| j.owner = to[j.owner]);
+        let mut there = stay.iter();
+        self.bodies.retain(|b| {
+            let s = there.next() == Some(&true);
+            if !s {
+                self.made = self.made.saturating_sub(b.bytes);
+            }
+            s
+        });
     }
     fn mesh(&mut self, vertices: &[u8], indices: &[u8], stride: usize, paint: Paint) -> Mesh {
         self.made += vertices.len() + indices.len();
@@ -424,7 +552,7 @@ impl Renderer {
         let one = |contents: &[u8], usage| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents, usage });
         Mesh { vertices: one(vertices, wgpu::BufferUsages::VERTEX), indices: one(indices, wgpu::BufferUsages::INDEX), paint }
     }
-    fn paint(&mut self, owner: usize, uses: &[ovr_scene::Material], textures: Vec<Texture>, self_light: f32) -> Paint {
+    fn paint(&mut self, owner: usize, uses: &[ovr_scene::Material], textures: Vec<Texture>, finer: &[u32], self_light: f32) -> Paint {
         let mut raw = vec![0u8; APART * uses.len().max(1)];
         for (i, m) in uses.iter().enumerate() {
             let u = Uniform {
@@ -449,7 +577,7 @@ impl Renderer {
         let mut pictures = vec![];
         for (n, t) in textures.into_iter().enumerate() {
             self.made += t.data.len();
-            let (p, job) = pictures::put(&self.device, &self.queue, t, owner, n);
+            let (p, job) = pictures::put(&self.device, &self.queue, t, owner, n, finer.get(n).copied().unwrap_or(0));
             pictures.push(p);
             self.jobs.extend(job);
         }
@@ -468,6 +596,10 @@ impl Renderer {
         };
         self.pipes.material(&self.device, &p.uniforms, (i * APART) as u64, size_of::<Uniform>() as u64, clamp, [&one(texture), &one(glow)])
     }
+    /// Of the pictures at most about so many bytes go up with each frame from now on.
+    pub fn upload_at_most(&mut self, bytes: usize) {
+        self.options.upload = bytes;
+    }
     /// Puts up some of the waiting textures; `draw` does it by itself. Gives how many bytes are left.
     pub fn load_some(&mut self, bytes: usize) -> usize {
         let mut left = bytes as i64;
@@ -477,7 +609,7 @@ impl Renderer {
             let paint = if owner == LAND { self.land.as_mut().map(|l| &mut l.mesh.paint) } else { self.bodies.get_mut(owner).map(|b| &mut b.mesh.paint) };
             let Some(paint) = paint else { continue };
             left -= job.some(&self.queue, &mut paint.pictures[n], left.min(4 << 20) as u32) as i64;
-            if paint.pictures[n].ready > 0 {
+            if !job.done {
                 self.jobs.push_front(job);
                 continue;
             }
@@ -554,6 +686,10 @@ impl Renderer {
     // -------------------------------------------------------------------------------------------- drawing
     pub fn draw(&mut self, stage: &Stage, eye: &Eye) {
         let began = now_ms();
+        #[cfg(target_arch = "wasm32")]
+        if let Some(w) = &mut self.watch {
+            w.look(&self.device, &self.wrong);
+        }
         let waiting = self.load_some(self.options.upload);
         let v = self.view(eye);
         let mut stats = Stats { waiting, memory: self.made + self.pictures(), ..Default::default() };
@@ -641,7 +777,7 @@ impl Renderer {
                 self.draw_batch(&mut pass, b, false, &mut stats);
             }
             if let Some(land) = &self.land {
-                self.set_land(&mut pass, land);
+                self.use_land(&mut pass, land);
                 high.into_iter().for_each(|i| self.draw_pieces(&mut pass, land, i..i + 1, &mut stats));
             }
             draw_corners(&mut pass, low..corners.len() as u32, &mut stats);
@@ -744,14 +880,14 @@ impl Renderer {
             pass.draw_indexed(part.first..part.first + part.count, 0, 0..b.copies.len() as u32);
         }
     }
-    fn set_land(&self, pass: &mut wgpu::RenderPass, land: &Land) {
+    fn use_land(&self, pass: &mut wgpu::RenderPass, land: &OnCard) {
         pass.set_vertex_buffer(0, land.mesh.vertices.slice(..));
         pass.set_index_buffer(land.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
     }
     /// Draws the map but for what hangs in the air and can be seen through: that comes after the actors, and is given back, farthest first.
     fn draw_land(&self, pass: &mut wgpu::RenderPass, layer: u8, v: &View, stats: &mut Stats) -> Vec<usize> {
         let Some(land) = &self.land else { return vec![] };
-        self.set_land(pass, land);
+        self.use_land(pass, land);
         let bit = 1u8.checked_shl(layer as u32).unwrap_or(1);
         let mut high = vec![];
         let mut run: Option<Range<usize>> = None;
@@ -781,7 +917,7 @@ impl Renderer {
         high
     }
     /// Neighbours with the same material in one go.
-    fn draw_pieces(&self, pass: &mut wgpu::RenderPass, land: &Land, r: Range<usize>, stats: &mut Stats) {
+    fn draw_pieces(&self, pass: &mut wgpu::RenderPass, land: &OnCard, r: Range<usize>, stats: &mut Stats) {
         let (first, last) = (&land.pieces[r.start], &land.pieces[r.end - 1]);
         let u = &land.mesh.paint.all[first.material as usize];
         pass.set_pipeline(self.pipes.land(u.kind));

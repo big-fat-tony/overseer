@@ -3,6 +3,7 @@
 use crate::dom::*;
 use ovr_player::Ware;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{spawn_local, JsFuture};
@@ -15,6 +16,8 @@ struct Pages {
     items: JsValue,
     summoners: JsValue,
     champions: Vec<(String, JsValue)>,
+    /// Those that were asked for: a game asks thousands of times for the same hundred.
+    wares: HashMap<u32, Option<Ware>>,
 }
 #[derive(Clone, Default)]
 pub struct Book(Rc<RefCell<Pages>>);
@@ -78,6 +81,16 @@ impl Book {
         self.0.borrow().items.is_object()
     }
     pub fn ware(&self, id: u32) -> Option<Ware> {
+        if let Some(w) = self.0.borrow().wares.get(&id) {
+            return *w;
+        }
+        let w = self.look_up(id);
+        if self.has_items() {
+            self.0.borrow_mut().wares.insert(id, w);
+        }
+        w
+    }
+    fn look_up(&self, id: u32) -> Option<Ware> {
         let d = self.item(id)?;
         let gold = |k: &str| number(&d, &["gold", k]).unwrap_or(0.) > 0.;
         let yes = |path: &[&str]| at(&d, path).as_bool();

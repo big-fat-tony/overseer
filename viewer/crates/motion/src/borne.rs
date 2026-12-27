@@ -1,12 +1,25 @@
 //! Grounds that something else than the cast sets off: his attacks, a missile where it comes down, a thing of his that lies there; and spells whose
 //! parts say how they hit.
-use crate::spells::{At, Ground, Of, FLASH, NEAR};
+use crate::spells::{At, Ground, Of, FLASH, LATE, NEAR};
 use ovr_player::format::{Cast, Ms, Projectile, PLAYERS, SEGMENT_MS};
 use ovr_player::UnitBody;
 use ovr_scene::{ranked, Area, Course, Kind, Spell};
 
 /// A part cast up to so many milliseconds after the spell goes off belongs to it, and says its form.
 const WITH: f64 = 60.;
+/// So much sooner or later than it usually does may he come down who hangs in the air first.
+pub const HANGS: f64 = 300.;
+/// A unit that goes fewer units than this is not sent anywhere.
+const STANDS: f64 = 30.;
+/// The blow of an attack comes at most so long after the first damage since it began.
+const SWINGS: f64 = 250.;
+/// Leaps that follow each other within so many milliseconds are one: up, and then down.
+const ONE: Ms = 40;
+/// Such a leap begins at most so long after its cast, and is over at most so long after that.
+const RISES: Ms = 1600;
+const FALLS: Ms = 1600;
+/// Two pieces of a leap go the same way: the cosine of what is between them.
+const STRAIGHT: f64 = 0.95;
 /// (its middle, how large, when it began to come down, when it hits, slot)
 pub type Fallen = (At, f32, f64, f64, u8);
 
@@ -49,6 +62,70 @@ impl<'a> Of<'a> {
         let size = pet.sizes.iter().find(|s| far <= s.0 as f64).or(pet.sizes.last()).map_or(&a.radius, |s| &s.1);
         Some((b, size))
     }
+    /// A leap that the replay tells in pieces, straight on: from where to where, and when.
+    pub fn leaps_on(&self, from: At, mut to: At, t0: f64, mut t1: f64) -> (At, At, f64, f64) {
+        let Some(b) = self.r.champion_body(self.by, t1) else { return (from, to, t0, t1) };
+        for d in b.c.dashes.iter().filter(|d| !d.2) {
+            let (up, down) = (d.0 as f64, d.1 as f64);
+            if up <= t0 || down <= t1 || (up - t1).abs() > ONE as f64 {
+                continue;
+            }
+            let Some(next) = self.place(down) else { break };
+            let (a, b) = ([to[0] - from[0], to[1] - from[1]], [next[0] - to[0], next[1] - to[1]]);
+            if a[0] * b[0] + a[1] * b[1] < STRAIGHT * crate::far(from, to) * crate::far(to, next) {
+                break;
+            }
+            (to, t1) = (next, down);
+        }
+        (from, to, t0, t1)
+    }
+    /// The leap that ends in the area of `c`: when it begins, when he is down, and when it hits. None: he does not leap, or uses it again before.
+    pub fn comes(&self, a: &Area, c: &Cast) -> Option<(f64, f64, f64)> {
+        let first = c.t.saturating_sub(LATE as Ms);
+        // (one over the border of two segments may be only in the later one)
+        let of = |t: Ms| self.r.champion_body(self.by, t as f64).map_or(&[][..], |b| &b.c.dashes);
+        let mut all: Vec<_> = [first, first + RISES + FALLS].into_iter().flat_map(of).filter(|d| !d.2 && d.0 >= first).map(|d| (d.0, d.1)).collect();
+        all.sort_unstable();
+        let (from, mut down) = *all.first().filter(|d| a.course == Course::Comes && d.0 <= first + RISES)?;
+        for d in &all {
+            if d.0 <= down + ONE {
+                down = down.max(d.1);
+            }
+        }
+        let hits = down as f64 + a.delay.unwrap_or(0.) as f64 * 1000.;
+        self.again(c, hits).is_none().then_some((from as f64, down as f64, hits))
+    }
+    /// The area of [`Of::comes`] at `t`: where he comes down; and with him while he is still in the air after that.
+    pub fn below(&self, a: &Area, x: (f64, f64, f64), rank: usize, t: f64) -> Option<Ground> {
+        let (from, down, hits) = x;
+        let at = if a.delay.is_some() { t.clamp(down, hits + HANGS) } else { self.settled(down, down) };
+        (t >= from).then(|| Some(Ground::Round { at: self.place(at)?, radius: ranked(&a.radius, rank)? }))?
+    }
+    /// The ways of the units that `c` sends off: from where to where, and until when.
+    pub fn sent(&self, a: &Area, c: &Cast) -> Vec<(At, At, f64)> {
+        let (from, ends) = (c.t as f64, c.t as f64 + a.lasts.unwrap_or(0.) as f64 * 1000.);
+        let Some(pet) = a.pet.as_ref().filter(|_| a.course == Course::Sent) else { return vec![] };
+        let mine = |b: &UnitBody| b.u.owner == Some(self.by) && b.u.name.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(&pet.name));
+        let way = |b: UnitBody| {
+            let (p, q) = (b.at(from), b.at(ends));
+            let there = (0..=((ends - from) / 50.) as usize).map(|i| from + i as f64 * 50.).find(|t| crate::far(b.at(*t), q) < 1.);
+            (crate::far(p, q) > STANDS).then_some((p, q, there.unwrap_or(ends)))
+        };
+        self.r.unit_bodies(from).filter(mine).filter_map(way).collect()
+    }
+    /// The one of his things that came with `c`, where it stood then.
+    pub fn stood(&self, a: &Area, c: &Cast) -> Option<At> {
+        let pet = a.pet.as_ref()?;
+        let mine = |b: &UnitBody| {
+            b.u.owner == Some(self.by) && b.u.born.abs_diff(c.t) <= NEAR as Ms && b.u.name.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(&pet.name))
+        };
+        self.r.unit_bodies(c.t as f64 + NEAR).find(mine).map(|b| b.at(b.u.born as f64))
+    }
+    /// When the first attack hits that he strikes from `from` until `ends`.
+    fn strikes(&self, from: f64, ends: f64) -> Option<f64> {
+        let hit = |x: &ovr_player::format::Attack| x.hit.map(f64::from).filter(|h| x.stopped.is_none() && x.target.is_some() && *h >= from && *h <= ends);
+        [from, ends].iter().filter_map(|t| self.r.champion_body(self.by, *t)).flat_map(|b| b.c.attacks.iter().filter_map(hit)).reduce(f64::min)
+    }
     /// The attacks that bear the area of `c`, around `t`: its ground, when the arm goes up, and when it hits.
     pub fn blows(&self, a: &Area, c: &Cast, rank: usize, t: f64) -> Vec<(Ground, f64, f64)> {
         let (from, ends) = (c.t as f64, c.t as f64 + a.lasts.unwrap_or(0.) as f64 * 1000.);
@@ -61,12 +138,24 @@ impl<'a> Of<'a> {
             let at = t.min(go);
             all.extend(self.place(at).zip(self.looks(at)).map(|(me, look)| (slice(me, look as f32, angle), from, go)));
         }
+        let only = if a.course == Course::Strikes { self.strikes(from, ends) } else { None };
+        // (the replay's hit of an attack is the first damage of any kind after it began: a burn may come before the blow itself)
+        let root = self.spell(&c.spell).map_or("", |s| &s.root);
+        let mine = |n: &str| !root.is_empty() && self.spell(n).is_some_and(|s| s.root == root);
+        let real = |who, up: f64, hit: f64| {
+            let of = |h: &&ovr_player::format::Dealt| h.to == who && h.t as f64 >= up && h.spell.as_deref().is_some_and(mine);
+            self.r.dealt(self.by, up, hit + SWINGS).find(of).map_or(hit, |h| h.t as f64)
+        };
         // (one over the border of two segments may be only in the earlier one)
         for at in [t, t - FLASH].into_iter().filter(|x| *x >= 0.) {
             let Some(b) = self.r.champion_body(self.by, at) else { continue };
             for x in b.c.attacks.iter().filter(|x| x.stopped.is_none()) {
                 let (Some(who), Some(hit), up) = (x.target, x.hit.map(f64::from), x.t as f64) else { continue };
-                if hit < from || hit > ends || t < up - NEAR || t >= hit + FLASH || all.iter().any(|y| y.1 == up) {
+                if hit < from || hit > ends || only.is_some_and(|o| o != hit) {
+                    continue;
+                }
+                let hit = real(who, up, hit);
+                if t < up - NEAR || t >= hit + FLASH || all.iter().any(|y| y.1 == up) {
                     continue;
                 }
                 let (Some(me), Some(it)) = (self.place(t.min(hit)), self.r.place_of(who, t.min(hit - 1.))) else { continue };

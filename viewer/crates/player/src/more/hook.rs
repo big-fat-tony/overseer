@@ -3,9 +3,9 @@ use super::{foes, team_of};
 use crate::{Replay, UnitNow};
 use ovr_format::*;
 
-/// Champion, slot, how far: only spells that stop at the first they hit. In 81 decoded games none of them hit a champion behind a minion.
-const HOOKS: [(&str, u8, f64); 6] =
-    [("thresh", 0, 1100.), ("blitzcrank", 0, 1080.), ("xerath", 2, 1125.), ("karma", 0, 950.), ("ahri", 2, 1000.), ("velkoz", 0, 1100.)];
+/// Champion, slot, how far. Only real hooks: in 71 games they hit 7 of 32 with somebody in the way and 103 of 205 with nobody there, but Ahri's and
+/// Karma's shots 17 of 51 then, and of Xerath's and Vel'Koz's there were too few to tell.
+const HOOKS: [(&str, u8, f64); 2] = [("thresh", 0, 1100.), ("blitzcrank", 0, 1080.)];
 /// Half the hook and the body of a minion. (Big monsters are wider: at their edges they are missed.)
 const WIDTH: f64 = 130.;
 /// Two bodies, more or less.

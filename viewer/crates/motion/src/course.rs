@@ -34,7 +34,8 @@ impl<'a> Of<'a> {
     }
     /// When a spell that goes with its caster is over: after its time, or when he stops it.
     pub fn over(&self, a: &Area, c: &Cast, go: f64) -> f64 {
-        let ends = a.lasts.map_or(go, |l| go + l as f64 * 1000.);
+        // (one that hits once is over with that)
+        let ends = a.lasts.or(a.delay).map_or(go, |l| go + l as f64 * 1000.);
         c.until.map(f64::from).filter(|u| *u > c.t as f64).map_or(ends, |u| u.min(ends))
     }
     /// Does this cast put something on the ground? One without a size, or that only puts out what was on, does not.
@@ -120,6 +121,14 @@ impl<'a> Of<'a> {
         }
         let ground = |mut way: Vec<(At, f32)>| {
             way.dedup_by(|b, a| far(a.0, b.0) < 1.);
+            // (it reaches as far ahead and back as to its sides)
+            if let [a, b, ..] = way[..] {
+                way[0].0 = ahead(a.0, b.0, -half as f64);
+            }
+            if let [.., b, a] = way[..] {
+                let last = way.len() - 1;
+                way[last].0 = ahead(a.0, b.0, -half as f64);
+            }
             match way[..] {
                 [] => None,
                 // he stands
@@ -152,6 +161,13 @@ impl<'a> Of<'a> {
         let mine = |n: &str| !root.is_empty() && self.spell(n).is_some_and(|s| s.root == *root);
         let flies =
             |t: f64| self.r.shots(t).filter(|x| x.shot.by == self.by && x.shot.t > c.t && mine(&x.shot.spell)).map(|x| x.shot.t as f64).reduce(f64::min);
+        // (some let go with another cast, which has its own ground)
+        let part = |n: &&Cast| n.by == self.by && n.t > c.t && n.t as f64 <= last && !n.stopped && mine(&n.spell);
+        let other = |n: &&Cast| self.spell(&n.spell).is_some_and(|s| !s.area.charged && has_shape(&s.area));
+        let parts = [last, last - BACK as f64].into_iter().filter(|x| *x >= 0.).flat_map(|x| self.r.cast_parts(x, BACK));
+        if let Some(p) = parts.filter(part).filter(other).map(|n| (n.t + n.windup as Ms) as f64).reduce(f64::min) {
+            return Some(p).filter(|p| *p <= t);
+        }
         let left = (0..=((last - from) / 100.).max(0.) as usize).find_map(|i| flies((from + (i + 1) as f64 * 100.).min(last)));
         let hurt = || self.r.dealt(self.by, from, last).find(|h| h.to < PLAYERS as u32 && h.spell.as_deref().is_some_and(mine)).map(|h| h.t as f64);
         left.or_else(hurt)

@@ -2,6 +2,7 @@
 use super::desk::width;
 use super::{Desk, Ground, Helper, Now, Paper};
 use crate::over::{line, mark, ring, unnoted, words, Kind};
+use crate::paint::player_team;
 use ovr_player::calm::Rank;
 use ovr_player::format::*;
 use ovr_player::places::Places;
@@ -24,6 +25,14 @@ pub const LIST: &[Helper] = &[
 const RED: [f32; 3] = [1., 0.35, 0.37];
 const GREEN: [f32; 3] = [0.24, 0.86, 0.59];
 const RED_WORDS: &str = "#ff6b6f";
+/// A player's name in the colour of their side of the map, as the bars and the small map have it.
+pub fn side(player: u8) -> &'static str {
+    if player_team(player) == Team::Blue {
+        "#7db8ff"
+    } else {
+        RED_WORDS
+    }
+}
 const LIGHT: &str = "#ece9e1";
 const MUTED: &str = "#9aa4b0";
 const DARK: &str = "rgba(10,13,17,0.82)";
@@ -95,7 +104,7 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     if n.on.on("jungler") {
         if let Some(l) = n.replay.jungler(me, true).and_then(|j| n.replay.lost(j, n.ms())).filter(|l| l.ago(n.t) < MARK_MS) {
             if let Some([x, y]) = (p.pixel)(l.at, 0.) {
-                p.say(Rank::Map, format!("{} {:.0} s ago", name(n, l.player), l.ago(n.t) / 1000.), [x, y], 14., RED_WORDS);
+                p.say(Rank::Map, format!("{} {:.0} s ago", name(n, l.player), l.ago(n.t) / 1000.), [x, y], 14., side(l.player));
             }
         }
     }
@@ -120,6 +129,7 @@ fn keys(n: &Now, p: &Paper, me: u8) {
     for e in n.replay.champions(n.t).iter().filter(|e| ovr_player::more::foes(me).contains(&e.player) && !e.dead && e.seen_by_enemy) {
         let all = n.replay.keys(e.player, n.ms());
         let Some([x, y]) = (p.pixel)(e.at, 0.).filter(|_| !all.is_empty()) else { continue };
+        let ours = side(e.player);
         let all: Vec<(u8, Ms)> = all.iter().map(|s| (s.slot, s.left)).collect();
         let wide = move |left: Ms| if left == 0 { 20. * k } else { 42. * k };
         let (w, h) = (all.iter().map(|s| wide(s.1) + 3. * k).sum::<f64>() - 3. * k, 19. * k);
@@ -129,7 +139,7 @@ fn keys(n: &Now, p: &Paper, me: u8) {
             mark(Kind::Plate, || [at, top, at + w, top + h]);
             for (slot, left) in &all {
                 let w = wide(*left);
-                plate(c, at, top, w, h, Some(if *left == 0 { RED_WORDS } else { "#59636f" }));
+                plate(c, at, top, w, h, Some(if *left == 0 { ours } else { "#59636f" }));
                 let letter = ["Q", "W", "E", "R"][*slot as usize & 3];
                 let says = if *left == 0 { letter.to_string() } else { format!("{letter} {}", left.div_ceil(1000)) };
                 words(c, &says, at + w / 2., top + h / 2. + 0.5, 13. * k, if *left == 0 { LIGHT } else { MUTED })?;
@@ -151,7 +161,7 @@ fn colour(m: Mark) -> &'static str {
 fn strip(n: &Now, p: &Paper, me: u8, page: [f64; 2], k: f64) -> Result<(), JsValue> {
     let c = p.ctx;
     let (all, (from, to)) = (n.replay.stretches_until(me, n.ms()), n.replay.lane(me, n.ms()));
-    if n.ms() > to || n.replay.stretches(me).is_empty() {
+    if n.ms() > to || n.replay.no_strip(me).is_some() {
         return Ok(());
     }
     let (w, h, names) = ((page[0] * 0.24).min(380. * k), 24. * k, 60. * k);
@@ -205,7 +215,7 @@ fn camps(n: &Now, p: &Paper, me: u8, k: f64) -> Result<(), JsValue> {
         let Some([left, top, ..]) = p.desk.corner(size) else { break };
         plate(c, left, top, size[0], size[1], None);
         c.set_text_align("left");
-        words(c, &says, left + 7., top + 10. * k + 0.5, 14. * k, if (x.player < 5) == (me < 5) { "#7db8ff" } else { RED_WORDS })?;
+        words(c, &says, left + 7., top + 10. * k + 0.5, 14. * k, side(x.player))?;
     }
     Ok(())
 }
@@ -237,20 +247,21 @@ pub fn map(n: &Now, c: &Ctx, camera: &Camera) -> Result<(), JsValue> {
         }
         let at = camera.to_screen(l.at);
         if hunter && ago < RING_MS {
-            ring(c, at, l.reach(n.t) * camera.scale(), "rgba(255,107,111,0.8)", 1.5)?;
+            ring(c, at, l.reach(n.t) * camera.scale(), side(l.player), 1.5)?;
         }
         c.set_global_alpha(1. - 0.6 * ago / MARK_MS);
-        ring(c, at, 4., RED_WORDS, if hunter { 2. } else { 1.2 })?;
+        ring(c, at, 4., side(l.player), if hunter { 2. } else { 1.2 })?;
         let short: String = name(n, l.player).chars().take(if hunter { 12 } else { 3 }).collect();
         // (full seconds, as in the corner)
         let says = format!("{short} {:.0}", (ago / 1000.).floor());
+        let colour = side(l.player);
         let (size, up) = ([width(c, &says, SMALL) + 2., SMALL], if at[1] > 16. { -10. } else { 11. });
         let room = move |p: [f64; 2]| [p[0] - size[0] / 2., p[1] - size[1] / 2., p[0] + size[0] / 2., p[1] + size[1] / 2.];
         mark(Kind::Small("wish"), || room([at[0], at[1] + up]));
         let rank = if hunter { Rank::Fight } else { Rank::Map };
         desk.of(l.player).put(rank, [at[0], at[1] + up], size, 45., 1. - 0.6 * ago / MARK_MS, move |c, p| {
             mark(Kind::Small("name"), || room(p));
-            unnoted(|| words(c, &says, p[0], p[1], SMALL, LIGHT))
+            unnoted(|| words(c, &says, p[0], p[1], SMALL, colour))
         });
     }
     c.set_global_alpha(1.);

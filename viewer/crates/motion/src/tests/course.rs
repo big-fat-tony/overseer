@@ -60,8 +60,8 @@ fn a_trail_lies_where_he_walked_until_he_puts_it_off() {
     let again = |s: &mut Segment| s.casts.push(north("S", 0, 5000, 0));
     walks(a, again, |shapes, out| {
         // on at 300; at 4 s the ground from 2 s on is there
-        assert_eq!((out(2000., [0., 310.]), out(4000., [0., 600.]), out(4000., [0., 500.])), (0., 0., 100.));
-        assert_eq!((out(4000., [150., 900.]), out(6000., [0., 1700.])), (50., 200.), "nothing after it was put off");
+        assert_eq!((out(2000., [0., 310.]), out(4000., [0., 600.]), out(4000., [0., 400.])), (0., 0., 100.));
+        assert_eq!((out(4000., [150., 900.]), out(6000., [0., 1700.])), (50., 100.), "nothing after it was put off");
         let bands = |t: f64| shapes(t).iter().filter(|s| matches!(s, Shape::Piece { .. })).count();
         assert!(bands(6900.) > 0 && bands(7100.) == 0, "the second cast costs nothing: it lays nothing");
     });
@@ -147,7 +147,7 @@ fn a_trail_has_a_gap_where_he_blinked() {
     };
     walks(a, blinks, |_, out| {
         assert_eq!((out(4000., [0., 1400.]), out(4000., [0., 600.])), (0., 0.), "after it and before it");
-        assert_eq!(out(4000., [0., 1070.]), 200., "none where he never walked: he left at 870");
+        assert_eq!(out(4000., [0., 1070.]), 100., "none where he never walked: he left at 870");
     });
 }
 #[test]

@@ -36,10 +36,10 @@ fn said(n: &Now, me: u8) -> Option<Wave> {
         s.as_ref().and_then(|x| x.1)
     })
 }
+/// How good it is for the followed player. Blue is only for the blue side.
 fn colour(t: Tone) -> &'static str {
     match t {
-        Tone::Go => "#33c98a",
-        Tone::Ours => "#7db8ff",
+        Tone::Go | Tone::Ours => "#33c98a",
         Tone::Theirs | Tone::Danger => "#ff6b6f",
         _ => "#e0b84c",
     }

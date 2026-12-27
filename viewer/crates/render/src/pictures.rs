@@ -9,6 +9,8 @@ pub struct Picture {
     pub on_card: wgpu::Texture,
     /// Levels from this one on can be used; `levels` of it: none yet.
     pub ready: u32,
+    /// So many of the finest levels are still to be brought, see [`more`].
+    pub lacks: u32,
 }
 struct Level {
     from: usize,
@@ -23,9 +25,12 @@ pub struct Job {
     pub picture: usize,
     data: Vec<u8>,
     levels: Vec<Level>,
+    /// The first of them is this one of the picture.
+    first: u32,
     /// Next: this level, from this row of blocks on.
     at: (u32, u32),
     block: u32,
+    pub done: bool,
 }
 /// (pixels a block, bytes a block)
 fn block(p: Pixels) -> (u32, u32) {
@@ -110,24 +115,27 @@ fn with_levels(mut t: Texture) -> Texture {
 }
 
 /// Makes room on the card, puts up what is small, and says what is left to do. `clear`: 1 x 1 white if the texture is broken.
-pub fn put(device: &wgpu::Device, queue: &wgpu::Queue, t: Texture, owner: usize, picture: usize) -> (Picture, Option<Job>) {
+/// `lacks`: so many finer levels come later.
+pub fn put(device: &wgpu::Device, queue: &wgpu::Queue, t: Texture, owner: usize, picture: usize, lacks: u32) -> (Picture, Option<Job>) {
     use wgpu::TextureFormat::*;
     let most = device.limits().max_texture_dimension_2d;
     let blocks = device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC) && t.width.is_multiple_of(4) && t.height.is_multiple_of(4);
     let mut t: Cow<Texture> = if blocks || t.pixels == Pixels::Rgba8 { Cow::Owned(t) } else { Cow::Owned(plain(&t)) };
-    if t.pixels == Pixels::Rgba8 && t.levels <= 1 {
+    if t.pixels == Pixels::Rgba8 && t.levels <= 1 && lacks == 0 {
         t = Cow::Owned(with_levels(t.into_owned()));
     }
     let mut levels = layout(&t);
+    // (too large for this card in full: the small one stays)
+    let mut lacks = if t.width.max(t.height).checked_shl(lacks).is_some_and(|x| x <= most) { lacks } else { 0 };
     if levels.is_empty() || t.width.max(t.height) > most {
         t = Cow::Owned(Texture { width: 1, height: 1, pixels: Pixels::Rgba8, levels: 1, data: vec![255; 4] });
-        levels = layout(&t);
+        (levels, lacks) = (layout(&t), 0);
     }
     let t = t.into_owned();
     let on_card = device.create_texture(&wgpu::TextureDescriptor {
         label: None,
-        size: wgpu::Extent3d { width: t.width, height: t.height, depth_or_array_layers: 1 },
-        mip_level_count: levels.len() as u32,
+        size: wgpu::Extent3d { width: t.width << lacks, height: t.height << lacks, depth_or_array_layers: 1 },
+        mip_level_count: levels.len() as u32 + lacks,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: match t.pixels {
@@ -141,22 +149,30 @@ pub fn put(device: &wgpu::Device, queue: &wgpu::Queue, t: Texture, owner: usize,
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
-    let n = levels.len() as u32;
-    let mut job = Job { owner, picture, data: t.data, block: block(t.pixels).0, at: (n - 1, 0), levels };
-    let mut p = Picture { on_card, ready: n };
-    while p.ready > 0 && job.levels[p.ready as usize - 1].size.iter().all(|&s| s <= SMALL) {
+    let mut job = Job::new(owner, picture, t, levels, lacks);
+    let mut p = Picture { on_card, ready: job.levels.len() as u32 + lacks, lacks };
+    while !job.done && job.levels[job.at.0 as usize].size.iter().all(|&s| s <= SMALL) {
         job.some(queue, &mut p, u32::MAX);
     }
-    let left = p.ready > 0;
-    (p, left.then_some(job))
+    (p, (!job.done).then_some(job))
+}
+/// The finer levels that `put` was told of. None: they do not fit.
+pub fn more(p: &mut Picture, t: Texture, owner: usize, picture: usize) -> Option<Job> {
+    let lacks = std::mem::take(&mut p.lacks);
+    let t = if p.on_card.format() == wgpu::TextureFormat::Rgba8Unorm { plain(&t) } else { t };
+    let levels = layout(&t);
+    (lacks > 0 && levels.len() as u32 == lacks && [t.width, t.height] == [p.on_card.width(), p.on_card.height()]).then(|| Job::new(owner, picture, t, levels, 0))
 }
 impl Job {
+    fn new(owner: usize, picture: usize, t: Texture, levels: Vec<Level>, first: u32) -> Job {
+        Job { owner, picture, data: t.data, block: block(t.pixels).0, first, at: (levels.len() as u32 - 1, 0), levels, done: false }
+    }
     pub fn left(&self) -> usize {
         // the larger levels come first in the data
         let l = &self.levels[self.at.0 as usize];
         l.from + ((l.rows - self.at.1) * l.row) as usize
     }
-    /// Puts up a level, or some rows of it, of at most about this many bytes; gives how many it was. Done when `ready` is 0.
+    /// Puts up a level, or some rows of it, of at most about this many bytes; gives how many it was.
     pub fn some(&mut self, queue: &wgpu::Queue, p: &mut Picture, bytes: u32) -> usize {
         let (i, row) = self.at;
         let l = &self.levels[i as usize];
@@ -169,7 +185,7 @@ impl Job {
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &p.on_card,
-                mip_level: i,
+                mip_level: self.first + i,
                 origin: wgpu::Origin3d { x: 0, y: row * self.block, z: 0 },
                 aspect: wgpu::TextureAspect::All,
             },
@@ -178,7 +194,8 @@ impl Job {
             wgpu::Extent3d { width: whole[0], height: high, depth_or_array_layers: 1 },
         );
         if row + rows == l.rows {
-            p.ready = i;
+            p.ready = self.first + i;
+            self.done = i == 0;
             self.at = (i.saturating_sub(1), 0);
         } else {
             self.at.1 += rows;

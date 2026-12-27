@@ -6,22 +6,24 @@ use crate::helpers::{self, Desk, Ground, Now, Paper, Switches};
 use ovr_player::calm::{busy, Rank};
 use ovr_player::places::Places;
 use ovr_player::room::Room;
+use crate::load::{self, ahead, mark, Came, Pack};
 use crate::over::{self, Bar, Float, Over};
 use crate::panel::Whose;
-use crate::paint::{player_team, team_colour, Painter, Sight, PING_MS};
+use crate::paint::{by_side, coach_is_red, player_team, team_colour, Painter, Sight, PING_MS};
 use ovr_player::format::*;
 use ovr_player::{ChampionNow, Replay};
 use ovr_render::{Options, Renderer, Target};
 use ovr_scene::sight::{Cover, Watcher};
 use ovr_scene::stage::{Drawn, Eye, Shape as Solid, Stage};
 use ovr_own::figures::{self, Building as Own};
-use ovr_scene::{from_bytes, Index, Model, Terrain, Thing, Timings};
+use ovr_scene::land::{Land, THINGS};
+use ovr_scene::{Index, Thing, Timings};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use wasm_bindgen::{JsCast, JsValue};
-use wasm_bindgen_futures::{spawn_local, JsFuture};
-use web_sys::{HtmlCanvasElement, Response};
+use wasm_bindgen::{closure::Closure, JsCast, JsValue};
+use wasm_bindgen_futures::spawn_local;
+use web_sys::HtmlCanvasElement;
 
 const YOU: &str = "#3ddc97";
 /// So long a number stays over a head.
@@ -40,8 +42,14 @@ pub struct Numbers<'a> {
     /// What lies fixed over the picture.
     pub panels: &'a [Room],
 }
-/// Files under way at the same time.
-const AT_ONCE: usize = 6;
+/// So long taking over what has arrived may take in one picture, in ms; the last step can go beyond.
+const TEND_MS: f64 = 3.;
+/// Bytes that go to the graphics card with a frame while somebody watches: models, and pictures with what they leave.
+const UPLOAD: usize = 2 << 20;
+/// Models of champions that are kept from game to game at most.
+const CHAMPIONS_KEPT: usize = 40;
+/// So long the picture of a viewer that was closed is kept for the next one.
+const PARKED_MS: i32 = 180_000;
 /// What the names of our own models begin with.
 const OWN: &str = "own/";
 
@@ -61,41 +69,26 @@ fn own_thing(b: &Building, r: &Renderer) -> Option<Thing> {
     Some(Thing { model: own_building(b)?, name: String::new(), at: [x, r.ground(x, z), z], turn, scale: 1. })
 }
 
-pub async fn fetch(url: &str) -> Result<Vec<u8>, String> {
-    let words = |e: JsValue| e.dyn_ref::<js_sys::Error>().map_or(format!("{e:?}"), |e| String::from(e.message()));
-    let r: Response = JsFuture::from(window().fetch_with_str(url)).await.map_err(words)?.dyn_into().map_err(words)?;
-    if !r.ok() {
-        return Err(format!("{url}: the server answered {}", r.status()));
-    }
-    let b = JsFuture::from(r.array_buffer().map_err(words)?).await.map_err(words)?;
-    Ok(js_sys::Uint8Array::new(&b).to_vec())
-}
-
-/// What has arrived and waits to be taken over, and what is still to be asked for.
-#[derive(Default)]
-struct Post {
-    models: VecDeque<(String, Result<Model, String>)>,
-    under_way: usize,
-}
 pub struct World {
+    pub canvas: HtmlCanvasElement,
     pub renderer: Renderer,
-    pub index: Index,
+    pub index: Rc<Index>,
     timings: Timings,
     cover: Cover,
     /// What the ground's darkness was last worked out for: tenth of a second, team, how much of the game was there.
     dark: Option<(i64, Team, Ms)>,
     /// The map's buildings: they stand, shoot and fall as `ovr_motion` says.
     things: Vec<Thing>,
-    /// Address of the pack; None: everything is our own.
-    assets: Option<String>,
+    /// None: everything is our own.
+    pack: Option<Pack>,
+    only_webgl: bool,
+    /// No picture was made yet.
+    fresh: bool,
     /// The map is our own: its buildings stand where the replay says.
     own_map: bool,
     /// Files the pack could not give, and what stands in for each; None: nothing does.
     own: HashMap<String, Option<String>>,
-    post: Rc<RefCell<Post>>,
-    asked: HashSet<String>,
     failed: HashSet<String>,
-    to_ask: VecDeque<String>,
     /// Files that could not be had, for the user.
     pub lost: Vec<String>,
     pub stage: Stage,
@@ -112,81 +105,127 @@ pub struct World {
 }
 
 impl World {
-    /// Err if there is no graphics card. `assets`: address of a pack; if nothing can be read there it is done without.
-    pub async fn new(canvas: HtmlCanvasElement, assets: Option<String>, only_webgl: bool) -> Result<World, String> {
-        async fn get<T: serde::de::DeserializeOwned + ovr_scene::Stored>(assets: &Option<String>, name: &str) -> Option<Result<T, String>> {
-            let url = format!("{}/{name}.ova", assets.as_ref()?);
-            Some(fetch(&url).await.and_then(|b| from_bytes::<T>(&b)).map_err(|e| format!("{name}: {e}")))
+    /// Err if there is no graphics card. If nothing can be read at the pack's address it is done without.
+    pub async fn new(canvas: HtmlCanvasElement, pack: Option<Pack>, only_webgl: bool) -> Result<World, String> {
+        // all at the same time, and the files first: the graphics card may keep the page busy
+        let files = pack.clone().map(|p| (ahead(p.clone().get::<Index>("index")), ahead(p.clone().timings()), ahead(p.land())));
+        if let Some(p) = pack.clone() {
+            // (older packs don't have it: then the buildings come after the map)
+            spawn_local(async move {
+                if let Ok(t) = p.clone().get(THINGS).await {
+                    p.set_things(t);
+                }
+            });
         }
-        let mut lost = vec![];
-        let index = get::<Index>(&assets, "index").await.and_then(|r| r.map_err(|e| lost.push(e)).ok());
-        // (no list of what it has: no pack)
-        let assets = assets.filter(|_| index.is_some());
-        let mut timings = get::<Timings>(&assets, ovr_scene::TIMINGS).await.and_then(|r| r.map_err(|e| lost.push(e)).ok()).unwrap_or_default();
-        timings.characters.sort_by(|a, b| a.name.cmp(&b.name));
-        let terrain = get::<Terrain>(&assets, "terrain").await.and_then(|r| r.map_err(|e| lost.push(e)).ok());
         let size = (canvas.width().max(1), canvas.height().max(1));
-        let renderer = Renderer::new(Target::Canvas(canvas), size, Options { only_webgl, ..Default::default() }).await?;
-        let mut w = World { renderer, index: index.unwrap_or_default(), timings, own_map: terrain.is_none(), own: HashMap::new(), cover: Cover::default(), dark: None, things: vec![], unit_bars: RefCell::default(), places: Places::default(), loading: false, assets, post: Rc::default(), asked: HashSet::new(), failed: HashSet::new(), to_ask: VecDeque::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
-        let terrain = terrain.unwrap_or_else(ovr_own::rift::terrain);
-        w.things = terrain.things.clone();
-        w.cover = Cover::new(&terrain.ground);
-        w.renderer.set_terrain(terrain);
+        mark("asked", "card");
+        let card = Renderer::new(Target::Canvas(canvas.clone()), size, Options { only_webgl, ..Default::default() });
+        let card = ahead(async { card.await.inspect(|_| mark("taken", "card")) });
+        let (mut lost, mut timings, mut land) = (vec![], Timings::default(), None);
+        let mut there = None;
+        if let (Some(p), Some((index, t, l))) = (pack, files) {
+            match index.await {
+                Ok(i) => {
+                    p.set_index(Rc::new(i));
+                    let (t, why) = t.await;
+                    timings = t;
+                    lost.extend(why);
+                    land = l.await.map_err(|e| lost.push(e)).ok();
+                    there = Some(p);
+                }
+                // (no list of what it has: no pack)
+                Err(e) => lost.push(e),
+            }
+        }
+        timings.characters.sort_by(|a, b| a.name.cmp(&b.name));
+        let renderer = card.await?;
+        let index = there.as_ref().map_or_else(Rc::default, Pack::index);
+        let mut w = World { canvas, renderer, index, timings, own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), dark: None, things: vec![], unit_bars: RefCell::default(), places: Places::default(), loading: false, pack: there, only_webgl, fresh: true, failed: HashSet::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
+        let land = land.unwrap_or_else(|| Land { terrain: ovr_own::rift::terrain(), finer: vec![] });
+        w.things = land.terrain.things.clone();
+        w.cover = Cover::new(&land.terrain.ground);
+        w.renderer.set_land(land);
+        mark("taken", "ground");
         for m in w.renderer.thing_models() {
-            w.want(&m);
+            w.want(&m, load::LATER);
         }
         w.renderer.show_things(|_| false);
         Ok(w)
     }
-    pub fn want(&mut self, model: &str) {
-        if self.assets.is_some() && !model.starts_with(OWN) && !model.is_empty() && self.asked.insert(model.to_string()) {
-            self.to_ask.push_back(model.into());
+    fn want(&self, model: &str, rank: f32) {
+        if let Some(p) = self.pack.as_ref().filter(|_| !model.starts_with(OWN)) {
+            p.want(model, rank);
         }
     }
-    /// The champions first: whoever plays in this game.
+    /// The models of this game. Those of others go when there are many.
     pub fn prepare(&mut self, r: &Replay) {
         // (who is on which side changes with the game)
         self.own.clear();
         if self.own_map {
             self.things = r.tables().map_or(vec![], |t| t.buildings.iter().filter_map(|b| own_thing(b, &self.renderer)).collect());
         }
-        if self.assets.is_none() {
-            return;
-        }
-        let list: Vec<String> = r.meta().iter().flat_map(|m| &m.players).filter_map(|p| Some(self.index.champion(&p.champion, p.skin.unwrap_or(0) as u32)?.to_string())).collect();
-        for m in list.iter().rev() {
-            if self.asked.insert(m.clone()) {
-                self.to_ask.push_front(m.clone());
-            }
+        let Some(p) = &self.pack else { return };
+        let mine = of_game(p, r);
+        let keep = |n: &str| !n.starts_with("champion/") || mine.iter().any(|m| m == n);
+        if !mine.is_empty() && self.renderer.models().filter(|n| n.starts_with("champion/")).count() > CHAMPIONS_KEPT {
+            self.renderer.keep_models(keep);
+            p.keep(keep);
         }
     }
     /// Takes over what has arrived, asks for more. True while something is still missing.
-    fn tend(&mut self) -> bool {
-        // one a frame: a model costs a few milliseconds
-        let one = self.post.borrow_mut().models.pop_front();
-        match one {
-            Some((name, Ok(m))) => self.renderer.add_model(&name, m),
-            Some((name, Err(e))) => {
-                self.lost.push(format!("{name}: {e}"));
-                // a skin that cannot be had: the champion's usual one instead
-                self.index.champions.retain(|c| c.1 == 0 || c.2 != name);
-                self.failed.insert(name);
+    fn tend(&mut self, camera: &Camera3) -> bool {
+        let waiting = self.renderer.stats().waiting > 0;
+        let Some(p) = &self.pack else { return waiting };
+        let (began, mut sent) = (now(), 0);
+        while let Some((rank, name, x)) = p.next() {
+            // the first picture has everybody who is there by then; later ones go on moving
+            let hurry = self.fresh && rank < load::VIEW;
+            match x {
+                Ok(x @ (Came::Packed(_) | Came::Begun(_))) => {
+                    let x = x.unpack(&name, || hurry || now() - began < TEND_MS);
+                    p.back((rank, name, x));
+                }
+                // (a model goes to the card in one piece: only where there is time left)
+                Ok(x @ Came::Model(_)) if !hurry && now() - began > TEND_MS / 3. => {
+                    p.back((rank, name, Ok(x)));
+                    break;
+                }
+                Ok(Came::Model(m)) => {
+                    let bytes = m.vertices.len() + m.indices.len();
+                    if !hurry && sent > 0 && sent + bytes > UPLOAD / 2 {
+                        p.back((rank, name, Ok(Came::Model(m))));
+                        break;
+                    }
+                    sent += bytes;
+                    self.renderer.add_model(&name, *m);
+                    mark("taken", &name);
+                }
+                Ok(Came::Finer(n, t)) => {
+                    self.renderer.add_finer(n, t);
+                    mark("taken", &name);
+                }
+                Err(e) => {
+                    mark("failed", &name);
+                    self.lost.push(format!("{name}: {e}"));
+                    // a skin that cannot be had: the champion's usual one instead
+                    if self.index.champions.iter().any(|c| c.1 != 0 && c.2 == name) {
+                        Rc::make_mut(&mut self.index).without(|m| m == name);
+                        p.set_index(self.index.clone());
+                    }
+                    self.failed.insert(name);
+                }
             }
-            None => {}
+            if !hurry && now() - began > TEND_MS {
+                break;
+            }
         }
-        while self.post.borrow().under_way < AT_ONCE {
-            let Some(name) = self.to_ask.pop_front() else { break };
-            let (post, url) = (self.post.clone(), format!("{}/{name}.ova", self.assets.as_deref().unwrap_or("")));
-            post.borrow_mut().under_way += 1;
-            spawn_local(async move {
-                let m = fetch(&url).await.and_then(|b| from_bytes::<Model>(&b));
-                let mut p = post.borrow_mut();
-                p.under_way -= 1;
-                p.models.push_back((name, m));
-            });
+        if !self.fresh {
+            self.renderer.upload_at_most(UPLOAD.saturating_sub(sent).max(UPLOAD / 8));
         }
-        let p = self.post.borrow();
-        p.under_way > 0 || !p.models.is_empty() || self.renderer.stats().waiting > 0
+        let lacking = self.renderer.lacking(camera.at);
+        p.want_finer(&lacking, !camera.far_away());
+        p.send();
+        waiting || p.busy()
     }
     pub fn eye(&self, c: &Camera3) -> Eye {
         // the ground around the middle, so that a step in it doesn't jerk the picture
@@ -198,7 +237,7 @@ impl World {
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, r: &Replay, t: f64, camera: &Camera3, sight: Sight, numbers: &Numbers, painter: &Painter, size: (f64, f64, f64)) -> Result<bool, JsValue> {
         let began = now();
-        let more = self.tend();
+        let more = self.tend(camera);
         if std::mem::replace(&mut self.loading, more) || more {
             self.places.arriving(t);
         }
@@ -225,7 +264,7 @@ impl World {
         let mut ground = Ground::default();
         // (what the coach draws is for the player it speaks to)
         let coach = r.notes_of(numbers.me).is_none();
-        ground.at(Rank::Danger).extend(r.draws(t as Ms).filter(|_| coach).filter_map(coach_shape));
+        ground.at(Rank::Danger).extend(r.draws(t as Ms).filter(|_| coach).filter_map(|d| coach_shape(d, coach_is_red(r))));
         helpers::shapes(&at, &mut ground);
         let lens = self.renderer.view(&eye);
         let there = |[x, y]: [f32; 2]| {
@@ -238,14 +277,16 @@ impl World {
                 a.outline = Some([1., 0.95, 0.75]);
             }
         }
-        let wanted: Vec<String> = stage.actors.iter().filter(|a| !self.asked.contains(&a.model)).map(|a| a.model.clone()).collect();
-        wanted.iter().for_each(|m| self.want(m));
+        if let Some(p) = &self.pack {
+            want_actors(p, &stage, camera);
+            want_things(p, &self.things, camera);
+        }
         self.stand_in(r, t, &mut stage);
         let decided = now();
         self.renderer.draw(&stage, &eye);
         self.stage = stage;
         let desk = Desk::new([size.0, size.1], numbers.panels, busy);
-        self.bars(r, t, sight, &eye, &champions, painter, size, &desk, coach)?;
+        self.bars(r, t, sight, &eye, &champions, painter, size, &desk, coach, camera.follow)?;
         self.numbers(r, t, &eye, &champions, painter, size, view, numbers, &desk);
         if eye.distance < 7000. {
             let (h, ratio) = (size.1, size.2);
@@ -264,6 +305,10 @@ impl World {
             helpers::write(&Now { replay: r, t, me: numbers.me, on: numbers.helpers, px, timings: &self.timings }, &paper)?;
         }
         desk.draw(painter.ctx(), &mut self.places, t)?;
+        if std::mem::take(&mut self.fresh) {
+            mark("taken", "first picture");
+            self.pack.iter().for_each(Pack::no_longer_idle);
+        }
         self.ms = [decided - began, now() - decided];
         // (what was taken over last may still wait for the graphics card: while the game stands still nobody else asks for another picture)
         Ok(more || self.renderer.stats().waiting > 0)
@@ -275,7 +320,7 @@ impl World {
                 self.timings.characters.insert(i, figures::timing(&name));
             }
         };
-        if self.assets.is_none() {
+        if self.pack.is_none() {
             add("turret".into());
             r.meta().iter().flat_map(|m| &m.players).for_each(|p| add(p.champion.to_lowercase()));
             r.units(t).for_each(|u| add(ovr_motion::unit_name(u.unit)));
@@ -284,7 +329,7 @@ impl World {
     /// Gives those whose model cannot be had one of our own.
     fn stand_in(&mut self, r: &Replay, t: f64, stage: &mut Stage) {
         for a in &mut stage.actors {
-            let lost = self.assets.is_none() || self.failed.contains(&a.model);
+            let lost = self.pack.is_none() || self.failed.contains(&a.model);
             if !lost && !a.model.starts_with(OWN) || self.renderer.has_model(&a.model) {
                 continue;
             }
@@ -339,7 +384,7 @@ impl World {
         self.renderer.set_vision(Some(&seen));
     }
     #[allow(clippy::too_many_arguments)]
-    fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), desk: &Desk, coach: bool) -> Result<(), JsValue> {
+    fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), desk: &Desk, coach: bool, follow: Option<u8>) -> Result<(), JsValue> {
         let c = painter.ctx();
         c.set_transform(ratio, 0., 0., ratio, 0., 0.)?;
         c.clear_rect(0., 0., w, h);
@@ -406,6 +451,12 @@ impl World {
             // from far away only the bars: with words they would be pushed far from their champions
             let words = eye.distance < 7000.;
             let Some(at) = place(x.player as u32, 20. * k.max(0.6)) else { continue };
+            if follow == Some(x.player) && !x.dead && words {
+                // (in steps, so that what stands beside it does not move with every little change)
+                let [x, y] = at;
+                let step = |v: f64, up: bool| if up { (v / 8.).ceil() * 8. } else { (v / 8.).floor() * 8. };
+                desk.follow([step(x - 70. * k, false), step(y - 34. * k, false), step(x + 70. * k, true), step(y + 26. * k, true)]);
+            }
             let back = x.dead.then(|| x.back.map_or("-".into(), |b| ((b as f64 - t) / 1000.).ceil().max(0.).to_string()));
             // a figure of our own is shared by many, and from far away nobody is recognised
             let own = self.stage.actors.iter().any(|a| a.id == x.player as u32 && a.model.starts_with(OWN));
@@ -545,6 +596,95 @@ impl World {
         })
     }
 }
+/// Asks for the models of whoever is on the stage, the nearest first.
+fn want_actors(p: &Pack, stage: &Stage, camera: &Camera3) {
+    for a in stage.actors.iter().filter(|a| !a.model.starts_with(OWN)) {
+        let d = (a.at[0] - camera.at[0]).hypot(a.at[1] - camera.at[1]);
+        let rank = if d < load::VIEW {
+            d
+        } else if a.id < PLAYERS as u32 {
+            load::CHAMPION
+        } else {
+            load::SOON
+        };
+        p.want(&a.model, rank);
+    }
+}
+/// Asks for the models of the buildings in view.
+fn want_things(p: &Pack, things: &[Thing], camera: &Camera3) {
+    for t in things.iter().filter(|t| !t.model.starts_with(OWN)) {
+        let d = (t.at[0] - camera.at[0]).hypot(t.at[2] - camera.at[1]);
+        if d < load::VIEW {
+            p.want(&t.model, d);
+        }
+    }
+}
+/// The champions of a game and the minions, asked for; gives the champions' models.
+fn of_game(p: &Pack, r: &Replay) -> Vec<String> {
+    let index = p.index();
+    let players = r.meta().map_or(&[][..], |m| &m.players);
+    let list: Vec<String> = players.iter().filter_map(|x| Some(index.champion(&x.champion, x.skin.unwrap_or(0) as u32)?.to_string())).collect();
+    list.iter().for_each(|m| p.want(m, load::CHAMPION));
+    for kind in ["melee", "caster", "siege"] {
+        for team in ["blue", "red"] {
+            index.unit(&format!("{kind}_{team}")).into_iter().for_each(|m| p.want(m, load::SOON));
+        }
+    }
+    list
+}
+/// Before there is a picture: asks for what will be in it.
+pub fn look_ahead(p: &Pack, r: &Replay, t: f64, camera: &Camera3) {
+    let index = p.index();
+    if r.meta().is_none() || index.champions.is_empty() {
+        return;
+    }
+    of_game(p, r);
+    let how = ovr_motion::Options { timings: &Timings::default(), index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+    want_actors(p, &ovr_motion::stage(r, t, &how), camera);
+    want_things(p, &p.things(), camera);
+    p.send();
+}
+
+thread_local! {
+    static PARKED: RefCell<Option<(World, i32)>> = const { RefCell::new(None) };
+}
+/// Keeps the picture of a viewer that goes away: a page often opens the next game right after, and then all of it is there.
+pub fn park(w: World) {
+    w.canvas.remove();
+    if w.fresh {
+        return;
+    }
+    let end = Closure::once_into_js(|| drop(PARKED.take()));
+    let timer = window().set_timeout_with_callback_and_timeout_and_arguments_0(end.unchecked_ref(), PARKED_MS).unwrap_or(0);
+    if let Some((_, old)) = PARKED.replace(Some((w, timer))) {
+        window().clear_timeout_with_handle(old);
+    }
+}
+/// The one that was kept, if it is of the same pack and the graphics card still has it.
+pub async fn unpark(address: Option<&str>, only_webgl: bool) -> Option<World> {
+    let (mut w, timer) = PARKED.take()?;
+    window().clear_timeout_with_handle(timer);
+    if w.pack.as_ref().map(Pack::address).as_deref() != address || w.only_webgl != only_webgl || !w.renderer.alive() || context_lost(&w.canvas) {
+        return None;
+    }
+    if let Some(p) = w.pack.clone() {
+        // (another pack may lie there by now)
+        let mut now = p.get::<Index>("index").await.ok()?;
+        // (ours lacks the skins that could not be had)
+        now.without(|m| w.failed.contains(m));
+        if now != *w.index {
+            return None;
+        }
+    }
+    w.forget();
+    Some(w)
+}
+fn context_lost(c: &HtmlCanvasElement) -> bool {
+    let Ok(Some(x)) = c.get_context("webgl2") else { return false };
+    let lost = js_sys::Reflect::get(&x, &"isContextLost".into()).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok()?.call0(&x).ok());
+    lost.is_some_and(|l| l.is_truthy())
+}
+
 /// The health it had on average in the last moments: what was lost runs out of the bar.
 fn before(r: &Replay, who: Who, t: f64) -> Option<f64> {
     let v: Vec<f64> = (0..7).filter_map(|i| r.health(who, t - LOST_MS * i as f64 / 7.)).map(f64::from).collect();
@@ -554,8 +694,8 @@ fn before(r: &Replay, who: Who, t: f64) -> Option<f64> {
 fn risen(age: f64) -> (f64, f64) {
     (44. * (1. - (1. - age).powi(2)), ((1. - age) / 0.35).min(1.))
 }
-fn coach_shape(d: &Draw) -> Option<Drawn> {
-    let c = match d.tone {
+fn coach_shape(d: &Draw, red: bool) -> Option<Drawn> {
+    let c = match by_side(d.tone, red) {
         Tone::Go => [0.24, 0.86, 0.59],
         Tone::Danger => [1., 0.62, 0.2],
         Tone::Ours => [0.29, 0.64, 1.],

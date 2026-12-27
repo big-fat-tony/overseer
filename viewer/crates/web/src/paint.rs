@@ -28,6 +28,18 @@ pub fn team_colour(t: Team) -> &'static str {
         Team::Neutral => NEUTRAL,
     }
 }
+/// The player the coach speaks to is on the red side.
+pub fn coach_is_red(r: &Replay) -> bool {
+    r.meta().and_then(|m| m.pov).is_some_and(|p| player_team(p) == Team::Red)
+}
+/// "Ours" and "theirs" of the coach as the blue and the red side: a team has its own colour, whoever is followed.
+pub fn by_side(t: Tone, red: bool) -> Tone {
+    match t {
+        Tone::Ours if red => Tone::Theirs,
+        Tone::Theirs if red => Tone::Ours,
+        t => t,
+    }
+}
 pub fn player_team(p: u8) -> Team {
     if p < 5 {
         Team::Blue
@@ -564,10 +576,12 @@ impl Painter {
     /// What the coach draws.
     fn draws(&self, v: &View) -> Result<(), JsValue> {
         let s = v.camera.scale();
+        let red = coach_is_red(v.replay);
         for d in v.replay.draws(v.t as Ms).filter(|_| v.coach) {
-            let (line, fill) = match d.tone {
+            let (line, fill) = match by_side(d.tone, red) {
                 Tone::Go => ("#3ddc97", "rgba(61,220,151,0.14)"),
                 Tone::Danger => ("#ffb347", "rgba(255,179,71,0.2)"),
+                // (by side: of the blue one, of the red one)
                 Tone::Ours => (BLUE, "rgba(74,163,255,0.12)"),
                 Tone::Theirs => (RED, "rgba(255,90,95,0.12)"),
                 Tone::Assumed => ("#c9a5ff", "rgba(201,165,255,0.12)"),

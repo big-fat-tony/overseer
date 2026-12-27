@@ -815,6 +815,7 @@ dependencies = [
  "js-sys",
  "ovr-scene",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
 ]

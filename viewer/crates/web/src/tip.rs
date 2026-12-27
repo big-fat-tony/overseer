@@ -53,13 +53,17 @@ impl Tip {
         Tip { e, was: None }
     }
     /// `at`: the pointer, in the page. Only written when the words change, so that it stays still while the game plays.
-    pub fn show(&mut self, told: Option<Told>, at: [f64; 2], root: &Element) {
+    pub fn show(&mut self, told: Option<Told>, at: [f64; 2], root: &Element, m: Option<&Meta>) {
         if told != self.was {
             class(&self.e, "on", told.is_some());
             if let Some(t) = &told {
                 self.e.set_text_content(None);
+                let words = |e: &Element, tag: &str, s: &str| match m {
+                    Some(m) => named(e, tag, "", s, m),
+                    None => text(e, tag, "", s),
+                };
                 let head = add(&self.e, "div", "ovr-tip-head");
-                text(&head, "b", "", &t.head);
+                words(&head, "b", &t.head);
                 if !t.side.is_empty() {
                     text(&head, "span", "", &t.side);
                 }
@@ -68,9 +72,11 @@ impl Tip {
                     match l.split_once('\t') {
                         Some((a, b)) => {
                             text(&p, "span", "", a);
-                            text(&p, "b", "", b);
+                            words(&p, "b", b);
                         }
-                        None => p.set_text_content(Some(l)),
+                        None => {
+                            words(&p, "span", l);
+                        }
                     }
                 }
             }

@@ -73,6 +73,8 @@ whisper-rs = "0.16.0"
 overseer-live = { path = "crates/live" }
 # Skins: League's WAD archives (zstd, XXH3/XXH64)
 zstd = "0.13"
+# 3D viewer: the head of a decoded game (patch, champions)
+ovr-format = { path = "../viewer/crates/format" }
 xxhash-rust = { version = "0.8", features = ["xxh3", "xxh64"] }
 regex = "1"
 

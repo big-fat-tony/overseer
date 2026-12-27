@@ -15,6 +15,7 @@ mod eye;
 mod helpers;
 mod hud;
 mod icons;
+mod load;
 mod paint;
 mod over;
 mod panel;
@@ -23,6 +24,7 @@ mod world;
 
 use dom::*;
 use eye::Camera3;
+use load::Pack;
 use ovr_player::format::{BuildingKind, Ms, Team, UnitKind, Who};
 use ovr_player::room::{hidden, Room};
 use ovr_player::{Camera, Clock, Replay};
@@ -56,6 +58,10 @@ struct App {
     /// Of the flat map, which is there until the 3D picture is, or where that can't be.
     camera: Camera,
     world: Option<World>,
+    /// The 3D picture is on its way, from this pack if there is one.
+    comes: Option<Option<Pack>>,
+    /// The moment and place whose models were asked for while it comes.
+    ahead: Option<(u32, [f32; 2], usize, usize)>,
     camera3: Camera3,
     sight: Sight,
     painter: Painter,
@@ -88,6 +94,7 @@ struct App {
     on_mini: Option<i32>,
     /// Which loading is the current one.
     load: u32,
+    closed: bool,
     icons: String,
     book: book::Book,
     tip: Tip,
@@ -315,6 +322,7 @@ impl App {
             self.told = t;
             self.out.push(("time", (t / 1000.).into()));
         }
+        self.say_what_comes();
         if self.words.0 && (now - self.words.1 >= WORDS_MS || !self.clock.playing()) {
             self.words = (false, now);
             self.panel.update(&self.replay, t as u32, self.jumped as u32, self.following(), &self.icons, &self.book);
@@ -331,6 +339,19 @@ impl App {
         } else if self.again > 0 {
             self.again -= 1;
             self.paint();
+        }
+    }
+    /// While the 3D picture is on its way: what it waits for.
+    fn say_what_comes(&mut self) {
+        let Some(pack) = self.comes.as_ref().filter(|_| self.filled) else { return };
+        self.panel.note(if pack.as_ref().is_some_and(|p| !p.map_came()) { "Loading the map" } else { "Starting the 3D view" });
+        // (not in every frame: all of them together wait for the same thread)
+        let Some(pack) = pack else { return };
+        let t = self.clock.t();
+        let what = Some((t as u32 / 1000, self.camera3.at, pack.index().champions.len(), pack.things().len()));
+        if self.ahead != what {
+            self.ahead = what;
+            world::look_ahead(pack, &self.replay, t, &self.camera3);
         }
     }
     fn paint(&mut self) {
@@ -355,6 +376,10 @@ impl App {
                     *s = at.map_or(*s, |a| [a[0] as f64, a[2] as f64]);
                 }
                 x.draw(&self.replay, t, &self.camera3, self.sight, &numbers, &self.painter, size).map(|more| self.dirty.set(self.dirty.get() || more))
+            }
+            None if self.comes.is_some() => {
+                let (c, all) = (self.painter.ctx(), &self.painter.canvas);
+                c.set_transform(1., 0., 0., 1., 0., 0.).map(|_| c.clear_rect(0., 0., all.width() as f64, all.height() as f64))
             }
             None => self.painter.paint(&self.view()),
         };
@@ -458,7 +483,7 @@ impl App {
         let at = self.pointer.as_ref().filter(|_| !held && self.filled);
         let told = at.and_then(|(at, e)| tip::tell(&self.over(*at, e)?, &self.replay, self.clock.t(), &self.book));
         let at = at.map_or([0.; 2], |x| x.0);
-        self.tip.show(told, at, self.panel.root());
+        self.tip.show(told, at, self.panel.root(), self.replay.meta());
     }
     /// The champion at a place on the canvas.
     fn champion_at(&self, x: f64, y: f64) -> Option<u8> {
@@ -551,6 +576,8 @@ impl Viewer {
             clock: Clock::default(),
             camera: Camera::default(),
             world: None,
+            comes: None,
+            ahead: None,
             camera3: Camera3::default(),
             sight: Sight::All,
             painter,
@@ -573,6 +600,7 @@ impl Viewer {
             scrub: None,
             on_mini: None,
             load: 0,
+            closed: false,
             icons,
             book: book::Book::default(),
             tip: Tip::new(&root),
@@ -757,6 +785,10 @@ impl Viewer {
         });
         list.unwrap_or_default()
     }
+    /// For tests: [what, file, when] of everything loaded so far; "asked", "came", "unpacked", "taken" (drawn from then on), milliseconds of the page.
+    pub fn loads(&self) -> js_sys::Array {
+        load::marks().into_iter().map(|(what, of, at)| js_sys::Array::of3(&what.into(), &of.into(), &at.into())).collect()
+    }
     /// For tests: draws the moment `n` times; milliseconds each took on this side of the graphics card, [deciding, drawing and writing].
     pub fn pace(&self, n: u32) -> js_sys::Array {
         let all = self.with(|a| {
@@ -797,7 +829,9 @@ impl Viewer {
         self.frame.borrow_mut().take();
         if let Ok(mut a) = self.app.try_borrow_mut() {
             a.load += 1;
+            a.closed = true;
             a.panel.root().remove();
+            a.world.take().into_iter().for_each(world::park);
         }
     }
     /// Empty, for a new replay.
@@ -822,33 +856,50 @@ impl Viewer {
         n.unwrap_or(0)
     }
     fn get_world(&self, url: Option<String>, only_webgl: bool) {
-        let (app, tell) = (Rc::downgrade(&self.app), self.tell.clone());
-        let canvas: web_sys::HtmlCanvasElement = {
-            let a = self.app.borrow();
-            let c = document().create_element("canvas").expect("a canvas");
-            let _ = a.panel.stage.insert_before(&c, a.panel.stage.first_child().as_ref());
-            c.unchecked_into()
-        };
-        canvas.set_width(canvas.client_width().max(1) as u32);
-        canvas.set_height(canvas.client_height().max(1) as u32);
+        let (app, tell, pack) = (Rc::downgrade(&self.app), self.tell.clone(), url.clone().map(Pack::new));
+        self.app.borrow_mut().comes = Some(pack.clone());
         wasm_bindgen_futures::spawn_local(async move {
-            let made = World::new(canvas.clone(), url, only_webgl).await;
-            let Some(app) = app.upgrade() else { return };
-            with(&app, &tell, |a| match made {
-                Ok(mut w) => {
-                    w.renderer.resize((a.painter.canvas.width(), a.painter.canvas.height()));
-                    w.prepare(&a.replay);
-                    a.camera3.whole_map();
-                    if let Some(p) = a.camera.follow {
-                        a.camera3.follow(p);
+            // under everything else
+            let put = |c: &web_sys::HtmlCanvasElement| {
+                let app = app.upgrade()?;
+                let stage = app.borrow().panel.stage.clone();
+                stage.insert_before(c, stage.first_child().as_ref()).ok()
+            };
+            let kept = world::unpark(url.as_deref(), only_webgl).await;
+            let made = match kept {
+                Some(w) => put(&w.canvas).map(|_| w).ok_or(String::new()),
+                None => {
+                    let c: web_sys::HtmlCanvasElement = document().create_element("canvas").expect("a canvas").unchecked_into();
+                    if put(&c).is_none() {
+                        return;
                     }
-                    a.world = Some(w);
-                    a.out.push(("world", JsValue::UNDEFINED));
-                    a.touch();
+                    c.set_width(c.client_width().max(1) as u32);
+                    c.set_height(c.client_height().max(1) as u32);
+                    let made = World::new(c.clone(), pack, only_webgl).await;
+                    made.inspect_err(|_| c.remove())
                 }
-                Err(e) => {
-                    canvas.remove();
-                    log(&format!("no 3D picture, the map stays flat: {e}").into());
+            };
+            let Some(app) = app.upgrade() else { return };
+            with(&app, &tell, |a| {
+                (a.comes, a.ahead) = (None, None);
+                if a.filled {
+                    a.panel.note(if a.waiting { "Loading" } else { "" });
+                }
+                a.touch();
+                match made {
+                    // (closed meanwhile)
+                    Ok(w) if a.closed => world::park(w),
+                    Ok(mut w) => {
+                        w.renderer.resize((a.painter.canvas.width(), a.painter.canvas.height()));
+                        w.prepare(&a.replay);
+                        // (where to look may have been said already)
+                        if a.load == 0 {
+                            a.camera3.whole_map();
+                        }
+                        a.world = Some(w);
+                        a.out.push(("world", JsValue::UNDEFINED));
+                    }
+                    Err(e) => log(&format!("no 3D picture, the map stays flat: {e}").into()),
                 }
             });
         });
@@ -858,7 +909,7 @@ impl Viewer {
         wasm_bindgen_futures::spawn_local(async move {
             let got: Result<Ground, JsValue> = async {
                 let file = match &url {
-                    Some(u) => world::fetch(u).await.and_then(|b| ovr_map::RiftMap::decode(&b)).map_err(|e| log(&e.into())).ok(),
+                    Some(u) => load::fetch(u).await.and_then(|b| ovr_map::RiftMap::decode(&b)).map_err(|e| log(&e.into())).ok(),
                     None => None,
                 };
                 Ground::new(&file.unwrap_or_else(ovr_own::rift::map))

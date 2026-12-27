@@ -7,6 +7,7 @@
     import { open } from "@tauri-apps/plugin-dialog"
     import { viewerState, viewerPrepare, viewerChoose, viewerLinkVideo, listMatchStats, listChampions, youtubeRecordings } from "$lib/commands.js"
     import { viewerOptions, wordsFor } from "$lib/review/prepare.js"
+    import { lanes } from "$lib/review/library.js"
     import { recordingFor, videoTime } from "$lib/videos/match.js"
     import { playedAt } from "$lib/videos/filter.js"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
@@ -29,6 +30,8 @@
     /** What is being done until the game is ready. @type {any} */
     let step = null
     let ready = false
+    /** Who played on the bottom lanes, for a game overseer knows nothing else about. */
+    let played = ""
     let timer = 0
 
     /** @type {any[]} */
@@ -85,6 +88,7 @@
             if (start > 0) viewer.seek(start)
             await lists
             if (gone) return
+            played = lanes(viewer.players())
             const me = own()
             if (me >= 0) viewer.follow(me)
         } catch (e) {
@@ -152,7 +156,7 @@
     <div class="head">
         <button class="btn btn-sm btn-ghost" on:click={() => history.back()}><ArrowLeft size={14} aria-hidden="true" />Back</button>
         <span class="name truncate">
-            {#if game}{nameOf(game)} <span class="muted">{when(game.playedAt)}</span>{:else if video}{video.title || video.name}{/if}
+            {#if game}{nameOf(game)} <span class="muted">{when(game.playedAt)}</span>{:else if video}{video.title || video.name}{:else}{played}{/if}
         </span>
         {#if video}
             <button class="btn btn-sm" on:click={watchVideo} title="Open the recording at this moment"><Clapperboard size={14} aria-hidden="true" />Watch the video</button>

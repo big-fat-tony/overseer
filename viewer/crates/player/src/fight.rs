@@ -1,5 +1,5 @@
 //! Who wins the fight if it began now, in words. Worked out beforehand (`format::Fights`), from what the player's team knew.
-use crate::Replay;
+use crate::{ChampionNow, Replay};
 use ovr_format::*;
 
 /// Of `Fight::lead`: from here on the balance is all the way to one side (4 times as fast).
@@ -33,12 +33,41 @@ impl Others {
     fn of(&self, p: u8) -> Option<&(Fights, Vec<Span>)> {
         self.0.iter().find(|x| x.0.me == Some(p))
     }
+    pub(crate) fn has(&self, p: u8) -> bool {
+        self.of(p).is_some()
+    }
     pub(crate) fn spans(&self, p: u8) -> &[Span] {
         self.of(p).map_or(&[], |x| &x.1)
     }
 }
 
 impl Replay {
+    /// `steady_fight` with everybody's health as their bar has it at this moment, not as of the last calculation; of an enemy out of sight as last seen.
+    pub fn fight_card(&self, me: Option<u8>, t: Ms) -> Result<Option<Fight>, String> {
+        let Some(mut f) = self.steady_fight(me, t)?.cloned() else { return Ok(None) };
+        let all = self.champions(f64::from(t));
+        let ours = |p: u8| me.is_some_and(|me| (me < 5) == (p < 5));
+        for x in f.sides.iter_mut().flatten() {
+            let health = |c: &ChampionNow| Some((c.hp?.max(0) as u16, c.hp_max?.max(1) as u16));
+            let now = all.iter().find(|c| c.player == x.player);
+            let known = if ours(x.player) || now.is_some_and(|c| c.seen_by_enemy) {
+                now.and_then(health)
+            } else {
+                // (a moment before they were gone, but never older than what the calculation knew)
+                let last = self.last_sight(x.player, t).filter(|l| *l > f.t).map(|l| l - 1);
+                last.and_then(|l| self.champions(f64::from(l)).iter().find(|c| c.player == x.player).and_then(health))
+            };
+            (x.hp, x.hp_max) = known.unwrap_or((x.hp, x.hp_max));
+        }
+        if let Some((who, _)) = f.why.strip_suffix(" %").and_then(|w| w.rsplit_once(" at ")) {
+            let name = |p: u8| self.meta().and_then(|m| m.players.get(usize::from(p))).map_or("", |p| &p.name);
+            let is = |x: &&Fighter| if who == "You are" { Some(x.player) == me } else { name(x.player) == who };
+            if let Some(x) = f.sides.iter().flatten().find(is) {
+                f.why = format!("{who} at {:.0} %", 100. * f64::from(x.hp) / f64::from(x.hp_max.max(1)));
+            }
+        }
+        Ok(Some(f))
+    }
     fn dead_of(&self, f: &Fight, t: Ms) -> bool {
         self.champions(f64::from(t)).iter().any(|c| c.dead && f.sides.iter().flatten().any(|x| x.player == c.player))
     }
@@ -108,7 +137,7 @@ pub fn title(f: &Fight) -> &'static str {
         Says::Losing => "If you go in: losing",
     }
 }
-/// Who dies first on each side, and when. `me` in "you" only if they have a part in it.
+/// Who dies first on each side, and when. It is "you" who kills only if `me` does most of the damage.
 pub fn times(f: &Fight, me: Option<u8>, name: &dyn Fn(u8) -> String) -> [String; 2] {
     if f.why == APART {
         return ["No fight from here".into(), String::new()];
@@ -125,7 +154,9 @@ pub fn times(f: &Fight, me: Option<u8>, name: &dyn Fn(u8) -> String) -> [String;
             None => format!("{who} need{s} {:.1} s for a kill", f64::from(after) / 10.),
         }
     };
-    let part = f.sides[0].len() == 1 || f.sides[0].iter().any(|x| Some(x.player) == me && x.does == Does::Fights && x.damage > 0);
+    let does = |x: &Fighter| if x.does == Does::Fights { u32::from(x.damage) } else { 0 };
+    let mine: u32 = f.sides[0].iter().filter(|x| Some(x.player) == me).map(does).sum();
+    let part = f.sides[0].len() == 1 || 2 * mine > f.sides[0].iter().map(does).sum();
     [says(if part { "You" } else { "Your team" }, !part, f.kill, f.falls[0]), says("They", false, f.die, f.falls[1])]
 }
 /// -1 (they are 4 times as fast) to 1.
@@ -249,6 +280,35 @@ mod tests {
         assert_eq!([999, 1000, 1999, 2000, 5100, 5250].map(at), [None, Some(1000), Some(1000), None, Some(5000), None]);
     }
     #[test]
+    fn you_only_if_you_do_most_of_it() {
+        let side = |mine, other| {
+            let who = |player, damage| Fighter { player, hp: 600, hp_max: 800, damage, does: Does::Fights, ready: vec![] };
+            let f = Fight { sides: [vec![who(3, mine), who(4, other)], one(0, 1).sides[1].clone()], ..one(0, 1) };
+            times(&f, Some(3), &|p| format!("P{p}"))[0].clone()
+        };
+        assert_eq!([side(27, 900), side(500, 499)], ["Your team kills P8 in 4.2 s", "You kill P8 in 4.2 s"]);
+    }
+    #[test]
+    fn health_as_on_the_bar() {
+        let players = (0..10).map(|i| Player { name: format!("P{i}"), ..Default::default() }).collect();
+        // P3 and P8 lose health at 1.5 s; P8 is out of sight from 1.2 s on
+        let champion = |p: u8| Champion {
+            places: Places::new(&[[100, 100]; 301]),
+            hp: Steps::new([(0, 608), (1500, 232)]),
+            hp_max: Steps::new([(0, 800)]),
+            seen: if p == 8 { vec![(0, 1200)] } else { vec![] },
+            ..Default::default()
+        };
+        let part = Segment { champions: (0..10).map(champion).collect(), ..Default::default() };
+        let b = write(&Meta { end: 30_000, players, ..Default::default() }, &Tables::default(), None, None, &[part]);
+        let f = Fight { why: "You are at 40 %".into(), ..one(1000, 2000) };
+        let mut r = Replay::default();
+        r.push(&with_fights(b, &Fights { me: Some(3), why_not: String::new(), list: vec![f] })).unwrap();
+        let at = |t| r.fight_card(Some(3), t).unwrap().map(|f| (f.sides[0][0].hp, f.sides[1][0].hp, f.why)).unwrap();
+        assert_eq!(at(1100), (608, 608, "You are at 76 %".into()));
+        assert_eq!(at(1600), (232, 608, "You are at 29 %".into()), "what nobody saw is not told");
+    }
+    #[test]
     fn stays_a_moment_when_nobody_is_in_reach() {
         let far = |t, t1| Fight { why: APART.into(), sides: [vec![], vec![]], ..one(t, t1) };
         let r = game(Some(Fights { me: Some(3), why_not: String::new(), list: vec![one(1000, 2000), far(2000, 2250), one(2250, 3000), far(3000, 9000)] }));
@@ -269,9 +329,17 @@ mod tests {
         assert_eq!(r.steady_fight(Some(4), 5100).unwrap().map(|f| f.t), Some(4000), "goes by their own list");
         assert_eq!(at(5, 1500), Err("Only worked out for P3".into()));
         assert_eq!((r.stretches(4).len(), r.stretches(1).len(), r.stretches(3).len()), (1, 0, 0));
+        let mut quiet = Replay::default();
+        let players = vec![Player::default(); 10];
+        let own = Helpers { me: Some(3), ..Default::default() };
+        let b = with_helpers(write(&Meta { players, ..Default::default() }, &Tables::default(), None, None, &[]), &own);
+        quiet.push(&with_rest(b, &Rest { of: vec![0, 1], ..Default::default() })).unwrap();
+        assert_eq!([0, 1, 2].map(|p| quiet.no_strip(p).is_some()), [false, true, true], "an empty strip, a jungler, not worked out");
         let until = |t| r.stretches_until(4, t).first().map(|s| (s.t1, s.mark));
         let going = |t: Ms| Some((t + 1, Mark::None));
-        assert_eq!([97_999, 98_000, 99_999, 100_000, 101_000].map(until), [None, going(98_000), going(99_999), Some((99_000, Mark::None)), Some((99_000, Mark::Good))]);
+        let ended = |m| Some((99_000, m));
+        assert_eq!([97_999, 98_000, 99_999].map(until), [None, going(98_000), going(99_999)]);
+        assert_eq!([100_000, 101_000].map(until), [ended(Mark::None), ended(Mark::Good)]);
     }
     #[test]
     fn says_why_there_is_nothing() {

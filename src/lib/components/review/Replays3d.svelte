@@ -2,6 +2,8 @@
     // The Review page's decoded games: open one in 3D, and where the files are.
     import { onMount } from "svelte"
     import { open } from "@tauri-apps/plugin-dialog"
+    import OthersReplays from "$lib/components/review/OthersReplays.svelte"
+    import { byOwner } from "$lib/review/library.js"
     import { viewerState, viewerChoose, viewerDecodeNew } from "$lib/commands.js"
     import { Rotate3d, FolderOpen, Box, RotateCcw, ChevronRight, FileCog } from "@lucide/svelte"
 
@@ -43,16 +45,28 @@
         for (const what of ["games", "models", "decoder"]) await viewerChoose(what, null)
         await load()
     }
-    $: games = files?.games ?? []
+    $: decoded = files?.games ?? []
+    $: ({ own: games, others } = byOwner(decoded))
+    /** The part that is shown, once there are games of others. @type {"mine" | "others"} */
+    let part = "mine"
+    $: mine = part === "mine" || !others.length
 </script>
 
 <section class="section">
     <div class="section-head">
         <h3>Review in 3D</h3>
-        {#if games.length}<span class="muted small">{games.length} decoded</span>{/if}
+        {#if decoded.length}<span class="muted small">{decoded.length} decoded</span>{/if}
     </div>
+    {#if others.length}
+        <div class="segmented parts" role="tablist" aria-label="Whose games">
+            <button role="tab" aria-selected={mine} class:active={mine} on:click={() => (part = "mine")}>Mine ({games.length})</button>
+            <button role="tab" aria-selected={!mine} class:active={!mine} on:click={() => (part = "others")}>Others ({others.length})</button>
+        </div>
+    {/if}
     {#if trouble}
         <p class="muted small">{trouble}</p>
+    {:else if !mine}
+        {#key files}<OthersReplays games={others} />{/key}
     {:else if files && !games.length}
         <div class="empty inline">
             <div class="empty-icon"><Rotate3d size={16} /></div>
@@ -106,6 +120,9 @@
         align-items: center;
         gap: var(--sp-2);
         cursor: pointer;
+    }
+    .parts {
+        align-self: flex-start;
     }
     .small {
         font-size: var(--fs-sm);

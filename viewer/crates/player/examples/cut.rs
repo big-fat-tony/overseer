@@ -178,13 +178,40 @@ fn said(r: &Replay, me: u8, t: Ms) -> Vec<(&'static str, String)> {
         ("circles", format!("{:?}", (r.own_circle(&all, me, t), r.more_circles(&all, me, t), r.circles(&all, me, t, false), r.circles(&all, me, t, true)))),
         ("turrets", format!("{:?}", r.turret_circles(&all, me, t))),
         ("duel", format!("{:?}", r.duel(&all, me, t))),
-        ("fight", format!("{:?}", r.steady_fight(Some(me), t).ok().flatten().map(|f| Fight { t1: 0, ..f.clone() }))),
+        ("fight", format!("{:?}", r.fight_card(Some(me), t).ok().flatten().map(|f| Fight { t1: 0, ..f }))),
         ("ultimate", format!("{:?}", r.ultimate(me, t))),
     ]
 }
+/// How two answers differ: None: in a word, a player, a colour, or whether it is there at all; else by how much at most (brightness, places).
+fn apart(a: &str, b: &str) -> Option<[f64; 2]> {
+    let words = |s: &str| s.split(|c: char| " ,()[]{}".contains(c)).filter(|w| !w.is_empty()).map(String::from).collect::<Vec<_>>();
+    let (a, b) = (words(a), words(b));
+    if a.len() != b.len() {
+        return None;
+    }
+    let (mut most, mut field) = ([0f64; 2], "");
+    for (x, y) in a.iter().zip(&b) {
+        if x.ends_with(':') {
+            field = x;
+        }
+        if x == y {
+            continue;
+        }
+        let far = (x.parse::<f64>().ok()? - y.parse::<f64>().ok()?).abs();
+        match field {
+            "shown:" | "inside:" | "worth:" => most[0] = most[0].max(far),
+            "at:" | "from:" | "to:" => most[1] = most[1].max(far),
+            _ => return None,
+        }
+    }
+    Some(most)
+}
+/// Between two samples of the places a champion is drawn half way to the next one: up to 0.1 s ahead, on purpose. With `--between` such moments are
+/// looked at too, and counted by themselves.
 fn main() {
-    let mut count = BTreeMap::<&str, [usize; 3]>::new();
-    for file in std::env::args().skip(1) {
+    let between = std::env::args().any(|a| a == "--between");
+    let mut count = BTreeMap::<(bool, &str), ([usize; 4], [f64; 2])>::new();
+    for file in std::env::args().skip(1).filter(|a| a != "--between") {
         let bytes = std::fs::read(&file).unwrap();
         let (mut reader, mut all) = (Reader::default(), vec![]);
         reader.push(&bytes);
@@ -203,18 +230,25 @@ fn main() {
         let hers: Vec<u8> = whole.bounces().iter().flat_map(|b| &b.of).map(|o| o.0).collect();
         let offered = (900..9000).map(|i| i * PLACE_MS).filter(|t| hers.iter().any(|h| whole.bounce(*h, f64::from(*t)).is_some()));
         // and a free hit lasts for less than half a second
-        let free: Vec<Ms> = whole.said().iter().flat_map(|t| &t.free).flat_map(|o| &o.open).map(|o| (o.t + o.t1) / 2).collect();
-        let free = free.iter().step_by((free.len() / MOMENTS as usize).max(1)).copied();
+        let free: Vec<(Ms, Ms)> = whole.said().iter().flat_map(|t| &t.free).flat_map(|o| &o.open).map(|o| (o.t, (o.t + o.t1) / 2)).collect();
+        let free = free
+            .iter()
+            .step_by((free.len() / MOMENTS as usize).max(1))
+            .map(|(from, t)| if between { *t } else { (t / PLACE_MS * PLACE_MS).max(from.next_multiple_of(PLACE_MS)) });
         for t in even.chain(offered.step_by(7).take(MOMENTS as usize)).chain(free) {
             let then = open(&until(&all, t));
             for me in 0..PLAYERS as u8 {
                 for ((what, a), (_, b)) in said(&whole, me, t).into_iter().zip(said(&then, me, t)) {
-                    let c = count.entry(what).or_default();
+                    let on = t % PLACE_MS == 0;
+                    let (c, most) = count.entry((on, what)).or_default();
                     c[1] += 1;
                     c[2] += usize::from(!["None", "[]"].contains(&a.as_str()));
                     if a != b {
                         c[0] += 1;
-                        if c[0] <= 3 {
+                        let far = apart(&a, &b);
+                        c[3] += usize::from(far.is_none());
+                        *most = far.map_or(*most, |f| [most[0].max(f[0]), most[1].max(f[1])]);
+                        if c[0] <= 3 && on || far.is_none() && c[3] <= 3 {
                             println!("{what}, player {me} at {t} in {}\n  whole: {a:.600}\n  then:  {b:.600}", file.rsplit('/').next().unwrap_or(""));
                         }
                     }
@@ -222,5 +256,10 @@ fn main() {
             }
         }
     }
-    count.iter().for_each(|(what, [off, n, some])| println!("{what}: {off} of {n} moments differ; {some} with something to say"));
+    for ((on, what), ([off, n, some, kind], [bright, place])) in &count {
+        let when = if *on { "on a sample" } else { "between two" };
+        println!(
+            "{when}: {what}: {off} of {n} moments differ, {some} with something to say; {kind} in more than numbers, else brightness by up to {bright:.3}, places by up to {place:.1}"
+        );
+    }
 }

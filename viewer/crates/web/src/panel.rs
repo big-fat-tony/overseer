@@ -457,6 +457,7 @@ impl Panel {
     }
     fn coach(&mut self, r: &Replay) {
         let c = r.coach();
+        let about = r.meta().cloned().unwrap_or_default();
         let e = add(&self.side, "div", "ovr-coach");
         if c.moments.is_empty() && c.plan.is_empty() {
             let why = r.meta().and_then(|m| m.missing.iter().find(|x| x.what == "the coach's words"));
@@ -465,7 +466,7 @@ impl Panel {
         }
         if let Some((of, name)) = r.meta().and_then(|m| m.pov).and_then(|p| Some((p, &r.meta()?.players.get(p as usize)?.name))) {
             let whose = add(&e, "div", "ovr-whose");
-            text(&whose, "b", "", &format!("Notes for {name}"));
+            named(&whose, "b", "", &format!("Notes for {name}"), &about);
             let b = text(&whose, "button", "", &format!("Back to {name}"));
             let _ = b.set_attribute("type", "button");
             ask(&b, &format!("follow {of}"));
@@ -504,12 +505,12 @@ impl Panel {
             tip(&b, &format!("moment {i}"));
             text(&b, "span", "ovr-when", &clock(m.t as f64, false));
             let words = add(&b, "span", "");
-            text(&words, "b", "", &m.name);
+            named(&words, "b", "", &m.name, &about);
             if let Some(q) = &m.ask {
-                text(&words, "em", "", q);
+                named(&words, "em", "", q, &about);
             }
             if !m.detail.is_empty() {
-                text(&words, "small", "", &m.detail);
+                named(&words, "small", "", &m.detail, &about);
             }
             self.listed.push(Listed { e: b, t: m.t, tool: m.tool.clone() });
         }
@@ -667,15 +668,15 @@ impl Panel {
             class(e, "on", others);
         }
         let say: Vec<&str> = r.draws(t).filter(|d| !others && d.shape == Shape::Say).map(|d| d.text.as_str()).collect();
-        self.say.set(&say.join("\n"));
+        self.say.set_named(&say.join("\n"), m);
         class(self.say.element(), "on", !say.is_empty());
         if let Some(card) = &self.card {
             class(card, "off", others);
             let a = r.advice(t);
-            self.now.set(a.map_or("No advice for this moment.", |a| &a.now));
-            self.why.set(a.map_or("", |a| &a.why));
-            self.next.set(&a.and_then(|a| a.next.as_ref()).map_or(String::new(), |n| format!("{} {}", clock(n.0 as f64, false), n.1)));
-            self.did.set(&a.and_then(|a| a.did.as_ref()).map_or(String::new(), |d| format!("Before: {d}")));
+            self.now.set_named(a.map_or("No advice for this moment.", |a| &a.now), m);
+            self.why.set_named(a.map_or("", |a| &a.why), m);
+            self.next.set_named(&a.and_then(|a| a.next.as_ref()).map_or(String::new(), |n| format!("{} {}", clock(n.0 as f64, false), n.1)), m);
+            self.did.set_named(&a.and_then(|a| a.did.as_ref()).map_or(String::new(), |d| format!("Before: {d}")), m);
             for (m, c) in [(Mark::Good, "good"), (Mark::Bad, "bad"), (Mark::Unsure, "unsure")] {
                 class(self.did.element(), c, a.is_some_and(|a| a.mark == m));
             }
@@ -711,10 +712,10 @@ impl Panel {
             };
             killer.into_iter().for_each(&face);
             let words = add(&row, "span", "");
-            text(&words, "b", "", &event_words(r, &e.what));
+            named(&words, "b", "", &event_words(r, &e.what), m);
             let more = crate::tip::extra(r, e);
             if !more.is_empty() {
-                text(&words, "small", "", &more.join(", "));
+                named(&words, "small", "", &more.join(", "), m);
             }
             if let What::Kill { victim, .. } = &e.what {
                 face(*victim);
@@ -749,7 +750,7 @@ impl Panel {
             if !m.icons.is_empty() {
                 face.set(&format!("{icons}/{}/img/champion/{}.png", m.icons, p.champion));
             }
-            text(&row, "span", "", &format!("{} bought {}", p.name, r.item_name(d.item).unwrap_or("an item")));
+            named(&row, "span", "", &format!("{} bought {}", p.name, r.item_name(d.item).unwrap_or("an item")), m);
             Picture::new(add(&row, "i", "item")).set(&item_picture(r, icons, d.item));
         }
         self.deals_told.0 = others;

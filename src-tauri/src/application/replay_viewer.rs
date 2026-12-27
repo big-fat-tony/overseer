@@ -14,10 +14,13 @@
 //! program in `tool`.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 
-use serde::Serialize;
+use ovr_format::{Reader, Section, Team};
+use serde::{Deserialize, Serialize};
 use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Manager, State, UriSchemeContext, UriSchemeResponder, Wry};
 use tauri_plugin_store::Store;
@@ -43,6 +46,10 @@ const PACK_LIST: &str = "index.ova";
 /// draws a simpler one.
 const MAP: &str = "map11.ovmap";
 
+/// Beside the decoded games: which of them the user played, and at what rank the others were.
+/// Without it nobody asks whose they are.
+const WHOSE: &str = "whose.json";
+
 /// Where the viewer's files are found without being told.
 const HOME: &str = "overseer-replays/viewer";
 
@@ -52,7 +59,14 @@ pub struct ViewerFiles {
     /// Where decoded games go when there is no other folder.
     usual: PathBuf,
     found: Arc<OnceLock<Option<PathBuf>>>,
+    /// What was read of each game's head, for as long as the file stays the same.
+    heads: Arc<Heads>,
 }
+
+/// How big a file is and when it was written.
+type Stamp = (u64, Option<SystemTime>);
+/// By game; None: that file says nothing.
+type Heads = Mutex<HashMap<u64, (Stamp, Option<Head>)>>;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +92,38 @@ pub struct ViewerState {
 pub struct DecodedGame {
     game_id: u64,
     bytes: u64,
+    /// None: nothing here says whose games these are.
+    whose: Option<Whose>,
+    /// "Gold", of another player's game.
+    rank: Option<String>,
+    #[serde(skip)]
+    written: Option<SystemTime>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Whose {
+    Own,
+    Other,
+    Unknown,
+}
+#[derive(Deserialize, Debug)]
+struct Listed {
+    whose: Whose,
+    rank: Option<String>,
+}
+
+/// What a decoded game says about itself, for a list of games.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Head {
+    game_id: u64,
+    /// "16.24"
+    patch: String,
+    seconds: u32,
+    /// Blue's five from top to support, then red's.
+    champions: Vec<String>,
+    blue_won: Option<bool>,
 }
 
 impl ViewerFiles {
@@ -86,6 +132,7 @@ impl ViewerFiles {
             settings,
             usual,
             found: Arc::default(),
+            heads: Arc::default(),
         }
     }
 
@@ -131,6 +178,10 @@ impl ViewerFiles {
         self.chosen(TOOL)
             .or_else(|| Some(self.home()?.join(name)))
             .filter(|t| t.is_file())
+    }
+
+    fn heads(&self, games: &[u64]) -> Vec<Head> {
+        read_heads(&self.games(), games, &self.heads)
     }
 
     fn decode_new(&self) -> bool {
@@ -199,12 +250,84 @@ fn decoded(folder: &Path) -> Vec<DecodedGame> {
             Some(DecodedGame {
                 game_id: path.file_stem()?.to_str()?.parse().ok()?,
                 bytes: e.metadata().ok()?.len(),
+                whose: None,
+                rank: None,
+                written: e.metadata().ok()?.modified().ok(),
             })
         })
         .collect();
     // the ids go up with time
     all.sort_by_key(|g| std::cmp::Reverse(g.game_id));
     all
+}
+
+/// Says of each game whose it is, if the list beside them is there. `played`: overseer has it among
+/// the user's own games. What neither knows is never called the user's own.
+fn tell_whose(folder: &Path, games: &mut [DecodedGame], played: impl Fn(u64) -> bool) {
+    let list = std::fs::read(folder.join(WHOSE)).ok();
+    let Some(mut list) =
+        list.and_then(|b| serde_json::from_slice::<HashMap<String, Listed>>(&b).ok())
+    else {
+        return;
+    };
+    for g in games {
+        let (whose, rank) = match list.remove(&g.game_id.to_string()) {
+            Some(l) => (l.whose, l.rank),
+            None if played(g.game_id) => (Whose::Own, None),
+            None => (Whose::Unknown, None),
+        };
+        (g.whose, g.rank) = (Some(whose), rank);
+    }
+}
+
+/// The heads of these games, each file read once.
+fn read_heads(folder: &Path, games: &[u64], known: &Heads) -> Vec<Head> {
+    let asked: std::collections::HashSet<_> = games.iter().collect();
+    let mut known = known.lock().unwrap_or_else(|e| e.into_inner());
+    (decoded(folder).into_iter())
+        .filter(|g| asked.contains(&g.game_id))
+        .filter_map(|g| {
+            let stamp = (g.bytes, g.written);
+            let old = known.get(&g.game_id).filter(|k| k.0 == stamp);
+            if let Some((_, head)) = old {
+                return head.clone();
+            }
+            let path = folder.join(format!("{}.ovr", g.game_id));
+            let head = head(&path, g.game_id);
+            known.insert(g.game_id, (stamp, head.clone()));
+            head
+        })
+        .collect()
+}
+
+/// The head of a decoded game: only the beginning of the file is read.
+fn head(path: &Path, game_id: u64) -> Option<Head> {
+    use std::io::Read;
+    const PIECE: u64 = 8 << 10;
+    const MOST: u64 = 1 << 20;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut reader = Reader::default();
+    for _ in 0..MOST / PIECE {
+        let mut piece = vec![];
+        if (&mut file).take(PIECE).read_to_end(&mut piece).ok()? == 0 {
+            return None;
+        }
+        reader.push(&piece);
+        match reader.next().ok()? {
+            Some(Section::Meta(m)) => {
+                return Some(Head {
+                    game_id,
+                    patch: m.patch,
+                    seconds: m.end / 1000,
+                    champions: m.players.into_iter().map(|p| p.name).collect(),
+                    blue_won: m.winner.map(|t| t == Team::Blue),
+                })
+            }
+            Some(_) => return None,
+            None => {}
+        }
+    }
+    None
 }
 
 fn answer(status: StatusCode, body: Vec<u8>) -> Response<Cow<'static, [u8]>> {
@@ -244,8 +367,13 @@ pub async fn viewer_state(app: AppHandle) -> Result<ViewerState, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let files = app.state::<ViewerFiles>();
         let (folder, models) = (files.games(), files.models());
+        let store = app.state::<Arc<MatchStatsStore>>();
+        let mut games = decoded(&folder);
+        tell_whose(&folder, &mut games, |id| {
+            i64::try_from(id).is_ok_and(|id| store.contains(id).unwrap_or(false))
+        });
         ViewerState {
-            games: decoded(&folder),
+            games,
             map_ready: folder.join(MAP).is_file(),
             folder_chosen: files.chosen(GAMES).is_some(),
             models_chosen: files.settings.get(MODELS).is_some(),
@@ -256,6 +384,17 @@ pub async fn viewer_state(app: AppHandle) -> Result<ViewerState, String> {
             models_ready: models.as_ref().is_some_and(|m| m.join(PACK_LIST).is_file()),
             models: models.map(|m| m.display().to_string()),
         }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// What these games say about themselves. A file that can't be read is left out.
+#[tauri::command]
+pub async fn viewer_heads(app: AppHandle, games: Vec<u64>) -> Result<Vec<Head>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let files = app.state::<ViewerFiles>();
+        files.heads(&games)
     })
     .await
     .map_err(|e| e.to_string())
@@ -484,6 +623,20 @@ mod tests {
             Some(Wanted::Model("champion/ashe_8.ova"))
         );
         assert_eq!(wanted("/models/index.ova"), Some(Wanted::Model(PACK_LIST)));
+        // all that a pack has beside the models
+        for name in [
+            "book.ova",
+            "timings-8.ova",
+            "terrain.ova",
+            "land-1.ova",
+            "land-1/things.ova",
+            "land-1/153.ova",
+        ] {
+            assert_eq!(
+                wanted(&format!("/models/{name}")),
+                Some(Wanted::Model(name))
+            );
+        }
         for bad in [
             "/games/../x",
             "/games/1.ovr",
@@ -507,6 +660,91 @@ mod tests {
         ] {
             assert_eq!(wanted(bad), None, "{bad}");
         }
+    }
+
+    /// A decoded game with these champions, as the decoder writes it.
+    fn game(champions: &[&str]) -> Vec<u8> {
+        let player = |name: &&str| ovr_format::Player {
+            champion: name.to_string(),
+            name: name.to_string(),
+            ..Default::default()
+        };
+        let meta = ovr_format::Meta {
+            game: "1".into(),
+            patch: "16.24".into(),
+            icons: String::new(),
+            end: 1_800_500,
+            players: champions.iter().map(player).collect(),
+            pov: None,
+            winner: Some(Team::Red),
+            missing: vec![],
+        };
+        ovr_format::write(&meta, &Default::default(), None, None, &[])
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("overseer-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn whose_a_game_is() {
+        let dir = folder("whose");
+        for id in 1..=4 {
+            std::fs::write(dir.join(format!("{id}.ovr")), b"x").unwrap();
+        }
+        let told = || {
+            let mut games = decoded(&dir);
+            tell_whose(&dir, &mut games, |id| id == 3);
+            let all = games.into_iter().map(|g| (g.game_id, g.whose, g.rank));
+            all.collect::<Vec<_>>()
+        };
+        assert!(told().iter().all(|g| g.1.is_none()), "no list: as before");
+        std::fs::write(dir.join(WHOSE), b"{ half").unwrap();
+        assert!(told().iter().all(|g| g.1.is_none()), "a broken list");
+        let list = r#"{"1":{"whose":"own","rank":null},"2":{"whose":"other","rank":"Gold"}}"#;
+        std::fs::write(dir.join(WHOSE), list).unwrap();
+        let gold = Some("Gold".to_string());
+        assert_eq!(
+            told(),
+            [
+                (4, Some(Whose::Unknown), None),
+                (3, Some(Whose::Own), None),
+                (2, Some(Whose::Other), gold),
+                (1, Some(Whose::Own), None),
+            ]
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn heads_are_read_once() {
+        let dir = folder("heads");
+        std::fs::write(dir.join("7.ovr"), game(&["Ashe", "Braum"])).unwrap();
+        std::fs::write(dir.join("8.ovr"), b"OVRP").unwrap();
+        std::fs::write(dir.join("9.ovr"), game(&["Jinx"])).unwrap();
+        let known = Mutex::default();
+        let first = read_heads(&dir, &[7, 8, 99], &known);
+        let want = Head {
+            game_id: 7,
+            patch: "16.24".into(),
+            seconds: 1800,
+            champions: vec!["Ashe".into(), "Braum".into()],
+            blue_won: Some(false),
+        };
+        assert_eq!(first, [want]);
+        assert_eq!(
+            known.lock().unwrap().len(),
+            2,
+            "the broken one is known too"
+        );
+        known.lock().unwrap().get_mut(&7).unwrap().1 = None;
+        assert_eq!(read_heads(&dir, &[7], &known), [], "not read again");
+        std::fs::write(dir.join("7.ovr"), game(&["Ashe", "Braum", "Lux"])).unwrap();
+        assert_eq!(read_heads(&dir, &[7], &known)[0].champions.len(), 3);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

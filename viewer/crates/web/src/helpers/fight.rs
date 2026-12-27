@@ -5,7 +5,8 @@ use super::{Helper, Now, Paper};
 use crate::paint::{player_team, team_colour};
 use ovr_player::calm::Place;
 use ovr_player::fight::{balance, damage, lines, notes, reason, settled, times, title, tool};
-use ovr_player::format::{Does, Fight, Fighter, Ms, Says, Tool, APART};
+use ovr_player::format::{Does, Fight, Fighter, Meta, Ms, Says, Tool, APART};
+use ovr_player::names::names;
 use ovr_player::room::Room;
 use wasm_bindgen::JsValue;
 use web_sys::CanvasRenderingContext2d as Ctx;
@@ -61,6 +62,17 @@ fn cut(c: &Ctx, s: &str, size: f64, room: f64) -> String {
     format!("{}…", s.trim_end())
 }
 
+/// A line with the names in the colour of their team.
+fn put_named(c: &Ctx, s: &str, m: Option<&Meta>, [x, y]: [f64; 2], size: f64, colour: &'static str) -> Result<(), JsValue> {
+    let all = m.map_or(vec![(s, None)], |m| names(s, m));
+    let mut at = x;
+    for (piece, team) in all {
+        put(c, piece, at, y, size, team.map_or(colour, team_colour))?;
+        at += width(c, piece, size);
+    }
+    Ok(())
+}
+
 pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     if !n.on.on(CARD) {
         return Ok(());
@@ -69,14 +81,16 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     c.save();
     c.set_text_align("left");
     c.set_text_baseline("middle");
-    let done = match n.replay.steady_fight(n.me, n.ms()) {
+    let done = match n.replay.fight_card(n.me, n.ms()) {
         Ok(Some(f)) if f.why == APART => {
             c.set_global_composite_operation("source-over")?;
             short(p, APART, k)
         }
-        Ok(Some(f)) => card(n, p, f, k),
+        Ok(Some(f)) => card(n, p, &f, k),
         Ok(None) => Ok(()),
-        Err(why) => short(p, &why, k),
+        // (of somebody who is followed `told` says it, in one line with the others)
+        Err(why) if n.me.is_none() => short(p, &why, k),
+        Err(_) => Ok(()),
     };
     c.restore();
     done
@@ -118,9 +132,18 @@ fn card(n: &Now, p: &Paper, f: &Fight, k: f64) -> Result<(), JsValue> {
     let name = |p: u8| n.replay.meta().and_then(|m| m.players.get(usize::from(p))).map_or(String::new(), |p| p.name.clone());
     let inner = (WIDTH - 2. * PAD) * k;
     let players = f.sides[0].len() + f.sides[1].len();
-    let (row, notes) = lines(players, notes(f, &name));
+    let mut say = notes(f, &name);
+    // (in a small picture without the notes, and if that is too much still, in one line)
+    let (row, notes, room) = loop {
+        let (row, notes) = lines(players, say.clone());
+        if let Some(r) = p.desk.stand(Place::Low, [WIDTH * k, (HEAD + FOOT) * k + row * k * (players + notes.len()) as f64]) {
+            break (row, notes, r);
+        }
+        if say.pop().is_none() {
+            return short(p, title(f).trim_start_matches("If you go in: "), k);
+        }
+    };
     let (row, size) = (row * k, 11_f64.min(row * 0.88) * k);
-    let Some(room) = p.desk.stand(Place::Low, [WIDTH * k, (HEAD + FOOT) * k + row * (players + notes.len()) as f64]) else { return Ok(()) };
     let x = room[0] + PAD * k;
     plate(p, room);
     fill(c, GOLD, [room[0], room[1], 3., room[3] - room[1]]);
@@ -131,7 +154,8 @@ fn card(n: &Now, p: &Paper, f: &Fight, k: f64) -> Result<(), JsValue> {
     for s in times(f, n.me, &name) {
         // (a long name makes it smaller: the time must not be cut off)
         let size = 11. * k;
-        put(c, &s, x, y, size * (inner / width(c, &s, size).max(1.)).min(1.), LIGHT)?;
+        let fits = (inner / width(c, &s, size).max(1.)).min(1.);
+        put_named(c, &s, n.replay.meta(), [x, y], size * fits, LIGHT)?;
         y += 14. * k;
     }
     y -= 2. * k;
@@ -167,7 +191,7 @@ fn card(n: &Now, p: &Paper, f: &Fight, k: f64) -> Result<(), JsValue> {
     }
     for s in &notes {
         y += row;
-        put(c, &cut(c, s, size, inner), x, y, size, MUTED)?;
+        put_named(c, &cut(c, s, size, inner), n.replay.meta(), [x, y], size, MUTED)?;
     }
     Ok(())
 }

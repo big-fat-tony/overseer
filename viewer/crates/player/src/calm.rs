@@ -66,13 +66,26 @@ const EDGE: f64 = 10.;
 const BETWEEN: f64 = 4.;
 /// So much at the bottom is kept for the followed champion's panel with its buffs, there or not, so that nothing above it moves.
 const PANEL: f64 = 172.;
+/// In a small picture that panel is smaller (`style.css`).
+pub fn panel([w, h]: [f64; 2]) -> f64 {
+    PANEL
+        * if w <= 760. || h <= 330. {
+            0.62
+        } else if w <= 890. {
+            0.8
+        } else {
+            1.
+        }
+}
 /// Room for a box of that size at a place, past whatever stands there already. None: there is none. `standing`: panels, and the boxes before it.
-pub fn stand(place: Place, size: [f64; 2], standing: &[Room], page: [f64; 2]) -> Option<Room> {
+/// `followed`: the bar and the name of the champion the camera follows, which nothing may cover. What belongs in the corner and has no room above
+/// is left out rather than put below, where the lower boxes need it.
+pub fn stand(place: Place, size: [f64; 2], standing: &[Room], followed: Option<Room>, page: [f64; 2]) -> Option<Room> {
     let left = if place == Place::Map { page[0] - EDGE - size[0] } else { EDGE };
     let room = |y: f64| [left, y, left + size[0], y + size[1]];
     let mut y = match place {
         Place::Corner => EDGE,
-        Place::Low => page[1] - PANEL - size[1],
+        Place::Low => page[1] - panel(page) - size[1],
         Place::Map => page[1] - EDGE - size[1],
     };
     loop {
@@ -80,7 +93,10 @@ pub fn stand(place: Place, size: [f64; 2], standing: &[Room], page: [f64; 2]) ->
         if r[0] < 0. || r[1] < 0. || r[2] > page[0] || r[3] > page[1] {
             return None;
         }
-        let there = standing.iter().filter(|s| meet(&r, s));
+        if place == Place::Corner && followed.is_some_and(|f| meet(&r, &f)) {
+            return None;
+        }
+        let there = standing.iter().chain(&followed).filter(|s| meet(&r, s));
         let next =
             if place == Place::Corner { there.map(|s| s[3] + BETWEEN).reduce(f64::max) } else { there.map(|s| s[1] - BETWEEN - size[1]).reduce(f64::min) };
         match next {
@@ -190,7 +206,7 @@ mod tests {
         // score line, small map, the followed champion's panel
         let mut all: Vec<Room> = vec![[300., 0., 700., 70.], [800., 400., 990., 590.], [100., 480., 700., 590.]];
         let mut take = |place, size| {
-            let r = stand(place, size, &all, PAGE);
+            let r = stand(place, size, &all, None, PAGE);
             all.extend(r);
             r
         };
@@ -201,6 +217,23 @@ mod tests {
         assert_eq!(take(Place::Low, [250., 200.]), None, "no room up to the corner");
         assert_eq!(take(Place::Map, [200., 80.]), Some([790., 316., 990., 396.]));
         assert_eq!(take(Place::Map, [180., 80.]), Some([810., 232., 990., 312.]));
+    }
+    #[test]
+    fn the_followed_bar_stays_free() {
+        // pictures of overseer's window at 1150 and 960 pixels: where the bar is there, and a card for four players
+        for (page, bar) in [([562., 499.], [208., 120., 352., 192.]), ([373., 438.], [112., 104., 256., 168.])] {
+            let card = [250., 154.];
+            let low = stand(Place::Low, card, &[], Some(bar), page).expect("room for the card");
+            assert!(low[1] >= bar[3] && low[3] <= page[1] - 100., "{low:?}");
+            assert_eq!(stand(Place::Low, [250., 220.], &[], Some(bar), page), None, "neither below nor above");
+            let mut all = vec![];
+            while let Some(r) = stand(Place::Corner, [200., 20.], &all, Some(bar), page) {
+                assert!(!meet(&r, &bar), "{r:?}");
+                all.push(r);
+            }
+            assert!(all.len() >= 3);
+        }
+        assert_eq!([panel([1200., 800.]), panel([373., 438.])], [172., 172. * 0.62]);
     }
     #[test]
     fn circles_share_the_ink() {
@@ -217,7 +250,10 @@ mod tests {
     #[test]
     fn what_is_elsewhere_takes_no_ink() {
         let ring = |rank, x: f64, there| Area { rank, at: [x, 0.], edges: Some([594., 600.]), alpha: 0.6, there };
-        let with = |there| strengths(&[ring(Rank::Danger, 9000., there), ring(Rank::Danger, 7000., there), ring(Rank::Danger, 5000., there), ring(Rank::Fight, 0., true)], 0.)[3];
+        let with = |there| {
+            strengths(&[ring(Rank::Danger, 9000., there), ring(Rank::Danger, 7000., there), ring(Rank::Danger, 5000., there), ring(Rank::Fight, 0., true)], 0.)
+                [3]
+        };
         assert!(with(true) < 0.6 && with(false) == 1.);
     }
 

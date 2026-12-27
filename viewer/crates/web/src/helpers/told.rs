@@ -34,10 +34,9 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     if r.loaded() < r.end() {
         return Ok(());
     }
-    let not = [("free", r.no_free_hits(me)), ("strip", r.no_strip(me)), (ULTIMATE, r.no_ultimates(me))];
     let (c, k) = (p.ctx, (p.desk.page[1] / 1080.).clamp(0.9, 1.5));
-    for says in not.into_iter().filter(|x| n.on.on(x.0)).filter_map(|x| x.1) {
-        let Some(room) = p.desk.corner([width(c, &says, 12. * k) + 14., 20. * k]) else { break };
+    if let Some(says) = r.nothing_for(me, |id| n.on.on(id)) {
+        let Some(room) = p.desk.corner([width(c, &says, 12. * k) + 14., 20. * k]) else { return Ok(()) };
         c.save();
         c.set_fill_style_str("rgba(10,13,17,0.82)");
         c.fill_rect(room[0], room[1], room[2] - room[0], room[3] - room[1]);

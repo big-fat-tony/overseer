@@ -55,14 +55,30 @@ impl Replay {
             Some(_) => (!known).then(|| format!("Ultimates: only for Ashe and Miss Fortune, not {}", self.name(me))),
         }
     }
+    /// All that the helpers which are on have nothing to say about for `me`, in one line: why, if it is one thing, else only what.
+    pub fn nothing_for(&self, me: u8, on: impl Fn(&str) -> bool) -> Option<String> {
+        let fight = || self.fight(Some(me), 0).err().map(|why| format!("Who wins the fight: {}{}", why[..1].to_lowercase(), &why[1..]));
+        let all = [
+            ("fight", "who wins the fight", fight()),
+            ("free", "free hits", self.no_free_hits(me)),
+            ("strip", "go in or back off", self.no_strip(me)),
+            ("ultimate", "what the ultimate did", self.no_ultimates(me)),
+        ];
+        let mut not: Vec<_> = all.into_iter().filter(|x| on(x.0)).filter_map(|x| Some((x.1, x.2?))).collect();
+        if not.len() < 2 {
+            return not.pop().map(|x| x.1);
+        }
+        let what: Vec<_> = not.iter().map(|x| x.0).collect();
+        Some(format!("Nothing for {}: {}", self.name(me), what.join(", ")))
+    }
     /// Whose notes the coach's are, when somebody else is followed: they say "you" to that player and nobody else.
     pub fn notes_of(&self, follow: Option<u8>) -> Option<(u8, String)> {
         let of = self.meta()?.pov?;
         follow.filter(|p| *p != of).map(|_| (of, self.name(of).into()))
     }
-    /// The same for the strip of when to go in: it is about a lane.
+    /// The same for the strip of when to go in: it is about a lane. Worked out and never clear is an empty strip: words would tell that from the start.
     pub fn no_strip(&self, me: u8) -> Option<String> {
-        if !self.stretches(me).is_empty() {
+        if !self.stretches(me).is_empty() || me % 5 != 1 && self.rest.has(me) {
             return None;
         }
         let ours = self.helpers().and_then(|h| h.me);
@@ -146,6 +162,9 @@ mod tests {
         assert_eq!((r.no_free_hits(0), r.no_free_hits(1)), (None, Some("Free hits: none for P1, a reason".into())));
         assert_eq!((r.no_ultimates(0), r.no_ultimates(1)), (None, Some("Ultimates: only for Ashe and Miss Fortune, not P1".into())));
         assert!(r.no_strip(1).unwrap().contains("only for those with a lane"));
+        assert_eq!(r.nothing_for(0, |id| id != "strip" && id != "fight"), None);
+        assert_eq!(r.nothing_for(1, |id| id == "free"), r.no_free_hits(1), "one thing: with its reason");
+        assert_eq!(r.nothing_for(1, |id| id != "fight").unwrap(), "Nothing for P1: free hits, go in or back off, what the ultimate did");
         let old = game(None, None);
         assert!(old.no_free_hits(0).is_some() && old.no_ultimates(0).is_some() && old.duel(&old.champions(2100.), 0, 2100).is_none());
     }

@@ -29,6 +29,11 @@ export function viewerState() {
     return invoke("viewer_state");
 }
 
+/** Patch, length and champions of these decoded games. */
+export function viewerHeads(games) {
+    return invoke("viewer_heads", { games });
+}
+
 /** Makes a game ready for the 3D viewer: how far it is, or what is in the way (`state`). */
 export function viewerPrepare(gameId, again = false) {
     return invoke("viewer_prepare", { gameId, again });

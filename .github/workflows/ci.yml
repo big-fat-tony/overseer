@@ -88,7 +88,8 @@ jobs:
 
       - name: cargo fmt
         working-directory: src-tauri
-        run: cargo fmt --all --check
+        # (not --all: that goes into the 3D viewer too, which has a toolchain and a style of its own)
+        run: cargo fmt -p overseer -p overseer-live --check
 
       - name: cargo clippy
         working-directory: src-tauri

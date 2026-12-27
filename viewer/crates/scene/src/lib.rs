@@ -7,6 +7,8 @@
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 pub mod act;
+pub mod bits;
+pub mod land;
 pub mod sight;
 mod pose;
 pub mod stage;
@@ -15,7 +17,9 @@ pub use pose::*;
 pub use timings::*;
 
 /// The file of the timings, with their version in the name: a pack can hold those of an older viewer beside it, and neither has to wait for the other.
-pub const TIMINGS: &str = "timings-7";
+pub const TIMINGS: &str = "timings-8";
+/// The version before is read too, where a pack has only that ([`Timings::read`]): the viewer is often newer than the pack for a while.
+pub const TIMINGS_BEFORE: &str = "timings-7";
 /// Goes up with every change to a type here; the converter makes everything anew then. The table of the spells has its own.
 pub const VERSION: u32 = 5;
 /// What can be a file, and the version of its types.
@@ -28,7 +32,7 @@ impl Stored for Index {}
 /// The patch, with which every file begins.
 impl Stored for String {}
 impl Stored for Timings {
-    const VERSION: u32 = 7;
+    const VERSION: u32 = 8;
 }
 const MAGIC: [u8; 4] = *b"OVA1";
 
@@ -44,14 +48,18 @@ pub fn to_bytes<T: Serialize + Stored>(x: &T) -> Vec<u8> {
     b
 }
 pub fn from_bytes<T: DeserializeOwned + Stored>(b: &[u8]) -> Result<T, String> {
+    postcard::from_bytes(&b[check(b, T::VERSION)?]).map_err(|e| e.to_string())
+}
+/// Where a file's content is, if it is one of this version.
+fn check(b: &[u8], version: u32) -> Result<std::ops::RangeFrom<usize>, String> {
     if b.len() < 8 || b[..4] != MAGIC {
         return Err("not a file of the viewer's cache".into());
     }
     let v = u32::from_le_bytes(b[4..8].try_into().unwrap());
-    if v != T::VERSION {
-        return Err(format!("made by another version ({v}, this is {}): convert the game's files again", T::VERSION));
+    if v != version {
+        return Err(format!("made by another version ({v}, this is {}): convert the game's files again", version));
     }
-    postcard::from_bytes(&b[8..]).map_err(|e| e.to_string())
+    Ok(8..)
 }
 
 // ------------------------------------------------------------------------------------------------ pictures
@@ -276,6 +284,10 @@ impl Index {
         let of = |s: u32| self.champions.iter().find(|c| c.0 == n && c.1 == s).map(|c| c.2.as_str());
         of(skin).or_else(|| of(0))
     }
+    /// Leaves out the skins whose model is `lost`: the champion's usual one stands in for them.
+    pub fn without(&mut self, lost: impl Fn(&str) -> bool) {
+        self.champions.retain(|c| c.1 == 0 || !lost(&c.2));
+    }
 }
 
 /// A name in the animation graph of the game: "Run", "Attack1", "Spell2"; what plays when it is asked for.
@@ -313,6 +325,19 @@ mod tests {
     #[test]
     fn the_timings_are_named_by_their_version() {
         assert_eq!(TIMINGS, format!("timings-{}", Timings::VERSION));
+        assert_eq!(TIMINGS_BEFORE, format!("timings-{}", Timings::VERSION - 1));
+    }
+    #[test]
+    fn a_lost_skin_is_the_usual_one() {
+        let one = |skin, file: &str| ("jinx".to_string(), skin, file.to_string());
+        let whole = Index { champions: vec![one(0, "a"), one(4, "b"), one(5, "c")], ..Default::default() };
+        let mut i = whole.clone();
+        i.without(|f| f == "b" || f == "a");
+        assert_eq!([i.champion("Jinx", 0), i.champion("Jinx", 4), i.champion("Jinx", 5)], [Some("a"), Some("a"), Some("c")]);
+        // the same pack read again, less the same: no other pack
+        let mut again = whole;
+        again.without(|f| f == "b");
+        assert_eq!(again, i);
     }
     #[test]
     fn there_and_back() {

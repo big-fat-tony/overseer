@@ -1,4 +1,6 @@
 //! The little that is needed to build a page from Rust.
+use ovr_player::format::{Meta, Team};
+use ovr_player::names::names;
 use std::cell::RefCell;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{Document, Element, Event, EventTarget, HtmlElement, Window};
@@ -22,6 +24,20 @@ pub fn add(parent: &Element, tag: &str, class: &str) -> HtmlElement {
 pub fn text(parent: &Element, tag: &str, class: &str, words: &str) -> HtmlElement {
     let e = add(parent, tag, class);
     e.set_text_content(Some(words));
+    e
+}
+fn pieces(e: &HtmlElement, words: &str, m: &Meta) {
+    for (piece, team) in names(words, m) {
+        match team {
+            Some(team) => drop(text(e, "span", if team == Team::Blue { "ovr-of blue" } else { "ovr-of red" }, piece)),
+            None => drop(e.append_with_str_1(piece)),
+        }
+    }
+}
+/// `text` with the champions' names in their team's colour.
+pub fn named(parent: &Element, tag: &str, class: &str, words: &str, m: &Meta) -> HtmlElement {
+    let e = add(parent, tag, class);
+    pieces(&e, words, m);
     e
 }
 /// A button that is only an icon has its words as label and tooltip: "Play (Space)".
@@ -59,6 +75,14 @@ impl Words {
     pub fn set(&self, s: &str) {
         if *self.was.borrow() != s {
             self.e.set_text_content(Some(s));
+            *self.was.borrow_mut() = s.into();
+        }
+    }
+    /// The same with the champions' names in their team's colour.
+    pub fn set_named(&self, s: &str, m: &Meta) {
+        if *self.was.borrow() != s {
+            self.e.set_text_content(None);
+            pieces(&self.e, s, m);
             *self.was.borrow_mut() = s.into();
         }
     }

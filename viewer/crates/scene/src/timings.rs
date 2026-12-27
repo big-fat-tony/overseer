@@ -1,5 +1,6 @@
 //! How fast each character walks and strikes, and which clip belongs to which spell: a small table from the game's property files, written by
 //! the converter as `timings.ova`. What decides which clip plays needs it, and it does not have to load a model for that.
+use crate::{check, from_bytes, Stored};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -7,6 +8,22 @@ pub struct Timings {
     pub patch: String,
     /// By name.
     pub characters: Vec<Timing>,
+}
+impl Timings {
+    /// A file of this version, or of the one before; what that lacks stays empty.
+    pub fn read(b: &[u8]) -> Result<Timings, String> {
+        from_bytes(b).or_else(|e| {
+            let from = check(b, Timings::VERSION - 1).map_err(|_| e)?;
+            postcard::from_bytes(&b[from]).map(Timings::of_before).map_err(|e| e.to_string())
+        })
+    }
+    /// From 7 to 8: three more courses, at the end of [`Course`], and a circle `ahead` lay there however far the aim was, with any `range`.
+    /// With the next version this changes: if a type is another one then, the older one has to stay here until the version after that.
+    fn of_before(mut self) -> Timings {
+        let areas = self.characters.iter_mut().flat_map(|c| &mut c.spells).map(|s| &mut s.area);
+        areas.filter(|a| a.kind == Kind::Circle && a.ahead > 0.).for_each(|a| a.range.clear());
+        self
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Timing {
@@ -113,6 +130,12 @@ pub enum Course {
     Lands,
     /// What he throws lies there; it goes off, as large as `Pet::radius`, when somebody sets it off and the unit is gone.
     Trap,
+    /// The caster leaps a while after the cast: around where he comes down, `delay` after that.
+    Comes,
+    /// Like `Struck`, but only with the next of his attacks.
+    Strikes,
+    /// Along the ways the units `Pet` go that the cast sends off, `half` to each side; they are there after `lasts` at the latest.
+    Sent,
 }
 /// A thing of the caster's that a spell goes off from.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -173,7 +196,7 @@ pub struct Area {
     pub pet: Option<Pet>,
     /// What flies to the aim flies in a bow, and hits on its way.
     pub bend: Option<Bend>,
-    /// Its middle is always so far before the caster, wherever he aims; 0: not so.
+    /// Its middle is so far beyond the aim, and that is at most `range` before the caster (no range: it is where he stands); 0: not so.
     pub ahead: f32,
     /// More lines than the one to the aim: how far each is turned from it, radians.
     pub fan: Vec<f32>,
@@ -219,6 +242,22 @@ impl Timing {
     }
 }
 
+#[test]
+fn the_version_before_is_read_too() {
+    let far = Area { kind: Kind::Circle, range: vec![500.], ahead: 100., course: Course::Trap, ..Default::default() };
+    let near = Area { ahead: 0., ..far.clone() };
+    let of = |areas: &[&Area]| Timings {
+        characters: vec![Timing { spells: areas.iter().map(|a| Spell { area: (*a).clone(), ..Default::default() }).collect(), ..Default::default() }],
+        ..Default::default()
+    };
+    let mut b = crate::to_bytes(&of(&[&far, &near]));
+    assert_eq!(Timings::read(&b), Ok(of(&[&far, &near])));
+    b[4] -= 1;
+    assert_eq!(Timings::read(&b), Ok(of(&[&Area { range: vec![], ..far }, &near])), "it lay there wherever he aimed");
+    b[4] -= 1;
+    assert!(Timings::read(&b).unwrap_err().contains("another version"));
+    assert!(Timings::read(b"half").is_err());
+}
 #[test]
 fn numbers_by_rank() {
     assert_eq!((ranked(&[], 1), ranked(&[5.], 3), ranked(&[5., 6.], 2), ranked(&[5., 6.], 4)), (None, Some(5.), Some(6.), Some(6.)));

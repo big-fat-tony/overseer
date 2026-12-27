@@ -26,8 +26,8 @@ use crate::application::match_stats_commands::*;
 use crate::application::recorder_commands::*;
 use crate::application::replay_commands::*;
 use crate::application::replay_viewer::{
-    self, viewer_choose, viewer_decode_new, viewer_link_video, viewer_prepare, viewer_state,
-    AppDecodeHost, ViewerFiles,
+    self, viewer_choose, viewer_decode_new, viewer_heads, viewer_link_video, viewer_prepare,
+    viewer_state, AppDecodeHost, ViewerFiles,
 };
 use crate::application::review_commands::*;
 use crate::application::support_pillar_commands::*;
@@ -325,6 +325,7 @@ pub fn run() {
             replay_trouble,
             replay_retry,
             viewer_state,
+            viewer_heads,
             viewer_choose,
             viewer_decode_new,
             viewer_link_video,

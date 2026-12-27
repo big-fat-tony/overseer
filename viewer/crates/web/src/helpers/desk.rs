@@ -20,6 +20,8 @@ pub struct Desk {
     taken: RefCell<Vec<Room>>,
     /// Only what stands still: it must not move because a bar passes.
     standing: RefCell<Vec<Room>>,
+    /// The bar and the name of the champion the camera follows: nothing that stands still may cover them.
+    followed: Cell<Option<Room>>,
     /// Whom the next words are about.
     who: Cell<Option<u64>>,
     /// How many there are of each so far.
@@ -33,6 +35,7 @@ impl Desk {
     pub fn new(page: [f64; 2], panels: &[Room], busy: f64) -> Desk {
         Desk {
             notes: RefCell::default(),
+            followed: Cell::default(),
             who: Cell::default(),
             same: RefCell::default(),
             taken: RefCell::new(panels.to_vec()),
@@ -44,6 +47,9 @@ impl Desk {
     /// Nothing may be written here.
     pub fn take(&self, rooms: impl IntoIterator<Item = Room>) {
         self.taken.borrow_mut().extend(rooms);
+    }
+    pub fn follow(&self, bar: Room) {
+        self.followed.set(Some(bar));
     }
     /// Whom or what the next words or box are about: `desk.of(unit).put(..)`. By that it is known again in the next picture and keeps its place. Needed
     /// where one line of code writes about several things at once.
@@ -96,7 +102,7 @@ impl Desk {
     }
     /// Room for a panel that stands still. None: no room is left, so draw nothing.
     pub fn stand(&self, place: Place, size: [f64; 2]) -> Option<Room> {
-        let r = stand(place, size, &self.standing.borrow(), self.page)?;
+        let r = stand(place, size, &self.standing.borrow(), self.followed.get(), self.page)?;
         self.standing.borrow_mut().push(r);
         self.take([r]);
         mark(Kind::Plate, || r);

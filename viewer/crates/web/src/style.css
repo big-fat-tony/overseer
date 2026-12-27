@@ -69,6 +69,9 @@
 .ovr-key.unlearned { filter: grayscale(1) brightness(.55); }
 .ovr-hud-channel { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); height: 17px; background: #11161c; border: 1px solid #000; visibility: hidden; } .ovr-hud-channel.on { visibility: visible; }
 .ovr-hud-channel i { position: absolute; left: 0; top: 0; bottom: 0; background: #3f8ca8; } .ovr-hud-channel b { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; line-height: 1; }
+.ovr-hud-boons { position: absolute; left: 0; bottom: calc(100% + 29px); display: flex; gap: 6px; }
+.ovr-hud-boons span { display: none; padding: 2px 7px; background: rgba(12, 16, 21, .85); border-left: 3px solid #d95050; font-size: 12px; font-weight: 700; pointer-events: auto; } .ovr-hud-boons .on { display: block; }
+.ovr-hud-boons .blue { border-color: #4f8fe8; } .ovr-hud-boons .baron { border-color: #a45ee5; } .ovr-hud-boons .elder { border-color: #e8e2d0; }
 .ovr-hud-stats { white-space: nowrap; }
 .ovr-hud-bar { position: relative; height: 15px; background: #11161c; border: 1px solid #000; }
 .ovr-hud-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #2fae57; }

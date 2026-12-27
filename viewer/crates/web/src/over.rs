@@ -33,6 +33,22 @@ pub fn words(c: &Ctx, s: &str, x: f64, y: f64, size: f64, colour: &str) -> Resul
     c.set_fill_style_str(colour);
     c.fill_text(s, x, y)
 }
+pub fn line(c: &Ctx, a: [f64; 2], b: [f64; 2], colour: &str, width: f64) {
+    c.begin_path();
+    c.move_to(a[0], a[1]);
+    c.line_to(b[0], b[1]);
+    c.set_stroke_style_str(colour);
+    c.set_line_width(width);
+    c.stroke();
+}
+pub fn ring(c: &Ctx, at: [f64; 2], r: f64, colour: &str, width: f64) -> Result<(), JsValue> {
+    c.begin_path();
+    c.arc(at[0], at[1], r, 0., std::f64::consts::TAU)?;
+    c.set_stroke_style_str(colour);
+    c.set_line_width(width);
+    c.stroke();
+    Ok(())
+}
 /// A number that rises and fades.
 pub struct Float {
     pub at: [f64; 2],

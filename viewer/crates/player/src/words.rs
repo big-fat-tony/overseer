@@ -71,6 +71,11 @@ pub fn thousands(n: i32) -> String {
     }
     out
 }
+/// "45", "2:07": what is left of a wait
+pub fn clock_left(ms: f64) -> String {
+    let s = (ms / 1000.).ceil().max(0.) as u32;
+    if s < 60 { s.to_string() } else { format!("{}:{:02}", s / 60, s % 60) }
+}
 /// "Play (Space)": the words, and the key.
 pub fn with_key(s: &str) -> (&str, &str) {
     s.strip_suffix(')').and_then(|x| x.rsplit_once(" (")).unwrap_or((s, ""))
@@ -102,6 +107,10 @@ mod tests {
     fn numbers() {
         assert_eq!([5, 999, 1000, 1_234_567, -500].map(thousands), ["5", "999", "1,000", "1,234,567", "-500"]);
         assert_eq!([short(8.), short(1.25), seconds(1240), seconds(12_100)], ["8", "1.25", "1.2 s", "13 s"]);
+    }
+    #[test]
+    fn waits() {
+        assert_eq!([100., 59_001., 127_000.].map(clock_left), ["1", "1:00", "2:07"]);
     }
     #[test]
     fn a_key_goes_to_the_side() {

@@ -4,7 +4,7 @@ use crate::dom::*;
 use crate::eye::Camera3;
 use crate::over::{self, Bar, Float, Over};
 use crate::panel::Whose;
-use crate::paint::{player_team, team_colour, Painter, Sight};
+use crate::paint::{player_team, team_colour, Painter, Sight, PING_MS};
 use ovr_player::format::*;
 use ovr_player::{ChampionNow, Replay};
 use ovr_render::{Options, Renderer, Target};
@@ -212,7 +212,7 @@ impl World {
         let decided = now();
         self.renderer.draw(&stage, &eye);
         self.stage = stage;
-        self.bars(r, t, &eye, &champions, painter, size)?;
+        self.bars(r, t, sight, &eye, &champions, painter, size)?;
         self.numbers(r, t, &eye, &champions, painter, size, view, numbers)?;
         self.ms = [decided - began, now() - decided];
         Ok(more)
@@ -278,7 +278,7 @@ impl World {
         let seen = self.cover.soft(&self.cover.seen(&watchers));
         self.renderer.set_vision(Some(&seen));
     }
-    fn bars(&self, r: &Replay, t: f64, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64)) -> Result<(), JsValue> {
+    fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64)) -> Result<(), JsValue> {
         let c = painter.ctx();
         c.set_transform(ratio, 0., 0., ratio, 0., 0.)?;
         c.clear_rect(0., 0., w, h);
@@ -314,8 +314,16 @@ impl World {
                     SmallMonster | Scuttle | Grub => (64., 4.5),
                     Monster => (104., 7.),
                     Dragon | Baron | Herald => (150., 9.),
+                    WardTrinket | WardStealth | WardControl | WardFarsight => (44., 4.),
                     _ => continue,
                 };
+                // a ward is hard to find in the grass
+                if matches!(u.unit.kind, WardTrinket | WardStealth | WardControl | WardFarsight) {
+                    let [x, z] = u.at.map(|v| v as f32);
+                    if let (Some(p), true) = (view.pixel([x, self.renderer.ground(x, z), z].into()), self.stage.actors.iter().any(|a| a.id == u.unit.id)) {
+                        over::ring(c, p.map(|v| v as f64 / ratio), 15. * k, team_colour(u.unit.team), 2. * k)?;
+                    }
+                }
                 if let Some(at) = place(u.unit.id, height * k) {
                     list.push(Over { at, colour: team_colour(u.unit.team), hp: u.hp.zip(u.hp_max), before: before(r, u.unit.id, t), bar: Bar::Unit { width, height } });
                 }
@@ -339,6 +347,25 @@ impl World {
             let face = if own || !words { painter.pictures.get(&painter.champion_icon(m, x.player)) } else { None };
             let bar = Bar::Champion { face, name: if words { &m.players[x.player as usize].name } else { "" }, level: x.level, mana: x.mana.zip(x.mana_max), shield: x.shield.unwrap_or(0), control: if words { control } else { "" }, back, recall: x.recall.map(|r| r.0) };
             list.push(Over { at, colour: if m.pov == Some(x.player) { YOU } else { team_colour(player_team(x.player)) }, hp: x.hp.zip(x.hp_max), before: before(r, x.player as Who, t), bar });
+        }
+        // whom a tower shoots at
+        for b in r.buildings(t as Ms).filter(|b| b.standing) {
+            let Some(x) = b.target.and_then(|t| champions.iter().find(|c| c.player as Who == t && !c.dead)) else { continue };
+            let [bx, bz] = b.building.at.map(f32::from);
+            let [cx, cz] = x.at.map(|v| v as f32);
+            let ends = [[bx, self.renderer.ground(bx, bz) + 480., bz], [cx, self.renderer.ground(cx, cz) + 90., cz]].map(|p| view.pixel(p.into()).map(|p| p.map(|v| v as f64 / ratio)));
+            if let [Some(a), Some(b)] = ends {
+                over::line(c, a, b, "rgba(255,110,80,0.75)", 2.5 * k);
+            }
+        }
+        for g in r.pings(t, PING_MS).filter(|g| match sight { Sight::Team(team) => team == player_team(g.by), _ => true }) {
+            let [x, z] = g.at.map(f32::from);
+            let Some(p) = view.pixel([x, self.renderer.ground(x, z), z].into()).map(|p| p.map(|v| v as f64 / ratio)) else { continue };
+            let past = ((t - g.t as f64) / PING_MS as f64).clamp(0., 1.);
+            c.set_global_alpha(1. - past);
+            over::ring(c, p, (10. + 22. * (past * 3. % 1.)) * k, team_colour(player_team(g.by)), 2.5 * k)?;
+            over::words(c, g.kind.as_deref().unwrap_or("ping"), p[0], p[1] - 40. * k, 14. * k, "#ece9e1")?;
+            c.set_global_alpha(1.);
         }
         // the nearer ones over the farther ones
         list.sort_by(|a, b| matches!(a.bar, Bar::Champion { .. }).cmp(&matches!(b.bar, Bar::Champion { .. })).then(a.at[1].total_cmp(&b.at[1])));
@@ -405,7 +432,7 @@ impl World {
             }
             if let Some(p) = pixel(c.at, 330.) {
                 let (up, alpha) = risen((t - since as f64) / LEVEL_MS as f64);
-                list.push(Float { at: [p[0], p[1] - (14. + up) * k], text: format!("Level {level}"), colour: "#8fe3ff", size: 17. * k, alpha });
+                list.push(Float { at: [p[0], p[1] - (40. + up) * k], text: format!("Level {level}"), colour: "#8fe3ff", size: 17. * k, alpha });
             }
         }
         let who = match n.gold {

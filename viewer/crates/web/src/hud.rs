@@ -3,9 +3,16 @@ use crate::book::{words, Book};
 use crate::dom::*;
 use crate::paint::SLOTS;
 use ovr_player::format::*;
+use ovr_player::words::clock_left;
 use ovr_player::Replay;
 use web_sys::HtmlElement;
 
+const BOONS: [(Boon, &str, &str, &str); 4] = [
+    (Boon::Red, "red", "Red buff", "Red"),
+    (Boon::Blue, "blue", "Blue buff", "Blue"),
+    (Boon::Baron, "baron", "Hand of Baron", "Baron"),
+    (Boon::Elder, "elder", "Elder Dragon's buff", "Elder"),
+];
 struct Key {
     e: HtmlElement,
     face: Picture,
@@ -28,6 +35,7 @@ pub struct Hud {
     channel: HtmlElement,
     channel_done: HtmlElement,
     channel_words: Words,
+    boons: Vec<Words>,
     keys: Vec<Key>,
     hp: Bar,
     mana: Bar,
@@ -62,6 +70,15 @@ impl Hud {
         let channel = add(&mid, "div", "ovr-hud-channel");
         let channel_done = add(&channel, "i", "");
         let channel_words = Words::new(add(&channel, "b", ""));
+        let row = add(&mid, "div", "ovr-hud-boons");
+        let boons = BOONS
+            .iter()
+            .map(|b| {
+                let e = add(&row, "span", b.1);
+                tip(&e, &format!("say {}, and how long it lasts", b.2));
+                Words::new(e)
+            })
+            .collect();
         let row = add(&mid, "div", "ovr-hud-keys");
         let passive = Picture::new(add(&row, "div", "ovr-key small"));
         let keys = (0..6)
@@ -77,7 +94,7 @@ impl Hud {
         let stats = add(&root, "div", "ovr-hud-stats");
         let kda = Words::new(add(&stats, "b", ""));
         let (cs, gold) = (Words::new(add(&stats, "div", "")), Words::new(add(&stats, "div", "")));
-        Hud { passive, channel, channel_done, channel_words, face: Picture::new(face_e.clone()), root, face_e, level, dead, keys, hp, mana, items, kda, cs, gold }
+        Hud { boons, passive, channel, channel_done, channel_words, face: Picture::new(face_e.clone()), root, face_e, level, dead, keys, hp, mana, items, kda, cs, gold }
     }
     /// `player` None: nobody is followed, nothing is shown.
     pub fn update(&self, r: &Replay, t: Ms, player: Option<u8>, icons: &str, book: &Book) {
@@ -106,6 +123,13 @@ impl Hud {
         if let Some((done, teleport)) = channel {
             style(&self.channel_done, "width", &format!("{:.1}%", 100. * done.clamp(0., 1.)));
             self.channel_words.set(if teleport { "Teleport" } else { "Recall" });
+        }
+        for (w, b) in self.boons.iter().zip(&BOONS) {
+            let left = r.boons(p, t).filter(|x| x.0 == b.0 && !dead).map(|x| x.1).max();
+            class(w.element(), "on", left.is_some());
+            if let Some(l) = left {
+                w.set(&format!("{} {}", b.3, clock_left(l as f64)));
+            }
         }
         let cooldowns = r.tables().and_then(|x| x.players.get(p as usize)).map_or(&[][..], |x| &x.cooldowns);
         let cooldowns = &cooldowns[..cooldowns.partition_point(|c| c.0 <= t)];

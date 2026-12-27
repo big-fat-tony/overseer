@@ -293,9 +293,14 @@ pub struct Shown {
     pub streaks: Vec<(Ms, u8, u8)>,
     /// (time of a death, victim, the bounty that was on it)
     pub bounties: Vec<(Ms, u8, u16)>,
-    /// Dragons, voidgrubs, heralds and Barons, by the time they come.
+    /// Every camp of monsters, big and small, by the time it comes.
     pub camps: Vec<Camp>,
+    /// (from, to, when it would run out by itself, player, which), by time.
+    pub boons: Vec<(Ms, Ms, Ms, u8, Boon)>,
 }
+/// What a champion carries away from a monster.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Boon { Red, Blue, Baron, Elder }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Gold {
     pub t: Ms,
@@ -310,8 +315,9 @@ pub enum Hurt { Physical, Magic, True }
 pub struct Hit { pub t: Ms, pub by: Who, pub to: Who, pub amount: u32, pub kind: Hurt, pub crit: bool }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Camp {
-    /// "dragon_fire", "baron", "herald", "grubs"
+    /// "dragon_fire", "baron", "herald", "grubs"; "red", "gromp", "crab"
     pub name: String,
+    pub at: Point,
     pub up: Ms,
     /// All of it dead; None: not in this game.
     pub cleared: Option<Ms>,

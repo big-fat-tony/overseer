@@ -19,7 +19,7 @@ const TEXT: &str = "#ece9e1";
 const FONT: &str = "Barlow, 'Segoe UI', system-ui, sans-serif";
 /// How long a cast's letter and a ping stay.
 const CAST_MS: Ms = 700;
-const PING_MS: Ms = 2500;
+pub const PING_MS: Ms = 2500;
 
 pub fn team_colour(t: Team) -> &'static str {
     match t {
@@ -212,6 +212,11 @@ impl Painter {
         }
         for x in &l {
             self.champion(v, x)?;
+        }
+        // when the camps come back; a team would know it only of those it saw fall, which the replay does not say
+        for (c, next) in v.replay.gone(v.t as Ms).filter(|_| !matches!(v.sight, Sight::Team(_))) {
+            let left = ovr_player::words::clock_left(next as f64 - v.t);
+            self.words(&left, v.camera.to_screen(c.at.map(f64::from)), if self.mini { 9.5 } else { 12. }, "#f0dc9a")?;
         }
         self.pings(v)?;
         if let Some(w) = v.window {

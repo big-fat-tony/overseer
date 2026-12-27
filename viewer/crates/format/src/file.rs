@@ -200,7 +200,8 @@ mod tests {
         let n = Shown {
             gold: vec![vec![Gold { t: 5, on: 0x4000_0200, tenths: 140 }, Gold { t: 6, on: 0, tenths: -200 }]],
             hits: vec![Hit { t: 5, by: 0, to: 0x4000_0200, amount: 88, kind: Hurt::Magic, crit: true }],
-            camps: vec![Camp { name: "baron".into(), up: 9, cleared: None, next: None }],
+            camps: vec![Camp { name: "baron".into(), at: [5000, 10400], up: 9, cleared: None, next: None }],
+            boons: vec![(5, 9, 12, 3, Boon::Red)],
             ..Default::default()
         };
         let b = write(&m, &t, Some(&c), Some(&n), &s);

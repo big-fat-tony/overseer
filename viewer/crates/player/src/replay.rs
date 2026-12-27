@@ -325,6 +325,14 @@ impl Replay {
         self.shown.as_ref()?.bounties.iter().find(|b| b.1 == victim && b.0.abs_diff(t) <= SAME_MS).map(|b| b.2)
     }
     /// What the coach says to do now.
+    /// Camps that are gone, and when each comes back.
+    pub fn gone(&self, t: Ms) -> impl Iterator<Item = (&Camp, Ms)> {
+        self.shown().into_iter().flat_map(|s| &s.camps).filter(move |c| c.cleared.is_some_and(|x| x <= t)).filter_map(move |c| Some((c, c.next.filter(|n| *n > t)?)))
+    }
+    /// What `h` carries from monsters, and how long it still lasts.
+    pub fn boons(&self, h: u8, t: Ms) -> impl Iterator<Item = (Boon, Ms)> + '_ {
+        self.shown().into_iter().flat_map(|s| &s.boons).filter(move |b| b.3 == h && b.0 <= t && t < b.1).map(move |b| (b.4, b.2.saturating_sub(t)))
+    }
     pub fn advice(&self, t: Ms) -> Option<&Advice> {
         self.coach.plan.iter().find(|a| a.t <= t && t < a.t1)
     }

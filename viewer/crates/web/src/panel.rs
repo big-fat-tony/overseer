@@ -707,7 +707,8 @@ const TOLD_MS: Ms = 7000;
 fn coming(r: &Replay, t: Ms) -> String {
     let Some(s) = r.shown() else { return String::new() };
     let one = |dragons: bool| -> Option<String> {
-        let mut of = s.camps.iter().filter(|c| c.name.starts_with("dragon") == dragons).peekable();
+        let big = |c: &&Camp| if dragons { c.name.starts_with("dragon") } else { ["baron", "herald", "grubs"].contains(&c.name.as_str()) };
+        let mut of = s.camps.iter().filter(big).peekable();
         let mut now = None;
         while let Some(c) = of.next_if(|c| c.up <= t) {
             now = Some(c);

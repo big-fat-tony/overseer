@@ -152,6 +152,8 @@ pub struct View<'a> {
     pub sight: Sight,
     /// Corners of what the big picture shows, drawn on the small map.
     pub window: Option<[[f64; 2]; 4]>,
+    /// What the coach draws: only for the player it speaks to.
+    pub coach: bool,
 }
 
 impl Painter {
@@ -562,7 +564,7 @@ impl Painter {
     /// What the coach draws.
     fn draws(&self, v: &View) -> Result<(), JsValue> {
         let s = v.camera.scale();
-        for d in v.replay.draws(v.t as Ms) {
+        for d in v.replay.draws(v.t as Ms).filter(|_| v.coach) {
             let (line, fill) = match d.tone {
                 Tone::Go => ("#3ddc97", "rgba(61,220,151,0.14)"),
                 Tone::Danger => ("#ffb347", "rgba(255,179,71,0.2)"),

@@ -7,7 +7,7 @@
     import { convertFileSrc } from "@tauri-apps/api/core"
     import { open } from "@tauri-apps/plugin-dialog"
     import { viewerState, viewerPrepare, viewerChoose, viewerLinkVideo, listMatchStats, listChampions, youtubeRecordings } from "$lib/commands.js"
-    import { wordsFor } from "$lib/review/prepare.js"
+    import { viewerOptions, wordsFor } from "$lib/review/prepare.js"
     import { recordingFor, videoTime } from "$lib/videos/match.js"
     import { playedAt } from "$lib/videos/filter.js"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
@@ -78,7 +78,7 @@
             const made = await import(/* @vite-ignore */ code)
             await made.default()
             if (gone) return
-            viewer = new made.Viewer(host, { assets: files.modelsReady ? at("models") : undefined, keys: "page" })
+            viewer = new made.Viewer(host, viewerOptions(files, at))
             await viewer.load(at(`games/${gameId}`))
             if (gone) return
             if (start > 0) viewer.seek(start)

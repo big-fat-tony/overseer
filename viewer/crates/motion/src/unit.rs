@@ -31,8 +31,12 @@ pub fn name(u: &Unit) -> String {
     }
 }
 
-/// Wukong's clones: they look like him, in the skin he wears. (Helpers named after other champions are nothing anybody sees.)
+/// Wukong's clones: they look like him, in the skin he wears.
 const CLONE: &str = "monkeyking";
+/// Helpers named after other champions stand for them while a spell lasts (Yasuo's R, Zoe's R) and are nothing anybody sees.
+pub(crate) fn helper(r: &Replay, name: &str) -> bool {
+    name != CLONE && r.meta().is_some_and(|m| m.players.iter().any(|p| p.champion.eq_ignore_ascii_case(name)))
+}
 fn worn(r: &Replay, u: &Unit) -> u16 {
     let owner = u.owner.and_then(|p| r.meta()?.players.get(p as usize));
     owner.filter(|p| p.champion.eq_ignore_ascii_case(CLONE)).and_then(|p| p.skin).unwrap_or(0)
@@ -170,8 +174,8 @@ fn look(r: &Replay, b: &UnitBody, k: &Clips, t: f64) -> Option<f64> {
     way.map(|(d, _)| d[0].atan2(d[1]).to_degrees())
 }
 
-/// Things of the game without a body.
-const NO_BODY: [&str; 3] = ["sru_crabward", "hexgate_exit", "sruap_mapprop"];
+/// Things of the game without a body. The one of the sun disc is only there to be clicked.
+const NO_BODY: [&str; 4] = ["sru_crabward", "hexgate_exit", "sruap_mapprop", "azirtowerclicker"];
 
 pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
     let ms = t.max(0.) as Ms;
@@ -185,7 +189,7 @@ pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
             }
         }
         let name = name(u);
-        if name.is_empty() || NO_BODY.contains(&name.as_str()) {
+        if name.is_empty() || NO_BODY.contains(&name.as_str()) || helper(r, &name) {
             continue;
         }
         let file = if name == CLONE { crate::champion::model(o, CLONE, worn(r, u)) } else { model(o, &name) };

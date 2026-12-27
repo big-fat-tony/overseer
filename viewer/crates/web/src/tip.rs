@@ -171,7 +171,8 @@ fn key(k: &str, r: &Replay, t: f64, book: &Book) -> Option<Told> {
         "moment" => {
             let m = r.coach().moments.get(next()?)?;
             let mut x = Told::new(&m.name, clock(m.t as f64, false));
-            x.muted(format!("Coach: {}", tool_name(&m.tool)));
+            let of = r.meta().and_then(|m| m.players.get(m.pov? as usize)).map_or(String::new(), |p| format!(" for {}", p.name));
+            x.muted(format!("Coach{of}: {}", tool_name(&m.tool)));
             if let Some(q) = &m.ask {
                 x.say(q);
             }

@@ -55,7 +55,7 @@ impl<'a> Of<'a> {
         self.spell(&c.spell).filter(|s| self.lays(&s.area, c)).map(|_| c)
     }
     /// The places a spell around its caster goes off at, each with its sizes by rank.
-    pub fn middles<'b>(&self, a: &'b Area, t: f64) -> Vec<(At, &'b [f32])> {
+    pub fn middles<'b>(&self, a: &'b Area, c: &Cast, t: f64) -> Vec<(At, &'b [f32])> {
         let me = self.place(t).map(|p| (p, &a.radius[..]));
         let Some(pet) = &a.pet else { return me.into_iter().collect() };
         let radius = if pet.radius.is_empty() { &a.radius[..] } else { &pet.radius[..] };
@@ -75,6 +75,9 @@ impl<'a> Of<'a> {
             let (from, to, k) = way(None, x.shot, t);
             ahead(from, to, far(from, to) * k)
         });
+        if pet.carriers.is_empty() {
+            return self.thrown(a, c, t).map(|(b, r)| (b.at(t), r)).into_iter().collect();
+        }
         // (where it lay before is still there for a moment)
         units.sort_by_key(|b| b.u.born);
         let lies = flying.or_else(|| units.last().map(|b| b.at(t)));

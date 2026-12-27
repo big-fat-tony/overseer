@@ -146,6 +146,8 @@ pub struct Panel {
     next: Words,
     did: Words,
     card: Option<HtmlElement>,
+    /// Says whose notes these are while somebody else is followed.
+    whose: Option<HtmlElement>,
     list: Option<HtmlElement>,
     listed: Vec<Listed>,
     tools: Vec<(String, HtmlElement)>,
@@ -153,6 +155,8 @@ pub struct Panel {
     tool: String,
     current: Option<usize>,
     pub over_list: bool,
+    /// Width and height of the list when it was last looked at.
+    list_size: [i32; 2],
 }
 
 /// The coach's tools, as people read them.
@@ -339,7 +343,7 @@ impl Panel {
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
             next: Words::new(document().create_element("p").expect("p").unchecked_into()),
             did: Words::new(document().create_element("p").expect("p").unchecked_into()),
-            card: None, list: None, listed: vec![], tools: vec![], tool: String::new(), current: None, over_list: false,
+            card: None, whose: None, list: None, listed: vec![], tools: vec![], tool: String::new(), current: None, over_list: false, list_size: [0; 2],
         }
     }
 
@@ -348,7 +352,7 @@ impl Panel {
         for e in [&self.side, &self.marks, &self.about] {
             e.set_text_content(None);
         }
-        (self.card, self.list, self.current) = (None, None, None);
+        (self.card, self.whose, self.list, self.current) = (None, None, None, None);
         self.rows.clear();
         self.listed.clear();
         self.tools.clear();
@@ -452,6 +456,14 @@ impl Panel {
             let why = r.meta().and_then(|m| m.missing.iter().find(|x| x.what == "the coach's words"));
             text(&e, "p", "ovr-none", &why.map_or("The coach has not looked at this game.".into(), |x| format!("Nothing from the coach: {}.", x.why)));
             return;
+        }
+        if let Some((of, name)) = r.meta().and_then(|m| m.pov).and_then(|p| Some((p, &r.meta()?.players.get(p as usize)?.name))) {
+            let whose = add(&e, "div", "ovr-whose");
+            text(&whose, "b", "", &format!("Notes for {name}"));
+            let b = text(&whose, "button", "", &format!("Back to {name}"));
+            let _ = b.set_attribute("type", "button");
+            ask(&b, &format!("follow {of}"));
+            self.whose = Some(whose);
         }
         if !c.plan.is_empty() {
             let card = add(&e, "div", "ovr-card");
@@ -644,10 +656,15 @@ impl Panel {
             let gold = gold.map_or("gold ?".into(), |g| format!("{:.1}k", g as f64 / 1000.));
             self.towers[k].set(&format!("{gold}, {down} {}", if down == 1 { "tower" } else { "towers" }));
         }
-        let say: Vec<&str> = r.draws(t).filter(|d| d.shape == Shape::Say).map(|d| d.text.as_str()).collect();
+        let others = r.notes_of(follow).is_some();
+        if let Some(e) = &self.whose {
+            class(e, "on", others);
+        }
+        let say: Vec<&str> = r.draws(t).filter(|d| !others && d.shape == Shape::Say).map(|d| d.text.as_str()).collect();
         self.say.set(&say.join("\n"));
         class(self.say.element(), "on", !say.is_empty());
         if let Some(card) = &self.card {
+            class(card, "off", others);
             let a = r.advice(t);
             self.now.set(a.map_or("No advice for this moment.", |a| &a.now));
             self.why.set(a.map_or("", |a| &a.why));
@@ -734,18 +751,28 @@ impl Panel {
     /// The moment it is at, or the last one before it.
     fn light_up(&mut self, t: Ms) {
         let on = self.listed.iter().enumerate().take_while(|(_, l)| l.t <= t).filter(|(_, l)| Self::in_list(&self.tool, &l.tool)).last().map(|x| x.0);
+        // (another size puts the lines elsewhere, and a list that was not shown forgets where it stood)
+        let size = self.list.as_ref().map_or([0; 2], |l| [l.client_width(), l.client_height()]);
+        let was = std::mem::replace(&mut self.list_size, size);
         if on == self.current {
+            if size != was && size[1] > 0 && (size[0] != was[0] || was[1] == 0 || !self.over_list) {
+                self.show_current();
+            }
             return;
         }
         if let Some(i) = self.current {
             class(&self.listed[i].e, "on", false);
         }
         self.current = on;
-        let (Some(i), Some(list)) = (on, &self.list) else { return };
-        let e = &self.listed[i].e;
-        class(e, "on", true);
+        let Some(i) = on else { return };
+        class(&self.listed[i].e, "on", true);
         if !self.over_list {
-            list.set_scroll_top(e.offset_top() - list.offset_top() - list.client_height() / 3);
+            self.show_current();
+        }
+    }
+    fn show_current(&self) {
+        if let (Some(i), Some(list)) = (self.current, &self.list) {
+            list.set_scroll_top(self.listed[i].e.offset_top() - list.offset_top() - list.client_height() / 3);
         }
     }
     /// Start of the moment before or after `t`, of those in the list; without a coach: of the events.

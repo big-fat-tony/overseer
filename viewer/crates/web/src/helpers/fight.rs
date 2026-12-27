@@ -73,7 +73,11 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     let done = match n.replay.fight(n.me, n.ms()) {
         Ok(Some(f)) => card(n, p, f, k),
         Ok(None) => Ok(()),
-        Err(why) => short(p, &why, k),
+        Err(why) => {
+            // (one line: a bar that passes would make it unreadable, and it hides little of the bar)
+            c.set_global_composite_operation("source-over")?;
+            short(p, &why, k)
+        }
     };
     c.restore();
     done
@@ -87,9 +91,8 @@ fn short(p: &Paper, why: &str, k: f64) -> Result<(), JsValue> {
     let size = 11. * k;
     let says = cut(p.ctx, &format!("Fight: {}{}", why[..1].to_lowercase(), &why[1..]), size, (SIZE[0] - 2. * PAD) * k);
     let Some(room) = p.desk.stand(Place::Low, [width(p.ctx, &says, size) + 2. * PAD * k, 22. * k]) else { return Ok(()) };
-    put(p.ctx, &says, room[0] + PAD * k, room[1] + 11. * k, size, MUTED)?;
     plate(p, room);
-    Ok(())
+    put(p.ctx, &says, room[0] + PAD * k, room[1] + 11. * k, size, MUTED)
 }
 
 /// What somebody has ready, as far as it fits. Summoner spells take long to come back: only those that are up.

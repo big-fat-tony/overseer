@@ -66,10 +66,12 @@ pub enum Hit {
     /// Opens in so many milliseconds.
     Soon(Ms),
     Open,
+    /// It was a moment ago. Only where nothing is said before it is known.
+    Just,
     /// How it went.
     Over(Mark),
 }
-/// `me` and the other marksman.
+/// `me` and the one across the lane.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Duel {
     pub on: u8,
@@ -81,7 +83,7 @@ pub struct Duel {
     pub hit: Option<Hit>,
 }
 
-fn apart(a: [f64; 2], b: [f64; 2]) -> f64 {
+pub(crate) fn apart(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 fn near(d: f64, radius: f64) -> f64 {
@@ -199,16 +201,18 @@ impl Replay {
             .filter(|x| x.circle.shown > 0.)
             .collect()
     }
-    /// `me` and the marksman the free hits are on. None if they are far apart, dead or not seen, or the game's hits are another player's.
+    /// `me` and the one the free hits are on. None if they are far apart, dead or not seen, or there are no hits for this player.
     pub fn duel(&self, all: &[ChampionNow], me: u8, t: Ms) -> Option<Duel> {
-        let h = self.helpers().filter(|h| h.me == Some(me))?;
-        let last = h.free.partition_point(|f| f.t <= t).saturating_sub(1);
-        let on = h.free.get(last)?.on;
+        let own = self.helpers().filter(|h| h.me == Some(me)).map(|h| &h.free[..]).filter(|f| !f.is_empty());
+        let (on, hit) = match own {
+            Some(free) => (free[free.partition_point(|f| f.t <= t).saturating_sub(1)].on, hit(free, t)),
+            None => self.offered(all, me, t)?,
+        };
         let who = |p: u8| all.iter().find(|c| c.player == p && !c.dead && seen(me, c));
         let (m, o) = (who(me)?, who(on)?);
         let (mine, theirs) = (self.reach(me, Some(on), t)?, self.reach(on, Some(me), t)?);
         let shown = near(apart(m.at, o.at), mine.max(theirs));
-        (shown > 0.).then(|| Duel { on, at: o.at, mine, theirs, shown, hit: hit(&h.free, t) })
+        (shown > 0.).then_some(Duel { on, at: o.at, mine, theirs, shown, hit })
     }
 }
 /// What to say about the free hits at `t`: the open one, else how the last one went, for a moment, else the next, else the last one a little longer.

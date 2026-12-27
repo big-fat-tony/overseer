@@ -39,6 +39,9 @@ const AUTO: &str = "replayViewer.decodeNew";
 pub const VIDEOS: &str = "replayViewer.videos";
 /// Every pack has this list of what is in it.
 const PACK_LIST: &str = "index.ova";
+/// The ground of the map (river, brush, walls), beside the decoded games. Without it the viewer
+/// draws a simpler one.
+const MAP: &str = "map11.ovmap";
 
 /// Where the viewer's files are found without being told.
 const HOME: &str = "overseer-replays/viewer";
@@ -65,6 +68,8 @@ pub struct ViewerState {
     decode_new: bool,
     /// The chosen folder holds a pack.
     models_ready: bool,
+    /// The map's ground lies beside the games.
+    map_ready: bool,
     games: Vec<DecodedGame>,
 }
 
@@ -149,6 +154,7 @@ impl ViewerFiles {
         match wanted(asked)? {
             Wanted::Game(id) => Some(self.games().join(format!("{id}.ovr"))),
             Wanted::Model(name) => Some(self.models()?.join(name)),
+            Wanted::Map => Some(self.games().join(MAP)),
         }
     }
 }
@@ -157,11 +163,15 @@ impl ViewerFiles {
 enum Wanted<'a> {
     Game(u64),
     Model(&'a str),
+    Map,
 }
 
-/// What an address asks for: `/games/<id>` or `/models/<folder>/<name>.ova`. Nothing else is
-/// served, and no name leaves its folder.
+/// What an address asks for: `/games/<id>`, `/models/<folder>/<name>.ova` or `/map11.ovmap`.
+/// Nothing else is served, and no name leaves its folder.
 fn wanted(path: &str) -> Option<Wanted<'_>> {
+    if path.strip_prefix('/') == Some(MAP) {
+        return Some(Wanted::Map);
+    }
     if let Some(id) = path.strip_prefix("/games/") {
         return id.parse().ok().map(Wanted::Game);
     }
@@ -236,6 +246,7 @@ pub async fn viewer_state(app: AppHandle) -> Result<ViewerState, String> {
         let (folder, models) = (files.games(), files.models());
         ViewerState {
             games: decoded(&folder),
+            map_ready: folder.join(MAP).is_file(),
             folder_chosen: files.chosen(GAMES).is_some(),
             models_chosen: files.settings.get(MODELS).is_some(),
             decoder: files.tool().map(|t| t.display().to_string()),
@@ -465,7 +476,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_games_and_models_are_served() {
+    fn only_games_models_and_the_map_are_served() {
+        assert_eq!(wanted("/map11.ovmap"), Some(Wanted::Map));
         assert_eq!(wanted("/games/123"), Some(Wanted::Game(123)));
         assert_eq!(
             wanted("/models/champion/ashe_8.ova"),
@@ -485,6 +497,12 @@ mod tests {
             "/models/x.json",
             "/models/.ova",
             "/overseer.json",
+            "map11.ovmap",
+            "/map12.ovmap",
+            "/map11.ovmap/",
+            "/../map11.ovmap",
+            "/games/map11.ovmap",
+            "/models/map11.ovmap",
             "",
         ] {
             assert_eq!(wanted(bad), None, "{bad}");

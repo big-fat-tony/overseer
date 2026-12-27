@@ -332,6 +332,7 @@ impl App {
         let numbers = world::Numbers { gold: self.gold, damage: self.damage, me: self.following().or_else(|| self.replay.meta().and_then(|m| m.pov)), helpers: &self.switches, panels: &self.fixed };
         let big = match &mut self.world {
             Some(x) => {
+                x.paused(!self.clock.playing());
                 let eye = x.eye(&self.camera3);
                 for (s, p) in seen.iter_mut().zip(corners) {
                     let at = x.renderer.unproject(&eye, p.map(|v| (v * ratio) as f32));
@@ -354,7 +355,7 @@ impl App {
         }
     }
     fn view(&self) -> View<'_> {
-        View { replay: &self.replay, t: self.clock.t(), camera: &self.camera, sight: self.sight, window: None }
+        View { replay: &self.replay, t: self.clock.t(), camera: &self.camera, sight: self.sight, window: None, coach: self.replay.notes_of(self.following()).is_none() }
     }
     /// The pointer went from one pixel to another with the map in its hand.
     fn pull(&mut self, from: [f64; 2], to: [f64; 2]) {

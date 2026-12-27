@@ -104,6 +104,7 @@ pub struct Replay {
     helpers: Option<Helpers>,
     fights: Option<Fights>,
     followed: crate::followed::All,
+    told: Option<Told>,
     pub(crate) ranges: Option<crate::ranges::Rows>,
     pub(crate) soldiers: Option<Soldiers>,
     bounces: Option<Bounces>,
@@ -133,6 +134,7 @@ impl Replay {
                 Section::Helpers(h) => self.helpers = Some(h),
                 Section::Fights(f) => self.fights = Some(f),
                 Section::Followed(f) => self.followed.put(f),
+                Section::Told(x) => self.told = Some(x),
                 Section::Ranges(r) => self.ranges = Some(r.into()),
                 Section::Soldiers(s) => self.soldiers = Some(s),
                 Section::Bounces(b) => self.bounces = Some(b),
@@ -183,6 +185,10 @@ impl Replay {
     /// The same, if there is any about this player. Of others than the file's own (`Helpers::me`) only last hits and skill shots.
     pub fn made(&self, player: u8) -> Option<&Helpers> {
         self.helpers().filter(|h| h.me == Some(player)).or_else(|| self.followed.of(player))
+    }
+    /// What can be told of any player; None: the file has none, or it has not arrived.
+    pub fn said(&self) -> Option<&Told> {
+        self.told.as_ref()
     }
     /// None: no Miss Fortune in this game, or it has not arrived.
     pub fn bounces(&self) -> Option<&Bounces> {

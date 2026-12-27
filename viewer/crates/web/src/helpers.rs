@@ -7,6 +7,7 @@ mod farm;
 mod fight;
 mod more;
 mod ranges;
+mod told;
 mod wave;
 
 use crate::dom::*;
@@ -30,7 +31,7 @@ pub struct Helper {
 }
 /// All of them in the order of the menu.
 fn all() -> impl Iterator<Item = &'static Helper> {
-    [ranges::LIST, farm::LIST, wave::LIST, dodge::LIST, fight::LIST, more::LIST, bounce::LIST].into_iter().flatten()
+    [ranges::LIST, farm::LIST, wave::LIST, dodge::LIST, fight::LIST, told::LIST, more::LIST, bounce::LIST].into_iter().flatten()
 }
 const KEPT: &str = "overseer.viewer.helpers";
 
@@ -126,6 +127,7 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     more::write(n, p)?;
     wave::write(n, p)?;
     fight::write(n, p)?;
+    told::write(n, p)?;
     bounce::write(n, p)
 }
 

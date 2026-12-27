@@ -168,6 +168,8 @@ impl World {
             Some((name, Ok(m))) => self.renderer.add_model(&name, m),
             Some((name, Err(e))) => {
                 self.lost.push(format!("{name}: {e}"));
+                // a skin that cannot be had: the champion's usual one instead
+                self.index.champions.retain(|c| c.1 == 0 || c.2 != name);
                 self.failed.insert(name);
             }
             None => {}
@@ -221,7 +223,9 @@ impl World {
         let champions = r.champions(t);
         let busy = numbers.me.map_or(0., |me| busy(&champions, me));
         let mut ground = Ground::default();
-        ground.at(Rank::Danger).extend(r.draws(t as Ms).filter_map(coach_shape));
+        // (what the coach draws is for the player it speaks to)
+        let coach = r.notes_of(numbers.me).is_none();
+        ground.at(Rank::Danger).extend(r.draws(t as Ms).filter(|_| coach).filter_map(coach_shape));
         helpers::shapes(&at, &mut ground);
         let lens = self.renderer.view(&eye);
         let there = |[x, y]: [f32; 2]| {
@@ -241,7 +245,7 @@ impl World {
         self.renderer.draw(&stage, &eye);
         self.stage = stage;
         let desk = Desk::new([size.0, size.1], numbers.panels, busy);
-        self.bars(r, t, sight, &eye, &champions, painter, size, &desk)?;
+        self.bars(r, t, sight, &eye, &champions, painter, size, &desk, coach)?;
         self.numbers(r, t, &eye, &champions, painter, size, view, numbers, &desk);
         if eye.distance < 7000. {
             let (h, ratio) = (size.1, size.2);
@@ -313,6 +317,10 @@ impl World {
         self.dark = Some((-1, Team::Neutral, 0));
         self.places.clear();
     }
+    /// While time stands the words are where they were going.
+    pub fn paused(&mut self, yes: bool) {
+        self.places.paused = yes;
+    }
     /// A jump, or somebody else is followed: the words find their places anew.
     pub fn jumped(&mut self) {
         self.places.clear();
@@ -330,7 +338,7 @@ impl World {
         self.renderer.set_vision(Some(&seen));
     }
     #[allow(clippy::too_many_arguments)]
-    fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), desk: &Desk) -> Result<(), JsValue> {
+    fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), desk: &Desk, coach: bool) -> Result<(), JsValue> {
         let c = painter.ctx();
         c.set_transform(ratio, 0., 0., ratio, 0., 0.)?;
         c.clear_rect(0., 0., w, h);
@@ -427,7 +435,7 @@ impl World {
         let (covered, rooms) = over::paint(c, &list, k)?;
         self.covered.set(covered);
         desk.take(rooms);
-        for d in r.draws(t as Ms).filter(|d| !d.text.is_empty()) {
+        for d in r.draws(t as Ms).filter(|d| coach && !d.text.is_empty()) {
             let at = match d.shape {
                 Shape::Ring { at, r } => [at[0] as f32, at[1] as f32 - r as f32 - 60.],
                 _ => continue,

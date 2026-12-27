@@ -58,6 +58,8 @@ pub struct Places {
     t: f64,
     page: [f64; 2],
     all: HashMap<u64, Kept>,
+    /// Time stands: nothing stops halfway to its place.
+    pub paused: bool,
 }
 impl Places {
     /// Another game, a jump in time, somebody else followed: as if nothing had been written before.
@@ -118,6 +120,9 @@ impl Places {
             if new != k.off {
                 k.from = k.now(t).or(new).unwrap_or(0.);
                 (k.off, k.since) = (new, t);
+            }
+            if let (true, Some(o)) = (self.paused, k.off) {
+                k.from = o;
             }
             if let (Some(o), Some(now)) = (k.off, k.now(t)) {
                 taken.push((room(y(o)), (n.rise > 0.).then_some(n.rise)));
@@ -253,6 +258,19 @@ mod tests {
         assert_ne!(kept, new);
         p.arriving(500.);
         assert_eq!(p.settle(500., &[wish], &[far], PAGE, 0.), new);
+    }
+    #[test]
+    fn a_pause_ends_a_glide() {
+        let mut p = Places::default();
+        let mut at = |t: f64, b: f64, paused: bool| {
+            p.paused = paused;
+            p.settle(t, &[note(7, Rank::Fight, 500., 300.)], &[[450., b, 550., b + 6.]], PAGE, 0.)[0].unwrap()[1]
+        };
+        assert_eq!(at(0., 400., false), 300.);
+        at(100., 302., false);
+        let half = at(175., 302., false);
+        assert!(half < 300. && half > 290., "{half}");
+        assert_eq!((at(175., 302., true), at(180., 302., false)), (290., 290.), "all the way, and it does not go back when it plays on");
     }
     #[test]
     fn who_was_there_first() {

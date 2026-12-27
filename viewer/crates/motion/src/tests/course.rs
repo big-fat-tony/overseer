@@ -88,7 +88,7 @@ fn around_his_shadows_or_his_ball() {
         seen: [vec![], vec![]],
     };
     let a = |alone, radius| {
-        let pet = Pet { name: "thing".into(), alone, radius, carriers: vec!["flies".into()] };
+        let pet = Pet { name: "thing".into(), alone, radius, carriers: vec!["flies".into()], ..Pet::default() };
         Area { kind: Kind::Around, radius: vec![300.], pet: Some(pet), ..Default::default() }
     };
     let two = |s: &mut Segment| s.units = vec![unit(1, 100, None, [1000, 0]), unit(2, 500, None, [2000, 0])];

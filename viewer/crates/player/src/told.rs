@@ -1,0 +1,155 @@
+//! What can be told of whoever is followed, and in plain words what can not. Each word only from the moment on from which it is known.
+use crate::ranges::{apart, Hit};
+use crate::{ChampionNow, Replay};
+use ovr_format::*;
+
+/// So long it is said how a free hit went, and that there was one.
+const AFTER: Ms = 1500;
+const JUST: Ms = 700;
+/// So long what an ultimate did.
+const ULTIMATE: Ms = 4000;
+
+impl Replay {
+    fn free_of(&self, me: u8) -> Option<&Offers> {
+        self.said()?.free.iter().find(|o| o.player == me)
+    }
+    /// Whom the free hits of `me` are on at `t`: the one with something to say, else the nearest across the lane; and what there is to say.
+    pub(crate) fn offered(&self, all: &[ChampionNow], me: u8, t: Ms) -> Option<(u8, Option<Hit>)> {
+        let o = self.free_of(me).filter(|o| o.why_not.is_empty())?;
+        let last = o.open[..o.open.partition_point(|x| x.t <= t)].last();
+        if let Some(x) = last.filter(|x| t < x.t1) {
+            return Some((x.on, Some(Hit::Open)));
+        }
+        if let Some(x) = o.went[..o.went.partition_point(|x| x.t <= t)].last().filter(|x| t < x.t + AFTER) {
+            return Some((x.on, Some(Hit::Over(x.mark))));
+        }
+        if let Some(x) = last.filter(|x| t < x.t1 + JUST) {
+            return Some((x.on, Some(Hit::Just)));
+        }
+        let at = |p: u8| all.iter().find(|c| c.player == p && !c.dead);
+        let m = at(me)?;
+        let near = o.foes.iter().filter_map(|p| at(*p)).filter(|c| c.seen_by_enemy).min_by(|a, b| apart(a.at, m.at).total_cmp(&apart(b.at, m.at)))?;
+        Some((near.player, None))
+    }
+    /// What the last ultimate of `me` did, for a while.
+    pub fn ultimate(&self, me: u8, t: Ms) -> Option<&Ultimate> {
+        self.said()?.ultimates.iter().rev().find(|u| u.by == me && u.t <= t && t < u.t + ULTIMATE)
+    }
+    fn name(&self, p: u8) -> &str {
+        self.meta().and_then(|m| m.players.get(usize::from(p))).map_or("this player", |p| &p.name)
+    }
+    fn is_ours(&self, me: u8) -> bool {
+        self.helpers().is_some_and(|h| h.me == Some(me))
+    }
+    /// Why the free hits have nothing for `me` at any time.
+    pub fn no_free_hits(&self, me: u8) -> Option<String> {
+        if self.is_ours(me) && self.helpers().is_some_and(|h| !h.free.is_empty()) {
+            return None;
+        }
+        match self.free_of(me) {
+            Some(o) if o.why_not.is_empty() => None,
+            Some(o) => Some(format!("Free hits: none for {}, {}", self.name(me), o.why_not)),
+            None => Some("Free hits: this file does not have them for this player".into()),
+        }
+    }
+    /// The same for what ultimates did. There is a rule for two champions.
+    pub fn no_ultimates(&self, me: u8) -> Option<String> {
+        let champion = &self.meta()?.players.get(usize::from(me))?.champion;
+        let known = ["Ashe", "MissFortune"].iter().any(|c| c.eq_ignore_ascii_case(champion));
+        match self.said() {
+            None => Some("Ultimates: this file does not have them".into()),
+            Some(_) => (!known).then(|| format!("Ultimates: only for Ashe and Miss Fortune, not {}", self.name(me))),
+        }
+    }
+    /// Whose notes the coach's are, when somebody else is followed: they say "you" to that player and nobody else.
+    pub fn notes_of(&self, follow: Option<u8>) -> Option<(u8, String)> {
+        let of = self.meta()?.pov?;
+        follow.filter(|p| *p != of).map(|_| (of, self.name(of).into()))
+    }
+    /// The same for the strip of when to go in: it follows the bottom lane, seen by its marksman.
+    pub fn no_strip(&self, me: u8) -> Option<String> {
+        if !self.stretches(me).is_empty() {
+            return None;
+        }
+        let ours = self.helpers().and_then(|h| h.me);
+        Some(match ours {
+            _ if me % 5 != 3 => format!("Go in or back off: only for marksmen in lane, not {}", self.name(me)),
+            Some(p) if p != me => format!("Go in or back off: only worked out for {}", self.name(p)),
+            _ => "Go in or back off: nothing worked out for this lane".into(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ashe 0 at 0; across from her 5 at 600 and 6 at 900, both seen until 20 s.
+    fn game(told: Option<Told>, own: Option<Helpers>) -> Replay {
+        let n = (SEGMENT_MS / PLACE_MS) as usize + 1;
+        let at = |x: i16| Champion { places: Places::new(&vec![[x, 0]; n]), seen: vec![(0, 20_000)], ..Default::default() };
+        let mut champions = vec![Champion::default(); 10];
+        (champions[0], champions[5], champions[6]) = (at(0), at(600), at(900));
+        let players = (0..10).map(|i| Player { champion: if i == 0 { "Ashe" } else { "Zac" }.into(), name: format!("P{i}"), ..Default::default() }).collect();
+        let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+        let mut b = write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[Segment { t0: 0, champions, ..Default::default() }]);
+        b = with_ranges(b, &Ranges { from: vec![Steps::new([(0, 700)]); 10], body: vec![Steps::new([(0, 50)]); 10], marked: vec![] });
+        b = own.map_or(b.clone(), |h| with_helpers(b, &h));
+        let mut r = Replay::default();
+        r.push(&told.map_or(b.clone(), |t| with_told(b, &t))).unwrap();
+        r
+    }
+    #[test]
+    fn the_coach_speaks_to_one_player() {
+        let with = |pov| {
+            let mut r = Replay::default();
+            let players = (0..10).map(|i| Player { name: format!("P{i}"), ..Default::default() }).collect();
+            r.push(&write(&Meta { end: 1000, players, pov, ..Default::default() }, &Tables::default(), None, None, &[])).unwrap();
+            r
+        };
+        let r = with(Some(3));
+        assert_eq!(r.notes_of(Some(4)), Some((3, "P3".into())));
+        assert_eq!((r.notes_of(Some(3)), r.notes_of(None)), (None, None), "his own, or nobody is followed");
+        assert_eq!(with(None).notes_of(Some(4)), None, "not known whose");
+    }
+    fn told() -> Told {
+        let offers = Offers {
+            player: 0,
+            foes: vec![5, 6],
+            open: vec![Offer { t: 2000, t1: 2400, on: 6 }, Offer { t: 9000, t1: 9200, on: 5 }],
+            went: vec![Outcome { t: 4000, on: 6, mark: Mark::Good }],
+            ..Default::default()
+        };
+        let none = Offers { player: 1, why_not: "a reason".into(), ..Default::default() };
+        Told { free: vec![offers, none], ultimates: vec![Ultimate { t: 5000, by: 0, mark: Mark::Good, words: "Arrow hit P5".into() }] }
+    }
+
+    #[test]
+    fn nothing_is_said_before_it_is_known() {
+        let r = game(Some(told()), None);
+        let at = |t: Ms| r.duel(&r.champions(f64::from(t)), 0, t).map(|d| (d.on, d.hit));
+        assert_eq!(at(1999), Some((5, None)), "the nearest, and no word of what comes");
+        assert_eq!([2000, 2399].map(at), [Some((6, Some(Hit::Open))); 2]);
+        assert_eq!((at(2400), at(3100)), (Some((6, Some(Hit::Just))), Some((5, None))));
+        assert_eq!((at(3999), at(4000), at(5500)), (Some((5, None)), Some((6, Some(Hit::Over(Mark::Good)))), Some((5, None))));
+        assert_eq!(at(21_000), None, "nobody sees them");
+        assert_eq!([4999, 5000, 8999, 9000].map(|t| r.ultimate(0, t).is_some()), [false, true, true, false]);
+        assert!(r.ultimate(1, 5000).is_none());
+    }
+    #[test]
+    fn the_files_own_player_keeps_his() {
+        let free = vec![Free { t: 3000, t1: 3300, on: 5, mark: Mark::Good }];
+        let r = game(Some(told()), Some(Helpers { me: Some(0), free, ..Default::default() }));
+        assert_eq!(r.duel(&r.champions(2100.), 0, 2100).unwrap().hit, Some(Hit::Soon(900)));
+        assert_eq!(r.no_free_hits(0), None);
+    }
+    #[test]
+    fn says_what_there_is_not() {
+        let r = game(Some(told()), None);
+        assert_eq!((r.no_free_hits(0), r.no_free_hits(1)), (None, Some("Free hits: none for P1, a reason".into())));
+        assert_eq!((r.no_ultimates(0), r.no_ultimates(1)), (None, Some("Ultimates: only for Ashe and Miss Fortune, not P1".into())));
+        assert!(r.no_strip(1).unwrap().contains("only for marksmen"));
+        let old = game(None, None);
+        assert!(old.no_free_hits(0).is_some() && old.no_ultimates(0).is_some() && old.duel(&old.champions(2100.), 0, 2100).is_none());
+    }
+}

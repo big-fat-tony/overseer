@@ -105,6 +105,14 @@ pub enum Course {
     Walked,
     /// Before and behind its caster.
     Both,
+    /// With each of his attacks for `lasts`: a cone towards the one he attacks, or a circle around that one.
+    Struck,
+    /// Around the place where the missile in `Pet::carriers` ended, `delay` after that.
+    Fell,
+    /// Of what flies: around the place where it comes down.
+    Lands,
+    /// What he throws lies there; it goes off, as large as `Pet::radius`, when somebody sets it off and the unit is gone.
+    Trap,
 }
 /// A thing of the caster's that a spell goes off from.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -117,6 +125,8 @@ pub struct Pet {
     pub radius: Vec<f32>,
     /// What flies when it moves, lower case.
     pub carriers: Vec<String>,
+    /// If its size depends on how far from the caster it came down: (units at most, radius); the last one for all that is farther.
+    pub sizes: Vec<(f32, Vec<f32>)>,
 }
 /// A way in a bow: how far it is aside (more than 0: to the right) is `h10 a + h11 b` of the straight way (Hermite), with a and b in `side`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -163,6 +173,12 @@ pub struct Area {
     pub pet: Option<Pet>,
     /// What flies to the aim flies in a bow, and hits on its way.
     pub bend: Option<Bend>,
+    /// Its middle is always so far before the caster, wherever he aims; 0: not so.
+    pub ahead: f32,
+    /// More lines than the one to the aim: how far each is turned from it, radians.
+    pub fan: Vec<f32>,
+    /// Parts of it, lower case: the one that is cast along with it says how it hits this time.
+    pub forms: Vec<String>,
 }
 impl Area {
     /// Units flown after `s` seconds.

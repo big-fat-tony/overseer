@@ -17,7 +17,7 @@
 .ovr-slim > .ovr-side { display: none; }
 
 /* the picture and what floats on it */
-.ovr-stage { grid-area: 1 / 1; position: relative; min-width: 0; min-height: 0; overflow: hidden; user-select: none; }
+.ovr-stage { container: ovr-stage / size; grid-area: 1 / 1; position: relative; min-width: 0; min-height: 0; overflow: hidden; user-select: none; }
 .ovr-stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 .ovr-stage > .ovr-over { pointer-events: none; }
 .ovr-top { position: absolute; top: 0; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; padding: 4px 16px 6px; background: rgba(10, 13, 17, .82); border: 1px solid var(--o-line); border-top: 0; border-radius: 0 0 6px 6px; pointer-events: none; white-space: nowrap; }
@@ -123,6 +123,9 @@
 .ovr-card { flex: none; margin: 8px; padding: 10px 12px; background: var(--o-2); border-left: 3px solid var(--o-gold); border-radius: 4px; }
 .ovr-card.good { border-left-color: var(--o-good); } .ovr-card.bad { border-left-color: var(--o-bad); } .ovr-card.unsure { border-left-color: var(--o-warn); }
 .ovr-now { font-size: 15px; font-weight: 600; margin-top: 2px !important; } .ovr-why, .ovr-next, .ovr-did { color: var(--o-muted); } .ovr-card p:empty { display: none; }
+.ovr-card.off, .ovr-whose { display: none; }
+.ovr-whose.on { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px; padding: 8px 12px; background: var(--o-2); border-left: 3px solid var(--o-line-2); border-radius: 4px; }
+.ovr .ovr-whose button { padding: 2px 8px; border: 1px solid var(--o-line-2); font-size: 12px; } .ovr .ovr-whose button:hover { border-color: #45546a; }
 .ovr-chips { flex: none; display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 8px; }
 .ovr .ovr-chips button { padding: 2px 8px; border: 1px solid var(--o-line-2); font-size: 12px; }
 .ovr .ovr-chips button:hover { border-color: #45546a; } .ovr .ovr-chips button.on { background: rgba(200, 170, 110, .12); border-color: rgba(200, 170, 110, .45); }
@@ -150,7 +153,27 @@
 .ovr-seg { display: flex; border: 1px solid var(--o-line-2); border-radius: 4px; margin-right: 8px; } .ovr .ovr-seg button { height: 26px; padding: 0 8px; font-size: 12px; font-weight: 600; color: var(--o-muted); border-radius: 0; display: flex; align-items: center; gap: 5px; }
 .ovr .ovr-seg button:hover { color: var(--o-text); } .ovr .ovr-seg button.on { background: var(--o-3); color: var(--o-text); }
 .ovr-odd { color: var(--o-muted); }
-@media (max-width: 900px) { .ovr { grid-template: minmax(0, 1fr) minmax(0, 40%) auto / minmax(0, 1fr); } .ovr-side { grid-area: 2 / 1; border-left: 0; border-top: 1px solid var(--o-line); overflow: auto; } .ovr-coach { flex: none; } .ovr-hud { scale: .8; transform-origin: 0 100%; } }
+/* a narrow window: the picture first, below it one line of faces, what to do now, and the moments; the buttons in one line that can be pushed along */
+@media (max-width: 900px) {
+  .ovr { grid-template: minmax(0, 1fr) minmax(0, 30%) auto / minmax(0, 1fr); } .ovr-slim { grid-template-rows: minmax(0, 1fr) 0 auto; }
+  .ovr-side { grid-area: 2 / 1; border-left: 0; border-top: 1px solid var(--o-line); }
+  .ovr-board { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); padding: 4px 8px; } .ovr-side-name, .ovr-row > :not(.ovr-face) { display: none; }
+  .ovr button.ovr-row { display: block; padding: 2px 0; border: 0; border-bottom: 2px solid var(--o-blue); border-radius: 0; } .ovr button.ovr-row:nth-of-type(n + 6) { border-bottom-color: var(--o-red); } .ovr button.ovr-row.on { border-bottom-color: var(--o-gold); }
+  .ovr-face { display: block; width: 26px; height: 26px; margin: 0 auto; }
+  .ovr-card, .ovr-whose.on { margin: 4px 8px; padding: 4px 10px; } .ovr-card h3, .ovr-chips, .ovr-next, .ovr-did { display: none; }
+  .ovr-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--o-line-2) transparent; } .ovr-tools > * { flex: none; }
+}
+@media (max-height: 420px) and (max-width: 900px) { .ovr { grid-template-rows: minmax(0, 1fr) 0 auto; } .ovr-side { display: none; } }
+/* a small picture: what stands elsewhere too, or is only nice to have, makes room for the game */
+@container ovr-stage (max-width: 900px) { .ovr-hud { scale: .8; transform-origin: 0 100%; } }
+@container ovr-stage (max-width: 760px) or (max-height: 330px) {
+  .ovr-team small, .ovr-camps.on:not(:empty), .ovr-hud-items, .ovr-hud-stats { display: none; }
+  .ovr-top { padding: 2px 10px 3px; gap: 10px; } .ovr-team b { font-size: 18px; } .ovr-time { font-size: 15px; min-width: 48px; }
+  .ovr-hud { scale: .62; left: 6px; bottom: 6px; right: auto; }
+  .ovr-mini { width: clamp(84px, 42cqh, 130px); right: 6px; bottom: 6px; border-width: 1px; }
+  .ovr-feed { top: 30px; right: 6px; } .ovr-told { max-width: 60cqw; padding: 2px 6px; font-size: 11px; line-height: 1.2; } .ovr-told i { width: 20px; height: 20px; }
+}
+@container ovr-stage (max-width: 420px) or (max-height: 200px) { .ovr-hud-face, .ovr-hud-mid .ovr-key.small { display: none; } .ovr-hud { padding: 6px 8px; } }
 /* on a low window the coach needs the room: items and cooldowns are at the bottom for the one followed */
 @media (max-height: 940px) and (min-width: 901px) { .ovr-items, .ovr-spells { display: none; } .ovr button.ovr-row { grid-template: 26px / 26px minmax(0, 1fr) 62px 34px 44px; padding: 1px 6px 1px 4px; } .ovr-face { grid-row: 1; width: 26px; height: 26px; } }
 .ovr .unknown { background-image: repeating-linear-gradient(135deg, var(--o-3) 0 4px, #59636f 4px 6px) !important; }

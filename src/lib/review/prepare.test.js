@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest"
-import { replayUrl, wordsFor } from "./prepare.js"
+import { replayUrl, viewerOptions, wordsFor } from "./prepare.js"
 
 describe("replayUrl", () => {
     it("always leads somewhere", () => {
         expect(replayUrl(5)).toBe("/review/5/replay")
         expect(replayUrl(null, { video: "A:\\v\\x y.mp4" })).toBe("/review/0/replay?video=A%3A%5Cv%5Cx+y.mp4")
         expect(replayUrl(5, { t: 61.4 })).toBe("/review/5/replay?t=61")
+    })
+})
+
+describe("viewerOptions", () => {
+    const at = (/** @type {string} */ path) => "viewer://localhost/" + path
+    it("gives the addresses of what is there", () => {
+        expect(viewerOptions({ modelsReady: true, mapReady: true }, at)).toEqual({ assets: "viewer://localhost/models", map: "viewer://localhost/map11.ovmap", keys: "page" })
+        expect(viewerOptions({ modelsReady: false, mapReady: false }, at)).toEqual({ keys: "page" })
     })
 })
 

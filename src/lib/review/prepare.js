@@ -8,6 +8,11 @@ export function replayUrl(/** @type {number | null | undefined} */ gameId, /** @
     return `/review/${gameId || 0}/replay${q.size ? `?${q}` : ""}`
 }
 
+/** What the viewer is made with: the models and the map's ground only when they are there. */
+export function viewerOptions(/** @type {{ modelsReady: boolean, mapReady: boolean }} */ files, /** @type {(path: string) => string} */ at) {
+    return { assets: files.modelsReady ? at("models") : undefined, map: files.mapReady ? at("map11.ovmap") : undefined, keys: "page" }
+}
+
 const SERVERS = /** @type {Record<string, string>} */ ({
     EUW1: "EU West", EUN1: "EU Nordic & East", NA1: "North America", KR: "Korea", TR1: "Türkiye", BR1: "Brazil",
     OC1: "Oceania", JP1: "Japan", LA1: "Latin America North", LA2: "Latin America South", RU: "Russia", ME1: "Middle East",

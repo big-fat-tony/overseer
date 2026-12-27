@@ -5,6 +5,8 @@ use ovr_format::*;
 /// The lane as the coach sees it: from here until the first turret of the bottom lane falls, at the latest until then.
 const FROM: Ms = 90_000;
 const TO: Ms = 14 * 60_000;
+/// The coach leaves out what is over within 2 s, and takes two with less than 1 s between them for one.
+const LASTS: Ms = 3000;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stretch<'a> {
@@ -30,10 +32,11 @@ impl Replay {
         out.sort_by_key(|s| s.t);
         out
     }
-    /// Those that have begun by `t`, as far as anybody can know then: not when one that goes on will end, nor what they made of it.
+    /// Those that stand by `t`, as far as anybody can know then: not when one that goes on will end, nor what they made of it. One that has just
+    /// begun may be over at once, and then it is none: it comes when it has lasted.
     pub fn stretches_until(&self, me: u8, t: Ms) -> Vec<Stretch<'_>> {
         let mut out = self.stretches(me);
-        out.retain(|s| s.t <= t);
+        out.retain(|s| s.t + LASTS <= t);
         for s in out.iter_mut().filter(|s| t < s.t1) {
             (s.t1, s.mark) = (t + 1, Mark::None);
         }
@@ -50,7 +53,7 @@ impl Replay {
 fn go(name: &str) -> Option<bool> {
     match name {
         "go in" | "Good moment, you went in" | "Should have gone in" => Some(true),
-        "back off" | "They are stronger here" | "Should have backed off" => Some(false),
+        "back off" | "They are stronger here" | "They were stronger, but unseen" | "Should have backed off" => Some(false),
         _ => None,
     }
 }

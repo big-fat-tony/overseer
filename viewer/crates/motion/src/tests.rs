@@ -3,6 +3,7 @@ use ovr_player::format::*;
 use ovr_scene::stage::{Actor, Drawn, Shape};
 use ovr_scene::{name_hash, Area, Kind, Spell, Stops, Strike, Timing};
 
+mod borne;
 mod course;
 
 const N: usize = (SEGMENT_MS / PLACE_MS) as usize;
@@ -223,7 +224,9 @@ fn a_turret_shoots_and_falls() {
 fn only_what_a_team_sees() {
     let (r, timings, index) = (game(), timings(), Index::default());
     let seen = |view| {
-        stage(&r, 1000., &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] }).actors.len()
+        stage(&r, 1000., &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] })
+            .actors
+            .len()
     };
     // both champions are blue, nobody ever saw the red minion
     assert_eq!((seen(None), seen(Some(Team::Blue)), seen(Some(Team::Red))), (3, 2, 1));
@@ -285,8 +288,8 @@ fn a_leap_hits_along_its_way_and_where_it_lands() {
     leaps_and_casts(vec![of_s("s", area)], vec![north("S", 0, 1000, 0)], vec![], |r, o| {
         let c = r.casts(1500., 3000).next().unwrap();
         let out = |x, z| outside(r, o, c, 1500., [x, z]).unwrap().round();
-        // from -100 to 500 and as far ahead as to its sides; 300 around where it ends
-        assert_eq!((out(150., 0.), out(160., 0.), out(0., -300.), out(0., 850.), out(300., 500.)), (0., 10., 200., 50., 0.));
+        // from -100 to 500, as far ahead and back as to its sides; 300 around where it ends
+        assert_eq!((out(150., 0.), out(160., 0.), out(0., -300.), out(0., 850.), out(300., 500.)), (0., 10., 50., 50., 0.));
         assert_eq!((discs(r, o, 1100., 300.), discs(r, o, 1810., 300.) > 0), (0, true));
     });
 }
@@ -530,4 +533,10 @@ fn a_swing_is_as_the_replay_says() {
     // it hit nobody: the arm goes up all the same
     let b = at(24_100.).unwrap();
     assert_eq!((b.start, b.went, b.landed), (24_000., 24_250., false));
+}
+#[test]
+fn helpers_with_a_champions_name_are_not_drawn() {
+    let r = game();
+    assert!(crate::unit::helper(&r, "test") && crate::unit::helper(&r, "other"));
+    assert!(!crate::unit::helper(&r, "sru_blue") && !crate::unit::helper(&r, "monkeyking"));
 }

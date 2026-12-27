@@ -114,7 +114,7 @@ mod tests {
         let coach = Coach {
             moments: vec![
                 said(5000, "Should have gone in", "trade"),
-                said(9000, "They are stronger here", "trade"),
+                said(9000, "They were stronger, but unseen", "trade"),
                 said(9000, "Should have gone in", "review"),
             ],
             ..Default::default()
@@ -157,8 +157,10 @@ mod tests {
         // what comes later is not told, nor how it ends
         let until = |t: Ms| r.stretches_until(0, t).iter().map(|s| (s.t, s.t1, s.mark)).collect::<Vec<_>>();
         let first = r.stretches(0)[0];
-        assert_eq!((until(4999), until(5000)), (vec![], vec![(5000, 5001, Mark::None)]));
-        assert_eq!(until(first.t1)[0], (5000, first.t1, first.mark));
+        let whole = (5000, first.t1, first.mark);
+        assert_eq!(until(7999), [], "it may be over at once");
+        assert_eq!(until(8000)[0], if first.t1 > 8000 { (5000, 8001, Mark::None) } else { whole });
+        assert_eq!(until(first.t1.max(8000))[0], whole);
         assert_eq!(r.lane(), (90_000, 91_000));
     }
 }

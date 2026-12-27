@@ -15,7 +15,7 @@ pub use pose::*;
 pub use timings::*;
 
 /// The file of the timings, with their version in the name: a pack can hold those of an older viewer beside it, and neither has to wait for the other.
-pub const TIMINGS: &str = "timings-6";
+pub const TIMINGS: &str = "timings-7";
 /// Goes up with every change to a type here; the converter makes everything anew then. The table of the spells has its own.
 pub const VERSION: u32 = 5;
 /// What can be a file, and the version of its types.
@@ -28,7 +28,7 @@ impl Stored for Index {}
 /// The patch, with which every file begins.
 impl Stored for String {}
 impl Stored for Timings {
-    const VERSION: u32 = 6;
+    const VERSION: u32 = 7;
 }
 const MAGIC: [u8; 4] = *b"OVA1";
 

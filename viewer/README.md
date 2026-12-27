@@ -36,7 +36,8 @@ number of the champion the user played (Data Dragon's "key"), and left out when 
 priority; while a game is running nothing is decoded.
 
 Decoded games, models and program are chosen on the Review page. Not chosen, they are looked for in `overseer-replays/viewer` at the root of a
-drive or in the user's folder: the games in it, the models in `cache`, the program as `tool/ovr`.
+drive or in the user's folder: the games in it, the models in `cache`, the program as `tool/ovr`. A file `map11.ovmap` beside the games gives the
+small map the real river, brush and walls; without it a simpler one is drawn.
 
 ## What it shows
 
@@ -46,7 +47,8 @@ without internet they lack them. `G` and `D` switch the gold and damage numbers 
 
 Under the target button (`H`) are the helpers, each with a switch of its own: attack ranges and free hits, last hits, skill shots that come at you,
 their jungler, enemies out of sight, camps taken, key spells, hooks in reach, and when to go in or back off. Those that need more than the replay
-says are worked out by the program that decodes it, for the champion given with `--me`; without them the rest still works.
+says are worked out by the program that decodes it, for the champion given with `--me`; without them the rest still works. Where a helper has
+nothing for the followed player, it says so and why.
 
 ## Private files
 

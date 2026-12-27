@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 const ENDINGS: [&str; 19] =
     ["ova", "ovr", "ovmap", "rofl", "wad", "client", "skn", "skl", "anm", "scb", "sco", "mapgeo", "materials", "aimesh_ngrid", "bnk", "wpk", "dds", "tex", "npz"];
 /// Folders of the viewer that live in the private repository (README, "Private files").
-const PRIVATE: [&str; 3] = ["viewer/crates/cook/", "viewer/crates/export/", "viewer/DESIGN.md"];
+const PRIVATE: [&str; 4] = ["viewer/crates/cook/", "viewer/crates/export/", "viewer/crates/bring/", "viewer/DESIGN.md"];
 /// How such files begin, whatever they are called.
 const BEGINS: [(&[u8], &str); 13] = [
     (b"OVA1", "a model made from the game"),
@@ -170,7 +170,7 @@ mod tests {
         for name in ["a/x.ova", "8.OVR", "g.rofl", "Ashe.wad.client", "ashe.skn", "labels.npz"] {
             assert!(wrong(name, b"").is_some(), "{name}");
         }
-        for name in ["viewer/crates/cook/src/main.rs", "viewer/crates/export/Cargo.toml", "viewer/DESIGN.md"] {
+        for name in ["viewer/crates/cook/src/main.rs", "viewer/crates/export/Cargo.toml", "viewer/crates/bring/src/main.rs", "viewer/DESIGN.md"] {
             assert!(wrong(name, b"").is_some(), "{name}");
         }
         assert_eq!(wrong("docs/DESIGN.md", b""), None);

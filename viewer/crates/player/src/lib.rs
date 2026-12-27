@@ -17,6 +17,7 @@ pub mod ranges;
 mod replay;
 pub mod room;
 pub mod switches;
+pub mod told;
 pub mod wave;
 pub mod words;
 pub use body::{recalled, ChampionBody, Swing, UnitBody};

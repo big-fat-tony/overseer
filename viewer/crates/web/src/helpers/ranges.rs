@@ -1,4 +1,4 @@
-//! How far everybody's attacks reach, turrets too, and free hits on the marksman across the lane.
+//! How far everybody's attacks reach, turrets too, and free hits on the one across the lane.
 use super::{Ground, Helper, Now, Paper};
 use ovr_player::calm::Rank;
 use ovr_player::format::{Mark, UnitKind, Who, PLAYERS};
@@ -17,7 +17,7 @@ pub const LIST: &[Helper] = &[
         id: "free",
         group: GROUP,
         name: "Free hits",
-        tip: "The ring around their marksman. Green: from there you hit them and they can't hit you. Red: the other way round. With a gold edge while a hit is free.",
+        tip: "The ring around the one across your lane. Green: from there you hit them and they can't hit you. Red: the other way round. With a gold edge while a hit is free: you shoot, walk back, and their attacks don't reach you. Abilities still can.",
         on: false,
     },
 ];
@@ -113,8 +113,9 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
             None => return Ok(()),
             Some(Hit::Soon(ms)) => (format!("Free hit in {:.1}", ms as f64 / 1000.), "#ffd933"),
             Some(Hit::Open) => ("Free hit: shoot, then back".into(), "#ffd933"),
+            Some(Hit::Just) => ("That was a free hit".into(), "#9aa4b0"),
             Some(Hit::Over(Mark::Good)) => ("Free hit taken".into(), "#33c98a"),
-            Some(Hit::Over(Mark::Unsure)) => ("Free hit, but they shot back".into(), "#ffd933"),
+            Some(Hit::Over(Mark::Unsure)) => ("Free hit, but they hit back".into(), "#ffd933"),
             Some(Hit::Over(_)) => ("Free hit missed".into(), "#f05963"),
         };
         put(d.on.into(), Rank::Danger, s, d.at, 60., colour);

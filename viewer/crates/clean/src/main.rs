@@ -11,6 +11,8 @@ use std::process::{Command, Stdio};
 /// Endings of the game's files, of replays, of what the decoder writes and of what is made from them.
 const ENDINGS: [&str; 19] =
     ["ova", "ovr", "ovmap", "rofl", "wad", "client", "skn", "skl", "anm", "scb", "sco", "mapgeo", "materials", "aimesh_ngrid", "bnk", "wpk", "dds", "tex", "npz"];
+/// Folders of the viewer that live in the private repository (README, "Private files").
+const PRIVATE: [&str; 3] = ["viewer/crates/cook/", "viewer/crates/export/", "viewer/DESIGN.md"];
 /// How such files begin, whatever they are called.
 const BEGINS: [(&[u8], &str); 13] = [
     (b"OVA1", "a model made from the game"),
@@ -46,6 +48,9 @@ fn wrong(name: &str, b: &[u8]) -> Option<String> {
     let end = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     if ENDINGS.contains(&end.as_str()) {
         return Some(format!("ends in .{end}"));
+    }
+    if PRIVATE.iter().any(|p| name.starts_with(p)) {
+        return Some("belongs in the private repository".into());
     }
     if let Some((_, what)) = BEGINS.iter().find(|(m, _)| b.starts_with(m)) {
         return Some(format!("begins like {what}"));
@@ -165,6 +170,10 @@ mod tests {
         for name in ["a/x.ova", "8.OVR", "g.rofl", "Ashe.wad.client", "ashe.skn", "labels.npz"] {
             assert!(wrong(name, b"").is_some(), "{name}");
         }
+        for name in ["viewer/crates/cook/src/main.rs", "viewer/crates/export/Cargo.toml", "viewer/DESIGN.md"] {
+            assert!(wrong(name, b"").is_some(), "{name}");
+        }
+        assert_eq!(wrong("docs/DESIGN.md", b""), None);
         for b in [&b"OVA1\x05\0\0\0..."[..], b"RIOT\0\0...", b"RW\x03\x04", b"OVRP\x04\0", b"DDS |", b"PROP\x03"] {
             assert!(wrong("harmless.txt", b).is_some(), "{b:?}");
         }

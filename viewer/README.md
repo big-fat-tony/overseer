@@ -50,5 +50,9 @@ says are worked out by the program that decodes it, for the champion given with 
 
 ## Private files
 
+The viewer builds and is tested with what is in this repository alone. What reads League's files or the decoder's output, and every model made
+from League's files, lives in a private repository, which uses the crates here through a link to this folder. Its `hooks/pre-push`, copied into
+`.git/hooks`, stops a push of such files to this repository; `ovr-clean` below finds them too.
+
 `.ova`, `.ovr` and `.rofl` files never belong in this repository. `cargo run -p ovr-clean -- repo` looks through every commit, and
 `cargo run -p ovr-clean -- release <folder>...` through what is about to ship; CI and the release workflow run both.

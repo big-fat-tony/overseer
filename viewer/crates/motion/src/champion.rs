@@ -93,7 +93,7 @@ fn channel(k: &Clips, c: &Cast) -> Option<f64> {
     (c.total as f64 > usual.max(c.windup as f64) + 100.).then_some(c.t as f64 + c.windup as f64 + c.total as f64 - usual)
 }
 
-fn model(o: &Options, name: &str, skin: u16) -> String {
+pub(crate) fn model(o: &Options, name: &str, skin: u16) -> String {
     o.index.champion(name, skin as u32).map_or_else(|| format!("champion/{name}_{skin}"), String::from)
 }
 

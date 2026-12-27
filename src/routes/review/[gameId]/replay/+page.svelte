@@ -4,7 +4,7 @@
     import { onMount, onDestroy } from "svelte"
     import { page } from "$app/stores"
     import { convertFileSrc } from "@tauri-apps/api/core"
-    import { viewerState } from "$lib/commands.js"
+    import { viewerState, listMatchStats, listChampions } from "$lib/commands.js"
     import { ArrowLeft, Rotate3d, TriangleAlert } from "@lucide/svelte"
 
     const gameId = Number($page.params.gameId)
@@ -36,12 +36,26 @@
             if (gone) return
             viewer = new made.Viewer(host, { assets: files.modelsReady ? at("models") : undefined, keys: "page" })
             await viewer.load(at(`games/${gameId}`))
-            if (!gone && start > 0) viewer.seek(start)
+            if (gone) return
+            if (start > 0) viewer.seek(start)
+            const me = await own()
+            if (!gone && me >= 0) viewer.follow(me)
         } catch (e) {
             // (a page that was left while it loaded has nothing to say)
             if (!gone) trouble = viewer ? "This game could not be opened. Decode it again with this version of the viewer." : "The 3D viewer is not part of this build."
         }
     })
+    /** The player to follow: the user's own champion; -1 when overseer doesn't know this game. */
+    async function own() {
+        try {
+            const [games, champions] = await Promise.all([listMatchStats(), listChampions()])
+            const id = games.find((/** @type {any} */ g) => g.gameId === gameId)?.me.championId
+            const name = champions.find((/** @type {any} */ c) => c[1] === id)?.[0]
+            return name ? viewer.players().indexOf(name) : -1
+        } catch (e) {
+            return -1
+        }
+    }
     onDestroy(() => {
         gone = true
         viewer?.destroy()

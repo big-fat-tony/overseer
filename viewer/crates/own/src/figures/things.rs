@@ -159,6 +159,45 @@ pub fn plant(pod: Colour) -> Figure {
     Figure { rig: stands([0., 48., 0.], 80., 1.5), shape: s, scale: 1., size: [40., 76., 55.] }
 }
 
+/// Rocks somebody put in the way.
+pub fn rock(red: bool) -> Figure {
+    let [main, deep, ..] = team(red);
+    let mut s = Shape::default();
+    s.on(BODY);
+    for (i, (x, z, w, h)) in [(0., 0., 52., 170.), (-44., 14., 34., 112.), (40., -20., 36., 128.), (10., 46., 28., 84.)].into_iter().enumerate() {
+        let c = [STONE, STONE_DARK, STONE_LIGHT, STONE_DARK][i];
+        s.stack([x, 0., z], 6, &[(0., w, w, 0.), (h * 0.7, w * 0.8, w * 0.8, 0.), (h, w * 0.3, w * 0.3, 0.)], c);
+    }
+    s.stack([0.; 3], 8, &[(0., 84., 84., 0.), (9., 78., 78., 0.)], main);
+    s.on(TOP).ball([0., 176., 0.], [9.; 3], 6, 0., 0, deep);
+    rubble(&mut s, 40., deep);
+    Figure { rig: stands([0., 176., 0.], 180., 1.), shape: s, scale: 1., size: [70., 185., 80.] }
+}
+/// Something that shines and floats: a sphere, a lantern, a soul.
+pub fn orb(red: bool) -> Figure {
+    let [main, deep, light, shine] = team(red);
+    let mut s = Shape::default();
+    s.on(BODY).stack([0.; 3], 8, &[(0., 34., 34., 0.), (4., 30., 30., 0.)], deep);
+    s.on(TOP).ball([0., 62., 0.], [27.; 3], 9, 0., 0, light);
+    around(&mut s, 3, 0., |s| s.ball([0., 62., 34.], [8.; 3], 6, 0., 0, shine));
+    rubble(&mut s, 12., main);
+    Figure { rig: stands([0., 62., 0.], 90., 7.), shape: s, scale: 1., size: [38., 95., 45.] }
+}
+/// A pole with a flag.
+pub fn banner(red: bool) -> Figure {
+    let [main, deep, light, _] = team(red);
+    let mut s = Shape::default();
+    s.on(BODY).stack([0.; 3], 8, &[(0., 24., 24., 0.), (9., 16., 16., 0.)], STONE_DARK);
+    s.tube(6, &[([0., 6., 0.], 6.), ([0., 176., 0.], 4.)], WOOD);
+    for z in [-3., 3.] {
+        s.plate(&[[0., 168., z], [58., 158., z], [46., 128., z], [58., 98., z], [0., 104., z]], [0., 130., 0.], main);
+    }
+    around(&mut s, 4, 45., |s| s.tube(4, &[([0., 6., 14.], 5.), ([0., 26., 24.], 1.)], deep));
+    s.on(TOP).ball([0., 184., 0.], [10.; 3], 6, 0., 0, light);
+    rubble(&mut s, 16., main);
+    Figure { rig: stands([0., 184., 0.], 190., 1.), shape: s, scale: 1., size: [40., 195., 60.] }
+}
+
 /// A cannon on wheels; `sentry`: on a foot that stays where it is.
 pub fn cannon(red: bool, sentry: bool) -> Figure {
     const GUN: usize = 2;

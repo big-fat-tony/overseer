@@ -99,7 +99,9 @@ pub fn unit(name: &str, red: Option<bool>) -> Option<String> {
             "gromp" => own("toad"),
             "crab" => own("crab"),
             "baron" => own("worm"),
-            "riftherald" => own("herald"),
+            "riftherald" | "riftherald_mercenary" => own("herald"),
+            "riftherald_relic" => of("orb"),
+            "horde_mini" => own("grub_small"),
             "horde" => own("grub"),
             r if r.starts_with("krugmini") => own("krug_small"),
             r if r.starts_with("krug") => own("krug"),
@@ -121,19 +123,27 @@ pub fn unit(name: &str, red: Option<bool>) -> Option<String> {
         "bluetrinket" => return of("farward"),
         "turret" => return of("turret"),
         // clones look like whoever made them
-        "monkeykingclone" | "shaco" | "shacoclone" | "leblanc" | "leblancclone" | "neeko" | "neekoclone" => {
+        "monkeyking" | "monkeykingclone" | "shaco" | "shacoclone" | "leblanc" | "leblancclone" | "neeko" | "neekoclone" => {
             return Some(champion(name.trim_end_matches("clone"), red.unwrap_or(false)));
         }
+        "zedshadow" => return Some(champion("zed", red.unwrap_or(false))),
+        "fiddlestickseffigy" => return Some(champion("fiddlesticks", red.unwrap_or(false))),
         "annietibbers" | "ivernminion" => return of("minion_super"),
         _ => {}
     }
     // (longer names first: a trap is no pet, a turret is not its maker)
     if has(&["heimert", "apheliosturret", "zyrathornplant", "zyragraspingplant"]) {
         of("sentry")
-    } else if has(&["caitlyntrap", "jinxmine", "shacobox", "teemomushroom", "nidaleespear", "gangplankbarrel", "maokaisproutling", "jhintrap"]) {
+    } else if has(&["caitlyntrap", "jinxmine", "shacobox", "teemomushroom", "nidaleespear", "gangplankbarrel", "maokaisproutling", "jhintrap", "zyraseed", "belvethspore", "reksaitunnel"]) {
         of("trap")
-    } else if has(&["ghoul", "voidling", "spiderling", "packmate", "tentacle", "kindredwolf", "yorickbigghoul"]) {
+    } else if has(&["ghoul", "voidling", "spiderling", "packmate", "tentacle", "kindredwolf", "yorickbigghoul", "illaoiminion", "miliominion", "lissandrapassive", "kledmount", "fizzshark"]) {
         of("spirit")
+    } else if has(&["jarvanivwall", "trundlewall", "taliyahwallchunk"]) {
+        of("rock")
+    } else if has(&["syndrasphere", "oriannaball", "threshlantern", "sennasoul", "viegosoul", "shenspirit"]) {
+        of("orb")
+    } else if has(&["jarvanivstandard", "iverntotem", "locketotem", "olafaxe"]) {
+        of("banner")
     } else {
         None
     }
@@ -172,6 +182,7 @@ fn figure(name: &str) -> Option<Figure> {
         "worm" => beasts::worm(),
         "herald" => beasts::herald(),
         "grub" => beasts::grub(),
+        "grub_small" => smaller(beasts::grub()),
         "krug" => beasts::krug(),
         "krug_small" => smaller(beasts::krug()),
         "wolf" => Figure { scale: 1.15, ..beasts::wolf() },
@@ -198,6 +209,9 @@ fn figure(name: &str) -> Option<Figure> {
                 "controlward" => things::small(Small::ControlWard, red),
                 "farward" => things::small(Small::FarWard, red),
                 "trap" => things::small(Small::Trap, red),
+                "rock" => things::rock(red),
+                "orb" => things::orb(red),
+                "banner" => things::banner(red),
                 "spirit" => beasts::spirit(red),
                 "turret" => things::turret(red),
                 "inhibitor" => things::inhibitor(red),

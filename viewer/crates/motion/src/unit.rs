@@ -31,6 +31,13 @@ pub fn name(u: &Unit) -> String {
     }
 }
 
+/// Wukong's clones: they look like him, in the skin he wears. (Helpers named after other champions are nothing anybody sees.)
+const CLONE: &str = "monkeyking";
+fn worn(r: &Replay, u: &Unit) -> u16 {
+    let owner = u.owner.and_then(|p| r.meta()?.players.get(p as usize));
+    owner.filter(|p| p.champion.eq_ignore_ascii_case(CLONE)).and_then(|p| p.skin).unwrap_or(0)
+}
+
 /// One blow or shot.
 #[derive(Clone, Copy, Debug)]
 pub struct Blow {
@@ -177,7 +184,7 @@ pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
         if name.is_empty() || NO_BODY.contains(&name.as_str()) {
             continue;
         }
-        let file = model(o, &name);
+        let file = if name == CLONE { crate::champion::model(o, CLONE, worn(r, u)) } else { model(o, &name) };
         let k = Clips { t: o.timings.of(&name), model: (o.model)(&file), ..Default::default() };
         let dead = u.gone.filter(|g| *g <= ms).map(|g| t - g as f64);
         // what has no clip for its end is gone at once

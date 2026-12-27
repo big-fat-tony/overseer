@@ -1,0 +1,30 @@
+# The 3D replay viewer
+
+Plays a decoded League game again in 3D, without League. Written in Rust, compiled to WebAssembly, drawn with WebGPU (WebGL2 where there is
+none). `pnpm viewer` in the repository's folder builds it into `static/viewer`; the page `/review/<game>/replay` loads it.
+
+| Crate | What it does |
+|---|---|
+| `format` | Reads and writes `.ovr`, a decoded game |
+| `player` | What is where at a moment |
+| `map` | Heights, walls and brush |
+| `scene` | Models, skeletons and movements, and the files they come in (`.ova`) |
+| `motion` | Who moves how: running, attacks, spells, shots |
+| `render` | Draws it |
+| `own` | Our own figures and map, made by code |
+| `web` | The viewer in a page: controls, health bars, small map |
+| `build` | Builds `web` |
+| `clean` | Fails when a private file would get into the repository or a release |
+
+## Models
+
+**Our own** (`own`) are code and ship with overseer. They are not made from the game's files: the shapes are written by hand, and the walls of
+the map come from where champions walked in decoded games (`own/examples/trodden.rs`). They leave out the brush.
+
+**A pack** is a folder of `.ova` files chosen on the Review page. Overseer only reads it. Packs made from League's files hold Riot's work: they
+stay on the computer they were made on. What a pack lacks is drawn with our own models.
+
+## Private files
+
+`.ova`, `.ovr` and `.rofl` files never belong in this repository. `cargo run -p ovr-clean -- repo` looks through every commit, and
+`cargo run -p ovr-clean -- release <folder>...` through what is about to ship; CI and the release workflow run both.

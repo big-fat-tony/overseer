@@ -511,6 +511,11 @@ impl Viewer {
     pub fn off(&self, name: &str, f: &js_sys::Function) {
         self.tell.borrow_mut().retain(|t| t.0 != name || &t.1 != f);
     }
+    /// Who plays: per player their champion, as people say it ("Wukong"). The first five are blue; the place in the list is the number to follow.
+    pub fn players(&self) -> js_sys::Array {
+        let list = self.with(|a| a.replay.meta().map(|m| m.players.iter().map(|p| JsValue::from(p.name.as_str())).collect()));
+        list.flatten().unwrap_or_default()
+    }
     /// What is drawn at this moment, for tests: per champion [player, x, y, health, dead], places in map units.
     pub fn champions(&self) -> js_sys::Array {
         let list = self.with(|a| {

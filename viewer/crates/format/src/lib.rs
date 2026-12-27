@@ -1,5 +1,5 @@
 //! The replay viewer's file (`.ovr`): what is in it (`types`), how it is written and read (`file`), and how number rows are kept small (`track`).
-//! See ../../DESIGN.md. No file access and no clock, so it runs the same in a browser.
+//! See ../../README.md. No file access and no clock, so it runs the same in a browser.
 mod file;
 mod track;
 mod types;

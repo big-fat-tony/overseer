@@ -6,7 +6,8 @@ const UNITS: &str = "sru_orderminionmelee sru_orderminionranged sru_orderminions
     sru_chaosminionsiege sru_chaosminionsuper sru_blue sru_red sru_gromp sru_krug sru_krugmini sru_krugminimini sru_murkwolf sru_murkwolfmini sru_razorbeak \
     sru_razorbeakmini sru_crab sru_dragon_air sru_dragon_earth sru_dragon_fire sru_dragon_water sru_dragon_hextech sru_dragon_chemtech sru_dragon_elder \
     sru_baron sru_riftherald sru_horde sru_plant_health sru_plant_satchel sru_plant_vision yellowtrinket sightward jammerdevice bluetrinket \
-    monkeykingclone annietibbers heimertyellow teemomushroom malzaharvoidling";
+    monkeykingclone annietibbers heimertyellow teemomushroom malzaharvoidling \
+    monkeyking zedshadow syndrasphere jarvanivwall jarvanivstandard sru_horde_mini";
 
 pub fn all() -> Vec<String> {
     let mut v: Vec<String> = CHAMPIONS.iter().flat_map(|c| c.1.split_whitespace()).flat_map(|n| [champion(n, false), champion(n, true)]).collect();
@@ -95,7 +96,7 @@ fn who_is_who() {
     assert_eq!(unit("sru_chaosminionsiege", None).as_deref(), Some("own/minion_siege_red"));
     assert_eq!(unit("monkeykingclone", Some(true)).as_deref(), Some("own/fighter_red"));
     assert_eq!(unit("sru_dragon_fire", None).as_deref(), Some("own/dragon_fire"));
-    for nobody in ["", "testcubeRender", "sru_crabward", "monkeyking", "zoe", "sruap_mapprop"] {
+    for nobody in ["", "testcubeRender", "sru_crabward", "kayn", "zoe", "sruap_mapprop"] {
         assert_eq!(unit(nobody, Some(false)), None, "{nobody}");
     }
     assert!(model("own/nobody").is_none() && model("champion/ashe_0").is_none());

@@ -31,7 +31,7 @@
         "img-src": "'self' https://ddragon.leagueoflegends.com https://raw.communitydragon.org",
         "media-src": "'self' asset: http://asset.localhost http://127.0.0.1:*",
         "font-src": "'self'",
-        "connect-src": "'self' ipc: http://ipc.localhost viewer: http://viewer.localhost",
+        "connect-src": "'self' ipc: http://ipc.localhost viewer: http://viewer.localhost https://ddragon.leagueoflegends.com",
         "object-src": "'none'",
         "frame-src": "'none'",
         "base-uri": "'self'",

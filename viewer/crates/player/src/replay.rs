@@ -100,6 +100,7 @@ pub struct Replay {
     meta: Option<Meta>,
     pub(crate) tables: Option<TableRows>,
     coach: Coach,
+    shown: Option<Shown>,
     parts: BTreeMap<u32, Part>,
 }
 impl Replay {
@@ -120,6 +121,7 @@ impl Replay {
                     })
                 }
                 Section::Coach(c) => self.coach = c,
+                Section::Shown(s) => self.shown = Some(s),
                 Section::Segment(s) => {
                     let champions = s.champions.iter().map(ChampionRows::of).collect();
                     let units = s.units.iter().map(|u| [u.hp.rows(), u.hp_max.rows()]).collect();
@@ -273,6 +275,55 @@ impl Replay {
     pub fn item_name(&self, id: u32) -> Option<&str> {
         self.tables.as_ref()?.t.items.iter().find(|i| i.0 == id).map(|i| i.1.as_str())
     }
+    /// None: a file made before these numbers were in it.
+    pub fn shown(&self) -> Option<&Shown> {
+        self.shown.as_ref()
+    }
+    /// The payments of a player in the last `back` milliseconds.
+    pub fn gold(&self, h: u8, t: f64, back: Ms) -> &[Gold] {
+        self.shown.as_ref().and_then(|s| s.gold.get(h as usize)).map_or(&[], |v| last(v, t, back, |g| g.t))
+    }
+    /// The damage of champions and to champions in the last `back` milliseconds.
+    pub fn hits(&self, t: f64, back: Ms) -> &[Hit] {
+        self.shown.as_ref().map_or(&[], |s| last(&s.hits, t, back, |h| h.t))
+    }
+    /// The rank of Q W E R (0-3); 0: not learned yet, None: not known.
+    pub fn rank(&self, h: u8, slot: u8, t: Ms) -> Option<u8> {
+        let v = self.shown.as_ref()?.ranks.get(h as usize)?;
+        Some(v.iter().take_while(|r| r.0 <= t).filter(|r| r.1 == slot).last().map_or(0, |r| r.2))
+    }
+    /// Since when a champion has its level, and which.
+    pub fn level_since(&self, h: u8, t: Ms) -> Option<(Ms, i32)> {
+        let v = self.tables.as_ref()?.level.get(h as usize)?;
+        v.partition_point(|r| r.0 <= t).checked_sub(1).map(|i| v[i])
+    }
+    /// How much health somebody had at `t`.
+    pub fn health(&self, who: Who, t: f64) -> Option<i32> {
+        let ms = t.max(0.) as Ms;
+        let p = self.part(ms)?;
+        held(if (who as usize) < PLAYERS { &p.champions.get(who as usize)?.hp } else { &p.units[*p.unit.get(&who)?][0] }, ms)
+    }
+    /// Where somebody is, or where it died. None: not in this part of the game, or not known.
+    pub fn whereabouts(&self, who: Who, t: f64) -> Option<[f64; 2]> {
+        if (who as usize) < PLAYERS {
+            return self.champions(t).iter().find(|c| c.player as Who == who).map(|c| c.at);
+        }
+        let of = |t: f64| {
+            let p = self.part(t.max(0.) as Ms)?;
+            let u = &p.s.units[*p.unit.get(&who)?];
+            Some(on_legs(&u.legs, u.gone.map_or(t, |g| t.min(g as f64))))
+        };
+        // (what died just before a segment began may be in the one before only)
+        of(t).or_else(|| of(t - 1000.)).or_else(|| self.tables()?.buildings.iter().find(|b| b.id == who).map(|b| b.at.map(f64::from)))
+    }
+    /// Which kill in a row the one at `t` is for `h`: 2 a double kill.
+    pub fn streak(&self, h: u8, t: Ms) -> Option<u8> {
+        self.shown.as_ref()?.streaks.iter().find(|s| s.1 == h && s.0.abs_diff(t) <= SAME_MS).map(|s| s.2)
+    }
+    /// The bounty that was on a champion that died at `t`.
+    pub fn bounty(&self, victim: u8, t: Ms) -> Option<u16> {
+        self.shown.as_ref()?.bounties.iter().find(|b| b.1 == victim && b.0.abs_diff(t) <= SAME_MS).map(|b| b.2)
+    }
     /// What the coach says to do now.
     pub fn advice(&self, t: Ms) -> Option<&Advice> {
         self.coach.plan.iter().find(|a| a.t <= t && t < a.t1)
@@ -280,6 +331,14 @@ impl Replay {
     pub fn draws(&self, t: Ms) -> impl Iterator<Item = &Draw> {
         self.coach.draws.iter().filter(move |d| d.t <= t && t < d.t1)
     }
+}
+
+/// Two things the replay tells of the same moment are not further apart.
+const SAME_MS: Ms = 60;
+/// Of rows by time those of (t - back, t].
+fn last<T>(v: &[T], t: f64, back: Ms, at: impl Fn(&T) -> Ms) -> &[T] {
+    let from = v.partition_point(|x| at(x) as f64 <= t - back as f64);
+    &v[from..v.partition_point(|x| at(x) as f64 <= t).max(from)]
 }
 
 /// `t` from the start of the segment. Straight between two steps; a jump happens at its step.
@@ -371,7 +430,7 @@ mod tests {
             };
             let leg = |t, speed, path: &[Point]| Leg { t, speed, path: path.to_vec(), dash: false };
             let units =
-                if k == 0 { vec![unit(7, 100, Some(5000), vec![leg(1000, 100, &[[0, 0], [100, 0], [100, 100]]), leg(4000, 100, &[[9, 9]])])] } else { vec![] };
+                if k == 0 { vec![unit(1007, 100, Some(5000), vec![leg(1000, 100, &[[0, 0], [100, 0], [100, 100]]), leg(4000, 100, &[[9, 9]])])] } else { vec![] };
             let shot = |t, speed, end| Projectile { by: 0, slot: 0, t, from: [0, 0], to: [1000, 0], speed, end, spell: String::new() };
             Segment {
                 t0: k as Ms * SEGMENT_MS,
@@ -403,8 +462,16 @@ mod tests {
         let coach =
             Coach { plan: vec![Advice { t: 10, t1: 20, now: "go".into(), why: String::new(), next: None, mark: Mark::None, did: None }], ..Default::default() };
         let meta = Meta { end: 55_000, ..Default::default() };
-        let head = write(&meta, &Tables { players: players.clone(), buildings: buildings.clone(), events: events.clone(), items: vec![] }, Some(&coach), &[seg(0)]).len();
-        (write(&meta, &Tables { players, buildings, events, items: vec![] }, Some(&coach), &[seg(0), seg(1)]), head)
+        let gold = |t, on, tenths| Gold { t, on, tenths };
+        let shown = Shown {
+            gold: vec![vec![gold(1000, 1007, 140), gold(5000, 1007, 200), gold(5000, 0, 50)]],
+            ranks: vec![vec![(10, 0, 1), (20, 2, 1), (30, 0, 2)]],
+            streaks: vec![(31_010, 1, 2)],
+            bounties: vec![(31_000, 0, 150)],
+            ..Default::default()
+        };
+        let head = write(&meta, &Tables { players: players.clone(), buildings: buildings.clone(), events: events.clone(), items: vec![] }, Some(&coach), Some(&shown), &[seg(0)]).len();
+        (write(&meta, &Tables { players, buildings, events, items: vec![] }, Some(&coach), Some(&shown), &[seg(0), seg(1)]), head)
     }
     fn open() -> Replay {
         let mut r = Replay::default();
@@ -476,6 +543,21 @@ mod tests {
         let b = |t| r.buildings(t).map(|b| (b.standing, b.target)).next().unwrap();
         assert_eq!([b(55), b(99), b(100), b(300)], [(true, Some(3)), (true, None), (false, None), (true, None)]);
         assert!(r.advice(9).is_none() && r.advice(10).is_some() && r.advice(20).is_none());
+    }
+    #[test]
+    fn what_the_game_shows() {
+        let r = open();
+        let g = |t: f64| r.gold(0, t, 1500).iter().map(|g| g.tenths).collect::<Vec<_>>();
+        assert_eq!((g(999.), g(1000.), g(2499.), g(2500.), g(5000.)), (vec![], vec![140], vec![140], vec![], vec![200, 50]));
+        assert_eq!([r.rank(0, 0, 9), r.rank(0, 0, 10), r.rank(0, 0, 30), r.rank(0, 3, 30), r.rank(1, 0, 30)], [Some(0), Some(1), Some(2), Some(0), None]);
+        assert_eq!((r.streak(1, 31_000), r.streak(0, 31_000), r.bounty(0, 31_000)), (Some(2), None, Some(150)));
+        // the dead one's place, a champion's, nobody's
+        assert_eq!((r.whereabouts(1007, 5500.), r.whereabouts(0, 150.), r.whereabouts(8, 150.)), (Some([9., 9.]), Some([15., 50.]), None));
+        assert_eq!((r.health(0, 1000.), r.health(1007, 200.)), (Some(500), Some(465)));
+        // a file without them
+        let mut old = Replay::default();
+        old.push(&write(&Meta::default(), &Tables::default(), None, None, &[])).unwrap();
+        assert!(old.shown().is_none() && old.gold(0, 1000., 1500).is_empty() && old.rank(0, 0, 10).is_none());
     }
     #[test]
     fn plays_while_loading() {

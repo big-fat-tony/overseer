@@ -93,7 +93,7 @@ fn game() -> Replay {
         ..Default::default()
     };
     let mut r = Replay::default();
-    r.push(&write(&meta, &tables, None, &[segment(0), segment(1)])).unwrap();
+    r.push(&write(&meta, &tables, None, None, &[segment(0), segment(1)])).unwrap();
     r.finish().unwrap();
     r
 }
@@ -241,7 +241,7 @@ fn drawn_with(area: Area, change: impl Fn(&mut Cast, &mut Vec<Projectile>), deal
     let player = |c: &str| Player { champion: c.into(), ..Default::default() };
     let meta = Meta { end: 30_000, players: vec![player("A"), player("B")], ..Default::default() };
     let mut r = Replay::default();
-    r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 2], ..Default::default() }, None, &[segment])).unwrap();
+    r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 2], ..Default::default() }, None, None, &[segment])).unwrap();
     let one = |name: &str, area: Area| Spell { name: name.into(), root: "s".into(), slot: Some(0), area, ..Default::default() };
     let missile = Area { kind: Kind::Line, half: vec![60.], flies: true, ..Default::default() };
     let a = Timing { name: "a".into(), spells: vec![one("s", area), one("smis", missile)], ..Default::default() };

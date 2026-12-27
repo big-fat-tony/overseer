@@ -13,9 +13,10 @@ const META: u8 = 1;
 const TABLES: u8 = 2;
 const SEGMENT: u8 = 3;
 const COACH: u8 = 4;
+const SHOWN: u8 = 5;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Section { Meta(Meta), Tables(Tables), Segment(Segment), Coach(Coach) }
+pub enum Section { Meta(Meta), Tables(Tables), Segment(Segment), Coach(Coach), Shown(Shown) }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error { NotAReplay, Version(u16), Broken(String) }
@@ -39,13 +40,16 @@ fn section(out: &mut Vec<u8>, kind: u8, v: &impl Serialize) {
     out.extend(packed);
 }
 /// `segments` by time.
-pub fn write(meta: &Meta, tables: &Tables, coach: Option<&Coach>, segments: &[Segment]) -> Vec<u8> {
+pub fn write(meta: &Meta, tables: &Tables, coach: Option<&Coach>, shown: Option<&Shown>, segments: &[Segment]) -> Vec<u8> {
     let mut v = MAGIC.to_vec();
     v.extend(VERSION.to_le_bytes());
     section(&mut v, META, meta);
     section(&mut v, TABLES, tables);
     if let Some(c) = coach {
         section(&mut v, COACH, c);
+    }
+    if let Some(s) = shown {
+        section(&mut v, SHOWN, s);
     }
     for s in segments {
         section(&mut v, SEGMENT, s);
@@ -99,6 +103,7 @@ impl Reader {
                 TABLES => Some(Section::Tables(open(kind, d, plain)?)),
                 SEGMENT => Some(Section::Segment(open(kind, d, plain)?)),
                 COACH => Some(Section::Coach(open(kind, d, plain)?)),
+                SHOWN => Some(Section::Shown(open(kind, d, plain)?)),
                 _ => None,
             };
             self.at += SECTION_HEAD + packed;
@@ -192,8 +197,14 @@ mod tests {
     #[test]
     fn comes_back_whole_and_in_any_pieces() {
         let (m, t, c, s) = game();
-        let b = write(&m, &t, Some(&c), &s);
-        let want = vec![Section::Meta(m), Section::Tables(t), Section::Coach(c), Section::Segment(s[0].clone()), Section::Segment(s[1].clone())];
+        let n = Shown {
+            gold: vec![vec![Gold { t: 5, on: 0x4000_0200, tenths: 140 }, Gold { t: 6, on: 0, tenths: -200 }]],
+            hits: vec![Hit { t: 5, by: 0, to: 0x4000_0200, amount: 88, kind: Hurt::Magic, crit: true }],
+            camps: vec![Camp { name: "baron".into(), up: 9, cleared: None, next: None }],
+            ..Default::default()
+        };
+        let b = write(&m, &t, Some(&c), Some(&n), &s);
+        let want = vec![Section::Meta(m), Section::Tables(t), Section::Coach(c), Section::Shown(n), Section::Segment(s[0].clone()), Section::Segment(s[1].clone())];
         for n in [1, 7, 1000, b.len()] {
             let (mut r, mut got) = (Reader::default(), vec![]);
             for p in b.chunks(n) {
@@ -207,7 +218,7 @@ mod tests {
     #[test]
     fn skips_kinds_it_does_not_know() {
         let (m, t, _, s) = game();
-        let mut b = write(&m, &t, None, &[]);
+        let mut b = write(&m, &t, None, None, &[]);
         section(&mut b, 200, &"from the future");
         section(&mut b, SEGMENT, &s[0]);
         let (mut r, mut got) = (Reader::default(), vec![]);
@@ -218,7 +229,7 @@ mod tests {
     #[test]
     fn says_what_is_wrong() {
         let (m, t, c, s) = game();
-        let good = write(&m, &t, Some(&c), &s);
+        let good = write(&m, &t, Some(&c), None, &s);
         let first = |b: &[u8]| {
             let mut r = Reader::default();
             r.push(b);

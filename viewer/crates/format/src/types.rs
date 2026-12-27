@@ -279,6 +279,46 @@ pub struct Cast {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ping { pub by: u8, pub t: Ms, /** "enemy missing"; None: a kind without a name yet */ pub kind: Option<String>, pub at: Point }
 
+// ---------------------------------------------------------------------------------------------- Shown
+/// The numbers the game writes over the heads, and what else its packets say outright. A section of its own: files made before there was one lack it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Shown {
+    /// Per player by time: every payment the game shows, one for each thing paid for. What trickles in by itself is not among them.
+    pub gold: Vec<Vec<Gold>>,
+    /// By time: the damage of champions and to champions.
+    pub hits: Vec<Hit>,
+    /// Per player by time: (time, slot 0-3 Q W E R, its new rank).
+    pub ranks: Vec<Vec<(Ms, u8, u8)>>,
+    /// (time, player, how many kills in a row this one is: 2 a double kill)
+    pub streaks: Vec<(Ms, u8, u8)>,
+    /// (time of a death, victim, the bounty that was on it)
+    pub bounties: Vec<(Ms, u8, u16)>,
+    /// Dragons, voidgrubs, heralds and Barons, by the time they come.
+    pub camps: Vec<Camp>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gold {
+    pub t: Ms,
+    /// Over whom the number stands: the one that died, or the player.
+    pub on: Who,
+    /// Tenths of gold.
+    pub tenths: i32,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Hurt { Physical, Magic, True }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hit { pub t: Ms, pub by: Who, pub to: Who, pub amount: u32, pub kind: Hurt, pub crit: bool }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Camp {
+    /// "dragon_fire", "baron", "herald", "grubs"
+    pub name: String,
+    pub up: Ms,
+    /// All of it dead; None: not in this game.
+    pub cleared: Option<Ms>,
+    /// The time the game announces for the next one.
+    pub next: Option<Ms>,
+}
+
 // ---------------------------------------------------------------------------------------------- Coach
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mark { Good, Bad, Unsure, None }

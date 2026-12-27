@@ -24,14 +24,20 @@ pub fn text(parent: &Element, tag: &str, class: &str, words: &str) -> HtmlElemen
     e.set_text_content(Some(words));
     e
 }
-/// A button that is only an icon has its words as label and tooltip.
+/// A button that is only an icon has its words as label and tooltip: "Play (Space)".
 pub fn icon_button(parent: &Element, icon: &str, words: &str) -> HtmlElement {
     let b = add(parent, "button", "ovr-btn");
     b.set_inner_html(icon);
     let _ = b.set_attribute("type", "button");
     let _ = b.set_attribute("aria-label", words);
-    b.set_title(words);
+    tip(&b, &format!("say {words}"));
     b
+}
+/// What the tooltip over an element tells: see `tip::key`.
+pub fn tip(e: &Element, what: &str) {
+    if e.get_attribute("data-tip").as_deref() != Some(what) {
+        let _ = e.set_attribute("data-tip", what);
+    }
 }
 pub fn style(e: &HtmlElement, k: &str, v: &str) {
     let _ = e.style().set_property(k, v);
@@ -73,11 +79,13 @@ impl Picture {
     pub fn unknown(&self, yes: bool) {
         class(&self.e, "unknown", yes);
     }
+    pub fn element(&self) -> &HtmlElement {
+        &self.e
+    }
     /// `url` empty: no picture.
-    pub fn set(&self, url: &str, title: &str) {
+    pub fn set(&self, url: &str) {
         if *self.was.borrow() != url {
             style(&self.e, "background-image", &if url.is_empty() { "none".into() } else { format!("url(\"{}\")", url.replace(['"', '\\', '\n'], "")) });
-            self.e.set_title(title);
             *self.was.borrow_mut() = url.into();
         }
     }

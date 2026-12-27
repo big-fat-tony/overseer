@@ -247,7 +247,7 @@ impl Painter {
             }
         }
     }
-    fn shown(&self, v: &View, u: &UnitNow) -> bool {
+    pub fn shown(&self, v: &View, u: &UnitNow) -> bool {
         let on = match v.sight {
             Sight::All => true,
             Sight::Team(Team::Blue) => u.seen[0],
@@ -607,7 +607,7 @@ impl Painter {
 }
 pub const SLOTS: [&str; 6] = ["Q", "W", "E", "R", "D", "F"];
 /// Champions the chosen team does not see are not there; its own always are.
-fn visible(v: &View, c: &ChampionNow) -> bool {
+pub fn visible(v: &View, c: &ChampionNow) -> bool {
     match v.sight {
         Sight::All => true,
         Sight::Team(t) => t == player_team(c.player) || c.seen_by_enemy || c.dead,
@@ -624,7 +624,7 @@ fn order(k: UnitKind) -> u8 {
     }
 }
 /// "SRU_Plant_Vision" -> "Plant Vision", "CaitlynTrap" -> "Caitlyn Trap"
-fn nice(name: &str) -> String {
+pub fn nice(name: &str) -> String {
     let n = name.trim_start_matches("SRU_").trim_start_matches("Sru_").replace('_', " ");
     let mut out = String::new();
     let mut low = false;

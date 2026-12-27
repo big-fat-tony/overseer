@@ -16,6 +16,8 @@ pub struct Over<'a> {
     pub colour: &'a str,
     /// (now, full); None: not known.
     pub hp: Option<(i32, i32)>,
+    /// How much it had a moment ago, if that was more: what it lost shows for a moment.
+    pub before: Option<f64>,
     pub bar: Bar<'a>,
 }
 const FONT: &str = "Barlow, 'Segoe UI', system-ui, sans-serif";
@@ -30,6 +32,24 @@ pub fn words(c: &Ctx, s: &str, x: f64, y: f64, size: f64, colour: &str) -> Resul
     c.stroke_text(s, x, y)?;
     c.set_fill_style_str(colour);
     c.fill_text(s, x, y)
+}
+/// A number that rises and fades.
+pub struct Float {
+    pub at: [f64; 2],
+    pub text: String,
+    pub colour: &'static str,
+    pub size: f64,
+    pub alpha: f64,
+}
+pub fn floats(c: &Ctx, all: &[Float]) -> Result<(), JsValue> {
+    c.set_text_align("center");
+    c.set_text_baseline("middle");
+    for f in all {
+        c.set_global_alpha(f.alpha.clamp(0., 1.));
+        words(c, &f.text, f.at[0], f.at[1], f.size, f.colour)?;
+    }
+    c.set_global_alpha(1.);
+    Ok(())
 }
 fn fill(c: &Ctx, colour: &str, x: f64, y: f64, w: f64, h: f64) {
     c.set_fill_style_str(colour);
@@ -47,6 +67,9 @@ fn health(c: &Ctx, o: &Over, shield: i32, x: f64, y: f64, w: f64, h: f64) -> f64
         return 0.;
     };
     let all = full.max(now + shield) as f64;
+    if let Some(b) = o.before.filter(|b| *b > now as f64) {
+        fill(c, "#f2d9c0", x, y, w * (b / all).min(1.), h);
+    }
     fill(c, o.colour, x, y, w * now.max(0) as f64 / all, h);
     // lighter above, as a rounded bar would be
     fill(c, "rgba(255,255,255,0.18)", x, y, w * now.max(0) as f64 / all, h * 0.4);

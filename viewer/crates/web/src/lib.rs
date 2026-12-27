@@ -9,6 +9,7 @@
 //! v.seek(754.2); v.play(); v.follow(3); v.destroy()
 //! ```
 //! Times are seconds of game time, players 0-9.
+mod book;
 mod dom;
 mod eye;
 mod hud;
@@ -16,14 +17,16 @@ mod icons;
 mod paint;
 mod over;
 mod panel;
+mod tip;
 mod world;
 
 use dom::*;
 use eye::Camera3;
-use ovr_player::format::Team;
+use ovr_player::format::{BuildingKind, Ms, Team, UnitKind, Who};
 use ovr_player::{Camera, Clock, Replay};
 use paint::{Ground, Painter, Sight, View};
-use panel::{Ask, Panel};
+use panel::{Ask, Panel, Whose};
+use tip::{Over, Tip};
 use world::World;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -72,6 +75,12 @@ struct App {
     /// Which loading is the current one.
     load: u32,
     icons: String,
+    book: book::Book,
+    tip: Tip,
+    /// Where the pointer is on the page, and over what; None: elsewhere, or holding the map.
+    pointer: Option<([f64; 2], Element)>,
+    gold: Whose,
+    damage: Whose,
 }
 type Shared = Rc<RefCell<App>>;
 
@@ -136,6 +145,8 @@ impl App {
             Ask::Sight(s) => self.sight = s,
             Ask::Tool(t) => self.panel.set_tool(&t),
             Ask::About => self.panel.toggle_about(),
+            Ask::Gold => self.gold = self.gold.next(),
+            Ask::Damage => self.damage = self.damage.next(),
         }
         self.touch();
     }
@@ -157,6 +168,8 @@ impl App {
             "p" | "P" => Ask::Jump(false),
             "m" | "M" => Ask::ShowAll,
             "i" | "I" => Ask::About,
+            "g" | "G" => Ask::Gold,
+            "d" | "D" => Ask::Damage,
             "Home" => Ask::Seek(0.),
             "End" => Ask::Seek(self.clock.end()),
             "v" | "V" => Ask::Sight(match self.sight {
@@ -193,6 +206,9 @@ impl App {
             self.filled = true;
             self.clock.set_end(self.replay.end() as f64);
             self.panel.fill(&self.replay, &self.icons);
+            if let Some(m) = self.replay.meta().filter(|m| !m.icons.is_empty()) {
+                self.book.open(&format!("{}/{}", self.icons, m.icons), m.players.iter().map(|p| p.champion.clone()), &self.dirty);
+            }
             self.panel.note("");
             if let Some(w) = &mut self.world {
                 w.prepare(&self.replay);
@@ -253,10 +269,13 @@ impl App {
         }
         if self.words.0 && (now - self.words.1 >= WORDS_MS || !self.clock.playing()) {
             self.words = (false, now);
-            self.panel.update(&self.replay, t as u32, self.following(), &self.icons);
-            self.panel.choices(self.clock.speed(), self.sight, self.following());
+            self.panel.update(&self.replay, t as u32, self.following(), &self.icons, &self.book);
+            self.panel.choices(self.clock.speed(), self.sight, self.following(), [self.gold, self.damage]);
+            self.look();
         }
         if self.dirty.replace(false) {
+            // (something arrived that the words may need: pictures, Data Dragon)
+            self.words.0 |= !self.clock.playing() && now - self.words.1 >= WORDS_MS;
             self.panel.tick(&self.clock, loaded);
             self.paint();
         }
@@ -273,6 +292,7 @@ impl App {
         let (w, h, ratio) = size;
         let corners = [[0., 0.], [w, 0.], [w, h], [0., h]];
         let mut seen = corners.map(|p| self.camera.to_map(p));
+        let numbers = world::Numbers { gold: self.gold, damage: self.damage, me: self.following().or_else(|| self.replay.meta().and_then(|m| m.pov)) };
         let big = match &mut self.world {
             Some(x) => {
                 let eye = x.eye(&self.camera3);
@@ -280,7 +300,7 @@ impl App {
                     let at = x.renderer.unproject(&eye, p.map(|v| (v * ratio) as f32));
                     *s = at.map_or(*s, |a| [a[0] as f64, a[2] as f64]);
                 }
-                x.draw(&self.replay, t, &self.camera3, self.sight, &self.painter, size).map(|more| self.dirty.set(self.dirty.get() || more))
+                x.draw(&self.replay, t, &self.camera3, self.sight, &numbers, &self.painter, size).map(|more| self.dirty.set(self.dirty.get() || more))
             }
             None => self.painter.paint(&self.view()),
         };
@@ -316,6 +336,70 @@ impl App {
         self.camera.show_width(FOLLOW_WIDTH);
         self.camera.look_at(at);
         self.touch();
+    }
+    /// What the pointer is over. `at`: in the page.
+    fn over(&self, at: [f64; 2], e: &Element) -> Option<Over> {
+        let on = |sel: &str| e.closest(sel).ok().flatten();
+        let key = |e: &Element| e.get_attribute("data-tip").map(Over::Key);
+        if let Some(k) = on("[data-tip]") {
+            return key(&k);
+        }
+        if on(".ovr-track").is_some() {
+            return Some(Over::Time(self.on_track(at[0])));
+        }
+        let small = on(".ovr-mini").is_some();
+        if !small && on("canvas").is_none() {
+            return None;
+        }
+        if !small {
+            // what floats on the picture lets the pointer through, so it is found by its place; of two the inner one, which comes later
+            let list = self.panel.stage.query_selector_all("[data-tip]").ok()?;
+            let there = |e: &Element| {
+                let r = e.get_bounding_client_rect();
+                r.width() > 0. && r.left() <= at[0] && at[0] < r.right() && r.top() <= at[1] && at[1] < r.bottom()
+            };
+            if let Some(e) = (0..list.length()).rev().filter_map(|i| list.item(i)?.dyn_into::<Element>().ok()).find(there) {
+                return key(&e);
+            }
+        }
+        let canvas = if small { &self.mini.canvas } else { &self.painter.canvas };
+        let r = canvas.get_bounding_client_rect();
+        let p = [at[0] - r.left(), at[1] - r.top()];
+        match (&self.world, small) {
+            (Some(w), false) => {
+                let k = window().device_pixel_ratio();
+                let who = w.renderer.pick(&w.eye(&self.camera3), p.map(|v| (v * k) as f32));
+                let t = self.clock.t();
+                let known = |id: &u32| *id < 10 || self.replay.units(t).any(|u| u.unit.id == *id);
+                who.filter(known).map(Over::Who).or_else(|| w.building_at(&self.replay, t, &self.camera3, p, k).map(Over::Building))
+            }
+            _ => self.on_map(p, small),
+        }
+    }
+    /// The nearest thing on one of the flat maps.
+    fn on_map(&self, p: [f64; 2], small: bool) -> Option<Over> {
+        let (painter, camera) = if small { (&self.mini, &self.mini_camera) } else { (&self.painter, &self.camera) };
+        let v = View { camera, ..self.view() };
+        let t = v.t;
+        let far = |at: [f64; 2]| {
+            let q = camera.to_screen(at);
+            (q[0] - p[0]).hypot(q[1] - p[1])
+        };
+        let near = |list: &mut dyn Iterator<Item = (f64, Over)>, most: f64| list.filter(|x| x.0 <= most).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1);
+        let all = self.replay.champions(t);
+        let face = if small { painter.canvas.client_width() as f64 * 0.042 } else { Painter::radius(camera) };
+        let mut champions = all.iter().filter(|c| paint::visible(&v, c) && !(small && c.dead)).map(|c| (far(c.at), Over::Who(c.player as Who)));
+        let mut units = self.replay.units(t).filter(|u| painter.shown(&v, u) && (!small || u.unit.kind != UnitKind::Other)).map(|u| (far(u.at), Over::Who(u.unit.id)));
+        let mut buildings = self.replay.buildings(t as Ms).enumerate().filter(|b| b.1.building.kind != BuildingKind::Fountain).map(|(i, b)| (far(b.building.at.map(f64::from)), Over::Building(i)));
+        near(&mut champions, face + 1.).or_else(|| near(&mut units, 6.)).or_else(|| near(&mut buildings, 9.))
+    }
+    /// Brings the tooltip up to date with the pointer and the moment.
+    fn look(&mut self) {
+        let held = self.drag.is_some_and(|d| d.3 >= 1e9) || self.on_mini.is_some();
+        let at = self.pointer.as_ref().filter(|_| !held && self.filled);
+        let told = at.and_then(|(at, e)| tip::tell(&self.over(*at, e)?, &self.replay, self.clock.t(), &self.book));
+        let at = at.map_or([0.; 2], |x| x.0);
+        self.tip.show(told, at, self.panel.root());
     }
     /// The champion at a place on the canvas.
     fn champion_at(&self, x: f64, y: f64) -> Option<u8> {
@@ -428,6 +512,11 @@ impl Viewer {
             on_mini: None,
             load: 0,
             icons,
+            book: book::Book::default(),
+            tip: Tip::new(&root),
+            pointer: None,
+            gold: Whose::Own,
+            damage: Whose::Own,
         };
         let mut v = Viewer { app: Rc::new(RefCell::new(app)), tell: Tell::default(), listeners: Listeners::default(), frame: Frame::default(), handle: Rc::default() };
         v.listen(words("keys").as_deref() == Some("page"));
@@ -707,6 +796,22 @@ impl Viewer {
             if let (Some(a), false) = (Ask::at(e.target()), on_track) {
                 f(&mut |app| app.do_it(a.clone()));
             }
+        });
+        // (before the others: they may take the pointer)
+        let f = act.clone();
+        l.on(&root, "pointermove", move |e: PointerEvent| {
+            let on = e.target().and_then(|t| t.dyn_into::<Element>().ok()).filter(|_| e.pointer_type() == "mouse" || e.pointer_type() == "pen");
+            f(&mut |app| {
+                app.pointer = on.clone().map(|x| ([e.client_x() as f64, e.client_y() as f64], x));
+                app.look();
+            });
+        });
+        let f = act.clone();
+        l.on(&root, "pointerleave", move |_: PointerEvent| {
+            f(&mut |app| {
+                app.pointer = None;
+                app.look();
+            })
         });
         let keys: web_sys::EventTarget = if keys_of_page { document().into() } else { root.clone().into() };
         let f = act.clone();

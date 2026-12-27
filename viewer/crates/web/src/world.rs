@@ -2,7 +2,8 @@
 //! everything without one, is `ovr_own`.
 use crate::dom::*;
 use crate::eye::Camera3;
-use crate::over::{self, Bar, Over};
+use crate::over::{self, Bar, Float, Over};
+use crate::panel::Whose;
 use crate::paint::{player_team, team_colour, Painter, Sight};
 use ovr_player::format::*;
 use ovr_player::{ChampionNow, Replay};
@@ -19,6 +20,19 @@ use wasm_bindgen_futures::{spawn_local, JsFuture};
 use web_sys::{HtmlCanvasElement, Response};
 
 const YOU: &str = "#3ddc97";
+/// So long a number stays over a head.
+const GOLD_MS: Ms = 1600;
+const HIT_MS: Ms = 900;
+const LEVEL_MS: Ms = 2200;
+/// So long lost health is still seen in a bar.
+const LOST_MS: f64 = 700.;
+/// Whose gold and damage are written over the heads.
+pub struct Numbers {
+    pub gold: Whose,
+    pub damage: Whose,
+    /// Who is meant by "own".
+    pub me: Option<u8>,
+}
 /// Files under way at the same time.
 const AT_ONCE: usize = 6;
 /// What the names of our own models begin with.
@@ -167,7 +181,7 @@ impl World {
     }
     /// True if there is more to come and the picture should be made again.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, r: &Replay, t: f64, camera: &Camera3, sight: Sight, painter: &Painter, size: (f64, f64, f64)) -> Result<bool, JsValue> {
+    pub fn draw(&mut self, r: &Replay, t: f64, camera: &Camera3, sight: Sight, numbers: &Numbers, painter: &Painter, size: (f64, f64, f64)) -> Result<bool, JsValue> {
         let began = now();
         let more = self.tend();
         self.darken(r, t, sight);
@@ -199,6 +213,7 @@ impl World {
         self.renderer.draw(&stage, &eye);
         self.stage = stage;
         self.bars(r, t, &eye, &champions, painter, size)?;
+        self.numbers(r, t, &eye, &champions, painter, size, view, numbers)?;
         self.ms = [decided - began, now() - decided];
         Ok(more)
     }
@@ -302,7 +317,7 @@ impl World {
                     _ => continue,
                 };
                 if let Some(at) = place(u.unit.id, height * k) {
-                    list.push(Over { at, colour: team_colour(u.unit.team), hp: u.hp.zip(u.hp_max), bar: Bar::Unit { width, height } });
+                    list.push(Over { at, colour: team_colour(u.unit.team), hp: u.hp.zip(u.hp_max), before: before(r, u.unit.id, t), bar: Bar::Unit { width, height } });
                 }
             }
             for b in r.buildings(t as Ms).filter(|b| b.standing && b.building.hp_max.is_some() && b.building.kind != BuildingKind::Fountain) {
@@ -310,7 +325,7 @@ impl World {
                 let up = if b.building.kind == BuildingKind::Crystal { 300. } else { 620. };
                 if let Some(p) = view.pixel([x, self.renderer.ground(x, z) + up, z].into()) {
                     let at = p.map(|v| v as f64 / ratio);
-                    list.push(Over { at, colour: team_colour(b.building.team), hp: b.hp.zip(b.building.hp_max), bar: Bar::Building });
+                    list.push(Over { at, colour: team_colour(b.building.team), hp: b.hp.zip(b.building.hp_max), before: None, bar: Bar::Building });
                 }
             }
         }
@@ -323,7 +338,7 @@ impl World {
             let own = self.stage.actors.iter().any(|a| a.id == x.player as u32 && a.model.starts_with(OWN));
             let face = if own || !words { painter.pictures.get(&painter.champion_icon(m, x.player)) } else { None };
             let bar = Bar::Champion { face, name: if words { &m.players[x.player as usize].name } else { "" }, level: x.level, mana: x.mana.zip(x.mana_max), shield: x.shield.unwrap_or(0), control: if words { control } else { "" }, back, recall: x.recall.map(|r| r.0) };
-            list.push(Over { at, colour: if m.pov == Some(x.player) { YOU } else { team_colour(player_team(x.player)) }, hp: x.hp.zip(x.hp_max), bar });
+            list.push(Over { at, colour: if m.pov == Some(x.player) { YOU } else { team_colour(player_team(x.player)) }, hp: x.hp.zip(x.hp_max), before: before(r, x.player as Who, t), bar });
         }
         // the nearer ones over the farther ones
         list.sort_by(|a, b| matches!(a.bar, Bar::Champion { .. }).cmp(&matches!(b.bar, Bar::Champion { .. })).then(a.at[1].total_cmp(&b.at[1])));
@@ -339,6 +354,108 @@ impl World {
         }
         Ok(())
     }
+    /// Gold, damage and new levels over the heads.
+    #[allow(clippy::too_many_arguments)]
+    fn numbers(&self, r: &Replay, t: f64, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), team: Option<Team>, n: &Numbers) -> Result<(), JsValue> {
+        if eye.distance > 7000. {
+            return Ok(());
+        }
+        let k = (h / 1080.).max(1.) * (2600. / eye.distance as f64).clamp(0.6, 1.);
+        let view = self.renderer.view(eye);
+        let pixel = |at: [f64; 2], up: f32| -> Option<[f64; 2]> {
+            let [x, z] = at.map(|v| v as f32);
+            let p = view.pixel([x, self.renderer.ground(x, z) + up, z].into())?.map(|v| v as f64 / ratio);
+            (p[0] > -60. && p[1] > -60. && p[0] < w + 60. && p[1] < h + 60.).then_some(p)
+        };
+        let of = |p: Who| champions.iter().find(|c| c.player as Who == p);
+        // with one team's eyes only what that team is part of
+        let theirs = |p: Who| (p as usize) < PLAYERS && team.is_none_or(|t| t == player_team(p as u8));
+        let mut list: Vec<Float> = vec![];
+
+        for hit in r.hits(t, HIT_MS) {
+            let mine = |p: Who| n.me.map(Who::from) == Some(p);
+            let wanted = match n.damage {
+                Whose::Nobody => false,
+                Whose::Own => mine(hit.by) || mine(hit.to),
+                Whose::All => theirs(hit.by) || theirs(hit.to),
+            };
+            if !wanted {
+                continue;
+            }
+            let at = if (hit.to as usize) < PLAYERS { of(hit.to).map(|c| (c.at, 190.)) } else { r.whereabouts(hit.to, t).map(|p| (p, 110.)) };
+            let Some(p) = at.and_then(|(p, up)| pixel(p, up)) else { continue };
+            let (up, alpha) = risen((t - hit.t as f64) / HIT_MS as f64);
+            // several at once stand side by side; where one goes depends on nothing but the hit
+            let side = [0., 1., -1., 2., -2.][(hit.t as usize / 7 + hit.amount as usize) % 5] * 17.;
+            let taken = n.damage == Whose::Own && mine(hit.to);
+            let colour = match hit.kind {
+                _ if taken => "#ff5a5f",
+                Hurt::Physical => "#ffa04d",
+                Hurt::Magic => "#7cc4ff",
+                Hurt::True => "#ffffff",
+            };
+            let text = if taken { format!("-{}", hit.amount) } else { hit.amount.to_string() };
+            list.push(Float { at: [p[0] + side * k, p[1] - up * k], text, colour, size: if hit.crit { 24. } else { 16. } * k, alpha });
+        }
+        for c in champions.iter().filter(|c| !c.dead) {
+            let Some((since, level)) = r.level_since(c.player, t as Ms).filter(|l| l.1 > 1 && t - (l.0 as f64) < LEVEL_MS as f64) else { continue };
+            // (whom the team doesn't see is not there)
+            if !self.stage.actors.iter().any(|a| a.id == c.player as u32) {
+                continue;
+            }
+            if let Some(p) = pixel(c.at, 330.) {
+                let (up, alpha) = risen((t - since as f64) / LEVEL_MS as f64);
+                list.push(Float { at: [p[0], p[1] - (14. + up) * k], text: format!("Level {level}"), colour: "#8fe3ff", size: 17. * k, alpha });
+            }
+        }
+        let who = match n.gold {
+            Whose::Nobody => 0..0,
+            Whose::Own => n.me.map_or(0..0, |p| p..p + 1),
+            Whose::All => 0..PLAYERS as u8,
+        };
+        for p in who.filter(|p| theirs(*p as Who)) {
+            let all = r.gold(p, t, GOLD_MS);
+            for (i, g) in all.iter().enumerate() {
+                let up = if (g.on as usize) < PLAYERS { 300. } else { 230. };
+                // (paid for something without a place: over the one who gets it)
+                let Some(at) = r.whereabouts(g.on, g.t as f64).or_else(|| of(p as Who).map(|c| c.at)).and_then(|at| pixel(at, up)) else { continue };
+                let (rise, alpha) = risen((t - g.t as f64) / GOLD_MS as f64);
+                let below = all[..i].iter().filter(|x| x.on == g.on && g.t - x.t < 400).count() as f64;
+                let gold = (g.tenths as f64 / 10.).round();
+                if gold != 0. {
+                    let own = n.me == Some(p);
+                    list.push(Float { at: [at[0], at[1] - (rise - 19. * below) * k], text: format!("{}{gold}", if gold > 0. { "+" } else { "" }), colour: if own { "#ffd54a" } else { "#cfae5a" }, size: if own { 19. } else { 15. } * k, alpha });
+                }
+            }
+        }
+        over::floats(painter.ctx(), &list)
+    }
+    /// The building at a place on the canvas, by its number in the tables.
+    pub fn building_at(&self, r: &Replay, t: f64, c: &Camera3, p: [f64; 2], ratio: f64) -> Option<usize> {
+        let eye = self.eye(c);
+        let view = self.renderer.view(&eye);
+        let wide = 170. * 1080. / eye.distance as f64;
+        r.buildings(t as Ms).enumerate().filter(|(_, b)| b.building.kind != BuildingKind::Fountain).find_map(|(i, b)| {
+            let [x, z] = b.building.at.map(f32::from);
+            let low = self.renderer.ground(x, z);
+            let high = if b.building.kind == BuildingKind::Crystal { 260. } else { 560. };
+            let at = |up: f32| view.pixel([x, low + up, z].into()).map(|p| p.map(|v| v as f64 / ratio));
+            let (a, b) = (at(0.)?, at(high)?);
+            // how far the pointer is from the line between its foot and its head
+            let (d, q) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+            let s = ((q[0] * d[0] + q[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1.)).clamp(0., 1.);
+            ((q[0] - s * d[0]).hypot(q[1] - s * d[1]) < wide.max(6.)).then_some(i)
+        })
+    }
+}
+/// The health it had on average in the last moments: what was lost runs out of the bar.
+fn before(r: &Replay, who: Who, t: f64) -> Option<f64> {
+    let v: Vec<f64> = (0..7).filter_map(|i| r.health(who, t - LOST_MS * i as f64 / 7.)).map(f64::from).collect();
+    (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
+}
+/// How far a number has risen, in pixels, and how strong it still is. `age`: 0 to 1.
+fn risen(age: f64) -> (f64, f64) {
+    (44. * (1. - (1. - age).powi(2)), ((1. - age) / 0.35).min(1.))
 }
 fn coach_shape(d: &Draw) -> Option<Drawn> {
     let c = match d.tone {

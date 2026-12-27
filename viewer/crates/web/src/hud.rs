@@ -1,4 +1,5 @@
 //! The followed champion at the bottom of the picture, as the game shows its own: portrait, abilities, health, mana, items.
+use crate::book::{words, Book};
 use crate::dom::*;
 use crate::paint::SLOTS;
 use ovr_player::format::*;
@@ -9,6 +10,8 @@ struct Key {
     e: HtmlElement,
     face: Picture,
     left: Words,
+    /// One mark for each rank.
+    rank: HtmlElement,
 }
 struct Bar {
     now: HtmlElement,
@@ -21,6 +24,10 @@ pub struct Hud {
     face_e: HtmlElement,
     level: Words,
     dead: Words,
+    passive: Picture,
+    channel: HtmlElement,
+    channel_done: HtmlElement,
+    channel_words: Words,
     keys: Vec<Key>,
     hp: Bar,
     mana: Bar,
@@ -52,12 +59,16 @@ impl Hud {
         let face_e = add(&root, "div", "ovr-hud-face");
         let (level, dead) = (Words::new(add(&face_e, "b", "")), Words::new(add(&face_e, "i", "")));
         let mid = add(&root, "div", "ovr-hud-mid");
+        let channel = add(&mid, "div", "ovr-hud-channel");
+        let channel_done = add(&channel, "i", "");
+        let channel_words = Words::new(add(&channel, "b", ""));
         let row = add(&mid, "div", "ovr-hud-keys");
+        let passive = Picture::new(add(&row, "div", "ovr-key small"));
         let keys = (0..6)
             .map(|k| {
                 let e = add(&row, "div", if k < 4 { "ovr-key" } else { "ovr-key small" });
                 text(&e, "u", "", SLOTS[k]);
-                Key { face: Picture::new(e.clone()), left: Words::new(add(&e, "b", "")), e }
+                Key { face: Picture::new(e.clone()), left: Words::new(add(&e, "b", "")), rank: add(&e, "em", ""), e }
             })
             .collect();
         let (hp, mana) = (bar(&mid, "ovr-hud-bar"), bar(&mid, "ovr-hud-bar mana"));
@@ -66,10 +77,10 @@ impl Hud {
         let stats = add(&root, "div", "ovr-hud-stats");
         let kda = Words::new(add(&stats, "b", ""));
         let (cs, gold) = (Words::new(add(&stats, "div", "")), Words::new(add(&stats, "div", "")));
-        Hud { face: Picture::new(face_e.clone()), root, face_e, level, dead, keys, hp, mana, items, kda, cs, gold }
+        Hud { passive, channel, channel_done, channel_words, face: Picture::new(face_e.clone()), root, face_e, level, dead, keys, hp, mana, items, kda, cs, gold }
     }
     /// `player` None: nobody is followed, nothing is shown.
-    pub fn update(&self, r: &Replay, t: Ms, player: Option<u8>, icons: &str) {
+    pub fn update(&self, r: &Replay, t: Ms, player: Option<u8>, icons: &str, book: &Book) {
         let who = player.and_then(|p| Some((p, r.meta()?, r.meta()?.players.get(p as usize)?)));
         class(&self.root, "on", who.is_some());
         let Some((p, m, who)) = who else { return };
@@ -77,19 +88,34 @@ impl Hud {
         let s = r.score(p, t);
         let all = r.champions(t as f64);
         let c = all.iter().find(|c| c.player == p);
-        self.face.set(&pic("champion", &format!("{}.png", who.champion)), &who.name);
+        self.face.set(&pic("champion", &format!("{}.png", who.champion)));
+        tip(&self.face_e, &format!("who {p}"));
+        self.passive.set(&book.champion(&who.champion).and_then(|c| words(&c, &["passive", "image", "full"])).map_or(String::new(), |f| pic("passive", &f)));
+        tip(self.passive.element(), &format!("passive {p}"));
+        for (e, what) in [(self.hp.words.element(), "who"), (self.mana.words.element(), "who"), (self.kda.element(), "kda"), (self.cs.element(), "cs"), (self.gold.element(), "gold")] {
+            tip(e, &format!("{what} {p}"));
+        }
         self.level.set(&s.level.map_or("?".into(), |l| l.to_string()));
         let dead = c.is_some_and(|c| c.dead);
         class(&self.face_e, "dead", dead);
         self.dead.set(&c.filter(|c| c.dead).map_or(String::new(), |c| c.back.map_or("-".into(), |b| b.saturating_sub(t).div_ceil(1000).to_string())));
         self.hp.set(c.and_then(|c| c.hp).map(|h| if dead { 0 } else { h }), c.and_then(|c| c.hp_max), c.and_then(|c| c.shield).unwrap_or(0));
         self.mana.set(c.and_then(|c| c.mana), c.and_then(|c| c.mana_max), 0);
+        let channel = c.filter(|c| !c.dead).and_then(|c| c.recall);
+        class(&self.channel, "on", channel.is_some());
+        if let Some((done, teleport)) = channel {
+            style(&self.channel_done, "width", &format!("{:.1}%", 100. * done.clamp(0., 1.)));
+            self.channel_words.set(if teleport { "Teleport" } else { "Recall" });
+        }
         let cooldowns = r.tables().and_then(|x| x.players.get(p as usize)).map_or(&[][..], |x| &x.cooldowns);
         let cooldowns = &cooldowns[..cooldowns.partition_point(|c| c.0 <= t)];
         let cast: Vec<u8> = r.casts(t as f64, 350).filter(|k| k.by == p && !k.stopped).map(|k| k.slot).collect();
         for (i, k) in self.keys.iter().enumerate() {
             let file = who.spells.get(i).map_or("", |s| s.as_str());
-            k.face.set(&pic("spell", file), "");
+            k.face.set(&pic("spell", file));
+            tip(&k.e, &format!("spell {p} {i}"));
+            style(&k.rank, "width", &format!("{}px", 7 * if i < 4 { r.rank(p, i as u8, t).unwrap_or(0) } else { 0 }));
+            class(&k.e, "unlearned", i < 4 && r.rank(p, i as u8, t) == Some(0));
             let last = cooldowns.iter().rev().find(|c| c.1 as usize == i).filter(|c| c.2 > t);
             class(&k.e, "cooling", last.is_some());
             class(&k.e, "cast", cast.contains(&(i as u8)));
@@ -104,9 +130,10 @@ impl Hud {
                 _ => left.div_ceil(1000).to_string(),
             });
         }
-        for (e, i) in self.items.iter().zip(&s.items) {
+        for (slot, (e, i)) in self.items.iter().zip(&s.items).enumerate() {
+            tip(e.element(), &format!("item {p} {slot}"));
             e.unknown(r.lacks("items") || i.is_some() && m.icons.is_empty());
-            e.set(&i.map_or(String::new(), |i| pic("item", &format!("{i}.png"))), "");
+            e.set(&i.map_or(String::new(), |i| pic("item", &format!("{i}.png"))));
         }
         self.kda.set(&format!("{}/{}/{}", s.kills, s.deaths, s.assists));
         self.cs.set(&format!("{} CS", s.cs));

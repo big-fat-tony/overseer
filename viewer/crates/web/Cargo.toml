@@ -24,6 +24,6 @@ serde = { workspace = true }
 version = "0.3"
 features = [
     "CanvasRenderingContext2d", "TextMetrics", "CanvasWindingRule", "CssStyleDeclaration", "Document", "DomRect", "DomTokenList", "Element", "Event", "EventTarget",
-    "HtmlCanvasElement", "HtmlElement", "HtmlImageElement", "KeyboardEvent", "MouseEvent", "Node", "Path2d", "Performance", "PointerEvent",
+    "HtmlCanvasElement", "HtmlElement", "HtmlImageElement", "KeyboardEvent", "MouseEvent", "Node", "NodeList", "Path2d", "Performance", "PointerEvent",
     "ReadableStream", "ReadableStreamDefaultReader", "Response", "WheelEvent", "Window", "console",
 ]

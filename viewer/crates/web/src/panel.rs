@@ -1,9 +1,10 @@
 //! Everything around the map: score line, scoreboard, the coach's side, timeline and buttons. Built once per game, then only changed text and
 //! pictures are touched.
+use crate::book::Book;
 use crate::dom::*;
 use crate::hud::Hud;
 use crate::icons;
-use crate::paint::{player_team, Sight, SLOTS};
+use crate::paint::{player_team, Sight};
 use ovr_player::format::*;
 use ovr_player::{Clock, Replay, SPEEDS};
 use wasm_bindgen::JsCast;
@@ -22,6 +23,33 @@ pub enum Ask {
     Sight(Sight),
     Tool(String),
     About,
+    /// The next choice of whose gold, whose damage is shown.
+    Gold,
+    Damage,
+}
+/// Whose numbers float over the 3D picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    Nobody,
+    /// The one that is followed; if nobody is, the player the coach speaks to.
+    Own,
+    All,
+}
+impl Whose {
+    pub fn next(self) -> Whose {
+        match self {
+            Whose::Own => Whose::All,
+            Whose::All => Whose::Nobody,
+            Whose::Nobody => Whose::Own,
+        }
+    }
+    fn words(self) -> &'static str {
+        match self {
+            Whose::Own => "own",
+            Whose::All => "all",
+            Whose::Nobody => "off",
+        }
+    }
 }
 impl Ask {
     /// "seek 1000"
@@ -42,6 +70,8 @@ impl Ask {
             }),
             "tool" => Ask::Tool(rest.into()),
             "about" => Ask::About,
+            "gold" => Ask::Gold,
+            "damage" => Ask::Damage,
             _ => return None,
         })
     }
@@ -91,6 +121,10 @@ pub struct Panel {
     speed: Words,
     sights: Vec<(Sight, HtmlElement)>,
     all: HtmlElement,
+    /// (of what is told in the last seconds; where)
+    feed: (Vec<usize>, HtmlElement),
+    camps: Words,
+    numbers: [(HtmlElement, Words); 2],
     say: Words,
     note: Words,
     about: HtmlElement,
@@ -110,7 +144,7 @@ pub struct Panel {
 }
 
 /// The coach's tools, as people read them.
-fn tool_name(t: &str) -> &str {
+pub fn tool_name(t: &str) -> &str {
     match t {
         "review" => "Plan",
         "laners" => "Lane",
@@ -137,7 +171,25 @@ fn mark_class(m: Mark) -> &'static str {
         Mark::None => "plain",
     }
 }
-fn event_words(r: &Replay, w: &What) -> String {
+/// ("inner tower", "bot ")
+pub fn building_words(kind: BuildingKind, lane: Lane) -> (&'static str, &'static str) {
+    let what = match kind {
+        BuildingKind::Outer => "outer tower",
+        BuildingKind::Inner => "inner tower",
+        BuildingKind::Inhibitor => "inhibitor tower",
+        BuildingKind::Nexus => "nexus tower",
+        BuildingKind::Crystal => "inhibitor",
+        BuildingKind::Fountain => "fountain",
+    };
+    let lane = match lane {
+        Lane::Top => "top ",
+        Lane::Mid => "mid ",
+        Lane::Bot => "bot ",
+        Lane::Base => "",
+    };
+    (what, lane)
+}
+pub fn event_words(r: &Replay, w: &What) -> String {
     let name = |p: &u8| r.meta().and_then(|m| m.players.get(*p as usize)).map_or("?".into(), |p| p.name.clone());
     let side = |t: &Team| match t {
         Team::Blue => "Blue",
@@ -150,22 +202,9 @@ fn event_words(r: &Replay, w: &What) -> String {
             let help = if assists.is_empty() { String::new() } else { format!(" (with {})", assists.iter().map(&name).collect::<Vec<_>>().join(", ")) };
             format!("{by} killed {}{help}", name(victim))
         }
-        What::Epic { name, team, .. } => format!("{}: {}", team.as_ref().map_or("Not known who", side), name.replace('_', " ")),
+        What::Epic { name, team, .. } => format!("{}: {}", team.as_ref().map_or("Not known who", side), crate::tip::monster(name)),
         What::Building { kind, lane, team, .. } => {
-            let what = match kind {
-                BuildingKind::Outer => "outer tower",
-                BuildingKind::Inner => "inner tower",
-                BuildingKind::Inhibitor => "inhibitor tower",
-                BuildingKind::Nexus => "nexus tower",
-                BuildingKind::Crystal => "inhibitor",
-                BuildingKind::Fountain => "fountain",
-            };
-            let lane = match lane {
-                Lane::Top => "top ",
-                Lane::Mid => "mid ",
-                Lane::Bot => "bot ",
-                Lane::Base => "",
-            };
+            let (what, lane) = building_words(*kind, *lane);
             format!("{} lost its {lane}{what}", side(team))
         }
     }
@@ -195,11 +234,15 @@ impl Panel {
         let top = add(&stage, "div", "ovr-top");
         let team = |c: &str| {
             let e = add(&top, "span", &format!("ovr-team {c}"));
+            tip(&e, if c == "blue" { "team 0" } else { "team 1" });
             (Words::new(add(&e, "b", "")), Words::new(add(&e, "small", "")))
         };
         let (kb, tb) = team("blue");
         let time = Words::new(text(&top, "span", "ovr-time", "0:00"));
         let (kr, tr) = team("red");
+        let camps = Words::new(add(&stage, "div", "ovr-camps"));
+        tip(camps.element(), "say When the next dragon, voidgrubs, herald and Baron come");
+        let feed = (vec![], add(&stage, "div", "ovr-feed"));
         let say = Words::new(add(&stage, "div", "ovr-say"));
         let note = Words::new(add(&stage, "div", "ovr-note"));
         let _ = note.element().set_attribute("role", "status");
@@ -242,6 +285,7 @@ impl Panel {
                 let b = text(&choices, "button", "", &format!("{s}x"));
                 let _ = b.set_attribute("type", "button");
                 ask(&b, &format!("speed {s}"));
+                tip(&b, &format!("say Speed {s}x (Up, Down)"));
                 (*s, b)
             })
             .collect();
@@ -258,16 +302,23 @@ impl Panel {
                 }
                 text(&b, "span", "", w);
                 let _ = b.set_attribute("type", "button");
-                b.set_title(&if s == Sight::All { "Show everything (V)".to_string() } else { format!("Only what {id} sees (V)") });
+                tip(&b, &if s == Sight::All { "say Show everything (V)".to_string() } else { format!("say Only what {id} sees (V)") });
                 ask(&b, &format!("sight {id}"));
                 (s, b)
             })
             .collect();
-        let all = button(icons::MAP, "Whole map (0)", "all");
+        let numbers = [(icons::COINS, "gold", "Gold numbers of the followed champion, of all, or none (G)"), (icons::SWORDS, "damage", "Damage numbers of the followed champion, of all, or none (D)")].map(|(icon, id, words)| {
+            let b = icon_button(&tools, icon, words);
+            class(&b, "ovr-numbers", true);
+            ask(&b, id);
+            let w = Words::new(add(&b, "span", ""));
+            (b, w)
+        });
+        let all = button(icons::MAP, "Whole map (M)", "all");
         button(icons::INFO, "Keys, and what this replay does not know (I)", "about");
         Panel {
             root: root.clone(), stage, side, mini, hud, track, marks, done, head, there, time, total, kills: [kb, kr], towers: [tb, tr], play, playing: None, speeds, speed, sights, all,
-            say, note, about, rows: vec![],
+            say, note, about, feed, camps, numbers, rows: vec![],
             now: Words::new(document().create_element("p").expect("p").unchecked_into()),
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
             next: Words::new(document().create_element("p").expect("p").unchecked_into()),
@@ -287,6 +338,9 @@ impl Panel {
         self.tools.clear();
         self.tool.clear();
         self.say.set("");
+        self.camps.set("");
+        self.feed.0.clear();
+        self.feed.1.set_text_content(None);
     }
     pub fn note(&self, words: &str) {
         self.note.set(words);
@@ -324,11 +378,12 @@ impl Panel {
             }
             let row = add(&board, "button", &format!("ovr-row {team}"));
             let _ = row.set_attribute("type", "button");
-            row.set_title(&format!("Follow {} ({})", p.name, (i + 1) % 10));
+            let _ = row.set_attribute("aria-label", &format!("Follow {} ({})", p.name, (i + 1) % 10));
+            tip(&row, &format!("who {i}"));
             ask(&row, &format!("follow {i}"));
             class(&row, "you", m.pov == Some(i as u8));
             let face = add(&row, "span", "ovr-face");
-            Picture::new(face.clone()).set(&pic("champion", &format!("{}.png", p.champion)), "");
+            Picture::new(face.clone()).set(&pic("champion", &format!("{}.png", p.champion)));
             let dead = Words::new(add(&face, "b", "ovr-dead"));
             let level = Words::new(add(&face, "i", ""));
             let name = add(&row, "span", "ovr-name");
@@ -337,14 +392,24 @@ impl Panel {
                 text(&name, "small", "", s);
             }
             let (kda, cs, gold) = (Words::new(add(&row, "span", "ovr-kda")), Words::new(add(&row, "span", "ovr-num")), Words::new(add(&row, "span", "ovr-num gold")));
+            for (w, what) in [(&kda, "kda"), (&cs, "cs"), (&gold, "gold")] {
+                tip(w.element(), &format!("{what} {i}"));
+            }
             let items = add(&row, "span", "ovr-items");
-            let items = (0..7).map(|_| Picture::new(add(&items, "i", ""))).collect();
+            let items = (0..7)
+                .map(|slot| {
+                    let e = add(&items, "i", "");
+                    tip(&e, &format!("item {i} {slot}"));
+                    Picture::new(e)
+                })
+                .collect();
             let spells = add(&row, "span", "ovr-spells");
             let spells = (0..6)
                 .map(|k| {
                     let e = add(&spells, "i", "");
                     let file = p.spells.get(k).map_or("", |s| s.as_str());
-                    Picture::new(e.clone()).set(&pic("spell", file), &format!("{} {}", SLOTS[k], file.trim_end_matches(".png")));
+                    Picture::new(e.clone()).set(&pic("spell", file));
+                    tip(&e, &format!("spell {i} {k}"));
                     let w = Words::new(add(&e, "b", ""));
                     (e, w)
                 })
@@ -382,13 +447,15 @@ impl Panel {
             let b = text(&chips, "button", "", &words);
             let _ = b.set_attribute("type", "button");
             ask(&b, &format!("tool {id}"));
+            tip(&b, &if id.is_empty() { "say All moments but the many small ones".to_string() } else { format!("say Only {}", tool_name(&id)) });
             self.tools.push((id, b));
         }
         let list = add(&e, "div", "ovr-list");
-        for m in &c.moments {
+        for (i, m) in c.moments.iter().enumerate() {
             let b = add(&list, "button", &format!("ovr-moment {}", mark_class(m.mark)));
             let _ = b.set_attribute("type", "button");
             ask(&b, &format!("seek {}", m.t));
+            tip(&b, &format!("moment {i}"));
             text(&b, "span", "ovr-when", &clock(m.t as f64, false));
             let words = add(&b, "span", "");
             text(&words, "b", "", &m.name);
@@ -423,19 +490,19 @@ impl Panel {
         }
     }
     fn timeline(&self, r: &Replay, m: &Meta) {
-        let put = |t: Ms, cls: &str, words: &str| {
+        let put = |t: Ms, cls: &str, what: &str| {
             let e = add(&self.marks, "i", cls);
             style(&e, "left", &format!("{:.3}%", 100. * t as f64 / m.end.max(1) as f64));
-            e.set_title(&format!("{} {words}", clock(t as f64, false)));
+            tip(&e, what);
             // a little before it, to see it coming
             ask(&e, &format!("seek {}", t.saturating_sub(5000)));
         };
-        for e in r.tables().map_or(&[][..], |t| &t.events) {
+        for (i, e) in r.tables().map_or(&[][..], |t| &t.events).iter().enumerate() {
             let (kind, team) = event_class(&e.what);
-            put(e.t, &format!("{kind} {}", side_class(team)), &event_words(r, &e.what));
+            put(e.t, &format!("{kind} {}", side_class(team)), &format!("mark {i}"));
         }
-        for x in r.coach().moments.iter().filter(|x| !noisy(&x.tool)) {
-            put(x.t, &format!("coach {}", mark_class(x.mark)), &x.name);
+        for (i, x) in r.coach().moments.iter().enumerate().filter(|(_, x)| !noisy(&x.tool)) {
+            put(x.t, &format!("coach {}", mark_class(x.mark)), &format!("moment {i}"));
         }
     }
     fn tell_about(&self, m: &Meta) {
@@ -451,6 +518,7 @@ impl Panel {
             ("1 to 9, 0", "follow a champion; the same key again: whole map"),
             ("M", "whole map"),
             ("V", "vision: all, blue, red"),
+            ("G, D", "gold and damage numbers: of the followed champion, of all, off"),
             ("Home, End", "start, end"),
         ] {
             text(&keys, "dt", "", k);
@@ -482,11 +550,11 @@ impl Panel {
             self.playing = Some(c.playing());
             self.play.set_inner_html(if c.playing() { icons::PAUSE } else { icons::PLAY });
             let words = if c.playing() { "Pause (Space)" } else { "Play (Space)" };
-            self.play.set_title(words);
+            tip(&self.play, &format!("say {words}"));
             let _ = self.play.set_attribute("aria-label", words);
         }
     }
-    pub fn choices(&self, speed: f64, sight: Sight, follow: Option<u8>) {
+    pub fn choices(&self, speed: f64, sight: Sight, follow: Option<u8>, numbers: [Whose; 2]) {
         let press = |b: &HtmlElement, on: bool| {
             class(b, "on", on);
             let _ = b.set_attribute("aria-pressed", if on { "true" } else { "false" });
@@ -502,10 +570,14 @@ impl Panel {
             press(&r.row, follow == Some(i as u8));
         }
         press(&self.all, follow.is_none());
+        for ((b, w), n) in self.numbers.iter().zip(numbers) {
+            press(b, n != Whose::Nobody);
+            w.set(n.words());
+        }
     }
     /// The words, a few times a second.
-    pub fn update(&mut self, r: &Replay, t: Ms, follow: Option<u8>, icons: &str) {
-        self.hud.update(r, t, follow, icons);
+    pub fn update(&mut self, r: &Replay, t: Ms, follow: Option<u8>, icons: &str, book: &Book) {
+        self.hud.update(r, t, follow, icons, book);
         let Some(m) = r.meta() else { return };
         let _ = self.track.set_attribute("aria-valuenow", &(t / 1000).to_string());
         let _ = self.track.set_attribute("aria-valuetext", &clock(t as f64, false));
@@ -524,8 +596,8 @@ impl Panel {
             for (p, i) in row.items.iter().zip(&s.items) {
                 p.unknown(no_items || i.is_some() && m.icons.is_empty());
                 match i {
-                    Some(i) if !m.icons.is_empty() => p.set(&format!("{icons}/{}/img/item/{i}.png", m.icons), r.item_name(*i).unwrap_or("Item without a name")),
-                    _ => p.set("", ""),
+                    Some(i) if !m.icons.is_empty() => p.set(&format!("{icons}/{}/img/item/{i}.png", m.icons)),
+                    _ => p.set(""),
                 }
             }
             for ((e, w), ready) in row.spells.iter().zip(&s.ready_at) {
@@ -557,6 +629,45 @@ impl Panel {
             }
         }
         self.light_up(t);
+        self.tell_events(r, m, t, icons);
+        self.camps.set(&coming(r, t));
+        class(self.camps.element(), "on", r.shown().is_some());
+    }
+    /// Kills, big monsters and towers of the last seconds, the newest below.
+    fn tell_events(&mut self, r: &Replay, m: &Meta, t: Ms, icons: &str) {
+        let events = r.tables().map_or(&[][..], |x| &x.events);
+        let to = events.partition_point(|e| e.t <= t);
+        let from = events.partition_point(|e| e.t + TOLD_MS <= t).max(to.saturating_sub(5));
+        let now: Vec<usize> = (from..to).collect();
+        if now == self.feed.0 {
+            return;
+        }
+        self.feed.1.set_text_content(None);
+        for i in &now {
+            let e = &events[*i];
+            let row = add(&self.feed.1, "div", &format!("ovr-told {}", side_class(event_class(&e.what).1)));
+            tip(&row, &format!("mark {i}"));
+            let face = |p: u8| {
+                let f = add(&row, "i", crate::tip::side(p));
+                if let Some(x) = m.players.get(p as usize).filter(|_| !m.icons.is_empty()) {
+                    Picture::new(f).set(&format!("{icons}/{}/img/champion/{}.png", m.icons, x.champion));
+                }
+            };
+            let killer = match &e.what {
+                What::Kill { killer, .. } | What::Epic { killer, .. } | What::Building { killer, .. } => *killer,
+            };
+            killer.into_iter().for_each(&face);
+            let words = add(&row, "span", "");
+            text(&words, "b", "", &event_words(r, &e.what));
+            let more = crate::tip::extra(r, e);
+            if !more.is_empty() {
+                text(&words, "small", "", &more.join(", "));
+            }
+            if let What::Kill { victim, .. } = &e.what {
+                face(*victim);
+            }
+        }
+        self.feed.0 = now;
     }
     /// The moment it is at, or the last one before it.
     fn light_up(&mut self, t: Ms) {
@@ -589,6 +700,32 @@ impl Panel {
     pub fn root(&self) -> &HtmlElement {
         &self.root
     }
+}
+/// So long an event stays in the list at the edge.
+const TOLD_MS: Ms = 7000;
+/// "Dragon 2:31   Baron Nashor is up"
+fn coming(r: &Replay, t: Ms) -> String {
+    let Some(s) = r.shown() else { return String::new() };
+    let one = |dragons: bool| -> Option<String> {
+        let mut of = s.camps.iter().filter(|c| c.name.starts_with("dragon") == dragons).peekable();
+        let mut now = None;
+        while let Some(c) = of.next_if(|c| c.up <= t) {
+            now = Some(c);
+        }
+        let next = of.next();
+        // (a herald that nobody killed leaves shortly before Baron comes; the replay does not say when)
+        let left = |c: &Camp| c.cleared.is_none() && next.is_some_and(|n| n.up < t + 60_000);
+        if let Some(c) = now.filter(|c| c.cleared.is_none_or(|x| x > t) && !left(c)) {
+            return Some(format!("{} {} up", crate::tip::monster(&c.name), if c.name == "grubs" { "are" } else { "is" }));
+        }
+        // which dragon comes is not told before it is there
+        let (name, at) = match next {
+            Some(n) => (if dragons { "Dragon".into() } else { crate::tip::monster(&n.name) }, n.up),
+            None => (if dragons { "Dragon".into() } else { crate::tip::monster(&now?.name) }, now?.next.filter(|n| *n > t)?),
+        };
+        Some(format!("{name} in {}", clock((at - t).div_ceil(1000) as f64 * 1000., false)))
+    };
+    [one(true), one(false)].into_iter().flatten().collect::<Vec<_>>().join("     ")
 }
 /// For pages: what happened at `e`.
 pub fn event_for_page(r: &Replay, e: &Event) -> (f64, &'static str, String) {

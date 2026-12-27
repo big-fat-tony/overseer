@@ -1,0 +1,384 @@
+//! What is under the pointer, in words. Everything comes from the replay or from Data Dragon; what neither knows is left out.
+use crate::book::{number, words, Book};
+use crate::dom::*;
+use crate::paint::{nice, player_team, SLOTS};
+use crate::panel::{event_words, tool_name};
+use ovr_player::format::*;
+use ovr_player::words::{place, plain, seconds, short, thousands, with_key};
+use ovr_player::Replay;
+use web_sys::{Element, HtmlElement};
+
+/// What the pointer is over. A `Key` stands on the page's elements as data-tip.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Over {
+    Key(String),
+    Who(Who),
+    /// Its place in the tables.
+    Building(usize),
+    /// A place on the timeline.
+    Time(f64),
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Told {
+    pub head: String,
+    /// Right of the head: a price, a key.
+    pub side: String,
+    /// (class: "" words, "row" two columns with a tab between, "muted")
+    pub lines: Vec<(&'static str, String)>,
+}
+impl Told {
+    fn new(head: impl Into<String>, side: impl Into<String>) -> Told {
+        Told { head: head.into(), side: side.into(), lines: vec![] }
+    }
+    fn say(&mut self, s: impl Into<String>) {
+        self.lines.push(("", s.into()));
+    }
+    fn muted(&mut self, s: impl Into<String>) {
+        self.lines.push(("muted", s.into()));
+    }
+    fn row(&mut self, name: &str, value: impl std::fmt::Display) {
+        self.lines.push(("row", format!("{name}\t{value}")));
+    }
+}
+
+/// The box itself. The pointer goes through it, so it never takes a click or a drag.
+pub struct Tip {
+    e: HtmlElement,
+    was: Option<Told>,
+}
+impl Tip {
+    pub fn new(root: &HtmlElement) -> Tip {
+        let e = add(root, "div", "ovr-tip");
+        let _ = e.set_attribute("role", "tooltip");
+        Tip { e, was: None }
+    }
+    /// `at`: the pointer, in the page. Only written when the words change, so that it stays still while the game plays.
+    pub fn show(&mut self, told: Option<Told>, at: [f64; 2], root: &Element) {
+        if told != self.was {
+            class(&self.e, "on", told.is_some());
+            if let Some(t) = &told {
+                self.e.set_text_content(None);
+                let head = add(&self.e, "div", "ovr-tip-head");
+                text(&head, "b", "", &t.head);
+                if !t.side.is_empty() {
+                    text(&head, "span", "", &t.side);
+                }
+                for (kind, l) in &t.lines {
+                    let p = add(&self.e, "p", kind);
+                    match l.split_once('\t') {
+                        Some((a, b)) => {
+                            text(&p, "span", "", a);
+                            text(&p, "b", "", b);
+                        }
+                        None => p.set_text_content(Some(l)),
+                    }
+                }
+            }
+            self.was = told;
+        }
+        if self.was.is_none() {
+            return;
+        }
+        let r = root.get_bounding_client_rect();
+        let [x, y] = place([at[0] - r.left(), at[1] - r.top()], [self.e.offset_width() as f64, self.e.offset_height() as f64], [r.width(), r.height()]);
+        style(&self.e, "transform", &format!("translate({}px, {}px)", x.round(), y.round()));
+    }
+}
+pub fn tell(over: &Over, r: &Replay, t: f64, book: &Book) -> Option<Told> {
+    match over {
+        Over::Key(k) => key(k, r, t, book),
+        Over::Who(w) if (*w as usize) < PLAYERS => champion(*w as u8, r, t, book),
+        Over::Who(w) => unit(*w, r, t),
+        Over::Building(i) => building(*i, r, t),
+        Over::Time(at) => Some(Told::new(clock(*at, false), "")),
+    }
+}
+fn key(k: &str, r: &Replay, t: f64, book: &Book) -> Option<Told> {
+    let (what, rest) = k.split_once(' ').unwrap_or((k, ""));
+    let mut n = rest.split(' ').map(|x| x.parse::<usize>().ok());
+    let mut next = || n.next().flatten();
+    let ms = t.max(0.) as Ms;
+    match what {
+        "say" => {
+            // "Play (Space)": the key goes to the right
+            let (head, side) = with_key(rest);
+            Some(Told::new(head, side))
+        }
+        "who" => champion(next()? as u8, r, t, book),
+        "item" => {
+            let (p, slot) = (next()? as u8, next()?);
+            item(r.score(p, ms).items.get(slot).copied().flatten()?, r, book)
+        }
+        "spell" => spell(next()? as u8, next()?, r, ms, book),
+        "passive" => {
+            let c = book.champion(&r.meta()?.players.get(next()?)?.champion)?;
+            let mut x = Told::new(words(&c, &["passive", "name"])?, "Passive");
+            plain(&words(&c, &["passive", "description"]).unwrap_or_default()).into_iter().for_each(|l| x.say(l));
+            Some(x)
+        }
+        "gold" => {
+            let s = r.score(next()? as u8, ms);
+            let mut x = Told::new("Gold earned", s.gold.map(thousands).unwrap_or("not known".into()));
+            x.muted("In all, with what it started with and what comes by itself.");
+            Some(x)
+        }
+        "cs" => {
+            let p = next()?;
+            let mut x = Told::new("Creep score", r.score(p as u8, ms).cs.to_string());
+            let own = r.tables()?.players.get(p)?;
+            x.row("Lane minions", own.minions.partition_point(|m| *m <= ms));
+            x.row("From monsters", own.monsters.iter().take_while(|m| m.0 <= ms).map(|m| m.1 as u32).sum::<u32>() / 100);
+            if ms >= 60_000 {
+                x.row("A minute", short((r.score(p as u8, ms).cs as f64 / (t / 60_000.) * 10.).round() / 10.));
+            }
+            Some(x)
+        }
+        "kda" => {
+            let s = r.score(next()? as u8, ms);
+            let mut x = Told::new("Score", "");
+            x.row("Kills", s.kills);
+            x.row("Deaths", s.deaths);
+            x.row("Assists", s.assists);
+            Some(x)
+        }
+        "team" => {
+            let first = next()? * 5;
+            let mut x = Told::new(if first == 0 { "Blue side" } else { "Red side" }, "");
+            let all: Vec<_> = (first..first + 5).map(|p| r.score(p as u8, ms)).collect();
+            x.row("Kills", all.iter().map(|s| s.kills).sum::<u32>());
+            if let Some(g) = all.iter().map(|s| s.gold).sum::<Option<i32>>() {
+                x.row("Gold earned", thousands(g));
+            }
+            let us = if first == 0 { Team::Blue } else { Team::Red };
+            let taken = |e: &&Event| matches!(&e.what, What::Epic { team, .. } if *team == Some(us));
+            for (words, is) in [("Dragons", "dragon"), ("Voidgrubs", "grub"), ("Heralds", "herald"), ("Barons", "baron")] {
+                let n = r.tables()?.events.iter().take_while(|e| e.t <= ms).filter(taken).filter(|e| matches!(&e.what, What::Epic { name, .. } if name.contains(is))).count();
+                if n > 0 {
+                    x.row(words, n);
+                }
+            }
+            Some(x)
+        }
+        "mark" => {
+            let e = r.tables()?.events.get(next()?)?;
+            let mut x = Told::new(event_words(r, &e.what), clock(e.t as f64, false));
+            for l in extra(r, e) {
+                x.muted(l);
+            }
+            Some(x)
+        }
+        "moment" => {
+            let m = r.coach().moments.get(next()?)?;
+            let mut x = Told::new(&m.name, clock(m.t as f64, false));
+            x.muted(format!("Coach: {}", tool_name(&m.tool)));
+            if let Some(q) = &m.ask {
+                x.say(q);
+            }
+            if !m.detail.is_empty() {
+                x.say(&m.detail);
+            }
+            Some(x)
+        }
+        _ => None,
+    }
+}
+/// What else is known of a kill: "Double kill", "First blood", "Bounty of 300 gold".
+pub fn extra(r: &Replay, e: &Event) -> Vec<String> {
+    let What::Kill { victim, killer, .. } = &e.what else { return vec![] };
+    let mut v = vec![];
+    let first = r.tables().and_then(|t| t.events.iter().find(|x| matches!(x.what, What::Kill { killer: Some(_), .. })));
+    if killer.is_some() && first.is_some_and(|f| f.t == e.t) {
+        v.push("First blood".into());
+    }
+    match killer.and_then(|k| r.streak(k, e.t)) {
+        Some(2) => v.push("Double kill".into()),
+        Some(3) => v.push("Triple kill".into()),
+        Some(4) => v.push("Quadra kill".into()),
+        Some(5) => v.push("Penta kill".into()),
+        _ => {}
+    }
+    if let Some(b) = r.bounty(*victim, e.t) {
+        v.push(format!("Bounty of {b} gold"));
+    }
+    v
+}
+
+fn item(id: u32, r: &Replay, book: &Book) -> Option<Told> {
+    let Some(d) = book.item(id) else { return Some(Told::new(r.item_name(id).unwrap_or("Item without a name"), "")) };
+    let price = number(&d, &["gold", "total"]).filter(|g| *g > 0.);
+    let mut x = Told::new(words(&d, &["name"])?, price.map_or(String::new(), |g| format!("{} gold", thousands(g as i32))));
+    plain(&words(&d, &["description"]).unwrap_or_default()).into_iter().for_each(|l| x.say(l));
+    if let Some(s) = number(&d, &["gold", "sell"]).filter(|s| *s > 0.) {
+        x.muted(format!("Sells for {} gold", thousands(s as i32)));
+    }
+    Some(x)
+}
+fn spell(p: u8, k: usize, r: &Replay, t: Ms, book: &Book) -> Option<Told> {
+    let who = r.meta()?.players.get(p as usize)?;
+    let file = who.spells.get(k).map_or("", |s| s.as_str());
+    let key = *SLOTS.get(k)?;
+    let Some(d) = (if k < 4 { book.ability(&who.champion, k) } else { book.summoner(file) }) else {
+        return (!file.is_empty()).then(|| Told::new(nice(file.trim_end_matches(".png")), key));
+    };
+    let mut x = Told::new(words(&d, &["name"])?, key);
+    let rank = if k < 4 { r.rank(p, k as u8, t) } else { None };
+    let most = number(&d, &["maxrank"]).unwrap_or(0.) as usize;
+    match rank {
+        Some(0) => x.muted("Not learned yet"),
+        Some(n) => x.row("Rank", if most > 0 { format!("{n} of {most}") } else { n.to_string() }),
+        None => {}
+    }
+    // (of the rank it has; without one, of all of them)
+    let of = |list: &str, all: &str| match rank.filter(|n| *n > 0) {
+        Some(n) => number(&d, &[list, &(n - 1).to_string()]).filter(|v| *v > 0.).map(short),
+        None => words(&d, &[all]).filter(|v| v != "0"),
+    };
+    if let Some(c) = of("cooldown", "cooldownBurn") {
+        x.row(if k < 4 { "Cooldown before haste" } else { "Cooldown" }, format!("{c} s"));
+    }
+    if k < 4 {
+        // "{{ abilityresourcename }}": what the champion uses
+        let kind = words(&d, &["costType"]).unwrap_or_default();
+        let unit = match kind.contains("abilityresourcename") {
+            true => book.champion(&who.champion).and_then(|c| words(&c, &["partype"])).unwrap_or_default(),
+            false => kind.trim().into(),
+        };
+        if let Some(c) = of("cost", "costBurn").filter(|_| !unit.is_empty() && !unit.contains("{{") && unit != "No Cost") {
+            x.row("Cost", format!("{c} {unit}"));
+        }
+    }
+    if let Some(ready) = r.score(p, t).ready_at[k].filter(|a| *a > t && !r.lacks("cooldowns")) {
+        x.row("Ready in", seconds(ready - t));
+    }
+    plain(&words(&d, &["description"]).unwrap_or_default()).into_iter().for_each(|l| x.say(l));
+    Some(x)
+}
+fn champion(p: u8, r: &Replay, t: f64, book: &Book) -> Option<Told> {
+    let who = r.meta()?.players.get(p as usize)?;
+    let s = r.score(p, t as Ms);
+    let mut x = Told::new(&who.name, s.level.map_or(String::new(), |l| format!("Level {l}")));
+    if let Some(n) = &who.summoner {
+        x.muted(n);
+    }
+    let all = r.champions(t);
+    if let Some(c) = all.iter().find(|c| c.player == p) {
+        if c.dead {
+            x.say(c.back.map_or("Dead until the end".into(), |b| format!("Dead, back in {}", seconds((b as f64 - t).max(0.) as Ms))));
+        } else if let (Some(h), Some(m)) = (c.hp, c.hp_max) {
+            let shield = c.shield.filter(|s| *s > 0).map_or(String::new(), |s| format!(" + {s} shield"));
+            x.row("Health", format!("{} / {}{shield}", thousands(h), thousands(m)));
+        }
+        if let (Some(n), Some(m)) = (c.mana, c.mana_max.filter(|m| *m > 0)) {
+            let name = book.champion(&who.champion).and_then(|c| words(&c, &["partype"])).unwrap_or("Mana".into());
+            x.row(&name, format!("{} / {}", thousands(n), thousands(m)));
+        }
+        let mut control: Vec<_> = c.control.clone();
+        control.sort();
+        control.dedup();
+        if !control.is_empty() {
+            x.row("Held by", control.join(", "));
+        }
+        if let Some((_, teleport)) = c.recall {
+            x.say(if teleport { "Teleports" } else { "Recalls" });
+        }
+    }
+    x.row("Kills, deaths, assists", format!("{} / {} / {}", s.kills, s.deaths, s.assists));
+    x.row("Creep score", s.cs);
+    if let Some(g) = s.gold {
+        x.row("Gold earned", thousands(g));
+    }
+    Some(x)
+}
+
+/// As the game calls its monsters.
+pub fn monster(name: &str) -> String {
+    let n = name.to_lowercase();
+    let known = match n.trim_start_matches("sru_") {
+        "red" => "Red Brambleback",
+        "blue" => "Blue Sentinel",
+        "gromp" => "Gromp",
+        "murkwolf" => "Greater Murk Wolf",
+        "murkwolfmini" => "Murk Wolf",
+        "razorbeak" => "Crimson Raptor",
+        "razorbeakmini" => "Raptor",
+        "krug" => "Ancient Krug",
+        "krugmini" => "Krug",
+        "krugminimini" => "Mini Krug",
+        "crab" => "Rift Scuttler",
+        "horde" | "grub" => "Voidgrub",
+        "grubs" => "Voidgrubs",
+        "riftherald" | "herald" => "Rift Herald",
+        "baron" => "Baron Nashor",
+        "dragon_air" => "Cloud Drake",
+        "dragon_earth" => "Mountain Drake",
+        "dragon_fire" => "Infernal Drake",
+        "dragon_water" => "Ocean Drake",
+        "dragon_hextech" => "Hextech Drake",
+        "dragon_chemtech" => "Chemtech Drake",
+        "dragon_elder" => "Elder Dragon",
+        "plant_health" => "Honeyfruit",
+        "plant_satchel" => "Blast Cone",
+        "plant_vision" => "Scryer's Bloom",
+        _ => return nice(name),
+    };
+    known.into()
+}
+fn unit(id: Who, r: &Replay, t: f64) -> Option<Told> {
+    use UnitKind::*;
+    let u = r.units(t).find(|u| u.unit.id == id)?;
+    let name = u.unit.name.as_deref().map(monster);
+    let ward = matches!(u.unit.kind, WardTrinket | WardStealth | WardControl | WardFarsight);
+    let head = match u.unit.kind {
+        Melee => "Melee minion".into(),
+        Caster => "Caster minion".into(),
+        Siege => "Siege minion".into(),
+        Super => "Super minion".into(),
+        WardTrinket => "Stealth Ward (trinket)".into(),
+        WardStealth => "Stealth Ward".into(),
+        WardControl => "Control Ward".into(),
+        WardFarsight => "Farsight Ward".into(),
+        _ => name?,
+    };
+    let side = match u.unit.team {
+        Team::Blue => "Blue",
+        Team::Red => "Red",
+        Team::Neutral => "",
+    };
+    let mut x = Told::new(head, side);
+    if let Some(p) = u.unit.owner.and_then(|o| r.meta()?.players.get(o as usize)) {
+        x.row(if ward { "Placed by" } else { "Belongs to" }, &p.name);
+    }
+    if ward {
+        x.row("Stands for", clock(t - u.unit.born as f64, false));
+    }
+    // (some things have a health of 1 or none that means nothing)
+    if let (Some(h), Some(m)) = (u.hp, u.hp_max.filter(|m| *m > 1)) {
+        x.row("Health", format!("{} / {}", thousands(h), thousands(m)));
+    }
+    Some(x)
+}
+fn building(i: usize, r: &Replay, t: f64) -> Option<Told> {
+    let b = r.buildings(t as Ms).nth(i)?;
+    let (kind, lane) = crate::panel::building_words(b.building.kind, b.building.lane);
+    let name = format!("{lane}{kind}");
+    let head = name[..1].to_uppercase() + &name[1..];
+    let mut x = Told::new(head, if b.building.team == Team::Blue { "Blue" } else { "Red" });
+    if !b.standing {
+        x.say("Destroyed");
+        return Some(x);
+    }
+    if let (Some(h), Some(m)) = (b.hp, b.building.hp_max) {
+        x.row("Health", format!("{} / {}", thousands(h), thousands(m)));
+    }
+    if let Some(w) = b.target {
+        let at = r.meta().and_then(|m| m.players.get(w as usize)).map(|p| p.name.clone()).or_else(|| unit(w, r, t).map(|u| u.head));
+        if let Some(n) = at {
+            x.row("Shoots at", n);
+        }
+    }
+    Some(x)
+}
+/// "blue" or "red", for a row of the kill list.
+pub fn side(p: u8) -> &'static str {
+    if player_team(p) == Team::Blue { "blue" } else { "red" }
+}

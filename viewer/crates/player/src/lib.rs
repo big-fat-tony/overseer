@@ -6,6 +6,7 @@ mod eyes;
 mod now;
 mod replay;
 pub mod room;
+pub mod words;
 pub use body::{recalled, walks_on, ChampionBody, Swing, UnitBody};
 pub use camera::Camera;
 pub use clock::{Clock, SPEEDS};

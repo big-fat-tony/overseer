@@ -1,0 +1,88 @@
+//! What Data Dragon says about items, abilities and summoner spells of the game's patch. Fetched once per patch, straight from Riot's own address;
+//! without it the tooltips have only what the replay knows.
+use crate::dom::*;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::{spawn_local, JsFuture};
+use web_sys::Response;
+
+#[derive(Default)]
+struct Pages {
+    /// ".../cdn/16.24.1"
+    of: String,
+    items: JsValue,
+    summoners: JsValue,
+    champions: Vec<(String, JsValue)>,
+}
+#[derive(Clone, Default)]
+pub struct Book(Rc<RefCell<Pages>>);
+
+fn at(v: &JsValue, path: &[&str]) -> JsValue {
+    path.iter().fold(v.clone(), |v, k| js_sys::Reflect::get(&v, &(*k).into()).unwrap_or(JsValue::UNDEFINED))
+}
+pub fn words(v: &JsValue, path: &[&str]) -> Option<String> {
+    at(v, path).as_string().filter(|s| !s.is_empty())
+}
+pub fn number(v: &JsValue, path: &[&str]) -> Option<f64> {
+    at(v, path).as_f64()
+}
+async fn json(url: &str) -> Result<JsValue, JsValue> {
+    let r: Response = JsFuture::from(window().fetch_with_str(url)).await?.dyn_into()?;
+    if !r.ok() {
+        return Err(format!("{url}: {}", r.status()).into());
+    }
+    JsFuture::from(r.json()?).await
+}
+
+impl Book {
+    /// Asks for what a game needs. `dirty` is set when something arrives.
+    pub fn open(&self, of: &str, champions: impl Iterator<Item = String>, dirty: &Rc<Cell<bool>>) {
+        let mut want: Vec<(String, String)> = champions.map(|c| (format!("champion/{c}"), c)).collect();
+        {
+            let mut p = self.0.borrow_mut();
+            if p.of != of {
+                *p = Pages { of: of.into(), ..Default::default() };
+                want.extend([("item".into(), "item".into()), ("summoner".into(), "summoner".into())]);
+            }
+            want.retain(|w| !p.champions.iter().any(|c| c.0 == w.1));
+        }
+        for (file, name) in want {
+            let (book, dirty, of) = (self.0.clone(), dirty.clone(), of.to_string());
+            spawn_local(async move {
+                match json(&format!("{of}/data/en_US/{file}.json")).await {
+                    Ok(v) => {
+                        let mut p = book.borrow_mut();
+                        // (another patch was opened meanwhile)
+                        if p.of == of {
+                            match name.as_str() {
+                                "item" => p.items = at(&v, &["data"]),
+                                "summoner" => p.summoners = at(&v, &["data"]),
+                                _ => p.champions.push((name.clone(), at(&v, &["data", &name]))),
+                            }
+                            dirty.set(true);
+                        }
+                    }
+                    Err(e) => log(&e),
+                }
+            });
+        }
+    }
+    pub fn item(&self, id: u32) -> Option<JsValue> {
+        let v = at(&self.0.borrow().items, &[&id.to_string()]);
+        v.is_object().then_some(v)
+    }
+    pub fn champion(&self, id: &str) -> Option<JsValue> {
+        self.0.borrow().champions.iter().find(|c| c.0 == id).map(|c| c.1.clone())
+    }
+    /// Q W E R: 0-3
+    pub fn ability(&self, champion: &str, k: usize) -> Option<JsValue> {
+        let v = at(&self.champion(champion)?, &["spells", &k.to_string()]);
+        v.is_object().then_some(v)
+    }
+    /// By its picture: "SummonerFlash.png"
+    pub fn summoner(&self, file: &str) -> Option<JsValue> {
+        let v = at(&self.0.borrow().summoners, &[file.trim_end_matches(".png")]);
+        v.is_object().then_some(v)
+    }
+}

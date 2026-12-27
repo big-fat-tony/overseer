@@ -1,12 +1,53 @@
-//! The coach's list of notes while the replay plays.
+//! The coach's words while the replay plays: whose they are, what to do now, and the list of notes. They say "you" to one player and nobody else.
+//! `follow`: who is followed, if anybody.
 use crate::Replay;
 use ovr_format::*;
 
 impl Replay {
+    fn notes(&self, player: u8) -> Option<&Notes> {
+        self.spoken.of.iter().find(|n| n.player == player)
+    }
+    /// Whose words there are to show: those of the one that is followed; where the file has none (files made before 70 had only one player's), and
+    /// while nobody is followed, those of the file's own player.
+    pub fn spoken_to(&self, follow: Option<u8>) -> Option<u8> {
+        follow.filter(|p| self.notes(*p).is_some()).or(self.meta()?.pov)
+    }
+    /// Those words.
+    pub fn coach(&self, follow: Option<u8>) -> &Coach {
+        follow.and_then(|p| self.notes(p)).map_or(&self.coach, |n| &n.coach)
+    }
+    /// Why there is never anything to do now for the one that is followed; empty: there is, or the file's own player has the word.
+    pub fn no_words(&self, follow: Option<u8>) -> &str {
+        follow.and_then(|p| self.notes(p)).map_or("", |n| &n.why_not)
+    }
+    /// There are words for everybody, but nobody is followed whose they could be.
+    pub fn ask_whom(&self, follow: Option<u8>) -> bool {
+        self.spoken_to(follow).is_none() && !self.spoken.of.is_empty()
+    }
+    /// The words are for another player than the one that is followed: then nothing of them stands on the ground, nor what to do now.
+    pub fn not_for(&self, follow: Option<u8>) -> bool {
+        follow.is_some() && self.spoken_to(follow).is_some_and(|p| Some(p) != follow)
+    }
+    /// What the coach says to do now.
+    pub fn advice(&self, follow: Option<u8>, t: Ms) -> Option<&Advice> {
+        self.coach(follow).plan.iter().find(|a| a.t <= t && t < a.t1).filter(|_| !self.not_for(follow))
+    }
+    /// What the coach draws. Without the skill shots where the helpers have them.
+    pub fn draws(&self, follow: Option<u8>, t: Ms) -> impl Iterator<Item = &Draw> {
+        let (twice, on) = (self.helpers().is_some(), !self.not_for(follow));
+        self.coach(follow).draws.iter().filter(move |d| on && d.t <= t && t < d.t1 && !(twice && crate::dodge::drawn_twice(d)))
+    }
+    /// The notes in the order in which they come up while the replay plays, so that the list only ever goes down.
+    pub fn notes_in_order(&self, follow: Option<u8>) -> Vec<usize> {
+        let all = &self.coach(follow).moments;
+        let mut order: Vec<usize> = (0..all.len()).collect();
+        order.sort_by_key(|&i| all[i].t1);
+        order
+    }
     /// The note the list stands at, of those `shown`: the last one whose story is over. Its words say how it went, so it does not come up before.
     /// `picked`: one the reader chose himself, which stays while its story runs.
-    pub fn note_at(&self, t: Ms, picked: Option<usize>, shown: impl Fn(&Moment) -> bool) -> Option<usize> {
-        let all = &self.coach().moments;
+    pub fn note_at(&self, follow: Option<u8>, t: Ms, picked: Option<usize>, shown: impl Fn(&Moment) -> bool) -> Option<usize> {
+        let all = &self.coach(follow).moments;
         let running = |m: &Moment| m.t <= t && t < m.t1 && shown(m);
         picked.filter(|&i| all.get(i).is_some_and(running)).or_else(|| {
             let over = all.iter().enumerate().filter(|(_, m)| m.t1 <= t && shown(m));
@@ -15,21 +56,123 @@ impl Replay {
     }
 }
 
+/// How the coach says that something is still to come: what follows, up to the first time, is no news.
+/// (Everybody sees when the dead come back.)
+const TO_COME: [&str; 4] = ["Next, at ", "is dead until ", "for sure, back at ", "The first one back is "];
+/// The times of the game a text names as past: "You died at 4:21".
+pub fn times(text: &str) -> Vec<Ms> {
+    let word = |w: &str| -> Option<Ms> {
+        let (m, s) = w.trim_matches(|c: char| !c.is_ascii_digit()).split_once(':')?;
+        let whole = s.get(..2).filter(|_| s.len() == 2 || s[2..].starts_with('.'))?;
+        Some((m.parse::<Ms>().ok()? * 60 + whole.parse::<Ms>().ok()?) * 1000)
+    };
+    let (mut out, mut coming, mut at) = (vec![], false, 0);
+    for w in text.split(' ') {
+        coming |= TO_COME.iter().any(|x| text[at..].starts_with(x));
+        if let Some(t) = word(w) {
+            if !std::mem::take(&mut coming) {
+                out.push(t);
+            }
+        }
+        at += w.len() + 1;
+    }
+    out
+}
+/// The coach's words that name a moment before the clock shows it, each with the time it comes up at. Also how many name one at all.
+pub fn told_early(c: &Coach, spans: &[Span]) -> (usize, Vec<(Ms, String)>) {
+    let plan = c.plan.iter().flat_map(|a| [Some(&a.now), Some(&a.why), a.did.as_ref(), a.next.as_ref().map(|n| &n.1)].into_iter().flatten().map(|w| (a.t, w)));
+    let notes = c.moments.iter().flat_map(|m| [Some(&m.name), Some(&m.detail), m.ask.as_ref()].into_iter().flatten().map(|w| (m.t1, w)));
+    let spans = spans.iter().map(|s| (s.t1, &s.detail));
+    let all: Vec<_> = plan.chain(notes).chain(c.draws.iter().map(|d| (d.t, &d.text))).chain(spans).filter(|x| !times(x.1).is_empty()).collect();
+    (all.len(), all.iter().filter(|(t, w)| times(w).iter().any(|x| x / 1000 > t / 1000)).map(|(t, w)| (*t, w.to_string())).collect())
+}
+/// Games written by older versions told some things too early.
+pub(crate) fn set_right(mut c: Coach) -> Coach {
+    c.plan = ovr_format::set_right(c.plan);
+    for m in &mut c.moments {
+        let last = times(&m.detail).into_iter().max().unwrap_or(0);
+        if last / 1000 > m.t1 / 1000 {
+            // (the text has whole seconds: it was over by the next)
+            m.t1 = last + 1000;
+        }
+    }
+    c
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn note(t: Ms, t1: Ms, tool: &str) -> Moment {
+        Moment { t, t1, name: "n".into(), detail: String::new(), ask: None, mark: Mark::None, tool: tool.into() }
+    }
     #[test]
     fn a_note_comes_up_once_its_story_is_over() {
-        let note = |t, t1, tool: &str| Moment { t, t1, name: "n".into(), detail: String::new(), ask: None, mark: Mark::None, tool: tool.into() };
         // the first one tells of a death at 322 s, after the second is over
         let coach = Coach { moments: vec![note(300_000, 322_000, "ideas"), note(305_000, 307_000, "dodge")], ..Default::default() };
         let mut r = Replay::default();
         r.push(&write(&Meta { end: 400_000, ..Default::default() }, &Tables::default(), Some(&coach), None, &[])).unwrap();
-        let at = |t, picked| r.note_at(t, picked, |_| true);
+        let at = |t, picked| r.note_at(None, t, picked, |_| true);
         assert_eq!([at(301_000, None), at(306_999, None), at(307_000, None), at(321_999, None), at(322_000, None)], [None, None, Some(1), Some(1), Some(0)]);
-        assert_eq!([at(300_000, Some(0)), at(310_000, Some(0)), at(299_000, Some(0)), at(330_000, Some(1))], [Some(0), Some(0), None, Some(0)], "picked by a click");
-        assert_eq!(r.note_at(330_000, None, |m| m.tool == "dodge"), Some(1));
-        assert_eq!(r.note_at(310_000, Some(0), |m| m.tool == "dodge"), Some(1), "no longer in the list");
+        assert_eq!(
+            [at(300_000, Some(0)), at(310_000, Some(0)), at(299_000, Some(0)), at(330_000, Some(1))],
+            [Some(0), Some(0), None, Some(0)],
+            "picked by a click"
+        );
+        // the list goes down only
+        let order = r.notes_in_order(None);
+        let row = |t| at(t, None).and_then(|i| order.iter().position(|x| *x == i));
+        assert!((order == [1, 0]) && (300_000..330_000).step_by(500).map(row).is_sorted());
+        assert_eq!(r.note_at(None, 330_000, None, |m| m.tool == "dodge"), Some(1));
+        assert_eq!(r.note_at(None, 310_000, Some(0), |m| m.tool == "dodge"), Some(1), "no longer in the list");
+    }
+    #[test]
+    fn the_coach_speaks_to_whoever_is_followed() {
+        let says = |now: &str| Coach {
+            plan: vec![Advice { t: 10, t1: 20, now: now.into(), why: String::new(), next: None, mark: Mark::None, did: None }],
+            draws: vec![Draw { t: 10, t1: 20, shape: Shape::Say, tone: Tone::Go, text: now.into() }],
+            ..Default::default()
+        };
+        let with = |pov, spoken: Option<Spoken>| {
+            let mut r = Replay::default();
+            let b = write(&Meta { end: 1000, pov, ..Default::default() }, &Tables::default(), Some(&says("own")), None, &[]);
+            r.push(&spoken.map_or(b.clone(), |s| with_spoken(b, &s))).unwrap();
+            r
+        };
+        let now = |r: &Replay, f| r.advice(f, 15).map(|a| a.now.clone());
+        let r = with(Some(3), Some(Spoken { of: vec![Notes { player: 4, coach: says("theirs"), ..Default::default() }, Notes { player: 5, why_not: "a remake".into(), ..Default::default() }] }));
+        assert_eq!([None, Some(3), Some(4), Some(5), Some(6)].map(|f| r.spoken_to(f)), [Some(3), Some(3), Some(4), Some(5), Some(3)]);
+        assert_eq!((now(&r, None), now(&r, Some(3)), now(&r, Some(4))), (Some("own".into()), Some("own".into()), Some("theirs".into())));
+        assert_eq!((now(&r, Some(5)), r.no_words(Some(5)), r.no_words(Some(4))), (None, "a remake", ""));
+        assert_eq!((now(&r, Some(6)), r.not_for(Some(6)), r.draws(Some(6), 15).count(), r.draws(Some(4), 15).count()), (None, true, 0, 1), "a word is never for somebody else");
+        let old = with(Some(3), None);
+        assert_eq!((old.spoken_to(Some(4)), old.not_for(Some(4)), old.not_for(None), now(&old, Some(4))), (Some(3), true, false, None), "a file with one player's words");
+        assert_eq!((with(None, None).spoken_to(Some(4)), with(None, None).not_for(Some(4))), (None, false), "not known whose");
+        let all = with(None, Some(Spoken { of: vec![Notes { player: 4, coach: says("theirs"), ..Default::default() }] }));
+        assert_eq!((all.ask_whom(None), all.ask_whom(Some(4)), now(&all, Some(4)), old.ask_whom(None)), (true, false, Some("theirs".into()), false));
+    }
+    #[test]
+    fn times_that_have_passed() {
+        assert_eq!(times("You were hit by it at 4:21, you died at 14:05.3."), [261_000, 845_000]);
+        assert_eq!(times("You were back at 4:21; Next, at 4:29: the wave arrives. You died at 4:31."), [261_000, 271_000]);
+        assert_eq!(times("Their jungler Diana is dead until 2:23. You died at 2:40."), [160_000]);
+        assert!(times("Seen: down for sure, back at about 6:05. The first one back is top side krugs at about 4:11, so wait. It is 3:2, 1:300").is_empty());
+    }
+    #[test]
+    fn nothing_is_told_before_it_happened() {
+        let note = |t1, detail: &str| Moment { t: 250_000, t1, name: "n".into(), detail: detail.into(), ask: None, mark: Mark::None, tool: "review".into() };
+        let row = |t, t1, did: Option<&str>| Advice { t, t1, now: "Go in".into(), why: String::new(), next: None, mark: Mark::Bad, did: did.map(String::from) };
+        let old = Coach {
+            plan: vec![row(259_000, 270_000, Some("You were hit at 4:21.")), row(270_000, 400_000, None)],
+            moments: vec![note(255_000, "You died at 4:16.")],
+            draws: vec![],
+        };
+        let early = |c: &Coach| told_early(c, &[]);
+        assert_eq!((early(&old).0, early(&old).1.len()), (2, 2));
+        let new = set_right(old);
+        assert_eq!(early(&new), (2, vec![]));
+        let told: Vec<_> = new.plan.iter().filter(|a| a.did.is_some()).map(|a| (a.t, a.t1)).collect();
+        assert_eq!((told, new.moments[0].t1), (vec![(280_000, 288_000)], 257_000));
+        assert_eq!(set_right(new.clone()), new, "once is enough");
     }
 }

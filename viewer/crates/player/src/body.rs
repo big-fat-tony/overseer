@@ -49,6 +49,12 @@ impl<'a> ChampionBody<'a> {
             _ => (0., 0.),
         }
     }
+    /// Whether it took a step between two times, faster than `speed`; only in this piece of the game.
+    pub fn stepped(&self, from: f64, to: f64, speed: f64) -> bool {
+        let step = |t: f64| ((t - self.part.s.t0 as f64) / PLACE_MS as f64).max(0.) as usize;
+        let (a, z) = (step(from) + 1, (step(to) + 2).min(self.r.walked.len()));
+        a < z && self.r.walked[a..z].windows(2).any(|w| (w[1] - w[0]) * 1000. / PLACE_MS as f64 > speed)
+    }
     /// Where it turns to: (when, tenths of a degree from north to the east), by time.
     pub fn look(&self) -> &'a [(Ms, i32)] {
         &self.r.look
@@ -119,6 +125,10 @@ impl<'a> UnitBody<'a> {
         let (a, b) = (on_foot(l, t), on_foot(l, t + 10.));
         (self.r.walked[i] + a, if b > a { l.speed as f64 } else { 0. })
     }
+    /// Whether it was told where to go between two times.
+    pub fn turned(&self, from: f64, to: f64) -> bool {
+        self.leg(from) != self.leg(to)
+    }
     /// The way it goes, or went last, as (east, north), and when that was; None: it never took a step here.
     pub fn way(&self, t: f64) -> Option<([f64; 2], f64)> {
         self.u.legs[..=self.leg(t)].iter().rev().find_map(|l| {
@@ -156,7 +166,11 @@ pub fn recalled(&(from, to, done, _): &(Ms, Ms, bool, bool), t: f64) -> f64 {
 }
 /// For how many milliseconds a champion's body walks on after its death, until it bursts.
 fn walks_on(champion: &str) -> Ms {
-    if champion.eq_ignore_ascii_case("kogmaw") { 4000 } else { 0 }
+    if champion.eq_ignore_ascii_case("kogmaw") {
+        4000
+    } else {
+        0
+    }
 }
 /// The form of one who got up again after his death, and the most milliseconds he lies before.
 const RISEN: (&str, Ms) = ("sionpassivezombie", 3000);
@@ -173,6 +187,13 @@ impl Replay {
     fn risen(&self, h: u8, death: Ms) -> Option<(Ms, Ms)> {
         let of = |t: Ms| self.champion_part(h, t)?.forms.iter().find(|f| f.2 == RISEN.0 && (death..death + RISEN.1).contains(&f.0)).map(|f| (f.0, f.1));
         of(death).or_else(|| of(death + RISEN.1))
+    }
+    /// How fast a champion walked in the tenth of a second number `n` of the game; None: not loaded.
+    pub fn step_speed(&self, h: u8, n: u32) -> Option<f64> {
+        let part = self.part(n * PLACE_MS)?;
+        let w = &part.champions.get(h as usize)?.walked;
+        let i = (n - part.s.t0 / PLACE_MS) as usize;
+        Some((w.get(i + 1)? - w.get(i)?) * 1000. / PLACE_MS as f64)
     }
     pub fn unit_bodies(&self, t: f64) -> impl Iterator<Item = UnitBody<'_>> {
         let ms = t.max(0.) as Ms;

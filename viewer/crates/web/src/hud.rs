@@ -128,14 +128,17 @@ impl Hud {
         self.deals.0 = now.to_vec();
     }
     /// `player` None: nobody is followed, nothing is shown.
-    pub fn update(&self, r: &Replay, t: Ms, player: Option<u8>, icons: &str, book: &Book) {
+    /// `team`: with whose eyes.
+    pub fn update(&self, r: &Replay, t: Ms, player: Option<u8>, team: Option<Team>, icons: &str, book: &Book) {
         let who = player.and_then(|p| Some((p, r.meta()?, r.meta()?.players.get(p as usize)?)));
         class(&self.root, "on", who.is_some());
         let Some((p, m, who)) = who else { return };
         let pic = |kind: &str, file: &str| if m.icons.is_empty() || file.is_empty() { String::new() } else { format!("{icons}/{}/img/{kind}/{file}", m.icons) };
-        let s = r.score(p, t);
+        let s = r.score_for(team, p, t);
         let all = r.champions(t as f64);
-        let c = all.iter().find(|c| c.player == p);
+        // (one out of sight has no health to show)
+        let c = all.iter().find(|c| c.player == p && (c.dead || r.seen_by(team, c, t)));
+        let known = r.known_at(team, p, t);
         self.face.set(&pic("champion", &format!("{}.png", who.champion)));
         tip(&self.face_e, &format!("who {p}"));
         self.passive.set(&book.champion(&who.champion).and_then(|c| words(&c, &["passive", "image", "full"])).map_or(String::new(), |f| pic("passive", &f)));
@@ -156,25 +159,25 @@ impl Hud {
             self.channel_words.set(if teleport { "Teleport" } else { "Recall" });
         }
         for (w, b) in self.boons.iter().zip(&BOONS) {
-            let left = r.boons(p, t).filter(|x| x.0 == b.0 && !dead).map(|x| x.1).max();
+            let left = r.boons(p, t).filter(|x| x.0 == b.0 && !dead && known == t).map(|x| x.1).max();
             class(w.element(), "on", left.is_some());
             if let Some(l) = left {
                 w.set(&format!("{} {}", b.3, clock_left(l as f64)));
             }
         }
         let cooldowns = r.tables().and_then(|x| x.players.get(p as usize)).map_or(&[][..], |x| &x.cooldowns);
-        let cooldowns = &cooldowns[..cooldowns.partition_point(|c| c.0 <= t)];
-        let cast: Vec<u8> = r.casts(t as f64, 350).filter(|k| k.by == p && !k.stopped).map(|k| k.slot).collect();
+        let cooldowns: Vec<_> = cooldowns[..cooldowns.partition_point(|c| c.0 <= t)].iter().filter(|c| known == t || s.ready_at[c.1.min(5) as usize] == Some(c.2)).collect();
+        let cast: Vec<u8> = r.casts(t as f64, 350).filter(|k| k.by == p && !k.stopped && known == t).map(|k| k.slot).collect();
         for (i, k) in self.keys.iter().enumerate() {
             let file = who.spells.get(i).map_or("", |s| s.as_str());
             k.face.set(&pic("spell", file));
             tip(&k.e, &format!("spell {p} {i}"));
-            style(&k.rank, "width", &format!("{}px", 7 * if i < 4 { r.rank(p, i as u8, t).unwrap_or(0) } else { 0 }));
-            class(&k.e, "unlearned", i < 4 && r.rank(p, i as u8, t) == Some(0));
+            style(&k.rank, "width", &format!("{}px", 7 * if i < 4 { r.rank(p, i as u8, known).unwrap_or(0) } else { 0 }));
+            class(&k.e, "unlearned", i < 4 && r.rank(p, i as u8, known) == Some(0));
             let last = cooldowns.iter().rev().find(|c| c.1 as usize == i).filter(|c| c.2 > t);
             class(&k.e, "cooling", last.is_some());
             class(&k.e, "cast", cast.contains(&(i as u8)));
-            if let Some((from, _, to)) = last {
+            if let Some(&&(from, _, to)) = last {
                 style(&k.e, "--done", &format!("{:.3}", (t - from) as f64 / (to - from).max(1) as f64));
             }
             let left = last.map_or(0, |c| c.2 - t);
@@ -190,7 +193,7 @@ impl Hud {
             e.unknown(r.lacks("items") || i.is_some() && m.icons.is_empty());
             e.set(&i.map_or(String::new(), |i| pic("item", &format!("{i}.png"))));
         }
-        self.kda.set(&format!("{}/{}/{}", s.kills, s.deaths, s.assists));
+        self.kda.set(&s.kda());
         self.cs.set(&format!("{} CS", s.cs));
         self.gold.set(&s.gold.map_or("gold ?".into(), |g| format!("{g} gold")));
     }

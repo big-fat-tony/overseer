@@ -13,12 +13,16 @@ mod tests;
 mod unit;
 
 pub use spells::{ended, missile_at, outside, shown, straight, Flight, Shown};
-pub use unit::name as unit_name;
 
-use ovr_player::format::{Team, What};
+use ovr_player::format::{Team, Unit, What};
 use ovr_player::Replay;
 use ovr_scene::stage::{Act, Stage};
 use ovr_scene::{Index, Model, Thing, Timings};
+
+/// The game's name of a unit's model, lower case.
+pub fn unit_name(u: &Unit) -> String {
+    unit::name(u).into_owned()
+}
 
 pub struct Options<'a> {
     /// `timings.ova`. Without it everybody still moves, but blows and clips do not fall together.
@@ -70,23 +74,43 @@ fn layer(r: &Replay, t: f64) -> u8 {
     ["fire", "earth", "water", "air", "hextech", "chemtech"].iter().position(|k| *k == kind).map_or(0, |i| i as u8 + 1)
 }
 
-/// What plays now and what still fades out. `state`: what is done at a time (None: no body then), `act`: the clip of that at `t`.
-fn blended<S: Clone + PartialEq>(t: f64, long: f64, now: &S, state: impl Fn(f64) -> Option<S>, act: impl Fn(&S) -> Act) -> Option<(Act, f32)> {
-    let before = state(t - long)?;
-    if before == *now {
-        return None;
-    }
-    // the change lies between a and b
-    let (mut a, mut b, mut from) = (t - long, t, before);
-    while b - a > 2. {
-        let m = (a + b) / 2.;
-        match state(m)? {
-            s if s == *now => b = m,
-            s => (a, from) = (m, s),
+/// What still fades out at `t`, the oldest first, and how much of what came after it has taken over: a second change may come before the first is
+/// done. `state`: what is done at a time (None: no body then), `long`: how many milliseconds the change from one thing to another takes, `act`: the clip of
+/// something at `t`.
+fn blended<S: Clone + PartialEq>(t: f64, now: &S, long: impl Fn(&S, &S) -> f64, state: impl Fn(f64) -> Option<S>, act: impl Fn(&S) -> Act) -> Vec<(Act, f32)> {
+    /// Looks this many times into the time a change takes; what lasts shorter may be missed.
+    const LOOKS: usize = 3;
+    let from = t - BLEND;
+    let Some(mut was) = state(from) else { return vec![] };
+    let (mut out, mut a): (Vec<(S, f32)>, f64) = (vec![], from);
+    for i in 1..=LOOKS {
+        let z = from + BLEND * i as f64 / LOOKS as f64;
+        let there = if i == LOOKS { Some(now.clone()) } else { state(z) };
+        let Some(there) = there else { return vec![] };
+        // (each round finds the first change after a)
+        for _ in 0..4 {
+            if was == there {
+                break;
+            }
+            let (mut lo, mut hi, mut next) = (a, z, there.clone());
+            while hi - lo > 2. {
+                let m = (lo + hi) / 2.;
+                match state(m) {
+                    Some(s) if s != was => (hi, next) = (m, s),
+                    _ => lo = m,
+                }
+            }
+            let k = ((t - hi) / long(&was, &next)).clamp(0., 1.) as f32;
+            if k >= 1. {
+                out.clear();
+            } else {
+                out.push((was, k * k * (3. - 2. * k)));
+            }
+            (was, a) = (next, hi);
         }
+        (was, a) = (there, z);
     }
-    let k = ((t - b) / long).clamp(0., 1.) as f32;
-    Some((act(&from), k * k * (3. - 2. * k)))
+    out.into_iter().map(|(s, k)| (act(&s), k)).collect()
 }
 
 /// `from` turned towards `to`, both in degrees, for `ms` milliseconds; the short way.

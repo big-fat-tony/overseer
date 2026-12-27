@@ -1,7 +1,9 @@
 //! Which clips a character has, and how the times of a replay go with those of a clip.
 use ovr_player::format::{SLOT_ATTACK, SLOT_CRIT};
-use ovr_scene::stage::Act;
+use ovr_scene::stage::{Act, Actor};
 use ovr_scene::{name_hash, Model, Strike, Timing};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// A character's clips and numbers; without its timings every clip may be there.
 #[derive(Clone, Copy, Default)]
@@ -11,10 +13,74 @@ pub struct Clips<'a> {
     /// The clips of its shape begin with this ("ranged_").
     pub shape: &'a str,
 }
+/// How a character walks at some speed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gait {
+    clips: Vec<u32>,
+    /// Seconds of the clip, and units a second at which its feet stand still on the ground.
+    long: f64,
+    pace: f64,
+    /// Another round may have another clip.
+    anew: bool,
+}
+/// How one body walks, kept while one picture is worked out: at the moments looked at for it, it is mostly the same.
+#[derive(Default)]
+pub struct Gaits(RefCell<Vec<(f64, u32, Rc<Gait>)>>);
+impl Gaits {
+    /// As [`Clips::gait`].
+    pub fn of(&self, k: &Clips, speed: f64, me: u32, round: u32) -> Rc<Gait> {
+        let mut known = self.0.borrow_mut();
+        if let Some(g) = known.iter().rev().find(|g| g.0 == speed && (g.1 == round || !g.2.anew)) {
+            return g.2.clone();
+        }
+        let g = Rc::new(k.gait(speed, me, round));
+        known.push((speed, round, g.clone()));
+        g
+    }
+}
+/// Which clip it stands with, and since when.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stand {
+    clips: Vec<u32>,
+    since: f64,
+    /// It chooses between several clips, again and again.
+    anew: bool,
+}
+impl Stand {
+    /// Whether it stood so already at `t`, if it stood.
+    pub fn since_before(&self, t: f64) -> bool {
+        !self.anew || self.since <= t
+    }
+    pub fn act(&self, t: f64) -> Act {
+        Act { clips: self.clips.clone(), t: ((t - self.since) / 1000.) as f32, last: None, loops: true, under: None }
+    }
+}
+impl Gait {
+    /// Units that one round of the clip takes it.
+    pub fn far(&self) -> f64 {
+        self.long * self.pace
+    }
+    pub fn clip(&self) -> u32 {
+        self.clips.first().copied().unwrap_or(0)
+    }
+    pub fn anew(&self) -> bool {
+        self.anew
+    }
+    /// After this many rounds.
+    pub fn act(&self, rounds: f64) -> Act {
+        // (rounds without number would leave nothing of the fractions)
+        Act { clips: self.clips.clone(), t: (rounds.rem_euclid(64.) * self.long) as f32, last: None, loops: true, under: None }
+    }
+}
 impl<'a> Clips<'a> {
+    /// Whether its clip for `act` moves only a part of the body.
+    pub fn leaves_some(&self, act: &Act) -> bool {
+        self.model.is_none_or(|m| m.choose(&act.clips).is_some_and(|c| m.leaves_some(c.0, &Actor::default())))
+    }
     /// The hashes of those of `names` that it has, best first; all of them if that is not known. Those of its shape come first.
     pub fn of(&self, names: &[&str]) -> Vec<u32> {
-        let mut v = Vec::with_capacity(names.len());
+        // (a few more are often put in)
+        let mut v = Vec::with_capacity(names.len() + 2);
         for n in names.iter().filter(|n| !n.is_empty()) {
             if !self.shape.is_empty() {
                 v.push(name_hash(&format!("{}{n}", self.shape)));
@@ -28,33 +94,100 @@ impl<'a> Clips<'a> {
         }
         v
     }
+    /// The first of `of(&[name])`.
+    fn id(&self, name: &str) -> Option<u32> {
+        let there = |id: &u32| match (self.model, self.t.filter(|t| !t.clips.is_empty())) {
+            (Some(m), _) => m.clip(*id).is_some(),
+            (_, Some(t)) => t.clip(*id).is_some(),
+            _ => true,
+        };
+        let shaped = || (!self.shape.is_empty()).then(|| name_hash(&format!("{}{name}", self.shape))).filter(there);
+        if name.is_empty() {
+            return None;
+        }
+        shaped().or_else(|| Some(name_hash(name)).filter(there))
+    }
     pub fn has(&self, name: &str) -> bool {
         self.seconds(name).is_some()
     }
     /// Length of a clip; None: it has none of that name, or nothing is known of it.
     pub fn seconds(&self, name: &str) -> Option<f64> {
-        let id = *self.of(&[name]).first()?;
+        let id = self.id(name)?;
         // (the timings know the clips of the base skin; a worn one may have others, and the model some that stand in)
         let own = || self.model.and_then(|m| Some(m.clip_seconds(m.clip(id)?, &Default::default())));
         self.t?.clip(id).or_else(own).filter(|s| *s > 0.).map(f64::from)
     }
-    /// Walking: the feet go as far as the body does.
-    pub fn run(&self, walked: f64, speed: f64) -> Act {
+    /// Walking: the feet go as far as the body does. `me`: its id, for a model that has several clips to choose from.
+    pub fn run(&self, walked: f64, speed: f64, me: u32) -> Act {
+        let rounds = walked / self.gait(speed, me, 0).far();
+        self.gait(speed, me, rounds as u32).act(rounds)
+    }
+    /// How it walks at this speed, in this round of its clip.
+    pub fn gait(&self, speed: f64, me: u32, round: u32) -> Gait {
         let usual = self.t.map_or(330., |t| t.speed as f64).max(100.);
         let names: &[&str] = match speed / usual {
             x if x > 1.8 => &["Run_Homeguard", "Run_Haste", "Run_Fast", "Run", "Walk"],
-            x if x > 1.4 => &["Run_Haste", "Run_Fast", "Run", "Walk"],
+            // (its own "Run" may know which clip goes with which speed)
+            x if x > 1.4 && !self.model.and_then(|m| Some(m.settled(m.clip(name_hash("Run"))?, me, 0, speed as f32).1)).unwrap_or(false) => {
+                &["Run_Haste", "Run_Fast", "Run", "Walk"]
+            }
             x if x < 0.6 => &["Run_Slow", "Run", "Walk"],
             _ => &["Run", "Run_Base", "Walk"],
         };
         let mut clips = self.of(names);
-        let pace = clips.first().and_then(|c| self.t?.pace(*c)).map_or(usual, f64::from);
-        clips.extend(self.of(&["Idle1"]));
-        Act { clips, t: (walked / pace) as f32, last: None, loops: true, under: None }
+        let first = clips.first().copied();
+        let who = Actor { id: me, speed: Some(speed as f32), ..Default::default() };
+        let one = self.model.and_then(|m| Some((m, m.settled(m.clip(first?)?, me, round, speed as f32))));
+        let anew = one.is_some_and(|x| x.1 .2);
+        let one = one.map(|(m, c)| (m, c.0));
+        let id = one.map(|(m, c)| m.clips[c as usize].id);
+        let pace = [id, first].iter().flatten().find_map(|c| self.t?.pace(*c)).map_or(usual, f64::from);
+        let long = one.map(|(m, c)| m.clip_seconds(c, &who)).filter(|s| *s > 0.).map_or(1., f64::from);
+        if let Some(id) = id.filter(|i| first != Some(*i)) {
+            clips.insert(0, id);
+        }
+        clips.extend(self.id("Idle1"));
+        Gait { clips, long, pace, anew }
     }
     /// `apart`: so that not everybody breathes at once.
     pub fn idle(&self, t: f64, apart: u32) -> Act {
-        Act { clips: self.of(&["Idle1", "Idle"]), t: (t / 1000.) as f32 + (super::mixed(apart, 7) % 64) as f32 / 16., last: None, loops: true, under: None }
+        self.stands(t, apart, None).act(t)
+    }
+    /// Does the way it stands depend on who is near?
+    pub fn sleeps(&self) -> bool {
+        self.model.is_some_and(|m| self.of(&["Idle1", "Idle"]).first().and_then(|c| m.clip(*c)).is_some_and(|c| m.woken(c, 0.).is_some()))
+    }
+    /// The clip it stands with if the nearest enemy is this far away, where that matters.
+    pub fn woken(&self, enemy: f64) -> Option<u32> {
+        let m = self.model?;
+        let first = m.clip(self.id("Idle1").or_else(|| self.id("Idle"))?)?;
+        Some(m.clips[m.woken(first, enemy as f32)? as usize].id)
+    }
+    /// How it stands at `t`. `enemy`: how far away the nearest one is, if that is known.
+    pub fn stands(&self, t: f64, apart: u32, enemy: Option<f64>) -> Stand {
+        /// One who chooses between several clips begins to choose anew this often, in milliseconds.
+        const ANEW: f64 = 60_000.;
+        let mut clips = self.of(&["Idle1", "Idle"]);
+        if let Some(c) = enemy.and_then(|d| self.woken(d)) {
+            clips.insert(0, c);
+        }
+        let off = (super::mixed(apart, 7) % 64) as f64 * 62.5;
+        let whole = Stand { clips: clips.clone(), since: -off, anew: false };
+        let Some((m, first)) = self.model.and_then(|m| Some((m, m.clip(*clips.first()?)?))) else { return whole };
+        if !m.chooses(first) {
+            return whole;
+        }
+        let mut since = ((t + off) / ANEW).floor() * ANEW - off;
+        clips.insert(0, 0);
+        loop {
+            let c = m.settled(first, apart, (since + off) as u32, 0.).0;
+            clips[0] = m.clips[c as usize].id;
+            let long = (m.clip_seconds(c, &Actor::default()) as f64 * 1000.).max(500.);
+            if since + long > t {
+                return Stand { clips, since, anew: true };
+            }
+            since += long;
+        }
     }
     pub fn once(&self, names: &[&str], ms: f64) -> Act {
         Act { clips: self.of(names), t: (ms.max(0.) / 1000.) as f32, last: None, loops: false, under: None }
@@ -64,7 +197,13 @@ impl<'a> Clips<'a> {
         let named = self.t.and_then(|t| t.spell(spell)).map(|s| s.clip.clone()).filter(|n| self.has(n));
         let usual = || (slot < 4 && takes_time).then(|| format!("Spell{}", slot + 1)).filter(|n| self.t.is_none() || self.has(n));
         let key = || spell.get(self.t?.name.len()..).filter(|k| (1..3).contains(&k.len()) && slot < 4 && takes_time && self.has(k)).map(String::from);
-        named.or_else(key).or_else(usual)
+        named.or_else(key).or_else(usual).or_else(|| self.at_once(spell))
+    }
+    /// The clip of a spell that takes no time and names none: that of the part of it that is the cast ("SeraphineQCast", "AmbessaQ1"). The usual
+    /// clip of its slot would be a guess, and most of those looked at were wrong.
+    fn at_once(&self, spell: &str) -> Option<String> {
+        let part = |e: &str| self.t?.spell(&format!("{spell}{e}")).map(|s| s.clip.clone()).filter(|c| self.has(c));
+        part("cast").or_else(|| part("1"))
     }
     pub fn strike(&self, crit: bool, which: usize) -> Option<&'a Strike> {
         let t = self.t?;

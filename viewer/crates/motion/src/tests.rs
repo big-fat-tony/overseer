@@ -174,8 +174,8 @@ fn casts_dashes_and_what_breaks_them() {
         assert!(plays(&a(4200.), "Spell1") && (a(4500.).now.t - 0.25).abs() < 1e-3);
         assert!(plays(&a(7000.), "Run") && plays(&a(8100.), "Dash") && plays(&a(8400.), "Run"));
         assert!(plays(&a(10_050.), "Spell1") && !plays(&a(10_110.), "Spell1"), "broken off");
-        let (_, k) = a(10_130.).before.expect("the spell still fades out");
-        assert!(k > 0. && k < 1. && a(10_400.).before.is_none());
+        let (_, k) = a(10_130.).before[0];
+        assert!(k > 0. && k < 1. && a(10_400.).before.is_empty(), "the spell still fades out");
         assert!(plays(&a(20_500.), "Stunned"));
     });
 }
@@ -230,6 +230,12 @@ fn only_what_a_team_sees() {
     };
     // both champions are blue, nobody ever saw the red minion
     assert_eq!((seen(None), seen(Some(Team::Blue)), seen(Some(Team::Red))), (3, 2, 1));
+    // the first one dies at 50 s where red does not see it: no body lies there for red
+    let body = |view| {
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] };
+        stage(&r, 52_000., &o).actors.iter().any(|a| a.id == 0)
+    };
+    assert_eq!([body(None), body(Some(Team::Blue)), body(Some(Team::Red))], [true, true, false]);
 }
 
 /// Champion 0 at the origin casts one spell north at 1.0 s that goes off at 1.5 s; champion 1 stands 800 north. The flat shapes at a time.

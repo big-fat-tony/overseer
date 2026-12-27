@@ -1,9 +1,12 @@
 //! Minions, monsters, wards, pets and buildings: simpler than champions, and many.
-use crate::clips::{moment, Clips};
+use crate::clips::{moment, Clips, Gait, Gaits, Stand};
 use crate::{blended, far, mixed, towards, turned, Options, BLEND, BLEND_QUICK};
-use ovr_player::format::{Building, Ms, Team, Unit, UnitKind, Who, AROUND_MS};
+use ovr_player::format::{Building, Ms, Team, Unit, UnitKind, Who, AROUND_MS, PLAYERS};
 use ovr_player::{Replay, Swing, UnitBody};
 use ovr_scene::stage::{Actor, Stage};
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// The game takes a dead unit away after 4 s; the last of them it fades.
 const GONE: f64 = 4000.;
@@ -15,19 +18,19 @@ fn model(o: &Options, name: &str) -> String {
     o.index.unit(name).map_or_else(|| format!("unit/{name}"), String::from)
 }
 /// The game's name of a unit's model, lower case.
-pub fn name(u: &Unit) -> String {
-    let side = if u.team == Team::Red { "chaos" } else { "order" };
-    let minion = |k: &str| format!("sru_{side}minion{k}");
+pub fn name(u: &Unit) -> Cow<'static, str> {
+    let red = u.team == Team::Red;
+    let of = |blue: &'static str, chaos: &'static str| if red { chaos.into() } else { blue.into() };
     match u.kind {
-        UnitKind::Melee => minion("melee"),
-        UnitKind::Caster => minion("ranged"),
-        UnitKind::Siege => minion("siege"),
-        UnitKind::Super => minion("super"),
+        UnitKind::Melee => of("sru_orderminionmelee", "sru_chaosminionmelee"),
+        UnitKind::Caster => of("sru_orderminionranged", "sru_chaosminionranged"),
+        UnitKind::Siege => of("sru_orderminionsiege", "sru_chaosminionsiege"),
+        UnitKind::Super => of("sru_orderminionsuper", "sru_chaosminionsuper"),
         UnitKind::WardTrinket => "yellowtrinket".into(),
         UnitKind::WardStealth => "sightward".into(),
         UnitKind::WardControl => "jammerdevice".into(),
         UnitKind::WardFarsight => "bluetrinket".into(),
-        _ => u.name.as_deref().unwrap_or("").to_lowercase(),
+        _ => u.name.as_deref().unwrap_or("").to_lowercase().into(),
     }
 }
 
@@ -56,12 +59,22 @@ pub struct Blow {
     /// How much faster than drawn.
     rate: f64,
 }
+/// Blows of one body that were worked out already for this picture, by their numbers: it is asked for them at several moments.
+type Blows = RefCell<Vec<(usize, Blow)>>;
 /// The blow under way at `t`: the last that has begun. `from`: where the striker stands at a time.
 pub fn swing(r: &Replay, k: &Clips, swings: &[Swing], t: f64, from: impl Fn(f64) -> [f64; 2]) -> Option<Blow> {
+    swing_of(r, k, swings, &Blows::default(), t, from)
+}
+fn swing_of(r: &Replay, k: &Clips, swings: &[Swing], known: &Blows, t: f64, from: impl Fn(f64) -> [f64; 2]) -> Option<Blow> {
+    let key = |x: &Swing| x.hit.or(x.start).unwrap_or(0) as f64;
+    let (a, b) = (t - AROUND_MS as f64, t + AROUND_MS as f64);
+    let near = swings.partition_point(|x| key(x) < a)..swings.partition_point(|x| key(x) <= b);
+    if near.is_empty() {
+        return None;
+    }
     let s = k.strike(false, 0)?;
     let cast = s.cast as f64 * 1000.;
     let shoots = s.missile.filter(|v| *v > 400.);
-    let key = |x: &Swing| x.hit.or(x.start).unwrap_or(0) as f64;
     let of = |i: usize| {
         let x = swings[i];
         // (the blows after the first of a series are taken to be like it)
@@ -88,8 +101,14 @@ pub fn swing(r: &Replay, k: &Clips, swings: &[Swing], t: f64, from: impl Fn(f64)
             }
         }
     };
-    let (a, b) = (t - AROUND_MS as f64, t + AROUND_MS as f64);
-    let near = swings.partition_point(|x| key(x) < a)..swings.partition_point(|x| key(x) <= b);
+    let of = |i: usize| {
+        let mut known = known.borrow_mut();
+        known.iter().find(|x| x.0 == i).map(|x| x.1).unwrap_or_else(|| {
+            let b = of(i);
+            known.push((i, b));
+            b
+        })
+    };
     near.map(of).filter(|b| b.start <= t).max_by(|a, b| a.start.total_cmp(&b.start))
 }
 /// Its clip, and after how many seconds of it the blow goes off.
@@ -117,16 +136,20 @@ impl PartialEq for Doing {
         key(self) == key(o)
     }
 }
-fn doing(r: &Replay, b: &UnitBody, k: &Clips, t: f64) -> Doing {
+/// When the clip of a blow is over.
+fn ends(k: &Clips, x: &Blow) -> f64 {
+    let s = k.strike(false, 0).map_or((0., 0.), |s| (s.total as f64, s.cast as f64));
+    x.start + k.seconds(drawn(k, x).0).or(k.seconds("Attack1")).unwrap_or(s.0).max(s.1) * 1000. / x.rate
+}
+/// `blow`: its last one.
+fn doing(b: &UnitBody, k: &Clips, blow: Option<Blow>, t: f64) -> Doing {
     if let Some(g) = b.u.gone.filter(|g| *g as f64 <= t) {
         return Doing::Dead(g);
     }
     let walks = b.walked(t).1 > 0.;
-    if let Some(x) = swing(r, k, b.swings(), t, |t| b.at(t)) {
-        let s = k.strike(false, 0).unwrap();
-        let long = k.seconds(drawn(k, &x).0).or(k.seconds("Attack1")).unwrap_or(s.total as f64).max(s.cast as f64);
+    if let Some(x) = blow {
         // (one that did no damage may have been stopped: then walking ends it at once)
-        if (t < x.went && (x.landed || !walks)) || (!walks && t < x.start + long * 1000. / x.rate) {
+        if (t < x.went && (x.landed || !walks)) || (!walks && t < ends(k, &x)) {
             return Doing::Blow(x);
         }
     }
@@ -139,19 +162,97 @@ fn doing(r: &Replay, b: &UnitBody, k: &Clips, t: f64) -> Doing {
     }
     Doing::Idle
 }
-fn act(b: &UnitBody, k: &Clips, d: &Doing, t: f64) -> ovr_scene::stage::Act {
-    match d {
-        Doing::Dead(g) => k.once(&["Death", "Death1", "Death_Base", "Idle1"], t - *g as f64),
-        Doing::Blow(x) => {
-            let goes = if b.walked(t).1 > 0. { Doing::Run } else { Doing::Idle };
-            blow_act(k, x, t, act(b, k, &goes, t))
-        }
-        Doing::Spawn(a) => k.once(&["Spawn", "Idle_In", "Idle1"], t - *a as f64),
-        Doing::Run => {
+/// What it does, and its legs meanwhile (None: the clip has them).
+#[derive(Clone)]
+struct State {
+    doing: Doing,
+    /// Its last blow, also if it does something else by now.
+    blow: Option<Blow>,
+    legs: Option<Legs>,
+}
+#[derive(Clone)]
+enum Legs {
+    Walk(Rc<Gait>),
+    Stand(Stand),
+}
+impl PartialEq for State {
+    fn eq(&self, o: &State) -> bool {
+        self.doing == o.doing
+            && match (&self.legs, &o.legs) {
+                (None, None) => true,
+                (Some(Legs::Walk(a)), Some(Legs::Walk(b))) => a.clip() == b.clip(),
+                (Some(Legs::Stand(a)), Some(Legs::Stand(b))) => a == b,
+                _ => false,
+            }
+    }
+}
+/// Rounds of its walking clip: as many as the usual one of its clips takes for the way.
+fn rounds(k: &Clips, g: &Gaits, id: u32, (walked, speed): (f64, f64)) -> f64 {
+    walked / g.of(k, speed, id, 0).far()
+}
+/// Where the living champions are at the moments asked for: many units ask for the same ones.
+#[derive(Default)]
+struct Champions(RefCell<Vec<(f64, Vec<[f64; 2]>)>>);
+impl Champions {
+    /// How far away the nearest is.
+    fn nearest(&self, r: &Replay, at: [f64; 2], t: f64) -> f64 {
+        let mut known = self.0.borrow_mut();
+        let i = known.iter().position(|k| k.0 == t).unwrap_or_else(|| {
+            let there = (0..PLAYERS as u8).filter_map(|h| r.champion_body(h, t)).filter(|b| b.fell(t as Ms).is_none());
+            known.push((t, there.filter_map(|b| b.at(t)).collect()));
+            known.len() - 1
+        });
+        known[i].1.iter().map(|p| far(*p, at)).fold(f64::MAX, f64::min)
+    }
+}
+fn state(r: &Replay, b: &UnitBody, k: &Clips, (g, blows): (&Gaits, &Blows), near: Option<&Champions>, t: f64) -> State {
+    let blow = swing_of(r, k, b.swings(), blows, t, |t| b.at(t));
+    let doing = doing(b, k, blow, t);
+    let legs = match doing {
+        Doing::Dead(_) | Doing::Spawn(_) => false,
+        Doing::Run | Doing::Idle => true,
+        Doing::Blow(x) => k.leaves_some(&k.once(&[drawn(k, &x).0, "Attack1", "Attack2", "Idle1"], 0.)),
+    };
+    let legs = legs.then(|| match b.walked(t) {
+        w if w.1 > 0. => Legs::Walk(g.of(k, w.1, b.u.id, rounds(k, g, b.u.id, w) as u32)),
+        _ => Legs::Stand(k.stands(t, b.u.id, near.map(|n| n.nearest(r, b.at(t), t)))),
+    });
+    State { doing, blow, legs }
+}
+/// Whether it surely did nothing else since `from` than now, at `t`: most of them, most of the time, and nobody has to look closer then.
+fn quiet(r: &Replay, b: &UnitBody, k: &Clips, g: &Gaits, near: Option<&Champions>, now: &State, (from, t): (f64, f64)) -> bool {
+    let since = |x: f64| from < x && x <= t;
+    if let Doing::Dead(g) = now.doing {
+        return !since(g as f64);
+    }
+    // (a ward that was just put down)
+    if from < b.u.born as f64 + 10_000. || b.turned(from, t) {
+        return false;
+    }
+    let (was, is) = (b.walked(from), b.walked(t));
+    let legs = match &now.legs {
+        Some(Legs::Walk(x)) => !x.anew() || rounds(k, g, b.u.id, was) as u32 == rounds(k, g, b.u.id, is) as u32,
+        Some(Legs::Stand(x)) => x.since_before(from) && near.is_none_or(|n| k.woken(n.nearest(r, b.at(from), from)) == k.woken(n.nearest(r, b.at(t), t))),
+        None => true,
+    };
+    // (it may have gone a step in between)
+    let stood = is.1 > 0. || was.0 == is.0;
+    legs && stood && was.1 == is.1 && now.blow.is_none_or(|x| ![x.start, x.went, ends(k, &x)].into_iter().any(since))
+}
+fn act(b: &UnitBody, k: &Clips, gaits: &Gaits, s: &State, t: f64) -> ovr_scene::stage::Act {
+    let legs = s.legs.as_ref().map(|l| match l {
+        Legs::Walk(g) => {
+            // (it may stand by now: at the speed it had, its steps fade out)
             let (walked, speed) = b.walked(t);
-            k.run(walked, speed)
+            g.act(if speed > 0. { rounds(k, gaits, b.u.id, (walked, speed)) } else { walked / g.far() })
         }
-        Doing::Idle => k.idle(t, b.u.id),
+        Legs::Stand(x) => x.act(t),
+    });
+    match (&s.doing, legs) {
+        (Doing::Dead(g), _) => k.once(&["Death", "Death1", "Death_Base", "Idle1"], t - *g as f64),
+        (Doing::Spawn(a), _) => k.once(&["Spawn", "Idle_In", "Idle1"], t - *a as f64),
+        (Doing::Blow(x), legs) => blow_act(k, x, t, legs.unwrap_or_default()),
+        (Doing::Run | Doing::Idle, legs) => legs.unwrap_or_default(),
     }
 }
 /// `under`: what it does besides.
@@ -161,10 +262,13 @@ fn blow_act(k: &Clips, x: &Blow, t: f64, under: ovr_scene::stage::Act) -> ovr_sc
     ovr_scene::stage::Act { t: at as f32, under: Some(Box::new(under)), ..k.once(&[clip, "Attack1", "Attack2", "Idle1"], 0.) }
 }
 /// Where it looks: at what it strikes, else where it goes or went. None: nothing says so.
-fn look(r: &Replay, b: &UnitBody, k: &Clips, t: f64) -> Option<f64> {
+fn look(r: &Replay, b: &UnitBody, k: &Clips, blows: &Blows, t: f64) -> Option<f64> {
     let t = b.u.gone.map_or(t, |g| t.min(g as f64));
+    look_after(r, b, swing_of(r, k, b.swings(), blows, t, |t| b.at(t)), t)
+}
+/// `last`: its last blow.
+fn look_after(r: &Replay, b: &UnitBody, last: Option<Blow>, t: f64) -> Option<f64> {
     let way = b.way(t);
-    let last = swing(r, k, b.swings(), t, |t| b.at(t));
     if let Some(x) = last.filter(|x| t < x.went || way.is_none_or(|w| w.1 <= x.went)) {
         let (at, to) = (b.at(x.went.min(t)), r.place_of(x.target, x.went.min(t)));
         if let Some(to) = to.filter(|p| far(at, *p) > 1.) {
@@ -179,6 +283,7 @@ const NO_BODY: [&str; 4] = ["sru_crabward", "hexgate_exit", "sruap_mapprop", "az
 
 pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
     let ms = t.max(0.) as Ms;
+    let champions = Champions::default();
     for b in r.unit_bodies(t) {
         let u = b.u;
         if let Some(v) = o.view.filter(|v| *v != u.team) {
@@ -189,7 +294,7 @@ pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
             }
         }
         let name = name(u);
-        if name.is_empty() || NO_BODY.contains(&name.as_str()) || helper(r, &name) {
+        if name.is_empty() || NO_BODY.contains(&&*name) || helper(r, &name) {
             continue;
         }
         let file = if name == CLONE { crate::champion::model(o, CLONE, worn(r, u)) } else { model(o, &name) };
@@ -200,24 +305,28 @@ pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
         if dead.is_some_and(|d| d >= stays) {
             continue;
         }
-        let now = doing(r, &b, &k, t);
+        let near = k.sleeps().then_some(&champions);
+        let (gaits, blows) = (Gaits::default(), Blows::default());
+        let now = state(r, &b, &k, (&gaits, &blows), near, t);
         let turn = {
             // turned at its speed since a little while ago
             let from = t - 1000. * 180. / crate::TURN;
-            let now = look(r, &b, &k, t);
-            let was = if from > u.born as f64 { look(r, &b, &k, from) } else { None };
+            let now = if dead.is_some() { look(r, &b, &k, &blows, t) } else { look_after(r, &b, now.blow, t) };
+            // (one that stands and never struck looks where it did)
+            let still = b.swings().is_empty() && dead.is_none() && !b.turned(from, t) && b.walked(from).0 == b.walked(t).0;
+            let was = if from > u.born as f64 && !still { look(r, &b, &k, &blows, from) } else { None };
             match (was, now) {
                 (Some(a), Some(z)) if ((a - z + 180.).rem_euclid(360.) - 180.).abs() > 2. => {
                     const STEPS: usize = 6;
                     let step = (t - from) / STEPS as f64;
-                    (1..=STEPS).fold(a, |at, i| turned(at, look(r, &b, &k, from + step * i as f64).unwrap_or(at), step))
+                    (1..=STEPS).fold(a, |at, i| turned(at, look(r, &b, &k, &blows, from + step * i as f64).unwrap_or(at), step))
                 }
                 // (nobody said: to where the camera stands)
                 (_, z) => z.unwrap_or(180.),
             }
         };
-        let quick = matches!(now, Doing::Blow(_));
-        let state = |t: f64| (t >= u.born as f64).then(|| doing(r, &b, &k, t));
+        let long = |_: &State, s: &State| if matches!(s.doing, Doing::Blow(_)) { BLEND_QUICK } else { BLEND };
+        let before = |t: f64| (t >= u.born as f64).then(|| state(r, &b, &k, (&gaits, &blows), near, t));
         s.actors.push(Actor {
             id: u.id,
             model: file,
@@ -225,8 +334,8 @@ pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
             height: None,
             turn: (turn as f32).to_radians(),
             scale: 1.,
-            before: blended(t, if quick { BLEND_QUICK } else { BLEND }, &now, state, |d| act(&b, &k, d, t)),
-            now: act(&b, &k, &now, t),
+            before: if quiet(r, &b, &k, &gaits, near, &now, (t - BLEND, t)) { vec![] } else { blended(t, &now, long, before, |d| act(&b, &k, &gaits, d, t)) },
+            now: act(&b, &k, &gaits, &now, t),
             alpha: dead.map_or(1., |d| ((stays - d) / FADE).clamp(0., 1.)) as f32,
             tint: [1.; 3],
             outline: None,
@@ -263,7 +372,7 @@ pub fn buildings(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
             turn: thing.turn,
             scale: thing.scale,
             now,
-            before: None,
+            before: vec![],
             alpha: 1.,
             tint: [1.; 3],
             outline: None,

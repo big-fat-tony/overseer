@@ -71,11 +71,6 @@ impl Replay {
         let what: Vec<_> = not.iter().map(|x| x.0).collect();
         Some(format!("Nothing for {}: {}", self.name(me), what.join(", ")))
     }
-    /// Whose notes the coach's are, when somebody else is followed: they say "you" to that player and nobody else.
-    pub fn notes_of(&self, follow: Option<u8>) -> Option<(u8, String)> {
-        let of = self.meta()?.pov?;
-        follow.filter(|p| *p != of).map(|_| (of, self.name(of).into()))
-    }
     /// The same for the strip of when to go in: it is about a lane. Worked out and never clear is an empty strip: words would tell that from the start.
     pub fn no_strip(&self, me: u8) -> Option<String> {
         if !self.stretches(me).is_empty() || me % 5 != 1 && self.rest.has(me) {
@@ -108,19 +103,6 @@ mod tests {
         let mut r = Replay::default();
         r.push(&told.map_or(b.clone(), |t| with_told(b, &t))).unwrap();
         r
-    }
-    #[test]
-    fn the_coach_speaks_to_one_player() {
-        let with = |pov| {
-            let mut r = Replay::default();
-            let players = (0..10).map(|i| Player { name: format!("P{i}"), ..Default::default() }).collect();
-            r.push(&write(&Meta { end: 1000, players, pov, ..Default::default() }, &Tables::default(), None, None, &[])).unwrap();
-            r
-        };
-        let r = with(Some(3));
-        assert_eq!(r.notes_of(Some(4)), Some((3, "P3".into())));
-        assert_eq!((r.notes_of(Some(3)), r.notes_of(None)), (None, None), "his own, or nobody is followed");
-        assert_eq!(with(None).notes_of(Some(4)), None, "not known whose");
     }
     fn told() -> Told {
         let offers = Offers {

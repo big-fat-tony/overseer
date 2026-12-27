@@ -95,6 +95,7 @@ mod tests {
             scale: 1.5,
             self_light: 0.25,
             size: Size { radius: 65., tall: 180., bar_height: 100. },
+            found: Found::default(),
         }
     }
     #[test]

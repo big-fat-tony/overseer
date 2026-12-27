@@ -226,6 +226,17 @@ pub fn ranked(v: &[f32], rank: usize) -> Option<f32> {
     v.get(rank.max(1) - 1).or(v.last()).copied()
 }
 impl Timings {
+    /// Whether these are the numbers of a game of that patch.
+    pub fn are_of(&self, patch: &str) -> bool {
+        crate::short(&self.patch) == crate::short(patch)
+    }
+    /// For a game of another patch: how large a spell is and when it lands may have been different, so nothing of that is left. Which clip
+    /// belongs to a spell stays, for the models are this patch's too.
+    pub fn without_areas(&self) -> Timings {
+        let mut t = self.clone();
+        t.characters.iter_mut().flat_map(|c| &mut c.spells).for_each(|s| s.area = Area::default());
+        t
+    }
     pub fn of(&self, name: &str) -> Option<&Timing> {
         self.characters.binary_search_by(|c| c.name.as_str().cmp(name)).ok().map(|i| &self.characters[i])
     }
@@ -242,6 +253,18 @@ impl Timing {
     }
 }
 
+#[test]
+fn a_game_of_another_patch_gets_no_areas() {
+    let spell =
+        Spell { name: "q".into(), clip: "Spell1".into(), area: Area { kind: Kind::Line, range: vec![900.], ..Default::default() }, ..Default::default() };
+    let t = Timings { patch: "16.24.8469498".into(), characters: vec![Timing { name: "x".into(), spells: vec![spell], ..Default::default() }] };
+    assert!(t.are_of("16.24") && !t.are_of("16.22") && !t.are_of("16.2"));
+    let s = &t.without_areas().characters[0].spells[0];
+    assert_eq!((&s.area, s.clip.as_str()), (&Area::default(), "Spell1"));
+    assert_eq!((crate::timings_of("16.24.8469498"), crate::timings_of("16.22")), (format!("{}-16-24", crate::TIMINGS), format!("{}-16-22", crate::TIMINGS)));
+    // a server of packs may refuse other letters
+    assert!(crate::timings_of("16.22").bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+}
 #[test]
 fn the_version_before_is_read_too() {
     let far = Area { kind: Kind::Circle, range: vec![500.], ahead: 100., course: Course::Trap, ..Default::default() };

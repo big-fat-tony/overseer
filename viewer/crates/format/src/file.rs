@@ -1,6 +1,7 @@
 //! The container: a head, then sections that can be read one by one while the rest is still on its way.
 use crate::bounce::Bounces;
 use crate::fight::*;
+use crate::spoken::Spoken;
 use crate::told::Told;
 use crate::types::*;
 use serde::{de::DeserializeOwned, Serialize};
@@ -26,9 +27,10 @@ const RANGES: u8 = 11;
 const SOLDIERS: u8 = 12;
 const TOLD: u8 = 13;
 const REST: u8 = 14;
+const SPOKEN: u8 = 15;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Section { Meta(Meta), Tables(Tables), Segment(Segment), Coach(Coach), Shown(Shown), Helpers(Helpers), Followed(Followed), Bounces(Bounces), Fights(Fights), Ranges(Ranges), Soldiers(Soldiers), Told(Told), Rest(Rest) }
+pub enum Section { Meta(Meta), Tables(Tables), Segment(Segment), Coach(Coach), Shown(Shown), Helpers(Helpers), Followed(Followed), Bounces(Bounces), Fights(Fights), Ranges(Ranges), Soldiers(Soldiers), Told(Told), Rest(Rest), Spoken(Spoken) }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error { NotAReplay, Version(u16), Broken(String) }
@@ -108,6 +110,12 @@ pub fn with_rest(mut file: Vec<u8>, r: &Rest) -> Vec<u8> {
     file
 }
 
+/// `file` with the coach's words for all others at its end.
+pub fn with_spoken(mut file: Vec<u8>, s: &Spoken) -> Vec<u8> {
+    section(&mut file, SPOKEN, s);
+    file
+}
+
 /// `file` with what Azir's soldiers reach at its end.
 pub fn with_soldiers(mut file: Vec<u8>, s: &Soldiers) -> Vec<u8> {
     section(&mut file, SOLDIERS, s);
@@ -166,6 +174,7 @@ impl Reader {
                 RANGES => Some(Section::Ranges(open(kind, d, plain)?)),
                 TOLD => Some(Section::Told(open(kind, d, plain)?)),
                 REST => Some(Section::Rest(open(kind, d, plain)?)),
+                SPOKEN => Some(Section::Spoken(open(kind, d, plain)?)),
                 SOLDIERS => Some(Section::Soldiers(open(kind, d, plain)?)),
                 FIGHTS => Some(Section::Fights(open(kind, d, plain)?)),
                 BOUNCES => Some(Section::Bounces(open(kind, d, plain)?)),
@@ -193,7 +202,7 @@ fn open<T: DeserializeOwned>(kind: u8, d: &[u8], plain: usize) -> Result<T, Erro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Marks, Offer, Offers, Outcome, Places, Ricochet, Second, Steps, Ultimate, Went};
+    use crate::{Marks, Notes, Offer, Offers, Outcome, Places, Ricochet, Second, Steps, Ultimate, Went};
 
     fn game() -> (Meta, Tables, Coach, Vec<Segment>) {
         let meta = Meta {
@@ -315,6 +324,15 @@ mod tests {
         r.push(&with_told(write(&m, &t, None, None, &s), &v));
         all(&mut r, &mut got);
         assert_eq!(got.last(), Some(&Section::Told(v)));
+    }
+    #[test]
+    fn the_words_for_the_others_come_back() {
+        let (m, t, c, s) = game();
+        let v = Spoken { of: vec![Notes { player: 7, coach: c.clone(), why_not: "a".into() }, Notes::default()] };
+        let (mut r, mut got) = (Reader::default(), vec![]);
+        r.push(&with_spoken(write(&m, &t, Some(&c), None, &s), &v));
+        all(&mut r, &mut got);
+        assert_eq!((&got[2], got.last()), (&Section::Coach(c), Some(&Section::Spoken(v))));
     }
     #[test]
     fn soldiers_have_a_section_of_their_own() {

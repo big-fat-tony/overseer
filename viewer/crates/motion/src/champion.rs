@@ -1,14 +1,17 @@
 //! The ten champions.
-use crate::clips::{moment, Clips};
+use crate::clips::{moment, Clips, Gait, Gaits, Stand};
 use crate::{blended, mixed, turned, Options, BLEND, BLEND_QUICK};
 use ovr_player::format::{Attack, Cast, Ms, Team, PLACE_MS, PLAYERS, SLOT_OTHER};
 use ovr_player::{ChampionBody, Replay};
 use ovr_scene::stage::{Act, Actor, Stage};
+use std::rc::Rc;
 
 /// Slower than this is standing, in units a second.
 const WALKS: f64 = 40.;
 /// A dash belongs to the spell cast this many milliseconds before it.
 const LEAP: Ms = 700;
+/// No blow and no clip for one goes on for so many milliseconds.
+const OVER: Ms = 20_000;
 /// Champions with two sets of clips: (name, buff while it is in the shape its clips are named for without anything before them, what the names
 /// of the other set begin with).
 const SHAPES: [(&str, &str, &str); 1] = [("jayce", "jayceismelee", "ranged_")];
@@ -21,6 +24,8 @@ pub enum Doing<'a> {
     Held(Ms, bool),
     Dash(Ms),
     Cast(&'a Cast),
+    /// The spell goes on after its windup, with a clip of its own.
+    Channel(&'a Cast),
     Attack(&'a Attack),
     /// (since, a teleport)
     Recall(Ms, bool),
@@ -42,6 +47,7 @@ impl Doing<'_> {
             Doing::Respawn(t) => (7, *t),
             Doing::Run => (8, 0),
             Doing::Idle => (9, 0),
+            Doing::Channel(c) => (10, c.t),
         }
     }
 }
@@ -55,6 +61,8 @@ impl PartialEq for Doing<'_> {
 fn went(a: &Attack) -> Option<f64> {
     a.fired.or(a.hit).filter(|w| *w > a.t && a.stopped.is_none_or(|s| s >= *w)).map(|w| (w - a.t) as f64)
 }
+/// Who casts something that takes no time still stops for it: his places say so only after this many milliseconds.
+const SETTLES: f64 = 2. * PLACE_MS as f64;
 /// How much faster than drawn it attacks.
 fn attack_rate(b: &ChampionBody, k: &Clips, a: &Attack) -> f64 {
     let (Some(t), Some(s)) = (k.t, k.strike(false, 0)) else { return 1. };
@@ -91,17 +99,83 @@ fn channel(k: &Clips, c: &Cast) -> Option<f64> {
     (c.total as f64 > usual.max(c.windup as f64) + 100.).then_some(c.t as f64 + c.windup as f64 + c.total as f64 - usual)
 }
 
+/// The clip of a spell while it goes on: as the files say, or the one that is named as going on after its own ("Spell3_Cast", "Spell3_Loop").
+fn during(k: &Clips, c: &Cast) -> Option<String> {
+    let said = || k.t?.spell(&c.spell)?.during.clone().filter(|n| k.has(n));
+    let named = || {
+        let clip = cast_clip(k, c)?.to_lowercase();
+        let stem = ["_cast", "_in", "_start", "_windup", "_enter"].iter().find_map(|e| clip.strip_suffix(e)).unwrap_or(&clip);
+        Some(format!("{stem}_loop")).filter(|n| k.has(n))
+    };
+    said().or_else(named)
+}
+
+/// This many steps before and after one say how fast it usually goes there.
+const AROUND: i64 = 3;
+/// The usual one of a few speeds around the step `n` (a tenth of a second) of a walk: at a corner or as it begins a step is shorter.
+fn usual_speed(speed: impl Fn(i64) -> Option<f64>, n: i64) -> f64 {
+    let walks = |i: i64| speed(i).filter(|s| *s > WALKS);
+    let (mut v, mut many) = ([0.; 2 * AROUND as usize + 1], 0);
+    for s in (n - AROUND..=n).rev().map_while(walks).chain((n + 1..=n + AROUND).map_while(walks)) {
+        v[many] = s;
+        many += 1;
+    }
+    let v = &mut v[..many];
+    v.sort_unstable_by(f64::total_cmp);
+    v.get(v.len() / 2).copied().unwrap_or(0.)
+}
+fn step_speed(r: &Replay, h: u8, n: i64) -> Option<f64> {
+    r.step_speed(h, u32::try_from(n).ok()?)
+}
+/// One walk without a stop.
+struct Walk {
+    /// The number of its first step.
+    first: i64,
+    /// Rounds of its clip until each step, and until the end of the last. They take it differently far at different speeds, so they are counted
+    /// step by step: where one clip becomes another both are then at the same foot.
+    rounds: Vec<f64>,
+}
+impl Walk {
+    /// The one at `t`, or that ended a moment before: its steps still fade out.
+    fn new(r: &Replay, h: u8, k: &Clips, gaits: &Gaits, t: f64) -> Walk {
+        let walks = |n: i64| step_speed(r, h, n).is_some_and(|s| s > WALKS);
+        let at = (t / PLACE_MS as f64) as i64;
+        let last = (at - 2..=at).rev().find(|n| walks(*n));
+        let first = last.and_then(|l| (0..=l).rev().take_while(|n| walks(*n)).last());
+        let (Some(first), Some(last)) = (first, last) else { return Walk { first: 0, rounds: vec![] } };
+        let speeds: Vec<Option<f64>> = (first..=last + AROUND).map(|n| step_speed(r, h, n)).collect();
+        // (the same few speeds all the time)
+        let mut known: Vec<(i64, u32, Rc<Gait>)> = vec![];
+        let (mut sum, mut rounds) = (0., vec![0.]);
+        for n in first..=last {
+            let speed = |i: i64| *speeds.get(usize::try_from(i - first).ok()?)?;
+            let usual = usual_speed(speed, n);
+            let (of, round) = (usual as i64, sum as u32);
+            let same = known.iter().rev().find(|x| x.0 == of && (x.1 == round || !x.2.anew())).map(|x| x.2.far());
+            let far = same.unwrap_or_else(|| {
+                let g = gaits.of(k, usual, h as u32, round);
+                known.push((of, round, g.clone()));
+                g.far()
+            });
+            sum += speed(n).unwrap_or(0.) * PLACE_MS as f64 / 1000. / far;
+            rounds.push(sum);
+        }
+        Walk { first, rounds }
+    }
+    fn at(&self, t: f64) -> f64 {
+        let s = (t / PLACE_MS as f64 - self.first as f64).max(0.);
+        let of = |i: usize| self.rounds.get(i).or(self.rounds.last()).copied().unwrap_or(0.);
+        of(s as usize) + s.fract() * (of(s as usize + 1) - of(s as usize))
+    }
+}
+
 pub(crate) fn model(o: &Options, name: &str, skin: u16) -> String {
     o.index.champion(name, skin as u32).map_or_else(|| format!("champion/{name}_{skin}"), String::from)
 }
 
 fn clips<'a>(o: &Options<'a>, name: &str, file: &str, b: &ChampionBody, t: f64) -> Clips<'a> {
     let shape = SHAPES.iter().find(|s| s.0 == name).filter(|s| !b.c.forms.iter().any(|f| f.2 == s.1 && f.0 as f64 <= t && t < f.1 as f64));
-    Clips {
-        t: o.timings.of(name),
-        model: (o.model)(file),
-        shape: shape.map_or("", |s| s.2),
-    }
+    Clips { t: o.timings.of(name), model: (o.model)(file), shape: shape.map_or("", |s| s.2) }
 }
 
 pub fn doing<'a>(b: &ChampionBody<'a>, k: &Clips, t: f64) -> Doing<'a> {
@@ -128,32 +202,39 @@ pub fn doing<'a>(b: &ChampionBody<'a>, k: &Clips, t: f64) -> Doing<'a> {
             best = Some((binds, since, d));
         }
     };
-    for a in b.c.attacks.iter().filter(|a| a.t <= ms) {
+    for a in b.c.attacks.iter().filter(|a| a.t <= ms && ms < a.t + OVER) {
         let (at, w) = (t - a.t as f64, went(a));
         if w.is_none() && a.stopped.is_some_and(|s| s <= ms) {
             continue;
         }
         let rate = attack_rate(b, k, a);
-        let s = k.strike(false, 0);
-        let windup = w.unwrap_or(s.map_or(300., |s| s.cast as f64 * 1000. / rate));
-        let long = k.seconds(drawn(k, b.player, a).0).unwrap_or(1.) * 1000. / rate;
+        let windup = w.unwrap_or_else(|| k.strike(false, 0).map_or(300., |s| s.cast as f64 * 1000. / rate));
+        // (its clip is looked for only where it matters: most attacks are long over)
+        let lasts = || at < k.seconds(drawn(k, b.player, a).0).unwrap_or(1.) * 1000. / rate;
         // (some attacks leap at their target)
-        let leaps = dash.is_some_and(|d| a.t <= d.0 + PLACE_MS && a.t + LEAP >= d.0) && at < long;
-        if at < windup || leaps || (!walks && dash.is_none() && at < long) {
+        let leaps = dash.is_some_and(|d| a.t <= d.0 + PLACE_MS && a.t + LEAP >= d.0) && lasts();
+        // (who walked away after the blow does not go on with it when he stops)
+        if at < windup || leaps || (!walks && dash.is_none() && !b.stepped(a.t as f64 + windup, t, WALKS) && lasts()) {
             take(at < windup || leaps, a.t, Doing::Attack(a));
         }
     }
     for c in b.casts().filter(|c| c.t <= ms && c.slot < SLOT_OTHER) {
         let at = t - c.t as f64;
+        let leaps = dash.is_some_and(|d| c.t <= d.1 && c.t + LEAP >= d.0);
+        // long over, and it has moved since: no need to look for its clip
+        if at > c.windup as f64 + c.total as f64 && !leaps && (walks || dash.is_some() || b.stepped(c.t as f64 + (c.windup as f64).max(SETTLES), t, WALKS)) {
+            continue;
+        }
         if c.until.is_some_and(|u| u <= ms && (c.stopped || channel(k, c).is_some())) {
             continue;
         }
         let Some(clip) = cast_clip(k, c) else { continue };
         let (w, _, rate) = cast_times(k, c);
-        let leaps = dash.is_some_and(|d| c.t <= d.1 && c.t + LEAP >= d.0);
         let binds = at < w || leaps || channel(k, c).is_some_and(|e| t < e);
-        if binds || (!walks && dash.is_none() && at < k.seconds(&clip).unwrap_or(0.8) * 1000. / rate) {
-            take(binds, c.t, Doing::Cast(c));
+        let goes_on = || at < k.seconds(&clip).unwrap_or(0.8) * 1000. / rate && !b.stepped(c.t as f64 + w.max(SETTLES), t, WALKS);
+        if binds || (!walks && dash.is_none() && goes_on()) {
+            let on = at > w && channel(k, c).is_some() && during(k, c).is_some();
+            take(binds, c.t, if on { Doing::Channel(c) } else { Doing::Cast(c) });
         }
     }
     match (best, dash) {
@@ -178,14 +259,58 @@ pub fn doing<'a>(b: &ChampionBody<'a>, k: &Clips, t: f64) -> Doing<'a> {
     Doing::Idle
 }
 
-/// The clip for `d`, `t` milliseconds into the game, and what the body does where that clip leaves it alone.
-pub fn act(b: &ChampionBody, k: &Clips, d: &Doing, t: f64) -> Act {
-    let a = alone(b, k, d, t);
-    if matches!(d, Doing::Dead(_) | Doing::Run | Doing::Idle) {
-        return a;
+/// What a champion does, and how its legs go if it walks or stands, or if they do so under a clip for the rest of the body.
+#[derive(Clone)]
+struct State<'a> {
+    doing: Doing<'a>,
+    legs: Legs,
+}
+#[derive(Clone)]
+enum Legs {
+    /// The clip has them.
+    Taken,
+    Walk(Rc<Gait>),
+    Stand(Stand),
+}
+impl PartialEq for State<'_> {
+    fn eq(&self, o: &Self) -> bool {
+        self.doing == o.doing
+            && match (&self.legs, &o.legs) {
+                (Legs::Taken, Legs::Taken) => true,
+                (Legs::Walk(a), Legs::Walk(b)) => a.clip() == b.clip(),
+                (Legs::Stand(a), Legs::Stand(b)) => a == b,
+                _ => false,
+            }
     }
-    let goes = if b.walked(t).1 > WALKS { Doing::Run } else { Doing::Idle };
-    Act { under: Some(Box::new(alone(b, k, &goes, t))), ..a }
+}
+fn state<'a>(r: &'a Replay, h: u8, k: &Clips, gaits: &Gaits, walk: &Walk, t: f64) -> Option<State<'a>> {
+    let b = r.champion_body(h, t)?;
+    let doing = doing(&b, k, t);
+    let walks = match doing {
+        Doing::Run => Some(true),
+        Doing::Idle => Some(false),
+        Doing::Dead(_) => None,
+        _ => k.leaves_some(&alone(&b, k, &doing, t)).then(|| b.walked(t).1 > WALKS),
+    };
+    let speed = || usual_speed(|n| step_speed(r, h, n), (t / PLACE_MS as f64) as i64);
+    let legs = match walks {
+        None => Legs::Taken,
+        Some(true) => Legs::Walk(gaits.of(k, speed(), h as u32, walk.at(t) as u32)),
+        Some(false) => Legs::Stand(k.stands(t, h as u32, None)),
+    };
+    Some(State { doing, legs })
+}
+/// The clip for `s`, `t` milliseconds into the game, and what the body does where that clip leaves it alone.
+fn act(b: &ChampionBody, k: &Clips, s: &State, walk: &Walk, t: f64) -> Act {
+    let legs = match &s.legs {
+        Legs::Taken => None,
+        Legs::Walk(g) => Some(g.act(walk.at(t))),
+        Legs::Stand(x) => Some(x.act(t)),
+    };
+    match (s.doing, legs) {
+        (Doing::Run | Doing::Idle, Some(legs)) => legs,
+        (_, legs) => Act { under: legs.map(Box::new), ..alone(b, k, &s.doing, t) },
+    }
 }
 fn alone(b: &ChampionBody, k: &Clips, d: &Doing, t: f64) -> Act {
     let since = |a: &Ms| t - *a as f64;
@@ -197,12 +322,9 @@ fn alone(b: &ChampionBody, k: &Clips, d: &Doing, t: f64) -> Act {
         Doing::Cast(c) => {
             let clip = cast_clip(k, c).unwrap_or_default();
             let (w, cast, rate) = cast_times(k, c);
-            let during = k.t.and_then(|t| t.spell(&c.spell)).and_then(|s| s.during.as_deref()).filter(|_| since(&c.t) > w && channel(k, c).is_some());
-            if let Some(during) = during.filter(|n| k.has(n)) {
-                return Act { loops: true, ..k.once(&[during], since(&c.t) - w) };
-            }
             Act { t: moment(since(&c.t), w, cast, rate) as f32, loops: channel(k, c).is_some(), ..k.once(&[clip.as_str(), "Idle1"], 0.) }
         }
+        Doing::Channel(c) => Act { loops: true, ..k.once(&[during(k, c).as_deref().unwrap_or("Idle1"), "Idle1"], since(&c.t) - c.windup as f64) },
         Doing::Attack(a) => {
             let rate = attack_rate(b, k, a);
             let (clip, cast) = drawn(k, b.player, a);
@@ -213,11 +335,8 @@ fn alone(b: &ChampionBody, k: &Clips, d: &Doing, t: f64) -> Act {
         Doing::Recall(a, true) => Act { loops: true, ..k.once(&["Channel", "Recall", "Idle1"], since(a)) },
         Doing::Arrive(a) => k.once(&["Recall_Winddown", "Idle1"], since(a)),
         Doing::Respawn(a) => k.once(&["Respawn", "Idle1"], since(a)),
-        Doing::Run => {
-            let (walked, speed) = b.walked(t);
-            k.run(walked, speed)
-        }
-        Doing::Idle => k.idle(t, b.player as u32),
+        // (`act` knows how it walks)
+        Doing::Run | Doing::Idle => k.idle(t, b.player as u32),
     }
 }
 
@@ -244,7 +363,8 @@ pub fn champions(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
         let mine = if h < 5 { Team::Blue } else { Team::Red };
         let ms = t.max(0.) as Ms;
         let dead = b.dead.iter().any(|d| d.0 <= ms && d.1.is_none_or(|x| ms < x));
-        if o.view.is_some_and(|v| v != mine) && !dead && !b.c.seen.iter().any(|x| x.0 <= ms && ms < x.1) {
+        // (a body lies there only for those who saw the fall)
+        if o.view.is_some_and(|v| v != mine) && !(dead && r.fell_seen(h as u8, ms)) && !b.c.seen.iter().any(|x| x.0 <= ms && ms < x.1) {
             continue;
         }
         let name = p.champion.to_lowercase();
@@ -253,11 +373,18 @@ pub fn champions(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
         let frozen = b.c.frozen.iter().find(|f| f.0 <= ms && ms < f.1);
         let tc = frozen.map_or(t, |f| f.0 as f64);
         let k = clips(o, &name, &file, &b, tc);
-        let now = doing(&b, &k, tc);
-        let quick = matches!(now, Doing::Attack(_) | Doing::Cast(_));
-        let state = |t: f64| Some(doing(&r.champion_body(h as u8, t)?, &k, t));
+        let gaits = Gaits::default();
+        let walk = Walk::new(r, h as u8, &k, &gaits, tc);
+        let Some(now) = state(r, h as u8, &k, &gaits, &walk, tc) else { continue };
+        let long = |was: &State, s: &State| match (was.doing, s.doing) {
+            // (it is somewhere else now, not the body that lay there)
+            (Doing::Dead(_), _) | (_, Doing::Arrive(_)) => 1.,
+            (_, Doing::Attack(_) | Doing::Cast(_)) => BLEND_QUICK,
+            _ => BLEND,
+        };
+        let before = |t: f64| state(r, h as u8, &k, &gaits, &walk, t);
         // (a body stays where it fell; the replay's walking orders may go on)
-        let place = match now {
+        let place = match now.doing {
             Doing::Dead(d) => r.champion_body(h as u8, d as f64).and_then(|b| b.at(d as f64)),
             _ => None,
         };
@@ -270,8 +397,8 @@ pub fn champions(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
             height: None,
             turn: (turn(&b, tc) as f32).to_radians(),
             scale: 1.,
-            before: blended(tc, if quick { BLEND_QUICK } else { BLEND }, &now, state, |d| act(&b, &k, d, tc)),
-            now: act(&b, &k, &now, tc),
+            before: blended(tc, &now, long, before, |s| act(&b, &k, s, &walk, tc)),
+            now: act(&b, &k, &now, &walk, tc),
             alpha: if stealth { 0.45 } else { 1. },
             tint: if frozen.is_some() { [1., 0.85, 0.4] } else { [1.; 3] },
             outline: (o.follow == Some(h as u8)).then_some([1., 0.85, 0.4]),

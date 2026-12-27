@@ -29,8 +29,8 @@ pub fn team_colour(t: Team) -> &'static str {
     }
 }
 /// The player the coach speaks to is on the red side.
-pub fn coach_is_red(r: &Replay) -> bool {
-    r.meta().and_then(|m| m.pov).is_some_and(|p| player_team(p) == Team::Red)
+pub fn coach_is_red(r: &Replay, follow: Option<u8>) -> bool {
+    r.spoken_to(follow).is_some_and(|p| player_team(p) == Team::Red)
 }
 /// "Ours" and "theirs" of the coach as the blue and the red side: a team has its own colour, whoever is followed.
 pub fn by_side(t: Tone, red: bool) -> Tone {
@@ -54,6 +54,12 @@ pub enum Sight {
     #[default]
     All,
     Team(Team),
+}
+impl Sight {
+    /// None: everything is shown.
+    pub fn team(self) -> Option<Team> {
+        if let Sight::Team(t) = self { Some(t) } else { None }
+    }
 }
 
 /// Pictures by address; a repaint is asked for when one arrives.
@@ -164,8 +170,8 @@ pub struct View<'a> {
     pub sight: Sight,
     /// Corners of what the big picture shows, drawn on the small map.
     pub window: Option<[[f64; 2]; 4]>,
-    /// What the coach draws: only for the player it speaks to.
-    pub coach: bool,
+    /// Who is followed: the coach draws for them.
+    pub follow: Option<u8>,
 }
 
 impl Painter {
@@ -372,7 +378,7 @@ impl Painter {
                 if s > 0.07 {
                     self.bar([p[0], p[1] - r - 8.], (220. * s).clamp(24., 70.), 4., b.hp, x.hp_max, 0, colour)?;
                 }
-                let aim = b.target.and_then(|t| champions.iter().find(|c| c.player as Who == t && !c.dead));
+                let aim = b.target.and_then(|t| champions.iter().find(|c| c.player as Who == t && !c.dead && visible(v, c)));
                 if let Some(q) = aim.map(|c| v.camera.to_screen(c.at)) {
                     self.c.begin_path();
                     self.c.move_to(p[0], p[1]);
@@ -444,7 +450,9 @@ impl Painter {
         let s = v.camera.scale();
         for x in v.replay.shots(v.t) {
             let p = v.camera.to_screen(x.at);
-            if !self.on_screen(p, 20.) {
+            // (one from the dark would show where they stand)
+            let from = v.replay.champions(v.t).into_iter().find(|c| c.player == x.shot.by);
+            if !self.on_screen(p, 20.) || from.is_some_and(|c| !visible(v, &c)) {
                 continue;
             }
             let own = x.shot.slot < SLOT_OTHER;
@@ -576,8 +584,8 @@ impl Painter {
     /// What the coach draws.
     fn draws(&self, v: &View) -> Result<(), JsValue> {
         let s = v.camera.scale();
-        let red = coach_is_red(v.replay);
-        for d in v.replay.draws(v.t as Ms).filter(|_| v.coach) {
+        let red = coach_is_red(v.replay, v.follow);
+        for d in v.replay.draws(v.follow, v.t as Ms) {
             let (line, fill) = match by_side(d.tone, red) {
                 Tone::Go => ("#3ddc97", "rgba(61,220,151,0.14)"),
                 Tone::Danger => ("#ffb347", "rgba(255,179,71,0.2)"),
@@ -630,10 +638,7 @@ impl Painter {
 pub const SLOTS: [&str; 6] = ["Q", "W", "E", "R", "D", "F"];
 /// Champions the chosen team does not see are not there; its own always are.
 pub fn visible(v: &View, c: &ChampionNow) -> bool {
-    match v.sight {
-        Sight::All => true,
-        Sight::Team(t) => t == player_team(c.player) || c.seen_by_enemy || c.dead,
-    }
+    v.replay.seen_by(v.sight.team(), c, v.t as Ms)
 }
 fn order(k: UnitKind) -> u8 {
     use UnitKind::*;

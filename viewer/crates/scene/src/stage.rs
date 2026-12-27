@@ -29,8 +29,8 @@ pub struct Actor {
     pub turn: f32,
     pub scale: f32,
     pub now: Act,
-    /// What it did before, and how much of `now` has taken over (0-1).
-    pub before: Option<(Act, f32)>,
+    /// What still fades out, the oldest first, and how much of what came after it has taken over (0-1).
+    pub before: Vec<(Act, f32)>,
     /// 0-1; under 1 also for one that fades away.
     pub alpha: f32,
     /// Multiplied into its colours.

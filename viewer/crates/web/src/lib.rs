@@ -173,7 +173,7 @@ impl App {
             }
             Ask::Seek(t) => self.seek(t),
             Ask::Note(i) => {
-                if let Some(t) = self.replay.coach().moments.get(i).map(|m| m.t as f64) {
+                if let Some(t) = self.replay.coach(self.panel.speaks_to()).moments.get(i).map(|m| m.t as f64) {
                     self.panel.picked = Some(i);
                     self.seek(t)
                 }
@@ -315,7 +315,7 @@ impl App {
                     self.out.push(("event", object(&[("time", at.into()), ("kind", kind.into()), ("text", words.into())])));
                 }
                 // (once its story is over, as in the list: the name says how it went)
-                for m in self.replay.coach().moments.iter().filter(|m| (m.t1 as f64) > self.told && m.t1 as f64 <= t) {
+                for m in self.replay.coach(self.following()).moments.iter().filter(|m| (m.t1 as f64) > self.told && m.t1 as f64 <= t) {
                     self.out.push(("event", object(&[("time", (m.t as f64 / 1000.).into()), ("kind", "coach".into()), ("text", m.name.as_str().into()), ("tool", m.tool.as_str().into())])));
                 }
             }
@@ -325,7 +325,7 @@ impl App {
         self.say_what_comes();
         if self.words.0 && (now - self.words.1 >= WORDS_MS || !self.clock.playing()) {
             self.words = (false, now);
-            self.panel.update(&self.replay, t as u32, self.jumped as u32, self.following(), &self.icons, &self.book);
+            self.panel.update(&self.replay, t as u32, self.jumped as u32, self.following(), self.sight.team(), &self.icons, &self.book);
             self.panel.choices(self.clock.speed(), self.sight, self.following(), [self.gold, self.damage]);
             self.fixed = self.panel.rooms();
             self.look();
@@ -357,7 +357,8 @@ impl App {
     fn paint(&mut self) {
         let t = self.clock.t();
         if let Some(p) = self.following() {
-            if let Some(c) = self.replay.champions(t).iter().find(|c| c.player == p) {
+            // (it waits where they went out of sight)
+            if let Some(c) = self.replay.champions(t).iter().find(|c| c.player == p && self.replay.seen_by(self.sight.team(), c, t as Ms)) {
                 self.camera.look_at(c.at);
                 self.camera3.look_at(c.at.map(|v| v as f32));
             }
@@ -396,7 +397,7 @@ impl App {
         }
     }
     fn view(&self) -> View<'_> {
-        View { replay: &self.replay, t: self.clock.t(), camera: &self.camera, sight: self.sight, window: None, coach: self.replay.notes_of(self.following()).is_none() }
+        View { replay: &self.replay, t: self.clock.t(), camera: &self.camera, sight: self.sight, window: None, follow: self.following() }
     }
     /// The pointer went from one pixel to another with the map in its hand.
     fn pull(&mut self, from: [f64; 2], to: [f64; 2]) {
@@ -481,7 +482,7 @@ impl App {
     fn look(&mut self) {
         let held = self.drag.is_some_and(|d| d.3 >= 1e9) || self.on_mini.is_some();
         let at = self.pointer.as_ref().filter(|_| !held && self.filled);
-        let told = at.and_then(|(at, e)| tip::tell(&self.over(*at, e)?, &self.replay, self.clock.t(), &self.book));
+        let told = at.and_then(|(at, e)| tip::tell(&self.over(*at, e)?, &self.replay, self.clock.t(), self.sight.team(), &self.book));
         let at = at.map_or([0.; 2], |x| x.0);
         self.tip.show(told, at, self.panel.root(), self.replay.meta());
     }

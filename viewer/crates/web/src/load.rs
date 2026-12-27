@@ -184,6 +184,13 @@ impl Pack {
         }
         (Timings::default(), why)
     }
+    /// Those of the patch of an older game.
+    pub async fn timings_of(self, patch: &str) -> Result<Timings, String> {
+        let url = format!("{}/{}.ova", self.0.borrow().address, ovr_scene::timings_of(patch));
+        let mut t = Timings::read(&fetch(&url).await?)?;
+        t.characters.sort_by(|a, b| a.name.cmp(&b.name));
+        if t.are_of(patch) { Ok(t) } else { Err(format!("it is of patch {}", t.patch)) }
+    }
     /// The ground, with small pictures if the pack has it so; else all of it at once, as older packs do.
     pub async fn land(self) -> Result<Land, String> {
         for name in [LAND, "terrain"] {

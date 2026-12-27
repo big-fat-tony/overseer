@@ -99,7 +99,8 @@ pub struct Replay {
     reader: Reader,
     meta: Option<Meta>,
     pub(crate) tables: Option<TableRows>,
-    coach: Coach,
+    pub(crate) coach: Coach,
+    pub(crate) spoken: Spoken,
     shown: Option<Shown>,
     helpers: Option<Helpers>,
     fights: Option<Fights>,
@@ -130,12 +131,16 @@ impl Replay {
                         t,
                     })
                 }
-                Section::Coach(c) => self.coach = c,
+                Section::Coach(c) => self.coach = crate::notes::set_right(c),
                 Section::Shown(s) => self.shown = Some(s),
                 Section::Helpers(h) => self.helpers = Some(h),
                 Section::Fights(f) => self.fights = Some(f),
                 Section::Followed(f) => self.followed.put(f),
                 Section::Rest(x) => self.rest = x.into(),
+                Section::Spoken(mut x) => {
+                    x.of.iter_mut().for_each(|n| n.coach = crate::notes::set_right(std::mem::take(&mut n.coach)));
+                    self.spoken = x;
+                }
                 Section::Told(x) => self.told = Some(x),
                 Section::Ranges(r) => self.ranges = Some(r.into()),
                 Section::Soldiers(s) => self.soldiers = Some(s),
@@ -166,15 +171,21 @@ impl Replay {
     pub fn meta(&self) -> Option<&Meta> {
         self.meta.as_ref()
     }
-    /// Whether the decoder could not read this table (or a part of it).
+    /// Whether the decoder could not read this table, or a part of it that matters: which items somebody has is known without how many of each.
     pub fn lacks(&self, table: &str) -> bool {
-        self.meta.as_ref().is_some_and(|m| m.missing.iter().any(|x| x.what.split(':').next() == Some(table)))
+        let is = |what: &str| match what.split_once(':') {
+            Some((name, parts)) => name == table && parts.trim() != "count",
+            None => what == table,
+        };
+        self.meta.as_ref().is_some_and(|m| m.missing.iter().any(|x| is(&x.what)))
+    }
+    /// Whether it could not read this one part of a table.
+    pub fn lacks_part(&self, table: &str, part: &str) -> bool {
+        let is = |what: &str| what.split_once(':').is_some_and(|(name, parts)| name == table && parts.split(',').any(|p| p.trim() == part));
+        self.meta.as_ref().is_some_and(|m| m.missing.iter().any(|x| is(&x.what)))
     }
     pub fn tables(&self) -> Option<&Tables> {
         self.tables.as_ref().map(|t| &t.t)
-    }
-    pub fn coach(&self) -> &Coach {
-        &self.coach
     }
     /// What was worked out beforehand for the helpers; None: nothing, or it has not arrived.
     pub fn helpers(&self) -> Option<&Helpers> {
@@ -314,16 +325,15 @@ impl Replay {
     pub fn score(&self, h: u8, t: Ms) -> Score {
         let Some(x) = &self.tables else { return Score::default() };
         let Some(p) = x.t.players.get(h as usize) else { return Score::default() };
-        let mut s = Score { gold: held(&x.gold[h as usize], t), level: self.level(h as usize, t), ..Default::default() };
+        let mut s = Score { assists: (!self.lacks_part("deaths", "assists")).then_some(0), gold: held(&x.gold[h as usize], t), level: self.level(h as usize, t), ..Default::default() };
         for e in x.t.events.iter().take_while(|e| e.t <= t) {
             if let What::Kill { victim, killer, assists } = &e.what {
                 s.kills += (*killer == Some(h)) as u32;
                 s.deaths += (*victim == h) as u32;
-                s.assists += assists.contains(&h) as u32;
+                s.assists = s.assists.map(|n| n + assists.contains(&h) as u32);
             }
         }
-        let camps: u32 = p.monsters.iter().take_while(|m| m.0 <= t).map(|m| m.1 as u32).sum();
-        s.cs = p.minions.partition_point(|m| *m <= t) as u32 + camps / 100;
+        s.cs = p.minions.partition_point(|m| *m <= t) as u32 + crate::camps(&p.monsters, t);
         for (_, slot, item, _) in p.items.iter().take_while(|i| i.0 <= t) {
             if let Some(i) = s.items.get_mut(*slot as usize) {
                 *i = *item;
@@ -388,7 +398,6 @@ impl Replay {
     pub fn bounty(&self, victim: u8, t: Ms) -> Option<u16> {
         self.shown.as_ref()?.bounties.iter().find(|b| b.1 == victim && b.0.abs_diff(t) <= SAME_MS).map(|b| b.2)
     }
-    /// What the coach says to do now.
     /// Camps that are gone, and when each comes back.
     pub fn gone(&self, t: Ms) -> impl Iterator<Item = (&Camp, Ms)> {
         self.shown().into_iter().flat_map(|s| &s.camps).filter(move |c| c.cleared.is_some_and(|x| x <= t)).filter_map(move |c| Some((c, c.next.filter(|n| *n > t)?)))
@@ -396,14 +405,6 @@ impl Replay {
     /// What `h` carries from monsters, and how long it still lasts.
     pub fn boons(&self, h: u8, t: Ms) -> impl Iterator<Item = (Boon, Ms)> + '_ {
         self.shown().into_iter().flat_map(|s| &s.boons).filter(move |b| b.3 == h && b.0 <= t && t < b.1).map(move |b| (b.4, b.2.saturating_sub(t)))
-    }
-    pub fn advice(&self, t: Ms) -> Option<&Advice> {
-        self.coach.plan.iter().find(|a| a.t <= t && t < a.t1)
-    }
-    /// Without the skill shots where the helpers have them.
-    pub fn draws(&self, t: Ms) -> impl Iterator<Item = &Draw> {
-        let twice = self.helpers.is_some();
-        self.coach.draws.iter().filter(move |d| d.t <= t && t < d.t1 && !(twice && crate::dodge::drawn_twice(d)))
     }
 }
 
@@ -613,10 +614,13 @@ mod tests {
         assert_eq!((s.cs, s.items[0], s.items[6], s.deaths), (4, None, Some(3340), 0));
         assert_eq!((r.score(0, 8).items[0], r.score(0, 20).cs, r.score(0, 100).ready_at[0], r.score(0, 99).ready_at[0]), (Some(1055), 6, Some(8100), None));
         let k = r.score(1, 31_000);
-        assert_eq!((k.kills, k.assists, k.gold), (1, 1, None));
+        assert_eq!((k.kills, k.assists, k.gold, k.kda()), (1, Some(1), None, "1/0/1".to_string()));
+        let mut old = open();
+        old.meta.as_mut().unwrap().missing.push(ovr_format::Missing { what: "deaths: spell, assists".into(), why: "".into() });
+        assert_eq!(old.score(1, 31_000).kda(), "1/0/?", "nobody is told to have helped in none");
         let b = |t| r.buildings(t).map(|b| (b.standing, b.target)).next().unwrap();
         assert_eq!([b(55), b(99), b(100), b(300)], [(true, Some(3)), (true, None), (false, None), (true, None)]);
-        assert!(r.advice(9).is_none() && r.advice(10).is_some() && r.advice(20).is_none());
+        assert!(r.advice(None, 9).is_none() && r.advice(None, 10).is_some() && r.advice(None, 20).is_none());
     }
     #[test]
     fn what_the_game_shows() {

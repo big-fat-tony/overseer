@@ -139,6 +139,8 @@ impl Place {
 fn after([ax, ay, az, aw]: [f32; 4], [bx, by, bz, bw]: [f32; 4]) -> [f32; 4] {
     [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz]
 }
+/// Seconds at the end of a loop in which it finds back to its start.
+const CLOSES: f32 = 0.2;
 impl Animation {
     pub fn seconds(&self) -> f32 {
         if self.rate > 0. {
@@ -148,6 +150,7 @@ impl Animation {
         }
     }
     /// Puts the moment `t` (seconds) into `pose`; bones without a track stay as they are. A loop comes back to its start, else the last frame stays.
+    /// What a loop's last frame lacks to its first is made up over the end of it: many were not drawn to go round.
     pub fn pose(&self, t: f32, loops: bool, pose: &mut [Place]) {
         let last = self.frames.saturating_sub(1) as f32;
         let mut f = (t * self.rate).max(0.);
@@ -155,18 +158,28 @@ impl Animation {
         let (i, k) = (f as usize, f.fract());
         let of = |n: usize| (i.min(n - 1), (i + 1).min(n - 1));
         let quat = |q: [i16; 4]| q.map(|x| x as f32 / 32767.);
+        // how much of it at this moment
+        let long = (CLOSES * self.rate).min(last / 2.);
+        let close = if loops && last > 0. { ((f - (last - long)) / long).clamp(0., 1.) } else { 0. };
+        let close = close * close * (3. - 2. * close);
         for tr in &self.tracks {
             let Some(p) = pose.get_mut(tr.bone as usize) else { continue };
             if !tr.turn.is_empty() {
                 let (a, b) = of(tr.turn.len());
                 let from = Place { turn: quat(tr.turn[a]), ..*p };
-                let now = from.towards(&Place { turn: quat(tr.turn[b]), ..*p }, k).turn;
+                let mut now = from.towards(&Place { turn: quat(tr.turn[b]), ..*p }, k).turn;
+                if close > 0. && tr.turn.len() > 1 {
+                    let [x, y, z, w] = quat(tr.turn[tr.turn.len() - 1]);
+                    let lacks = after([-x, -y, -z, w], quat(tr.turn[0]));
+                    now = after(now, Place::default().towards(&Place { turn: lacks, ..Default::default() }, close).turn);
+                }
                 p.turn = if self.adds { after(p.turn, now) } else { now };
             }
             for (i, (list, to)) in [(&tr.at, &mut p.at), (&tr.scale, &mut p.scale)].into_iter().enumerate() {
                 if !list.is_empty() {
                     let (a, b) = of(list.len());
-                    let now: [f32; 3] = std::array::from_fn(|c| list[a][c] + (list[b][c] - list[a][c]) * k);
+                    let lacks = |c: usize| close * (list[0][c] - list[list.len() - 1][c]);
+                    let now: [f32; 3] = std::array::from_fn(|c| list[a][c] + (list[b][c] - list[a][c]) * k + lacks(c));
                     *to = std::array::from_fn(|c| match (self.adds, i) {
                         (false, _) => now[c],
                         (_, 0) => to[c] + now[c],
@@ -250,6 +263,20 @@ mod tests {
         assert_eq!((back.bone, &back.turn, &back.scale), (3, &t.turn, &t.scale));
         assert!(back.at.len() == 50 && back.at.iter().flatten().zip(at.iter().flatten()).all(|(a, b)| (a - b).abs() < 0.002));
         assert_eq!(postcard::from_bytes::<Track>(&postcard::to_allocvec(&Track::default()).unwrap()).unwrap(), Track::default());
+    }
+    #[test]
+    fn a_loop_finds_back_to_its_start() {
+        let h = (std::f32::consts::FRAC_1_SQRT_2 * 32767.) as i16;
+        let turn = vec![[0, 0, 0, 32767], [0, 0, 0, 32767], [0, h, 0, h], [0, h, 0, h]];
+        let tracks = vec![Track { bone: 0, at: vec![[0.; 3], [10., 0., 0.], [20., 0., 0.], [30., 0., 0.]], turn, scale: vec![] }];
+        let a = Animation { frames: 4, rate: 10., adds: false, tracks };
+        let at = |t: f32, loops: bool| {
+            let mut p = [Place::default()];
+            a.pose(t, loops, &mut p);
+            (p[0].at[0], p[0].turn[1])
+        };
+        assert!(at(0.2999, true).0 < 0.1 && at(0.2999, true).1.abs() < 0.01, "{:?}", at(0.2999, true));
+        assert!((at(0.1, true).0 - 10.).abs() < 1e-3 && (at(0.2999, false).0 - 29.99).abs() < 0.01);
     }
     #[test]
     fn between_frames_and_around() {

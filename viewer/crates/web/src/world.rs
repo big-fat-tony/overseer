@@ -69,11 +69,20 @@ fn own_thing(b: &Building, r: &Renderer) -> Option<Thing> {
     Some(Thing { model: own_building(b)?, name: String::new(), at: [x, r.ground(x, z), z], turn, scale: 1. })
 }
 
+/// For which patch, and the numbers or why there are none.
+type OfPatch = (String, Result<Timings, String>);
 pub struct World {
     pub canvas: HtmlCanvasElement,
     pub renderer: Renderer,
     pub index: Rc<Index>,
     timings: Timings,
+    /// Those of the installed game; `timings` are those of the replay's patch, if it is another.
+    installed: Timings,
+    /// `timings` are not those of the installed game.
+    another: bool,
+    /// The patch whose numbers are on their way, and what came.
+    patch: Option<String>,
+    numbers: Rc<RefCell<Option<OfPatch>>>,
     cover: Cover,
     /// What the ground's darkness was last worked out for: tenth of a second, team, how much of the game was there.
     dark: Option<(i64, Team, Ms)>,
@@ -140,7 +149,7 @@ impl World {
         timings.characters.sort_by(|a, b| a.name.cmp(&b.name));
         let renderer = card.await?;
         let index = there.as_ref().map_or_else(Rc::default, Pack::index);
-        let mut w = World { canvas, renderer, index, timings, own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), dark: None, things: vec![], unit_bars: RefCell::default(), places: Places::default(), loading: false, pack: there, only_webgl, fresh: true, failed: HashSet::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
+        let mut w = World { canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), dark: None, things: vec![], unit_bars: RefCell::default(), places: Places::default(), loading: false, pack: there, only_webgl, fresh: true, failed: HashSet::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
         let land = land.unwrap_or_else(|| Land { terrain: ovr_own::rift::terrain(), finer: vec![] });
         w.things = land.terrain.things.clone();
         w.cover = Cover::new(&land.terrain.ground);
@@ -165,6 +174,23 @@ impl World {
             self.things = r.tables().map_or(vec![], |t| t.buildings.iter().filter_map(|b| own_thing(b, &self.renderer)).collect());
         }
         let Some(p) = &self.pack else { return };
+        if let Some(m) = r.meta() {
+            if self.installed.are_of(&m.patch) {
+                // (asked so, for those without areas are of the installed patch too)
+                if std::mem::take(&mut self.another) {
+                    (self.timings, self.patch) = (self.installed.clone(), None);
+                }
+            } else if !self.timings.are_of(&m.patch) && self.patch.as_ref() != Some(&m.patch) {
+                self.another = true;
+                // until its own have arrived, and if there are none: better no areas than those of another patch (`helpers::told` says so)
+                (self.timings, self.patch) = (self.installed.without_areas(), Some(m.patch.clone()));
+                let (to, patch, p) = (self.numbers.clone(), m.patch.clone(), p.clone());
+                spawn_local(async move {
+                    let t = p.timings_of(&patch).await;
+                    *to.borrow_mut() = Some((patch, t));
+                });
+            }
+        }
         let mine = of_game(p, r);
         let keep = |n: &str| !n.starts_with("champion/") || mine.iter().any(|m| m == n);
         if !mine.is_empty() && self.renderer.models().filter(|n| n.starts_with("champion/")).count() > CHAMPIONS_KEPT {
@@ -176,6 +202,14 @@ impl World {
     fn tend(&mut self, camera: &Camera3) -> bool {
         let waiting = self.renderer.stats().waiting > 0;
         let Some(p) = &self.pack else { return waiting };
+        // (of another game, if the user has opened one meanwhile)
+        if let Some((patch, t)) = self.numbers.take().filter(|x| self.patch.as_ref() == Some(&x.0)) {
+            self.patch = None;
+            match t {
+                Ok(t) => self.timings = t,
+                Err(e) => self.lost.push(format!("{}: {e}", ovr_scene::timings_of(&patch))),
+            }
+        }
         let (began, mut sent) = (now(), 0);
         while let Some((rank, name, x)) = p.next() {
             // the first picture has everybody who is there by then; later ones go on moving
@@ -225,7 +259,7 @@ impl World {
         let lacking = self.renderer.lacking(camera.at);
         p.want_finer(&lacking, !camera.far_away());
         p.send();
-        waiting || p.busy()
+        waiting || p.busy() || self.patch.is_some()
     }
     pub fn eye(&self, c: &Camera3) -> Eye {
         // the ground around the middle, so that a step in it doesn't jerk the picture
@@ -244,7 +278,7 @@ impl World {
         self.darken(r, t, sight);
         self.time_units(r, t);
         let (renderer, own) = (&self.renderer, &self.own);
-        let view = if let Sight::Team(t) = sight { Some(t) } else { None };
+        let view = sight.team();
         let eye = self.eye(camera);
         let px = 2. * eye.distance as f64 * (eye.fov as f64 / 2.).tan() / size.1.max(1.);
         let at = Now { replay: r, t, me: numbers.me, on: numbers.helpers, px, timings: &self.timings };
@@ -262,9 +296,7 @@ impl World {
         let champions = r.champions(t);
         let busy = numbers.me.map_or(0., |me| busy(&champions, me));
         let mut ground = Ground::default();
-        // (what the coach draws is for the player it speaks to)
-        let coach = r.notes_of(numbers.me).is_none();
-        ground.at(Rank::Danger).extend(r.draws(t as Ms).filter(|_| coach).filter_map(|d| coach_shape(d, coach_is_red(r))));
+        ground.at(Rank::Danger).extend(r.draws(numbers.me, t as Ms).filter_map(|d| coach_shape(d, coach_is_red(r, numbers.me))));
         helpers::shapes(&at, &mut ground);
         let lens = self.renderer.view(&eye);
         let there = |[x, y]: [f32; 2]| {
@@ -286,7 +318,7 @@ impl World {
         self.renderer.draw(&stage, &eye);
         self.stage = stage;
         let desk = Desk::new([size.0, size.1], numbers.panels, busy);
-        self.bars(r, t, sight, &eye, &champions, painter, size, &desk, coach, camera.follow)?;
+        self.bars(r, t, sight, &eye, &champions, painter, size, &desk, numbers.me, camera.follow)?;
         self.numbers(r, t, &eye, &champions, painter, size, view, numbers, &desk);
         if eye.distance < 7000. {
             let (h, ratio) = (size.1, size.2);
@@ -384,7 +416,7 @@ impl World {
         self.renderer.set_vision(Some(&seen));
     }
     #[allow(clippy::too_many_arguments)]
-    fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), desk: &Desk, coach: bool, follow: Option<u8>) -> Result<(), JsValue> {
+    fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), desk: &Desk, me: Option<u8>, follow: Option<u8>) -> Result<(), JsValue> {
         let c = painter.ctx();
         c.set_transform(ratio, 0., 0., ratio, 0., 0.)?;
         c.clear_rect(0., 0., w, h);
@@ -465,8 +497,9 @@ impl World {
             list.push(Over { at, colour: if m.pov == Some(x.player) { YOU } else { team_colour(player_team(x.player)) }, hp: x.hp.zip(x.hp_max), before: before(r, x.player as Who, t), bar });
         }
         // whom a tower shoots at
+        let ms = t as Ms;
         for b in r.buildings(t as Ms).filter(|b| b.standing) {
-            let Some(x) = b.target.and_then(|t| champions.iter().find(|c| c.player as Who == t && !c.dead)) else { continue };
+            let Some(x) = b.target.and_then(|t| champions.iter().find(|c| c.player as Who == t && !c.dead && r.seen_by(sight.team(), c, ms))) else { continue };
             let [bx, bz] = b.building.at.map(f32::from);
             let [cx, cz] = x.at.map(|v| v as f32);
             let ends = [[bx, self.renderer.ground(bx, bz) + 480., bz], [cx, self.renderer.ground(cx, cz) + 90., cz]].map(|p| view.pixel(p.into()).map(|p| p.map(|v| v as f64 / ratio)));
@@ -488,7 +521,7 @@ impl World {
         let (covered, rooms) = over::paint(c, &list, k)?;
         self.covered.set(covered);
         desk.take(rooms);
-        for d in r.draws(t as Ms).filter(|d| coach && !d.text.is_empty()) {
+        for d in r.draws(me, t as Ms).filter(|d| !d.text.is_empty()) {
             let at = match d.shape {
                 Shape::Ring { at, r } => [at[0] as f32, at[1] as f32 - r as f32 - 60.],
                 _ => continue,
@@ -525,6 +558,10 @@ impl World {
                 Whose::All => theirs(hit.by) || theirs(hit.to),
             };
             if !wanted {
+                continue;
+            }
+            // (on one out of sight it would show where they went)
+            if team.is_some() && !self.stage.actors.iter().any(|a| a.id == hit.to) {
                 continue;
             }
             let at = if (hit.to as usize) < PLAYERS { of(hit.to).map(|c| (c.at, 190.)) } else { r.whereabouts(hit.to, t).map(|p| (p, 110.)) };

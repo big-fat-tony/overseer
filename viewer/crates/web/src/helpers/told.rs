@@ -15,6 +15,14 @@ pub const LIST: &[Helper] = &[Helper {
     on: false,
 }];
 
+/// The ground of spells is not drawn if the numbers at hand are those of another patch.
+fn other_patch(n: &Now) -> Option<String> {
+    let patch = &n.replay.meta()?.patch;
+    let t = n.timings;
+    (!t.patch.is_empty() && !t.are_of(patch))
+        .then(|| format!("No spell areas: this game is of patch {patch}, the numbers here are of {}", ovr_scene::short(&t.patch)))
+}
+
 pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     let Some(me) = n.me else { return Ok(()) };
     if n.on.on(ULTIMATE) {
@@ -35,8 +43,8 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
         return Ok(());
     }
     let (c, k) = (p.ctx, (p.desk.page[1] / 1080.).clamp(0.9, 1.5));
-    if let Some(says) = r.nothing_for(me, |id| n.on.on(id)) {
-        let Some(room) = p.desk.corner([width(c, &says, 12. * k) + 14., 20. * k]) else { return Ok(()) };
+    for says in [other_patch(n), r.nothing_for(me, |id| n.on.on(id))].into_iter().flatten() {
+        let Some(room) = p.desk.corner([width(c, &says, 12. * k) + 14., 20. * k]) else { break };
         c.save();
         c.set_fill_style_str("rgba(10,13,17,0.82)");
         c.fill_rect(room[0], room[1], room[2] - room[0], room[3] - room[1]);

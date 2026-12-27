@@ -27,7 +27,23 @@ struct Wish {
 
 impl Model {
     pub fn clip(&self, id: u32) -> Option<u32> {
-        self.clips.iter().position(|c| c.id == id).map(|i| i as u32)
+        // (the first, if two have the same)
+        let search = || self.clips.iter().position(|c| c.id == id).map(|i| i as u32);
+        let found = self.found.0.get_or_init(|| {
+            let mut v: Vec<(u32, u32)> = self.clips.iter().enumerate().map(|(i, c)| (c.id, i as u32)).collect();
+            v.sort_unstable();
+            v
+        });
+        // (clips that came or went since then)
+        if found.len() != self.clips.len() {
+            return search();
+        }
+        let i = found.get(found.partition_point(|f| f.0 < id)).filter(|f| f.0 == id)?.1;
+        if self.clips[i as usize].id == id {
+            Some(i)
+        } else {
+            search()
+        }
     }
     /// The first of these it has; else its idle, and then `true`: it is only standing in.
     pub fn choose(&self, names: &[u32]) -> Option<(u32, bool)> {
@@ -53,15 +69,17 @@ impl Model {
             }
             p
         };
-        let mut now = match &who.before {
-            Some((_, k)) if *k >= 1. => one(&who.now),
-            Some((before, k)) => {
-                let (b, mut n) = (one(before), one(&who.now));
-                n.pose.iter_mut().zip(&b.pose).for_each(|(n, b)| *n = b.towards(n, k.max(0.)));
-                n
+        let mut now = one(&who.now);
+        // (what has taken over wholly leaves nothing of what was before)
+        let left = &who.before[who.before.iter().rposition(|b| b.1 >= 1.).map_or(0, |i| i + 1)..];
+        if let Some(first) = left.first() {
+            let mut p = one(&first.0).pose;
+            for (i, (_, k)) in left.iter().enumerate() {
+                let next = left.get(i + 1).map(|n| one(&n.0).pose);
+                p.iter_mut().zip(next.as_ref().unwrap_or(&now.pose)).for_each(|(p, n)| *p = p.towards(n, k.max(0.)));
             }
-            None => one(&who.now),
-        };
+            now.pose = p;
+        }
         for (i, p) in self.parts.iter().enumerate() {
             let id = if who.parts.is_empty() { 0 } else { name_hash(&p.name) };
             if let Some((_, on)) = who.parts.iter().find(|(h, _)| *h == id) {
@@ -70,9 +88,91 @@ impl Model {
         }
         now
     }
+    /// Which of the clips it chooses from `clip` is at a speed, and whether the speed and the round had a say in it.
+    /// `round`: where none of several clips goes on by itself, it chooses again after each.
+    pub fn settled(&self, clip: u32, seed: u32, round: u32, speed: f32) -> (u32, bool, bool) {
+        let (mut at, mut by_speed, mut by_round) = (clip, false, false);
+        for _ in 0..DEEPEST {
+            let Some(c) = self.clips.get(at as usize).filter(|c| c.parts.is_empty()) else { break };
+            let next = match &c.play {
+                Play::ByValue { what, steps, clips } => {
+                    by_speed |= what == "MoveSpeed";
+                    by_value(what, *steps, clips, Some(speed))
+                }
+                Play::Choice(v) => {
+                    let anew = !self.goes_on(v);
+                    by_round |= anew;
+                    choice(v, seed ^ c.id ^ if anew { round.wrapping_mul(0x9e37_79b9) } else { 0 })
+                }
+                Play::Sequence(v) if v.len() == 1 => Some(v[0]),
+                _ => None,
+            };
+            let Some(next) = next else { break };
+            at = next;
+        }
+        (at, by_speed, by_round)
+    }
+    /// A camp that sleeps while nobody is near: the clip it takes with the nearest enemy this far away. None: it does not look at that.
+    pub fn woken(&self, clip: u32, enemy: f32) -> Option<u32> {
+        let mut at = clip;
+        for _ in 0..DEEPEST {
+            at = match &self.clips.get(at as usize)?.play {
+                Play::ByValue { what, steps, clips } if what == "EnemyDistance" => return by_value("", *steps, clips, Some(enemy)),
+                Play::Sequence(v) if v.len() == 1 => v[0],
+                Play::Choice(v) if v.len() == 1 => v[0].0,
+                _ => return None,
+            };
+        }
+        None
+    }
+    fn goes_on(&self, v: &[(u32, f32)]) -> bool {
+        v.iter().any(|x| self.clips.get(x.0 as usize).is_some_and(|c| c.loops))
+    }
+    /// Does it choose again after each round?
+    pub fn chooses(&self, clip: u32) -> bool {
+        self.clips.get(clip as usize).is_some_and(|c| matches!(&c.play, Play::Choice(v) if v.len() > 1 && !self.goes_on(v)))
+    }
+    /// Does a clip leave a part of the body to whatever else the body does?
+    pub fn leaves_some(&self, clip: u32, who: &Actor) -> bool {
+        self.partial(clip, &Wish { seed: who.id, speed: who.speed }, 0)
+    }
     /// How long a clip is once through.
     pub fn clip_seconds(&self, clip: u32, who: &Actor) -> f32 {
         self.seconds(clip, &Wish { seed: who.id, speed: who.speed }, 0)
+    }
+
+    /// Which clips with an animation of their own play in `act`, and at which second of them: for checks.
+    pub fn plays(&self, act: &Act, who: &Actor) -> Vec<(u32, f32)> {
+        let w = Wish { seed: who.id, speed: who.speed };
+        let mut v = vec![];
+        if let Some((c, instead)) = self.choose(&act.clips) {
+            self.leaves(c, act.t, act.loops || instead, &w, &mut v, 0);
+        }
+        v
+    }
+    fn leaves(&self, clip: u32, t: f32, loops: bool, w: &Wish, v: &mut Vec<(u32, f32)>, deep: u32) {
+        let Some(c) = self.clips.get(clip as usize).filter(|_| deep < DEEPEST) else { return };
+        let loops = loops || c.loops;
+        let mut sub = |s: u32, t: f32, loops: bool| self.leaves(s, t, loops, w, v, deep + 1);
+        match &c.play {
+            Play::One { .. } => {
+                let long = self.seconds(clip, w, deep);
+                v.push((clip, if loops { around(t, long) } else { t.min(long) }));
+            }
+            Play::Sequence(l) => {
+                let mut left = t;
+                for (i, &s) in l.iter().enumerate() {
+                    let long = self.seconds(s, w, deep + 1);
+                    if i + 1 == l.len() || left < long {
+                        return sub(s, left, loops && i + 1 == l.len());
+                    }
+                    left -= long;
+                }
+            }
+            Play::Choice(l) => _ = choice(l, w.seed ^ c.id).map(|s| sub(s, t, loops)),
+            Play::ByValue { what, steps, clips } => _ = by_value(what, *steps, clips, w.speed).map(|s| sub(s, t, loops)),
+            Play::Together(l) => l.iter().for_each(|&s| sub(s, t, loops)),
+        }
     }
 
     fn seconds(&self, clip: u32, w: &Wish, deep: u32) -> f32 {
@@ -91,7 +191,9 @@ impl Model {
         let Some(c) = self.clips.get(clip as usize).filter(|_| deep < DEEPEST) else { return false };
         let sub = |c: u32| self.partial(c, w, deep + 1);
         match &c.play {
-            Play::One { animation, mask } => !mask.is_empty() || self.animations.get(*animation as usize).is_some_and(|a| a.adds || a.tracks.len() * 4 < self.skeleton.bones.len() * 3),
+            Play::One { animation, mask } => {
+                !mask.is_empty() || self.animations.get(*animation as usize).is_some_and(|a| a.adds || a.tracks.len() * 4 < self.skeleton.bones.len() * 3)
+            }
             Play::Sequence(v) => v.iter().any(|&c| sub(c)),
             Play::Choice(v) => choice(v, w.seed ^ c.id).is_some_and(sub),
             Play::ByValue { what, steps, clips } => by_value(what, *steps, clips, w.speed).is_some_and(sub),
@@ -284,9 +386,12 @@ mod tests {
     #[test]
     fn blends_from_what_it_did() {
         let (m, mut a) = (model(), who(&["Idle1"], 0.));
-        a.before = Some((who(&["Attack1"], 1.).now, 0.25));
+        a.before = vec![(who(&["Attack1"], 1.).now, 0.25)];
         assert!(near(x(&m, &a)[0], 7.75));
-        a.before.as_mut().unwrap().1 = 1.;
+        // it had only half begun with that when it changed its mind: 1 to 10 by half, then to 1 by a quarter
+        a.before.insert(0, (who(&["Idle1"], 0.).now, 0.5));
+        assert!(near(x(&m, &a)[0], 4.375));
+        a.before[1].1 = 1.;
         assert!(near(x(&m, &a)[0], 1.));
     }
     #[test]
@@ -335,6 +440,8 @@ mod tests {
         let v = [(4, -90.), (5, 0.), (6, 90.)];
         assert_eq!(by_value("LogicDriverBool TaliyahPWallSpeedBuff", true, &[(1, 0.), (2, 1.)], Some(400.)), Some(1));
         assert_eq!((by_value("TurnAngle", false, &v, Some(500.)), by_value("EnemyDistance", true, &v, None)), (Some(5), Some(6)));
+        let camp = [(1, 0.), (2, 450.)];
+        assert_eq!([100., 449., 451.].map(|d| by_value("", true, &camp, Some(d))), [Some(1), Some(1), Some(2)]);
     }
     #[test]
     fn parts_by_clip_and_by_wish() {

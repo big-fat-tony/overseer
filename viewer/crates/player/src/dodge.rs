@@ -161,7 +161,7 @@ mod tests {
         let coach = Coach { draws: vec![line(0), line(70)], ..Default::default() };
         let mut r = Replay::default();
         r.push(&write(&meta, &Tables::default(), Some(&coach), None, &[s])).unwrap();
-        assert_eq!(r.draws(5).count(), 2, "without the list the coach's own drawing stays");
+        assert_eq!(r.draws(None, 5).count(), 2, "without the list the coach's own drawing stays");
         r.push(&with_helpers(
             write(&meta, &Tables::default(), Some(&coach), None, &[])[6..].to_vec(),
             &Helpers { me: Some(2), dodge: list, ..Default::default() },
@@ -179,7 +179,7 @@ mod tests {
         assert_eq!((at(h, 799.).count(), at(h, 2564.).count(), at(h, 2565.).count()), (0, 1, 0));
         assert_eq!((next(h, 1000.).unwrap().1, next(h, 1565.).is_none()), (565., true));
         assert_eq!((taken(&r, h, 1000.), taken(&r, h, 5000.)), (vec![(7, 0)], vec![]));
-        assert_eq!(r.draws(5).count(), 1);
+        assert_eq!(r.draws(None, 5).count(), 1);
     }
     #[test]
     fn one_that_slows_down_is_there_in_time() {

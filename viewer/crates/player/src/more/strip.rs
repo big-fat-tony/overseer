@@ -31,7 +31,7 @@ impl Replay {
         let made = self.helpers().filter(|h| h.me == Some(me)).into_iter().flat_map(|h| &h.spans).chain(self.rest.spans(me));
         let mut out: Vec<Stretch> = made.filter_map(|s| Some(Stretch { t: s.t, t1: s.t1, go: go(&s.kind)?, mark: s.mark, why: &s.detail })).collect();
         if out.is_empty() && self.meta().is_some_and(|m| m.pov == Some(me)) {
-            let told = self.coach().moments.iter().filter(|m| m.tool == "trade");
+            let told = self.coach.moments.iter().filter(|m| m.tool == "trade");
             out = told.filter_map(|m| Some(Stretch { t: m.t, t1: m.t1, go: go(&m.name)?, mark: m.mark, why: &m.detail })).collect();
         }
         out.sort_by_key(|s| s.t);

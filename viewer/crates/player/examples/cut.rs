@@ -71,6 +71,12 @@ fn segment(s: &mut Segment, t: Ms) {
     s.casts.iter_mut().for_each(|c| later(&mut c.until, t));
     s.pings.retain(|p| p.t <= t);
 }
+/// A note is there once its story is over.
+fn words(c: &mut Coach, t: Ms) {
+    c.moments.retain(|m| m.t1 <= t);
+    spans(&mut c.plan, t, |a| (a.t, &mut a.t1));
+    spans(&mut c.draws, t, |d| (d.t, &mut d.t1));
+}
 /// None: all of it is later. What can be counted down to stays: who is dead comes back, a spell or a camp too.
 fn cut(s: &Section, t: Ms) -> Option<Vec<u8>> {
     let mut f = vec![];
@@ -105,6 +111,10 @@ fn cut(s: &Section, t: Ms) -> Option<Vec<u8>> {
             x.strips.iter_mut().filter(|s| s.1.t1 > t).for_each(|s| (s.1.t1, s.1.mark) = (t + SEGMENT_MS, Mark::None));
             f = with_rest(f, &x);
         }
+        Section::Spoken(mut x) => {
+            x.of.iter_mut().for_each(|n| words(&mut n.coach, t));
+            f = with_spoken(f, &x);
+        }
         Section::Told(mut x) => {
             for o in &mut x.free {
                 spans(&mut o.open, t, |x| (x.t, &mut x.t1));
@@ -118,7 +128,7 @@ fn cut(s: &Section, t: Ms) -> Option<Vec<u8>> {
     Some(f)
 }
 fn until(all: &[Section], t: Ms) -> Vec<u8> {
-    let (mut meta, mut tables, mut shown, mut parts, mut more) = (Meta::default(), Tables::default(), None, vec![], vec![]);
+    let (mut meta, mut tables, mut shown, mut coach, mut parts, mut more) = (Meta::default(), Tables::default(), None, None, vec![], vec![]);
     for s in all {
         match s.clone() {
             // (of the last second nothing is said of the wave)
@@ -152,6 +162,10 @@ fn until(all: &[Section], t: Ms) -> Vec<u8> {
                 x.camps.iter_mut().filter(|c| c.cleared.is_none_or(|x| x > t)).for_each(|c| (c.cleared, c.next) = (None, None));
                 shown = Some(x);
             }
+            Section::Coach(mut x) => {
+                words(&mut x, t);
+                coach = Some(x);
+            }
             Section::Segment(mut x) if x.t0 <= t => {
                 segment(&mut x, t);
                 parts.push(x);
@@ -159,14 +173,18 @@ fn until(all: &[Section], t: Ms) -> Vec<u8> {
             s => more.extend(cut(&s, t)),
         }
     }
-    let mut f = write(&meta, &tables, None, shown.as_ref(), &parts);
+    let mut f = write(&meta, &tables, coach.as_ref(), shown.as_ref(), &parts);
     more.into_iter().for_each(|m| f.extend(m));
     f
 }
 fn said(r: &Replay, me: u8, t: Ms) -> Vec<(&'static str, String)> {
     let at = f64::from(t);
     let all = r.champions(at);
+    let (you, any) = (Some(me), |_: &Moment| true);
     vec![
+        ("now", format!("{:?}", r.advice(you, t).map(|a| Advice { t1: 0, ..a.clone() }))),
+        ("note", format!("{:?}", r.note_at(you, t, None, any).map(|i| &r.coach(you).moments[i]))),
+        ("draws", format!("{:?}", r.draws(you, t).map(|d| Draw { t1: 0, ..d.clone() }).collect::<Vec<_>>())),
         ("bounce", format!("{:?}", r.bounce(me, at))),
         ("wave", format!("{:?}", r.wave(me, at))),
         ("hook", format!("{:?}", r.hooks(me, at))),

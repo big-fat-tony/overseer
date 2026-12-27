@@ -90,16 +90,17 @@ impl Tip {
         style(&self.e, "transform", &format!("translate({}px, {}px)", x.round(), y.round()));
     }
 }
-pub fn tell(over: &Over, r: &Replay, t: f64, book: &Book) -> Option<Told> {
+/// `team`: with whose eyes; what that team does not know is not told.
+pub fn tell(over: &Over, r: &Replay, t: f64, team: Option<Team>, book: &Book) -> Option<Told> {
     match over {
-        Over::Key(k) => key(k, r, t, book),
-        Over::Who(w) if (*w as usize) < PLAYERS => champion(*w as u8, r, t, book),
+        Over::Key(k) => key(k, r, t, team, book),
+        Over::Who(w) if (*w as usize) < PLAYERS => champion(*w as u8, r, t, team, book),
         Over::Who(w) => unit(*w, r, t),
-        Over::Building(i) => building(*i, r, t),
+        Over::Building(i) => building(*i, r, t, team),
         Over::Time(at) => Some(Told::new(clock(*at, false), "")),
     }
 }
-fn key(k: &str, r: &Replay, t: f64, book: &Book) -> Option<Told> {
+fn key(k: &str, r: &Replay, t: f64, team: Option<Team>, book: &Book) -> Option<Told> {
     let (what, rest) = k.split_once(' ').unwrap_or((k, ""));
     let mut n = rest.split(' ').map(|x| x.parse::<usize>().ok());
     let mut next = || n.next().flatten();
@@ -110,13 +111,13 @@ fn key(k: &str, r: &Replay, t: f64, book: &Book) -> Option<Told> {
             let (head, side) = with_key(rest);
             Some(Told::new(head, side))
         }
-        "who" => champion(next()? as u8, r, t, book),
+        "who" => champion(next()? as u8, r, t, team, book),
         "item" => {
             let (p, slot) = (next()? as u8, next()?);
-            item(r.score(p, ms).items.get(slot).copied().flatten()?, r, book)
+            item(r.score_for(team, p, ms).items.get(slot).copied().flatten()?, r, book)
         }
         "ware" => item(next()? as u32, r, book),
-        "spell" => spell(next()? as u8, next()?, r, ms, book),
+        "spell" => spell(next()? as u8, next()?, r, ms, team, book),
         "passive" => {
             let c = book.champion(&r.meta()?.players.get(next()?)?.champion)?;
             let mut x = Told::new(words(&c, &["passive", "name"])?, "Passive");
@@ -124,34 +125,37 @@ fn key(k: &str, r: &Replay, t: f64, book: &Book) -> Option<Told> {
             Some(x)
         }
         "gold" => {
-            let s = r.score(next()? as u8, ms);
+            let s = r.score_for(team, next()? as u8, ms);
             let mut x = Told::new("Gold earned", s.gold.map(thousands).unwrap_or("not known".into()));
-            x.muted("In all, with what it started with and what comes by itself.");
+            if s.gold.is_some() {
+                x.muted("In all, with what it started with and what comes by itself.");
+            }
             Some(x)
         }
         "cs" => {
             let p = next()?;
-            let mut x = Told::new("Creep score", r.score(p as u8, ms).cs.to_string());
+            let (cs, ms) = (r.score_for(team, p as u8, ms).cs, r.known_at(team, p as u8, ms));
+            let mut x = Told::new("Creep score", cs.to_string());
             let own = r.tables()?.players.get(p)?;
-            x.row("Lane minions", own.minions.partition_point(|m| *m <= ms));
-            x.row("From monsters", own.monsters.iter().take_while(|m| m.0 <= ms).map(|m| m.1 as u32).sum::<u32>() / 100);
+            x.row("Minions and wards", own.minions.partition_point(|m| *m <= ms));
+            x.row("From monsters", ovr_player::camps(&own.monsters, ms));
             if ms >= 60_000 {
-                x.row("A minute", short((r.score(p as u8, ms).cs as f64 / (t / 60_000.) * 10.).round() / 10.));
+                x.row("A minute", short((cs as f64 / (ms as f64 / 60_000.) * 10.).round() / 10.));
             }
             Some(x)
         }
         "kda" => {
-            let s = r.score(next()? as u8, ms);
+            let s = r.score_for(team, next()? as u8, ms);
             let mut x = Told::new("Score", "");
             x.row("Kills", s.kills);
             x.row("Deaths", s.deaths);
-            x.row("Assists", s.assists);
+            x.row("Assists", s.assists.map_or("not known".into(), |a| a.to_string()));
             Some(x)
         }
         "team" => {
             let first = next()? * 5;
             let mut x = Told::new(if first == 0 { "Blue side" } else { "Red side" }, "");
-            let all: Vec<_> = (first..first + 5).map(|p| r.score(p as u8, ms)).collect();
+            let all: Vec<_> = (first..first + 5).map(|p| r.score_for(team, p as u8, ms)).collect();
             x.row("Kills", all.iter().map(|s| s.kills).sum::<u32>());
             if let Some(g) = all.iter().map(|s| s.gold).sum::<Option<i32>>() {
                 x.row("Gold earned", thousands(g));
@@ -175,9 +179,11 @@ fn key(k: &str, r: &Replay, t: f64, book: &Book) -> Option<Told> {
             Some(x)
         }
         "moment" => {
-            let m = r.coach().moments.get(next()?)?;
+            let i = next()?;
+            let whose = next().map(|p| p as u8);
+            let m = r.coach(whose).moments.get(i)?;
             let mut x = Told::new(&m.name, clock(m.t as f64, false));
-            let of = r.meta().and_then(|m| m.players.get(m.pov? as usize)).map_or(String::new(), |p| format!(" for {}", p.name));
+            let of = r.meta().and_then(|m| m.players.get(usize::from(whose?))).map_or(String::new(), |p| format!(" for {}", p.name));
             x.muted(format!("Coach{of}: {}", tool_name(&m.tool)));
             if let Some(q) = &m.ask {
                 x.say(q);
@@ -221,7 +227,7 @@ fn item(id: u32, r: &Replay, book: &Book) -> Option<Told> {
     }
     Some(x)
 }
-fn spell(p: u8, k: usize, r: &Replay, t: Ms, book: &Book) -> Option<Told> {
+fn spell(p: u8, k: usize, r: &Replay, t: Ms, team: Option<Team>, book: &Book) -> Option<Told> {
     let who = r.meta()?.players.get(p as usize)?;
     let file = who.spells.get(k).map_or("", |s| s.as_str());
     let key = *SLOTS.get(k)?;
@@ -229,7 +235,7 @@ fn spell(p: u8, k: usize, r: &Replay, t: Ms, book: &Book) -> Option<Told> {
         return (!file.is_empty()).then(|| Told::new(nice(file.trim_end_matches(".png")), key));
     };
     let mut x = Told::new(words(&d, &["name"])?, key);
-    let rank = if k < 4 { r.rank(p, k as u8, t) } else { None };
+    let rank = if k < 4 { r.rank(p, k as u8, r.known_at(team, p, t)) } else { None };
     let most = number(&d, &["maxrank"]).unwrap_or(0.) as usize;
     match rank {
         Some(0) => x.muted("Not learned yet"),
@@ -255,21 +261,26 @@ fn spell(p: u8, k: usize, r: &Replay, t: Ms, book: &Book) -> Option<Told> {
             x.row("Cost", format!("{c} {unit}"));
         }
     }
-    if let Some(ready) = r.score(p, t).ready_at[k].filter(|a| *a > t && !r.lacks("cooldowns")) {
+    if let Some(ready) = r.score_for(team, p, t).ready_at[k].filter(|a| *a > t && !r.lacks("cooldowns")) {
         x.row("Ready in", seconds(ready - t));
     }
     plain(&words(&d, &["description"]).unwrap_or_default()).into_iter().for_each(|l| x.say(l));
     Some(x)
 }
-fn champion(p: u8, r: &Replay, t: f64, book: &Book) -> Option<Told> {
+fn champion(p: u8, r: &Replay, t: f64, team: Option<Team>, book: &Book) -> Option<Told> {
     let who = r.meta()?.players.get(p as usize)?;
-    let s = r.score(p, t as Ms);
+    let s = r.score_for(team, p, t as Ms);
     let mut x = Told::new(&who.name, s.level.map_or(String::new(), |l| format!("Level {l}")));
     if let Some(n) = &who.summoner {
         x.muted(n);
     }
     let all = r.champions(t);
-    if let Some(c) = all.iter().find(|c| c.player == p) {
+    let here = |c: &&ovr_player::ChampionNow| c.dead || r.seen_by(team, c, t as Ms);
+    if !all.iter().any(|c| c.player == p && here(&c)) {
+        let ago = t as Ms - r.known_at(team, p, t as Ms).min(t as Ms);
+        x.say(if ago as f64 >= t.floor() { "Not seen yet".into() } else { format!("Out of sight for {}", seconds(ago)) });
+    }
+    if let Some(c) = all.iter().filter(here).find(|c| c.player == p) {
         if c.dead {
             x.say(c.back.map_or("Dead until the end".into(), |b| format!("Dead, back in {}", seconds((b as f64 - t).max(0.) as Ms))));
         } else if let (Some(h), Some(m)) = (c.hp, c.hp_max) {
@@ -290,7 +301,7 @@ fn champion(p: u8, r: &Replay, t: f64, book: &Book) -> Option<Told> {
             x.say(if teleport { "Teleports" } else { "Recalls" });
         }
     }
-    x.row("Kills, deaths, assists", format!("{} / {} / {}", s.kills, s.deaths, s.assists));
+    x.row("Kills, deaths, assists", s.kda().replace('/', " / "));
     x.row("Creep score", s.cs);
     if let Some(g) = s.gold {
         x.row("Gold earned", thousands(g));
@@ -365,7 +376,7 @@ fn unit(id: Who, r: &Replay, t: f64) -> Option<Told> {
     }
     Some(x)
 }
-fn building(i: usize, r: &Replay, t: f64) -> Option<Told> {
+fn building(i: usize, r: &Replay, t: f64, team: Option<Team>) -> Option<Told> {
     let b = r.buildings(t as Ms).nth(i)?;
     let (kind, lane) = crate::panel::building_words(b.building.kind, b.building.lane);
     let name = format!("{lane}{kind}");
@@ -378,7 +389,8 @@ fn building(i: usize, r: &Replay, t: f64) -> Option<Told> {
     if let (Some(h), Some(m)) = (b.hp, b.building.hp_max) {
         x.row("Health", format!("{} / {}", thousands(h), thousands(m)));
     }
-    if let Some(w) = b.target {
+    let known = |w: Who| r.champions(t).iter().find(|c| Who::from(c.player) == w).is_none_or(|c| r.seen_by(team, c, t as Ms));
+    if let Some(w) = b.target.filter(|w| known(*w)) {
         let at = r.meta().and_then(|m| m.players.get(w as usize)).map(|p| p.name.clone()).or_else(|| unit(w, r, t).map(|u| u.head));
         if let Some(n) = at {
             x.row("Shoots at", n);

@@ -147,7 +147,7 @@ impl Replay {
         (seen.is_some() || level >= if slot == 3 { ULTIMATE } else { ALL_THREE }).then(|| seen.map_or(0, |at| at.saturating_sub(t)))
     }
     /// When the spell is ready again after the last cast the other team saw.
-    fn cast_seen(&self, h: u8, slot: u8, t: Ms) -> Option<Ms> {
+    pub(crate) fn cast_seen(&self, h: u8, slot: u8, t: Ms) -> Option<Ms> {
         let v = &self.tables()?.players.get(h as usize)?.cooldowns;
         let v = &v[..v.partition_point(|c| c.0 <= t)];
         v.iter().rev().filter(|c| c.1 == slot).find(|c| self.in_sight(h, c.0) || self.in_sight(h, (c.0 + NOTICED).min(t))).map(|c| c.2)

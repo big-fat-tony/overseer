@@ -29,6 +29,7 @@ fn write_again(all: &[Section]) -> Vec<u8> {
             Section::Soldiers(x) => with_soldiers(f, x),
             Section::Told(x) => with_told(f, x),
             Section::Rest(x) => with_rest(f, x),
+            Section::Spoken(x) => with_spoken(f, x),
             _ => f,
         };
     }

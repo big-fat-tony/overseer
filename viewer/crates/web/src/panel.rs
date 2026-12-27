@@ -149,8 +149,14 @@ pub struct Panel {
     next: Words,
     did: Words,
     card: Option<HtmlElement>,
-    /// Says whose notes these are while somebody else is followed.
+    /// Says whose notes these are while somebody else than the file's own player is followed.
     whose: Option<HtmlElement>,
+    /// Everything of the coach, its marks on the timeline, and whom its words are for.
+    words: Option<HtmlElement>,
+    word_marks: Vec<HtmlElement>,
+    to: Option<u8>,
+    /// It asks to follow a player.
+    asks: bool,
     list: Option<HtmlElement>,
     listed: Vec<Listed>,
     tools: Vec<(String, HtmlElement)>,
@@ -179,6 +185,10 @@ pub fn tool_name(t: &str) -> &str {
         "trade" => "Trades",
         t => t,
     }
+}
+/// See `tip::tell`.
+fn moment_tip(i: usize, to: Option<u8>) -> String {
+    to.map_or(format!("moment {i}"), |p| format!("moment {i} {p}"))
 }
 /// Hundreds a game: shown only when asked for.
 fn noisy(tool: &str) -> bool {
@@ -348,7 +358,7 @@ impl Panel {
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
             next: Words::new(document().create_element("p").expect("p").unchecked_into()),
             did: Words::new(document().create_element("p").expect("p").unchecked_into()),
-            card: None, whose: None, list: None, listed: vec![], tools: vec![], tool: String::new(), current: None, picked: None, over_list: false, list_size: [0; 2],
+            card: None, whose: None, words: None, word_marks: vec![], to: None, asks: false, list: None, listed: vec![], tools: vec![], tool: String::new(), current: None, picked: None, over_list: false, list_size: [0; 2],
         }
     }
 
@@ -357,11 +367,8 @@ impl Panel {
         for e in [&self.side, &self.marks, &self.about] {
             e.set_text_content(None);
         }
-        (self.card, self.whose, self.list, self.current) = (None, None, None, None);
+        self.clear_words();
         self.rows.clear();
-        self.listed.clear();
-        self.picked = None;
-        self.tools.clear();
         self.tool.clear();
         self.say.set("");
         self.camps.set("");
@@ -370,6 +377,12 @@ impl Panel {
         self.deals_told.1.set_text_content(None);
         self.feed.0.clear();
         self.feed.1.set_text_content(None);
+    }
+    fn clear_words(&mut self) {
+        self.words.take().into_iter().chain(self.word_marks.drain(..)).for_each(|e| e.remove());
+        (self.card, self.whose, self.list, self.current, self.picked) = (None, None, None, None, None);
+        self.listed.clear();
+        self.tools.clear();
     }
     /// Where something fixed lies over the picture, in pixels of the picture: small map, what was told, the followed champion, open menus.
     pub fn rooms(&self) -> Vec<Room> {
@@ -396,8 +409,8 @@ impl Panel {
         let Some(m) = r.meta() else { return };
         let _ = self.track.set_attribute("aria-valuemax", &(m.end / 1000).to_string());
         self.scoreboard(r, m, icons);
-        self.coach(r);
         self.timeline(r, m);
+        self.coach(r, None);
         self.tell_about(m);
     }
     fn scoreboard(&mut self, r: &Replay, m: &Meta, icons: &str) {
@@ -455,22 +468,42 @@ impl Panel {
         }
         let _ = r;
     }
-    fn coach(&mut self, r: &Replay) {
-        let c = r.coach();
+    /// The coach's words for whoever is followed, or whose there are.
+    fn coach(&mut self, r: &Replay, follow: Option<u8>) {
+        self.clear_words();
+        self.to = r.spoken_to(follow);
+        self.asks = r.ask_whom(follow);
+        let (c, to) = (r.coach(follow), self.to);
         let about = r.meta().cloned().unwrap_or_default();
         let e = add(&self.side, "div", "ovr-coach");
-        if c.moments.is_empty() && c.plan.is_empty() {
-            let why = r.meta().and_then(|m| m.missing.iter().find(|x| x.what == "the coach's words"));
-            text(&e, "p", "ovr-none", &why.map_or("The coach has not looked at this game.".into(), |x| format!("Nothing from the coach: {}.", x.why)));
-            return;
-        }
-        if let Some((of, name)) = r.meta().and_then(|m| m.pov).and_then(|p| Some((p, &r.meta()?.players.get(p as usize)?.name))) {
+        self.words = Some(e.clone());
+        let name = |p: u8| r.meta().and_then(|m| m.players.get(usize::from(p))).map(|p| p.name.as_str());
+        if let Some(name) = to.and_then(name) {
             let whose = add(&e, "div", "ovr-whose");
             named(&whose, "b", "", &format!("Notes for {name}"), &about);
-            let b = text(&whose, "button", "", &format!("Back to {name}"));
+            self.whose = Some(whose);
+        }
+        if let (Some(whose), Some((of, name))) = (&self.whose, r.meta().and_then(|m| m.pov).and_then(|p| Some((p, name(p)?)))) {
+            let b = text(whose, "button", "", &format!("Back to {name}"));
             let _ = b.set_attribute("type", "button");
             ask(&b, &format!("follow {of}"));
-            self.whose = Some(whose);
+        }
+        let why = r.no_words(follow);
+        if self.asks {
+            text(&e, "p", "ovr-none", "The coach has words for each of the ten: follow a player to read theirs.");
+            return;
+        }
+        if c.moments.is_empty() && c.plan.is_empty() {
+            let own = || r.meta().and_then(|m| m.missing.iter().find(|x| x.what == "the coach's words")).map(|x| x.why.as_str());
+            let why = Some(why).filter(|w| !w.is_empty()).or_else(own);
+            text(&e, "p", "ovr-none", &why.map_or("The coach has not looked at this game.".into(), |w| format!("Nothing from the coach: {w}.")));
+            if to.is_none() && follow.is_none() {
+                text(&e, "p", "ovr-none", "Click a player in the list: ranges, last hits and skill shots are there for whoever you follow.");
+            }
+            return;
+        }
+        if c.plan.is_empty() && !why.is_empty() {
+            text(&e, "p", "ovr-none", &format!("No word on what to do now: {why}."));
         }
         if !c.plan.is_empty() {
             let card = add(&e, "div", "ovr-card");
@@ -498,11 +531,13 @@ impl Panel {
             self.tools.push((id, b));
         }
         let list = add(&e, "div", "ovr-list");
-        for (i, m) in c.moments.iter().enumerate() {
+        let mut listed = vec![];
+        for i in r.notes_in_order(follow) {
+            let m = &c.moments[i];
             let b = add(&list, "button", &format!("ovr-moment {}", mark_class(m.mark)));
             let _ = b.set_attribute("type", "button");
             ask(&b, &format!("note {i}"));
-            tip(&b, &format!("moment {i}"));
+            tip(&b, &moment_tip(i, to));
             text(&b, "span", "ovr-when", &clock(m.t as f64, false));
             let words = add(&b, "span", "");
             named(&words, "b", "", &m.name, &about);
@@ -512,10 +547,18 @@ impl Panel {
             if !m.detail.is_empty() {
                 named(&words, "small", "", &m.detail, &about);
             }
-            self.listed.push(Listed { e: b, t: m.t, tool: m.tool.clone() });
+            listed.push((i, Listed { e: b, t: m.t, tool: m.tool.clone() }));
         }
+        // (by their number, wherever they stand)
+        listed.sort_by_key(|x| x.0);
+        self.listed = listed.into_iter().map(|x| x.1).collect();
         self.list = Some(list);
-        self.set_tool("");
+        for (i, x) in c.moments.iter().enumerate().filter(|(_, x)| !noisy(&x.tool)) {
+            self.word_marks.push(self.mark(r.end(), x.t, &format!("coach {}", mark_class(x.mark)), &moment_tip(i, to)));
+        }
+        // (the kind of notes that was chosen stays, if there is any for this player)
+        let tool = std::mem::take(&mut self.tool);
+        self.set_tool(if self.tools.iter().any(|t| t.0 == tool) { &tool } else { "" });
     }
     pub fn set_tool(&mut self, tool: &str) {
         self.tool = tool.into();
@@ -536,20 +579,19 @@ impl Panel {
             tool == chosen
         }
     }
+    /// On the timeline.
+    fn mark(&self, end: Ms, t: Ms, cls: &str, what: &str) -> HtmlElement {
+        let e = add(&self.marks, "i", cls);
+        style(&e, "left", &format!("{:.3}%", 100. * t as f64 / end.max(1) as f64));
+        tip(&e, what);
+        // a little before it, to see it coming
+        ask(&e, &format!("seek {}", t.saturating_sub(5000)));
+        e
+    }
     fn timeline(&self, r: &Replay, m: &Meta) {
-        let put = |t: Ms, cls: &str, what: &str| {
-            let e = add(&self.marks, "i", cls);
-            style(&e, "left", &format!("{:.3}%", 100. * t as f64 / m.end.max(1) as f64));
-            tip(&e, what);
-            // a little before it, to see it coming
-            ask(&e, &format!("seek {}", t.saturating_sub(5000)));
-        };
         for (i, e) in r.tables().map_or(&[][..], |t| &t.events).iter().enumerate() {
             let (kind, team) = event_class(&e.what);
-            put(e.t, &format!("{kind} {}", side_class(team)), &format!("mark {i}"));
-        }
-        for (i, x) in r.coach().moments.iter().enumerate().filter(|(_, x)| !noisy(&x.tool)) {
-            put(x.t, &format!("coach {}", mark_class(x.mark)), &format!("moment {i}"));
+            self.mark(m.end, e.t, &format!("{kind} {}", side_class(team)), &format!("mark {i}"));
         }
     }
     fn tell_about(&self, m: &Meta) {
@@ -624,15 +666,17 @@ impl Panel {
         }
     }
     /// The words, a few times a second. `since`: where the last jump in time went.
-    pub fn update(&mut self, r: &Replay, t: Ms, since: Ms, follow: Option<u8>, icons: &str, book: &Book) {
-        self.hud.update(r, t, follow, icons, book);
+    /// `team`: with whose eyes; what that team does not know is not written.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(&mut self, r: &Replay, t: Ms, since: Ms, follow: Option<u8>, team: Option<Team>, icons: &str, book: &Book) {
+        self.hud.update(r, t, follow, team, icons, book);
         let Some(m) = r.meta() else { return };
         let _ = self.track.set_attribute("aria-valuenow", &(t / 1000).to_string());
         let _ = self.track.set_attribute("aria-valuetext", &clock(t as f64, false));
-        let scores: Vec<_> = (0..self.rows.len() as u8).map(|h| r.score(h, t)).collect();
+        let scores: Vec<_> = (0..self.rows.len() as u8).map(|h| r.score_for(team, h, t)).collect();
         let champions = r.champions(t as f64);
         for (h, (row, s)) in self.rows.iter().zip(&scores).enumerate() {
-            row.kda.set(&format!("{}/{}/{}", s.kills, s.deaths, s.assists));
+            row.kda.set(&s.kda());
             row.cs.set(&s.cs.to_string());
             row.gold.set(&s.gold.map_or("?".into(), |g| if g < 1000 { g.to_string() } else { format!("{:.1}k", g as f64 / 1000.) }));
             row.level.set(&s.level.map_or("?".into(), |l| l.to_string()));
@@ -663,16 +707,19 @@ impl Panel {
             let gold = gold.map_or("gold ?".into(), |g| format!("{:.1}k", g as f64 / 1000.));
             self.towers[k].set(&format!("{gold}, {down} {}", if down == 1 { "tower" } else { "towers" }));
         }
-        let others = r.notes_of(follow).is_some();
-        if let Some(e) = &self.whose {
-            class(e, "on", others);
+        // (the words of the others come last in the file)
+        if r.spoken_to(follow) != self.to || r.ask_whom(follow) != self.asks {
+            self.coach(r, follow);
         }
-        let say: Vec<&str> = r.draws(t).filter(|d| !others && d.shape == Shape::Say).map(|d| d.text.as_str()).collect();
+        if let Some(e) = &self.whose {
+            class(e, "on", follow.is_some() && follow != m.pov);
+        }
+        let say: Vec<&str> = r.draws(follow, t).filter(|d| d.shape == Shape::Say).map(|d| d.text.as_str()).collect();
         self.say.set_named(&say.join("\n"), m);
         class(self.say.element(), "on", !say.is_empty());
         if let Some(card) = &self.card {
-            class(card, "off", others);
-            let a = r.advice(t);
+            class(card, "off", r.not_for(follow));
+            let a = r.advice(follow, t);
             self.now.set_named(a.map_or("No advice for this moment.", |a| &a.now), m);
             self.why.set_named(a.map_or("", |a| &a.why), m);
             self.next.set_named(&a.and_then(|a| a.next.as_ref()).map_or(String::new(), |n| format!("{} {}", clock(n.0 as f64, false), n.1)), m);
@@ -681,9 +728,9 @@ impl Panel {
                 class(self.did.element(), c, a.is_some_and(|a| a.mark == m));
             }
         }
-        self.light_up(r, t);
+        self.light_up(r, t, follow);
         self.tell_events(r, m, t, icons);
-        self.tell_deals(r, m, [since, t], follow, icons, book);
+        self.tell_deals(r, m, [since, t], follow, team, icons, book);
         self.camps.set(&coming(r, t));
         class(self.camps.element(), "on", r.shown().is_some());
     }
@@ -724,13 +771,15 @@ impl Panel {
         self.feed.0 = now;
     }
     /// Everything the followed one buys and sells, at its bars; of the others only finished items, below the kills.
-    fn tell_deals(&mut self, r: &Replay, m: &Meta, [since, t]: [Ms; 2], follow: Option<u8>, icons: &str, book: &Book) {
+    #[allow(clippy::too_many_arguments)]
+    fn tell_deals(&mut self, r: &Replay, m: &Meta, [since, t]: [Ms; 2], follow: Option<u8>, team: Option<Team>, icons: &str, book: &Book) {
         if self.deals.is_none() && book.has_items() && !r.lacks("items") {
             let mut all: Vec<Deal> = r.tables().map_or(&[][..], |x| &x.players).iter().enumerate().flat_map(|(h, p)| deals(h as u8, &p.items, |i| book.ware(i))).collect();
             all.sort_by_key(|d| d.t);
             self.deals = Some(all);
         }
-        let now = fresh(self.deals.as_deref().unwrap_or(&[]), since, t, TOLD_MS);
+        // (nobody sees the others buy)
+        let now: Vec<Deal> = fresh(self.deals.as_deref().unwrap_or(&[]), since, t, TOLD_MS).iter().filter(|d| r.known_at(team, d.player, d.t) == d.t).copied().collect();
         let last = |own: bool| -> Vec<Deal> {
             let v: Vec<Deal> = now.iter().filter(|d| if own { follow == Some(d.player) } else { follow != Some(d.player) && d.finished && !d.sold }).copied().collect();
             v[v.len().saturating_sub(5)..].to_vec()
@@ -756,8 +805,8 @@ impl Panel {
         self.deals_told.0 = others;
     }
     /// The last note that is over: one that still runs would say how it ends.
-    fn light_up(&mut self, r: &Replay, t: Ms) {
-        let on = r.note_at(t, self.picked, |m| Self::in_list(&self.tool, &m.tool)).filter(|&i| i < self.listed.len());
+    fn light_up(&mut self, r: &Replay, t: Ms, follow: Option<u8>) {
+        let on = r.note_at(follow, t, self.picked, |m| Self::in_list(&self.tool, &m.tool)).filter(|&i| i < self.listed.len());
         self.picked = self.picked.filter(|_| on == self.picked);
         // (another size puts the lines elsewhere, and a list that was not shown forgets where it stood)
         let size = self.list.as_ref().map_or([0; 2], |l| [l.client_width(), l.client_height()]);
@@ -793,6 +842,10 @@ impl Panel {
             // (while it plays, "back" must not stay at the moment that just began)
             all.into_iter().rev().find(|x| *x < t - 1500.)
         }
+    }
+    /// Whom the words are for that stand there.
+    pub fn speaks_to(&self) -> Option<u8> {
+        self.to
     }
     pub fn root(&self) -> &HtmlElement {
         &self.root

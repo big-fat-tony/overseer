@@ -5,6 +5,7 @@
 //!
 //! A pack made from the game's files holds Riot's work: it stays on the computer it was made on and is never part of this repository or the app.
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::borrow::Cow;
 
 pub mod act;
 pub mod bits;
@@ -20,6 +21,15 @@ pub use timings::*;
 pub const TIMINGS: &str = "timings-8";
 /// The version before is read too, where a pack has only that ([`Timings::read`]): the viewer is often newer than the pack for a while.
 pub const TIMINGS_BEFORE: &str = "timings-7";
+/// The same of one patch: the file for "16.22", or for "16.22.8469498".
+pub fn timings_of(patch: &str) -> String {
+    // (no dot: servers of packs take only small letters, digits, - and _ in a name)
+    format!("{TIMINGS}-{}", short(patch).replace('.', "-"))
+}
+/// "16.22" of "16.22.8469498".
+pub fn short(patch: &str) -> &str {
+    patch.match_indices('.').nth(1).map_or(patch, |(i, _)| &patch[..i])
+}
 /// Goes up with every change to a type here; the converter makes everything anew then. The table of the spells has its own.
 pub const VERSION: u32 = 5;
 /// What can be a file, and the version of its types.
@@ -243,6 +253,16 @@ pub struct Model {
     /// How much of its colours shows whatever the light (0-1); champions stand out from the map by it.
     pub self_light: f32,
     pub size: Size,
+    #[serde(skip)]
+    pub found: Found,
+}
+/// Where each clip of a model is, by its hash; put together when one is first asked for. Not part of what a model is, nor of its file.
+#[derive(Clone, Debug, Default)]
+pub struct Found(std::sync::OnceLock<Vec<(u32, u32)>>);
+impl PartialEq for Found {
+    fn eq(&self, _: &Found) -> bool {
+        true
+    }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Size {
@@ -275,13 +295,13 @@ pub struct Index {
 }
 impl Index {
     pub fn unit(&self, name: &str) -> Option<&str> {
-        let n = name.to_lowercase();
-        self.units.binary_search_by(|u| u.0.as_str().cmp(&n)).ok().map(|i| self.units[i].1.as_str())
+        let n = if name.bytes().any(|b| b.is_ascii_uppercase()) { Cow::Owned(name.to_lowercase()) } else { Cow::Borrowed(name) };
+        self.units.binary_search_by(|u| u.0.as_str().cmp(&*n)).ok().map(|i| self.units[i].1.as_str())
     }
     /// The base skin if that one is not there.
     pub fn champion(&self, id: &str, skin: u32) -> Option<&str> {
         let n = id.to_lowercase();
-        let of = |s: u32| self.champions.iter().find(|c| c.0 == n && c.1 == s).map(|c| c.2.as_str());
+        let of = |s: u32| self.champions.binary_search_by(|c| (c.0.as_str(), c.1).cmp(&(&n, s))).ok().map(|i| self.champions[i].2.as_str());
         of(skin).or_else(|| of(0))
     }
     /// Leaves out the skins whose model is `lost`: the champion's usual one stands in for them.

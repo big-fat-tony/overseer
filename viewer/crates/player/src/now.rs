@@ -48,7 +48,8 @@ pub struct BuildingNow<'a> {
 pub struct Score {
     pub kills: u32,
     pub deaths: u32,
-    pub assists: u32,
+    /// None: the replay was read without who helped.
+    pub assists: Option<u32>,
     /// Lane minions and monsters, as the game counts them.
     pub cs: u32,
     pub gold: Option<i32>,
@@ -57,4 +58,10 @@ pub struct Score {
     pub items: [Option<u32>; 7],
     /// Q W E R D F: ready at; None: no cooldown was seen running.
     pub ready_at: [Option<Ms>; 6],
+}
+impl Score {
+    /// "3/1/4", with a question mark for assists that are not known.
+    pub fn kda(&self) -> String {
+        format!("{}/{}/{}", self.kills, self.deaths, self.assists.map_or("?".into(), |a| a.to_string()))
+    }
 }

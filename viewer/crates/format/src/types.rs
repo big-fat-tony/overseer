@@ -76,7 +76,7 @@ pub struct PlayerTable {
     pub items: Vec<(Ms, u8, Option<u32>, u16)>,
     /// (death, back in the game; None: not before the end)
     pub dead: Vec<(Ms, Option<Ms>)>,
-    /// Times of lane minions killed.
+    /// Times of lane minions killed, and of wards and whatever else counts as one.
     pub minions: Vec<Ms>,
     /// (time of a monster's death, hundredths it adds to the creep score: a camp is 400)
     pub monsters: Vec<(Ms, u16)>,

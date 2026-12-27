@@ -26,7 +26,7 @@ export function wordsFor(/** @type {any} */ p, /** @type {number} */ now = Date.
         case "downloading":
             return { title: "Downloading the replay", text: "The League client is getting it from Riot.", busy: true, part: pct(0, 0.3) }
         case "inLine":
-            return { title: "Next in line", text: "Another game is being decoded first.", busy: true, part: 0.3 }
+            return { title: "Next in line", text: "It starts as soon as the decoder is free.", busy: true, part: 0.3 }
         case "decoding":
             return { title: "Decoding the replay", text: `${p.what}. It takes about half a minute.`, busy: true, part: pct(0.3, 1) }
         case "held": {

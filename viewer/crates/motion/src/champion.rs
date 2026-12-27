@@ -67,9 +67,7 @@ fn drawn<'a>(k: &Clips<'a>, me: u8, a: &Attack) -> (&'a str, f64) {
     k.attack(a.slot, a.spell, mixed(a.t, me as u32)).map_or(("Attack1", 0.25), |(c, s)| (c, s as f64))
 }
 fn cast_clip(k: &Clips, c: &Cast) -> Option<String> {
-    let named = k.t.and_then(|t| t.spell(&c.spell)).map(|s| s.clip.clone()).filter(|n| k.has(n));
-    let usual = || (c.slot < 4 && c.windup.max(c.total) > 0).then(|| format!("Spell{}", c.slot + 1)).filter(|n| k.t.is_none() || k.has(n));
-    named.or_else(usual)
+    k.cast(&c.spell, c.slot, c.windup.max(c.total) > 0)
 }
 /// (its windup in milliseconds, the same in the clip, how much faster than drawn)
 fn cast_times(k: &Clips, c: &Cast) -> (f64, f64, f64) {
@@ -103,16 +101,14 @@ fn clips<'a>(o: &Options<'a>, name: &str, file: &str, b: &ChampionBody, t: f64) 
         t: o.timings.of(name),
         model: (o.model)(file),
         shape: shape.map_or("", |s| s.2),
-        walks_on: ovr_player::walks_on(name),
     }
 }
 
 pub fn doing<'a>(b: &ChampionBody<'a>, k: &Clips, t: f64) -> Doing<'a> {
     let ms = t.max(0.) as Ms;
     let on = |a: Ms, z: Ms| a <= ms && ms < z;
-    let life = b.dead.iter().rev().find(|d| d.0 + k.walks_on <= ms);
-    if let Some(d) = life.filter(|d| d.1.is_none_or(|b| ms < b)) {
-        return Doing::Dead(d.0 + k.walks_on);
+    if let Some(fell) = b.fell(ms) {
+        return Doing::Dead(fell);
     }
     let speed = b.walked(t).1;
     let walks = speed > WALKS;
@@ -173,7 +169,7 @@ pub fn doing<'a>(b: &ChampionBody<'a>, k: &Clips, t: f64) -> Doing<'a> {
         return Doing::Run;
     }
     let lasts = |from: Ms, clip: &str| k.seconds(clip).is_some_and(|s| t < from as f64 + s * 1000.);
-    if let Some(back) = life.and_then(|d| d.1).filter(|b| lasts(*b, "Respawn")) {
+    if let Some(back) = b.dead.iter().rev().find_map(|d| d.1.filter(|b| *b <= ms)).filter(|b| lasts(*b, "Respawn")) {
         return Doing::Respawn(back);
     }
     if let Some(c) = b.c.recall.iter().rev().find(|c| c.2 && !c.3 && c.1 <= ms && lasts(c.1, "Recall_Winddown")) {
@@ -182,8 +178,16 @@ pub fn doing<'a>(b: &ChampionBody<'a>, k: &Clips, t: f64) -> Doing<'a> {
     Doing::Idle
 }
 
-/// The clip for `d`, `t` milliseconds into the game.
+/// The clip for `d`, `t` milliseconds into the game, and what the body does where that clip leaves it alone.
 pub fn act(b: &ChampionBody, k: &Clips, d: &Doing, t: f64) -> Act {
+    let a = alone(b, k, d, t);
+    if matches!(d, Doing::Dead(_) | Doing::Run | Doing::Idle) {
+        return a;
+    }
+    let goes = if b.walked(t).1 > WALKS { Doing::Run } else { Doing::Idle };
+    Act { under: Some(Box::new(alone(b, k, &goes, t))), ..a }
+}
+fn alone(b: &ChampionBody, k: &Clips, d: &Doing, t: f64) -> Act {
     let since = |a: &Ms| t - *a as f64;
     match d {
         Doing::Dead(a) => k.once(&["Death", "Death1", "Death_Base"], since(a)),

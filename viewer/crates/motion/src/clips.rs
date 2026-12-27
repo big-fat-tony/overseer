@@ -10,8 +10,6 @@ pub struct Clips<'a> {
     pub model: Option<&'a Model>,
     /// The clips of its shape begin with this ("ranged_").
     pub shape: &'a str,
-    /// Milliseconds it still walks about after its death.
-    pub walks_on: u32,
 }
 impl<'a> Clips<'a> {
     /// The hashes of those of `names` that it has, best first; all of them if that is not known. Those of its shape come first.
@@ -36,7 +34,9 @@ impl<'a> Clips<'a> {
     /// Length of a clip; None: it has none of that name, or nothing is known of it.
     pub fn seconds(&self, name: &str) -> Option<f64> {
         let id = *self.of(&[name]).first()?;
-        self.t?.clip(id).filter(|s| *s > 0.).map(f64::from)
+        // (the timings know the clips of the base skin; a worn one may have others, and the model some that stand in)
+        let own = || self.model.and_then(|m| Some(m.clip_seconds(m.clip(id)?, &Default::default())));
+        self.t?.clip(id).or_else(own).filter(|s| *s > 0.).map(f64::from)
     }
     /// Walking: the feet go as far as the body does.
     pub fn run(&self, walked: f64, speed: f64) -> Act {
@@ -50,14 +50,21 @@ impl<'a> Clips<'a> {
         let mut clips = self.of(names);
         let pace = clips.first().and_then(|c| self.t?.pace(*c)).map_or(usual, f64::from);
         clips.extend(self.of(&["Idle1"]));
-        Act { clips, t: (walked / pace) as f32, last: None, loops: true }
+        Act { clips, t: (walked / pace) as f32, last: None, loops: true, under: None }
     }
     /// `apart`: so that not everybody breathes at once.
     pub fn idle(&self, t: f64, apart: u32) -> Act {
-        Act { clips: self.of(&["Idle1", "Idle"]), t: (t / 1000.) as f32 + (super::mixed(apart, 7) % 64) as f32 / 16., last: None, loops: true }
+        Act { clips: self.of(&["Idle1", "Idle"]), t: (t / 1000.) as f32 + (super::mixed(apart, 7) % 64) as f32 / 16., last: None, loops: true, under: None }
     }
     pub fn once(&self, names: &[&str], ms: f64) -> Act {
-        Act { clips: self.of(names), t: (ms.max(0.) / 1000.) as f32, last: None, loops: false }
+        Act { clips: self.of(names), t: (ms.max(0.) / 1000.) as f32, last: None, loops: false, under: None }
+    }
+    /// The clip of a spell: its own, else that of its key ("Q2") or the usual one of its slot if the cast takes any time. None: nobody sees the body do it.
+    pub fn cast(&self, spell: &str, slot: u8, takes_time: bool) -> Option<String> {
+        let named = self.t.and_then(|t| t.spell(spell)).map(|s| s.clip.clone()).filter(|n| self.has(n));
+        let usual = || (slot < 4 && takes_time).then(|| format!("Spell{}", slot + 1)).filter(|n| self.t.is_none() || self.has(n));
+        let key = || spell.get(self.t?.name.len()..).filter(|k| (1..3).contains(&k.len()) && slot < 4 && takes_time && self.has(k)).map(String::from);
+        named.or_else(key).or_else(usual)
     }
     pub fn strike(&self, crit: bool, which: usize) -> Option<&'a Strike> {
         let t = self.t?;

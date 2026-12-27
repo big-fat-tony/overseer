@@ -14,8 +14,22 @@ mod timings;
 pub use pose::*;
 pub use timings::*;
 
-/// Goes up with every change to a type here; the converter makes everything anew then.
+/// The file of the timings, with their version in the name: a pack can hold those of an older viewer beside it, and neither has to wait for the other.
+pub const TIMINGS: &str = "timings-6";
+/// Goes up with every change to a type here; the converter makes everything anew then. The table of the spells has its own.
 pub const VERSION: u32 = 5;
+/// What can be a file, and the version of its types.
+pub trait Stored {
+    const VERSION: u32 = VERSION;
+}
+impl Stored for Model {}
+impl Stored for Terrain {}
+impl Stored for Index {}
+/// The patch, with which every file begins.
+impl Stored for String {}
+impl Stored for Timings {
+    const VERSION: u32 = 6;
+}
 const MAGIC: [u8; 4] = *b"OVA1";
 
 /// The game's hash of a class, field, bone, submesh or clip name: FNV-1a of the lower case.
@@ -23,19 +37,19 @@ pub fn name_hash(name: &str) -> u32 {
     name.bytes().fold(0x811c_9dc5, |h, b| (h ^ b.to_ascii_lowercase() as u32).wrapping_mul(0x0100_0193))
 }
 
-pub fn to_bytes<T: Serialize>(x: &T) -> Vec<u8> {
+pub fn to_bytes<T: Serialize + Stored>(x: &T) -> Vec<u8> {
     let mut b = MAGIC.to_vec();
-    b.extend(VERSION.to_le_bytes());
+    b.extend(T::VERSION.to_le_bytes());
     b.extend(postcard::to_allocvec(x).expect("plain data"));
     b
 }
-pub fn from_bytes<T: DeserializeOwned>(b: &[u8]) -> Result<T, String> {
+pub fn from_bytes<T: DeserializeOwned + Stored>(b: &[u8]) -> Result<T, String> {
     if b.len() < 8 || b[..4] != MAGIC {
         return Err("not a file of the viewer's cache".into());
     }
     let v = u32::from_le_bytes(b[4..8].try_into().unwrap());
-    if v != VERSION {
-        return Err(format!("made by another version ({v}, this is {VERSION}): convert the game's files again"));
+    if v != T::VERSION {
+        return Err(format!("made by another version ({v}, this is {}): convert the game's files again", T::VERSION));
     }
     postcard::from_bytes(&b[8..]).map_err(|e| e.to_string())
 }
@@ -296,6 +310,10 @@ pub enum Play {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_timings_are_named_by_their_version() {
+        assert_eq!(TIMINGS, format!("timings-{}", Timings::VERSION));
+    }
     #[test]
     fn there_and_back() {
         let m = Model { name: "Test".into(), vertices: vec![1, 2, 3], scale: 1.5, ..Default::default() };

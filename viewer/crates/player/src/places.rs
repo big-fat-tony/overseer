@@ -1,0 +1,289 @@
+//! Where words over the picture go, and that they stay there. A word gets its place when it appears and keeps it relative to what it belongs to; only
+//! when a health bar, a panel or something more important comes to lie on it does it glide to another.
+use crate::calm::Rank;
+use crate::room::{meet, Room};
+use std::collections::HashMap;
+
+/// Words, or a small box, that somebody wants over the picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Note {
+    /// The same from picture to picture for the same thing, and only for that.
+    pub id: u64,
+    pub rank: Rank,
+    /// Its middle, in pixels of the page.
+    pub at: [f64; 2],
+    pub size: [f64; 2],
+    /// So far up or down it may go to find room; without room it is left out.
+    pub far: f64,
+    /// So far up it will still go by itself.
+    pub rise: f64,
+}
+/// Free space around words.
+const GAP: f64 = 2.;
+/// A place is looked for with this much air, and left only when something covers more than so much of it: what moves a little moves no word.
+const AIR: f64 = 4.;
+const TOUCH: f64 = 1.;
+/// So many notes that are not of the first ranks: in a quiet moment, in a big fight.
+const MOST: [f64; 2] = [10., 6.];
+/// And so many numbers over the heads, which count for themselves.
+const NUMBERS: usize = 8;
+/// Words fainter than this are left out: they are read or they are not there.
+const READ: f64 = 0.5;
+/// Milliseconds of the game: to glide to another place; before one without room is tried again; how long one that is gone is remembered.
+const GLIDE: f64 = 150.;
+const WAIT: f64 = 300.;
+const GONE: f64 = 500.;
+/// A step in time longer than this is a jump.
+const JUMP: f64 = 1000.;
+
+#[derive(Clone, Copy, Debug)]
+struct Kept {
+    born: f64,
+    seen: f64,
+    /// How far below its wish it is; None: left out, since `since`.
+    off: Option<f64>,
+    /// It glides from here since then.
+    from: f64,
+    since: f64,
+}
+impl Kept {
+    fn now(&self, t: f64) -> Option<f64> {
+        let s = ((t - self.since) / GLIDE).clamp(0., 1.);
+        self.off.map(|o| self.from + (o - self.from) * s * s * (3. - 2. * s))
+    }
+}
+/// The places of the last picture.
+#[derive(Clone, Debug, Default)]
+pub struct Places {
+    t: f64,
+    page: [f64; 2],
+    all: HashMap<u64, Kept>,
+}
+impl Places {
+    /// Another game, a jump in time, somebody else followed: as if nothing had been written before.
+    pub fn clear(&mut self) {
+        self.all.clear();
+    }
+    /// Files still arrive, and with them bodies and bars get their size. While time stands the words must not keep places that were right before.
+    pub fn arriving(&mut self, t: f64) {
+        if t == self.t {
+            self.all.clear();
+        }
+    }
+    /// Where the middle of each goes at `t`; None: left out. `taken`: health bars and panels. The same moment again gives the same.
+    pub fn settle(&mut self, t: f64, notes: &[Note], taken: &[Room], page: [f64; 2], busy: f64) -> Vec<Option<[f64; 2]>> {
+        if t < self.t || t - self.t > JUMP || page != self.page {
+            self.all.clear();
+        }
+        (self.t, self.page) = (t, page);
+        self.all.retain(|_, k| t - k.seen < GONE);
+        // (never by where they are: two that pass each other would change places)
+        let mut order: Vec<(Rank, f64, u64, usize)> =
+            notes.iter().enumerate().map(|(i, n)| (n.rank, self.all.get(&n.id).map_or(t, |k| k.born), n.id, i)).collect();
+        order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3)));
+        // (a number that rises too goes by its place at the end as well)
+        let mut taken: Vec<(Room, Option<f64>)> = taken.iter().map(|r| (*r, None)).collect();
+        let mut left = (MOST[0] + (MOST[1] - MOST[0]) * busy.clamp(0., 1.)).round() as usize;
+        let mut numbers = NUMBERS;
+        let mut out = vec![None; notes.len()];
+        for (_, born, id, i) in order {
+            let n = &notes[i];
+            let left = if n.rank == Rank::Number { &mut numbers } else { &mut left };
+            let on_page = (0. ..page[0]).contains(&n.at[0]) && (0. ..page[1]).contains(&n.at[1]);
+            let k = self.all.entry(id).or_insert(Kept { born, seen: t, off: None, from: 0., since: t - WAIT });
+            k.seen = t;
+            if !on_page || !n.rank.first() && (*left == 0 || n.rank.left(busy) < READ) {
+                if k.off.take().is_some() {
+                    k.since = t;
+                }
+                continue;
+            }
+            let half = n.size.map(|s| s / 2.);
+            // (words at the edge are pushed in, not cut)
+            let x = n.at[0].min(page[0] - half[0] - GAP).max(half[0] + GAP);
+            let y = |off: f64| (n.at[1] + off).min(page[1] - half[1]).max(half[1]);
+            let room = |y: f64| [x - half[0] - GAP, y - half[1], x + half[0] + GAP, y + half[1]];
+            let free = |off: f64| {
+                let r = room(y(off));
+                let r = [r[0] + GAP + TOUCH, r[1] + TOUCH, r[2] - GAP - TOUCH, r[3] - TOUCH];
+                !taken.iter().any(|t| meet(&r, &t.0))
+            };
+            let new = match k.off {
+                // (a number that has risen most of its way is gone before a glide is worth it)
+                Some(o) if n.rank == Rank::Number && n.rise < 0.8 * n.size[1] || free(o) => Some(o),
+                None if t - k.since < WAIT => None,
+                // near to where it was; first where it can stay for as long as it rises
+                was => nearest(n, was.unwrap_or(0.), true, &room, &taken, page).or_else(|| nearest(n, was.unwrap_or(0.), false, &room, &taken, page)),
+            };
+            if new != k.off {
+                k.from = k.now(t).or(new).unwrap_or(0.);
+                (k.off, k.since) = (new, t);
+            }
+            if let (Some(o), Some(now)) = (k.off, k.now(t)) {
+                taken.push((room(y(o)), (n.rise > 0.).then_some(n.rise)));
+                *left -= (!n.rank.first()) as usize;
+                out[i] = Some([x, y(now)]);
+            }
+        }
+        out
+    }
+}
+/// The free place nearest to `was`, up or down. `whole`: free for all of its way up, not only now.
+fn nearest(n: &Note, was: f64, whole: bool, room: &impl Fn(f64) -> Room, taken: &[(Room, Option<f64>)], page: [f64; 2]) -> Option<f64> {
+    let half = n.size[1] / 2.;
+    let start = (n.at[1] + was).min(page[1] - half).max(half);
+    let sides = room(0.);
+    // from where to where its middle can't be
+    let mut shut: Vec<[f64; 2]> = vec![];
+    for (t, rises) in taken.iter().filter(|(t, _)| sides[0] < t[2] && t[0] < sides[2]) {
+        let now = [t[1] - half - AIR, t[3] + half + AIR];
+        match rises {
+            None => shut.push([now[0], now[1] + if whole { n.rise } else { 0. }]),
+            Some(r) => shut.extend([now, now.map(|y| y - r + n.rise)]),
+        }
+    }
+    let slide = |down: bool| {
+        let mut y = start;
+        let next = |y: f64| {
+            let there = shut.iter().filter(|s| s[0] < y && y < s[1]);
+            if down {
+                there.map(|s| s[1]).reduce(f64::max)
+            } else {
+                there.map(|s| s[0]).reduce(f64::min)
+            }
+        };
+        while let Some(edge) = next(y) {
+            y = edge;
+            if (y - n.at[1]).abs() > n.far {
+                return None;
+            }
+        }
+        (y - half >= 0. && y + half <= page[1]).then_some(y)
+    };
+    let y = match (slide(true), slide(false)) {
+        (Some(a), Some(b)) => Some(if (b - start).abs() < (a - start).abs() { b } else { a }),
+        (a, b) => a.or(b),
+    };
+    y.map(|y| y - n.at[1])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const PAGE: [f64; 2] = [1000., 600.];
+    fn note(id: u64, rank: Rank, x: f64, y: f64) -> Note {
+        Note { id, rank, at: [x, y], size: [80., 16.], far: 60., rise: 0. }
+    }
+    fn settle(notes: &[Note], taken: &[Room], busy: f64) -> Vec<Option<[f64; 2]>> {
+        Places::default().settle(0., notes, taken, PAGE, busy)
+    }
+
+    #[test]
+    fn the_important_one_stays() {
+        let got = settle(&[note(0, Rank::Fight, 500., 300.), note(1, Rank::Dodge, 500., 304.)], &[], 0.);
+        assert_eq!(got, [Some([500., 284.]), Some([500., 304.])], "the other above it, the shorter way");
+    }
+    #[test]
+    fn nothing_covers_anything() {
+        let bars: Vec<Room> = (0..12).map(|i| [440. + 9. * i as f64, 250. + 11. * i as f64, 504. + 9. * i as f64, 256. + 11. * i as f64]).collect();
+        let ranks = [Rank::Past, Rank::Number, Rank::Danger, Rank::LastHit];
+        let notes: Vec<Note> = (0..16).map(|i| note(i, ranks[i as usize % 4], 450. + 7. * i as f64, 260. + 6. * i as f64)).collect();
+        let got = settle(&notes, &bars, 0.);
+        let rooms: Vec<Room> = got.iter().flatten().map(|p| [p[0] - 40., p[1] - 8., p[0] + 40., p[1] + 8.]).collect();
+        assert!(rooms.len() > 2, "{}", rooms.len());
+        assert_eq!(crate::room::pairs(&rooms), 0);
+        assert!(rooms.iter().all(|r| bars.iter().all(|b| !meet(r, b))));
+        assert!(got.iter().zip(&notes).all(|(g, n)| g.is_none_or(|g| (g[1] - n.at[1]).abs() <= n.far)));
+    }
+    #[test]
+    fn at_the_edge() {
+        let got = settle(&[note(0, Rank::Fight, 990., 300.), note(1, Rank::Fight, 1010., 300.), note(2, Rank::Fight, 500., 2.)], &[], 0.);
+        assert_eq!(got, [Some([958., 300.]), None, Some([500., 8.])], "pushed in, left out, pushed in");
+        assert_eq!(settle(&[note(0, Rank::Dodge, 500., 300.)], &[[0., 200., 1000., 400.]], 0.), [None], "no room within reach");
+    }
+    #[test]
+    fn ends_with_any_numbers() {
+        // (edges that do not add up exactly must not keep it going for ever)
+        for i in 0..3000 {
+            let v = |k: usize| ((i * 7919 + k * 104_729) % 100_003) as f64 / 100_003.;
+            let bars: Vec<Room> = (0..8).map(|b| [300., 200. + 90. * v(b), 700., 206. + 90. * v(b) + v(b + 9)]).collect();
+            let n = Note { size: [80. * v(21), 13. * v(22) + 5.], far: 200., rise: 40. * v(23), ..note(0, Rank::Fight, 500., 240. + 20. * v(20)) };
+            settle(&[n], &bars, 0.);
+        }
+    }
+    #[test]
+    fn less_in_a_big_fight() {
+        let notes: Vec<Note> =
+            (0..20).map(|i| note(i, if i < 14 { Rank::Fight } else { Rank::LastHit }, 100. + 85. * (i % 10) as f64, 200. + 200. * (i / 10) as f64)).collect();
+        let shown = |busy: f64| settle(&notes, &[], busy).iter().flatten().count();
+        assert_eq!((shown(0.), shown(1.)), (16, 12), "the last hits always, of the others ten and six");
+        let past = [note(0, Rank::Past, 300., 300.)];
+        assert_eq!((settle(&past, &[], 0.)[0].is_some(), settle(&past, &[], 1.)[0]), (true, None));
+    }
+    #[test]
+    fn keeps_its_place() {
+        let mut p = Places::default();
+        let bar = |y: f64| [450., y, 550., y + 6.];
+        let mut at = |t: f64, y: f64, b: f64| p.settle(t, &[note(7, Rank::Fight, 500., y)], &[bar(b)], PAGE, 0.)[0].unwrap()[1];
+        // over the bar, and there it stays when the bar goes, relative to what it belongs to
+        assert_eq!(at(0., 300., 302.), 290.);
+        assert_eq!((at(30., 300., 400.), at(60., 310., 400.)), (290., 300.));
+        // a bar comes: it glides away from it, and the same moment again shows the same
+        assert_eq!(at(100., 310., 296.), 300.);
+        let half = at(175., 310., 296.);
+        assert!(half > 300. && half < 314. && half == at(175., 310., 296.), "{half}");
+        assert_eq!(at(260., 310., 296.), 314.);
+        // back in time: as if it were new
+        assert_eq!(at(200., 310., 400.), 310.);
+    }
+    #[test]
+    fn the_same_after_a_jump() {
+        let (wish, far, near) = (note(7, Rank::Fight, 500., 300.), [450., 400., 550., 406.], [450., 302., 550., 308.]);
+        let new = settle(&[wish], &[far], 0.);
+        let mut p = Places::default();
+        // pushed aside by a bar that then goes: it stays aside, until somebody jumps to this moment
+        p.settle(100., &[wish], &[near], PAGE, 0.);
+        assert_ne!(p.settle(100., &[wish], &[far], PAGE, 0.), new);
+        p.clear();
+        assert_eq!(p.settle(100., &[wish], &[far], PAGE, 0.), new);
+        // the same while files arrive and time stands, but not while it plays
+        p.settle(200., &[wish], &[near], PAGE, 0.);
+        p.arriving(230.);
+        let kept = p.settle(500., &[wish], &[far], PAGE, 0.);
+        assert_ne!(kept, new);
+        p.arriving(500.);
+        assert_eq!(p.settle(500., &[wish], &[far], PAGE, 0.), new);
+    }
+    #[test]
+    fn who_was_there_first() {
+        let mut p = Places::default();
+        let (a, b) = (note(9, Rank::Number, 500., 300.), note(3, Rank::Number, 500., 300.));
+        p.settle(0., &[a], &[], PAGE, 0.);
+        let got = p.settle(20., &[b, a], &[], PAGE, 0.);
+        assert_eq!(got[1], Some([500., 300.]), "the older one stays, whatever the order they come in");
+        assert!(got[0].is_some_and(|g| (g[1] - 300.).abs() >= 16.));
+    }
+    #[test]
+    fn numbers_do_not_catch_up() {
+        // the older one is nearly up, the younger one rises after it: apart now and at the end
+        let mut p = Places::default();
+        let n = |id: u64, up: f64| Note { rise: 44. - up, ..note(id, Rank::Number, 500., 300. - up) };
+        let mut was = None;
+        for s in 0..20 {
+            let up = |age: f64| 44. * (1. - (1. - age).powi(2));
+            let got = p.settle(30. * s as f64, &[n(1, up(0.4 + 0.03 * s as f64)), n(2, up(0.03 * s as f64))], &[], PAGE, 0.);
+            let y = [got[0].unwrap()[1], got[1].unwrap()[1]];
+            assert!((y[0] - y[1]).abs() >= 16., "{y:?}");
+            let off = y[1] - (300. - up(0.03 * s as f64));
+            assert!(was.is_none_or(|w: f64| (w - off).abs() < 1e-9), "never moved aside");
+            was = Some(off);
+        }
+    }
+    #[test]
+    fn room_for_all_of_the_way_up() {
+        let n = Note { rise: 40., ..note(0, Rank::Number, 500., 300.) };
+        // a bar 25 above: it would run into it, so it begins over it or low enough
+        let y = settle(&[n], &[[450., 262., 550., 268.]], 0.)[0].unwrap()[1];
+        assert!(y + 8. <= 262. || y - 8. - 40. >= 268., "{y}");
+    }
+}

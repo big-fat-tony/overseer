@@ -102,6 +102,11 @@ pub struct Replay {
     coach: Coach,
     shown: Option<Shown>,
     helpers: Option<Helpers>,
+    fights: Option<Fights>,
+    followed: crate::followed::All,
+    pub(crate) ranges: Option<crate::ranges::Rows>,
+    pub(crate) soldiers: Option<Soldiers>,
+    bounces: Option<Bounces>,
     pub(crate) parts: BTreeMap<u32, Part>,
     /// The big monster of every camp that a champion killed: when it came, when it died, by whom, and where it stood.
     pub(crate) big: HashMap<Who, (Ms, Ms, u8, Point)>,
@@ -126,6 +131,11 @@ impl Replay {
                 Section::Coach(c) => self.coach = c,
                 Section::Shown(s) => self.shown = Some(s),
                 Section::Helpers(h) => self.helpers = Some(h),
+                Section::Fights(f) => self.fights = Some(f),
+                Section::Followed(f) => self.followed.put(f),
+                Section::Ranges(r) => self.ranges = Some(r.into()),
+                Section::Soldiers(s) => self.soldiers = Some(s),
+                Section::Bounces(b) => self.bounces = Some(b),
                 Section::Segment(s) => {
                     let champions = s.champions.iter().map(ChampionRows::of).collect();
                     let units = s.units.iter().map(|u| [u.hp.rows(), u.hp_max.rows()]).collect();
@@ -166,6 +176,18 @@ impl Replay {
     pub fn helpers(&self) -> Option<&Helpers> {
         self.helpers.as_ref()
     }
+    /// Who wins the fights; None: the file has none, or they have not arrived.
+    pub fn fights(&self) -> Option<&Fights> {
+        self.fights.as_ref()
+    }
+    /// The same, if there is any about this player. Of others than the file's own (`Helpers::me`) only last hits and skill shots.
+    pub fn made(&self, player: u8) -> Option<&Helpers> {
+        self.helpers().filter(|h| h.me == Some(player)).or_else(|| self.followed.of(player))
+    }
+    /// None: no Miss Fortune in this game, or it has not arrived.
+    pub fn bounces(&self) -> Option<&Bounces> {
+        self.bounces.as_ref()
+    }
     pub fn end(&self) -> Ms {
         self.meta.as_ref().map_or(0, |m| m.end)
     }
@@ -198,8 +220,8 @@ impl Replay {
                 let (mut at, mut unsure) = place(c, &r.places, t - p.s.t0 as f64)?;
                 let death = self.tables.as_ref().and_then(|x| x.t.players.get(h)?.dead.iter().rev().find(|d| d.0 <= ms)).filter(|d| d.1.is_none_or(|b| b > ms));
                 // a body stays where it fell; the replay's walking orders may go on
-                if let Some(d) = death {
-                    let fell = d.0 + self.meta().and_then(|m| m.players.get(h)).map_or(0, |p| crate::walks_on(&p.champion));
+                let body = death.and_then(|_| self.champion_body(h as u8, t));
+                if let Some(fell) = body.and_then(|b| b.fell(ms)) {
                     let there = || {
                         let q = self.part(fell).filter(|_| fell < ms)?;
                         place(q.s.champions.get(h)?, &q.champions.get(h)?.places, (fell - q.s.t0) as f64)
@@ -217,6 +239,7 @@ impl Replay {
                     shield: held(&r.shield, ms),
                     level: self.level(h, ms),
                     dead: death.is_some(),
+                    risen: death.is_some() && body.is_some_and(|b| b.risen(ms)),
                     back: death.and_then(|d| d.1),
                     seen_by_enemy: during(&c.seen, ms),
                     control: c.control.iter().filter(|x| x.0 <= ms && ms < x.1).map(|x| x.2.as_str()).collect(),
@@ -247,6 +270,11 @@ impl Replay {
     /// Casts of the last `back` milliseconds (at most 3 s), without the parts of spells.
     pub fn casts(&self, t: f64, back: Ms) -> impl Iterator<Item = &Cast> {
         self.all_casts(t, back).filter(|c| c.slot < SLOT_PART)
+    }
+    /// The last cast until `t` of which `is` is true, however long ago.
+    pub fn last_cast(&self, t: f64, is: impl Fn(&Cast) -> bool) -> Option<&Cast> {
+        let ms = t.max(0.) as Ms;
+        self.parts.range(..=ms / SEGMENT_MS).rev().find_map(|(_, p)| p.s.casts.iter().filter(|c| c.t <= ms && is(c)).max_by_key(|c| c.t))
     }
     /// The same for the parts of spells, which champions cast by themselves.
     pub fn cast_parts(&self, t: f64, back: Ms) -> impl Iterator<Item = &Cast> {

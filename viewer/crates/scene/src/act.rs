@@ -45,6 +45,10 @@ impl Model {
                     Some(last) if last > 0. && own > 0. && !instead => act.t * own / last,
                     _ => act.t,
                 };
+                let under = act.under.as_ref().filter(|_| self.partial(clip, &wish, 0));
+                if let Some((u, (clip, instead))) = under.and_then(|u| Some((u, self.choose(&u.clips)?))) {
+                    self.play(clip, u.t, u.loops || instead, &wish, &mut p, 0);
+                }
                 self.play(clip, t, act.loops || instead, &wish, &mut p, 0);
             }
             p
@@ -80,6 +84,18 @@ impl Model {
             Play::Choice(v) => choice(v, w.seed ^ c.id).map_or(0., sub),
             Play::ByValue { what, steps, clips } => by_value(what, *steps, clips, w.speed).map_or(0., sub),
             Play::Together(v) => v.iter().map(|&c| sub(c)).fold(0., f32::max),
+        }
+    }
+    /// Does it leave a part of the body to whatever else the body does? Some old ones say nothing about half of the bones.
+    fn partial(&self, clip: u32, w: &Wish, deep: u32) -> bool {
+        let Some(c) = self.clips.get(clip as usize).filter(|_| deep < DEEPEST) else { return false };
+        let sub = |c: u32| self.partial(c, w, deep + 1);
+        match &c.play {
+            Play::One { animation, mask } => !mask.is_empty() || self.animations.get(*animation as usize).is_some_and(|a| a.adds || a.tracks.len() * 4 < self.skeleton.bones.len() * 3),
+            Play::Sequence(v) => v.iter().any(|&c| sub(c)),
+            Play::Choice(v) => choice(v, w.seed ^ c.id).is_some_and(sub),
+            Play::ByValue { what, steps, clips } => by_value(what, *steps, clips, w.speed).is_some_and(sub),
+            Play::Together(v) => v.iter().all(|&c| sub(c)),
         }
     }
     fn play(&self, clip: u32, t: f32, loops: bool, w: &Wish, out: &mut Posed, deep: u32) {
@@ -281,6 +297,19 @@ mod tests {
         assert!(near(x(&m, &who(&["Row"], 0.5))[0], 5.) && near(x(&m, &who(&["Row"], 1.5))[0], 1.));
         assert!(near(m.clip_seconds(4, &who(&[], 0.)), 2.));
         x(&m, &who(&["Circle"], 0.5)); // comes back
+    }
+    #[test]
+    fn the_rest_of_the_body_goes_on() {
+        let m = model();
+        let over = |clips: &[&str], under: &[&str]| {
+            let mut a = who(clips, 0.1);
+            a.now.under = Some(Box::new(who(under, 0.5).now));
+            x(&m, &a)
+        };
+        assert_eq!(over(&["Upper"], &["Idle1"]), [1., 5.]);
+        assert!(near(over(&["Upper"], &["Attack1"])[0], 5.));
+        // one for the whole body, or one that has its own for the rest
+        assert_eq!((over(&["Idle1"], &["Attack1"]), over(&["Both"], &["Attack1"])), ([1., 1.], [1., 5.]));
     }
     #[test]
     fn choice_stays_and_differs_between_units() {

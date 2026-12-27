@@ -363,7 +363,7 @@ pub enum Shape {
 
 // ---------------------------------------------------------------------------------------------- Helpers
 /// What was worked out beforehand for the helpers drawn over the game: ranges, last hits, skill shots. A section of its own: files made
-/// before there was one, or without the tools, lack it. Everything here is for one player, `me`, but the ranges.
+/// before there was one, or without the tools, lack it. Everything here is for one player, `me`, but the ranges; `Followed` has the others.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Helpers {
     pub me: Option<u8>,
@@ -377,6 +377,14 @@ pub struct Helpers {
     pub spans: Vec<Span>,
     /// Lower case, in order: the shots whose way alone tells whom they hit and when.
     pub sound: Vec<String>,
+}
+/// Last hits and skill shots of one of the players `Helpers` is not for, as their own team saw the game. A section for each; older files have none.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Followed {
+    pub player: u8,
+    /// Empty for junglers and supports.
+    pub farm: Farm,
+    pub dodge: Vec<Dodge>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Free { pub t: Ms, pub t1: Ms, pub on: u8, /** Good: taken, Unsure: taken and answered, Bad: let go */ pub mark: Mark }
@@ -435,4 +443,27 @@ pub struct Span {
     pub mark: Mark,
     pub words: String,
     pub detail: String,
+}
+
+// ---------------------------------------------------------------------------------------------- Ranges
+/// How far attacks go, for any two champions. A section of its own; files without it have only `Helpers::reach`, against one opponent.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Ranges {
+    /// Per player by time: from their middle to the edge of the target. 0: they cannot attack; empty: not known.
+    pub from: Vec<Steps>,
+    /// Per player by time: from their middle to their edge.
+    pub body: Vec<Steps>,
+    /// By time.
+    pub marked: Vec<Marked>,
+}
+/// `by` can hit `on` from further away for a while (Caitlyn whom her trap or net caught).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marked { pub t: Ms, pub t1: Ms, pub by: u8, pub on: u8, /** As in `Ranges::from` */ pub from: u16 }
+/// Azir's soldiers. A section of its own, only in games with him.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Soldiers {
+    /// How far they stab, from their middle to the middle of the target, however wide it is.
+    pub stab: u16,
+    /// How far from him they still do.
+    pub command: u16,
 }

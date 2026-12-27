@@ -5,6 +5,8 @@ use ovr_scene::{stage::Eye, Ground};
 /// As the game has them.
 pub const NEAR: f32 = 50.;
 pub const FAR: f32 = 24_000.;
+/// So far behind what is looked at there is still ground: the way from one corner of the map to the other. From high above the game's FAR would cut it off.
+const BEHIND: f32 = 21_500.;
 
 /// The game's camera above a place: 56 degrees down, 40 degrees high. `distance` as in the recordings of an ordinary game.
 pub fn usual(at: [f32; 3]) -> Eye {
@@ -23,6 +25,8 @@ pub struct View {
     sides: [Vec4; 4],
     /// Half the picture's width and height, one unit away.
     half: [f32; 2],
+    /// Nothing farther away is seen.
+    far: f32,
 }
 impl View {
     pub fn new(eye: &Eye, size: (u32, u32)) -> View {
@@ -33,13 +37,14 @@ impl View {
         let size = [size.0.max(1) as f32, size.1.max(1) as f32];
         let high = (eye.fov / 2.).tan();
         let wide = high * size[0] / size[1];
-        let depth = FAR / (FAR - NEAR);
+        let far = FAR.max(eye.distance + BEHIND);
+        let depth = far / (far - NEAR);
         let row = |v: Vec3, k: f32| (v * k).extend(-v.dot(from) * k);
         let (x, y, w) = (row(right, 1. / wide), row(up, 1. / high), row(ahead, 1.));
         let z = w * depth - Vec4::W * NEAR * depth;
         let matrix = Mat4::from_cols(x, y, z, w).transpose();
         let sides = [w + x, w - x, w + y, w - y].map(|p| p / p.xyz().length());
-        View { matrix, from, ahead, right, up, size, sides, half: [wide, high] }
+        View { matrix, from, ahead, right, up, size, sides, half: [wide, high], far }
     }
     /// Is any of a ball in the picture?
     pub fn sees(&self, at: Vec3, radius: f32) -> bool {
@@ -73,7 +78,7 @@ impl View {
         let (mut t, step) = (((self.from.y - 1500.) / -ray.y).max(0.), 40.);
         while !under(t) {
             t += step;
-            if t > FAR {
+            if t > self.far {
                 return None;
             }
         }
@@ -136,6 +141,16 @@ mod tests {
         let v = View::new(&usual([0.; 3]), (1000, 1000));
         let (c, e, n) = (v.pixel(Vec3::ZERO).unwrap(), v.pixel(Vec3::X * 100.).unwrap(), v.pixel(Vec3::Z * 100.).unwrap());
         assert!(e[0] > c[0] + 1. && n[1] < c[1] - 1.);
+    }
+    #[test]
+    fn all_of_the_map_is_there_from_high_above() {
+        let e = Eye { distance: 24_000., ..usual([7400., 50., 1000.]) };
+        let v = View::new(&e, (1500, 900));
+        let c = v.matrix * Vec4::new(7400., 0., 14_800., 1.);
+        assert!(c.z < c.w, "the north is not cut off");
+        assert!(v.pixel(Vec3::new(7400., 0., 14_800.)).is_some_and(|p| p[1] > 0. && p[1] < 450.));
+        let ground = Ground { low: [-1000.; 2], cell: 17_000., width: 2, height: 2, heights: vec![0.; 4], cells: vec![] };
+        assert!(v.ground(v.pixel(Vec3::new(7400., 0., 14_800.)).unwrap(), &ground).is_some());
     }
     #[test]
     fn leaves_out_what_is_not_seen() {

@@ -80,7 +80,7 @@ fn feet_do_not_slide() {
     let run = name_hash("Run");
     let (long, pace) = (t.clip(run).unwrap(), t.pace(run).unwrap());
     let sole = |at: f32| {
-        let who = Actor { now: Act { clips: vec![run], t: at, last: None, loops: true }, ..Default::default() };
+        let who = Actor { now: Act { clips: vec![run], t: at, last: None, loops: true, under: None }, ..Default::default() };
         let s = m.skeleton.stand(&m.pose(&who).pose)[people::SHIN[0]];
         // 44 below the knee
         [s[3] - s[1] * 44., s[7] - s[5] * 44., s[11] - s[9] * 44.]

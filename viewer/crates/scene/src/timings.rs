@@ -91,6 +91,48 @@ pub enum Stops {
     AtFirst,
     AtChampion,
 }
+/// How the ground of a spell goes on, where its kind does not say it all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Course {
+    /// It lies where it was cast; around the caster it goes with him.
+    #[default]
+    Stays,
+    /// With its caster, the way it was cast, until it ends.
+    Carried,
+    /// The same, but it turns with him: always the way he looks.
+    Faced,
+    /// On the ground its caster walks over while it is on: `half` to each side, each piece for `lasts`. Casting it again puts it off, and costs nothing.
+    Walked,
+    /// Before and behind its caster.
+    Both,
+}
+/// A thing of the caster's that a spell goes off from.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Pet {
+    /// As units are named, lower case.
+    pub name: String,
+    /// Not from the caster too. There is only one of it then; when it does not lie on the ground, he has it or the friend he gave it to.
+    pub alone: bool,
+    /// If it is another one than the caster's.
+    pub radius: Vec<f32>,
+    /// What flies when it moves, lower case.
+    pub carriers: Vec<String>,
+}
+/// A way in a bow: how far it is aside (more than 0: to the right) is `h10 a + h11 b` of the straight way (Hermite), with a and b in `side`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Bend {
+    pub side: [f32; 2],
+    /// Of a pair that flies side by side: `side` is their middle, and this half of what they are apart.
+    pub apart: [f32; 2],
+}
+impl Bend {
+    /// (how far aside, half of what they are apart) at `u` of the way, both as shares of its length.
+    pub fn at(&self, u: f32) -> (f32, f32) {
+        let (a, b) = (u * u * u - 2. * u * u + u, u * u * u - u * u);
+        let of = |v: [f32; 2]| a * v[0] + b * v[1];
+        (of(self.side), of(self.apart).abs())
+    }
+}
 /// Where a spell hits, in map units and seconds. For numbers that differ by rank one for each, else one; empty or None: the game's data does not say.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Area {
@@ -117,13 +159,18 @@ pub struct Area {
     pub charged: bool,
     /// Something that flies and can be seen; false: also one that only makes a sound.
     pub flies: bool,
+    pub course: Course,
+    pub pet: Option<Pet>,
+    /// What flies to the aim flies in a bow, and hits on its way.
+    pub bend: Option<Bend>,
 }
 impl Area {
     /// Units flown after `s` seconds.
     pub fn flown(&self, s: f32) -> Option<f32> {
         let v = self.speed?;
         let Some((a, top)) = self.gains.filter(|g| g.0 != 0.) else { return Some(v * s) };
-        let until = ((top - v) / a).clamp(0., s);
+        // (asked a hair before it leaves, s is below 0)
+        let until = ((top - v) / a).clamp(0., s.max(0.));
         Some(v * until + a / 2. * until * until + top * (s - until))
     }
     /// Seconds until it has flown `long` units.
@@ -159,6 +206,18 @@ impl Timing {
 #[test]
 fn numbers_by_rank() {
     assert_eq!((ranked(&[], 1), ranked(&[5.], 3), ranked(&[5., 6.], 2), ranked(&[5., 6.], 4)), (None, Some(5.), Some(6.), Some(6.)));
+}
+#[test]
+fn a_bow_is_widest_in_its_middle() {
+    let b = Bend { side: [1.6, -1.2], apart: [0.4, -0.2] };
+    let at = |u| b.at(u);
+    assert_eq!((at(0.), at(1.)), ((0., 0.), (0., 0.)));
+    assert!((at(0.5).0 - 0.35).abs() < 1e-6 && (at(0.5).1 - 0.075).abs() < 1e-6 && at(0.1).0 < at(0.5).0);
+}
+#[test]
+fn a_shot_asked_too_soon_has_not_flown() {
+    let a = Area { speed: Some(1000.), gains: Some((1000., 2000.)), ..Default::default() };
+    assert!(a.flown(-1e-6).unwrap().abs() < 0.01);
 }
 #[test]
 fn a_shot_that_gains_speed() {

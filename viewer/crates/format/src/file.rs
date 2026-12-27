@@ -1,4 +1,6 @@
 //! The container: a head, then sections that can be read one by one while the rest is still on its way.
+use crate::bounce::Bounces;
+use crate::fight::*;
 use crate::types::*;
 use serde::{de::DeserializeOwned, Serialize};
 use std::{format, string::String, vec::Vec};
@@ -15,9 +17,15 @@ const SEGMENT: u8 = 3;
 const COACH: u8 = 4;
 const SHOWN: u8 = 5;
 const HELPERS: u8 = 6;
+const FOLLOWED: u8 = 7;
+const BOUNCES: u8 = 8;
+const FIGHTS: u8 = 9;
+// (10 is given out)
+const RANGES: u8 = 11;
+const SOLDIERS: u8 = 12;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Section { Meta(Meta), Tables(Tables), Segment(Segment), Coach(Coach), Shown(Shown), Helpers(Helpers) }
+pub enum Section { Meta(Meta), Tables(Tables), Segment(Segment), Coach(Coach), Shown(Shown), Helpers(Helpers), Followed(Followed), Bounces(Bounces), Fights(Fights), Ranges(Ranges), Soldiers(Soldiers) }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error { NotAReplay, Version(u16), Broken(String) }
@@ -60,6 +68,34 @@ pub fn write(meta: &Meta, tables: &Tables, coach: Option<&Coach>, shown: Option<
 /// `file` with these helpers after everything else, so that the game can be played before they are there.
 pub fn with_helpers(mut file: Vec<u8>, h: &Helpers) -> Vec<u8> {
     section(&mut file, HELPERS, h);
+    file
+}
+/// The same for who wins the fights.
+pub fn with_fights(mut file: Vec<u8>, f: &Fights) -> Vec<u8> {
+    section(&mut file, FIGHTS, f);
+    file
+}
+/// The same for Miss Fortune's bounces.
+pub fn with_bounces(mut file: Vec<u8>, b: &Bounces) -> Vec<u8> {
+    section(&mut file, BOUNCES, b);
+    file
+}
+
+/// `file`, which has its helpers, with those of the other players after them.
+pub fn with_followed(mut file: Vec<u8>, all: &[Followed]) -> Vec<u8> {
+    all.iter().for_each(|f| section(&mut file, FOLLOWED, f));
+    file
+}
+
+/// `file` with these ranges at its end.
+pub fn with_ranges(mut file: Vec<u8>, r: &Ranges) -> Vec<u8> {
+    section(&mut file, RANGES, r);
+    file
+}
+
+/// `file` with what Azir's soldiers reach at its end.
+pub fn with_soldiers(mut file: Vec<u8>, s: &Soldiers) -> Vec<u8> {
+    section(&mut file, SOLDIERS, s);
     file
 }
 
@@ -111,6 +147,11 @@ impl Reader {
                 COACH => Some(Section::Coach(open(kind, d, plain)?)),
                 SHOWN => Some(Section::Shown(open(kind, d, plain)?)),
                 HELPERS => Some(Section::Helpers(open(kind, d, plain)?)),
+                FOLLOWED => Some(Section::Followed(open(kind, d, plain)?)),
+                RANGES => Some(Section::Ranges(open(kind, d, plain)?)),
+                SOLDIERS => Some(Section::Soldiers(open(kind, d, plain)?)),
+                FIGHTS => Some(Section::Fights(open(kind, d, plain)?)),
+                BOUNCES => Some(Section::Bounces(open(kind, d, plain)?)),
                 _ => None,
             };
             self.at += SECTION_HEAD + packed;
@@ -135,7 +176,7 @@ fn open<T: DeserializeOwned>(kind: u8, d: &[u8], plain: usize) -> Result<T, Erro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Marks, Places, Steps};
+    use crate::{Marks, Places, Ricochet, Second, Steps, Went};
 
     fn game() -> (Meta, Tables, Coach, Vec<Segment>) {
         let meta = Meta {
@@ -234,9 +275,64 @@ mod tests {
             ..Default::default()
         };
         let (mut r, mut got) = (Reader::default(), vec![]);
-        r.push(&with_helpers(write(&m, &t, None, None, &s), &h));
+        let other = |player| Followed { player, farm: h.farm.clone(), dodge: vec![] };
+        r.push(&with_followed(with_helpers(write(&m, &t, None, None, &s), &h), &[other(4), other(9)]));
         all(&mut r, &mut got);
-        assert_eq!(got.last(), Some(&Section::Helpers(h)));
+        assert_eq!(got[got.len() - 3..], [Section::Helpers(h.clone()), Section::Followed(other(4)), Section::Followed(other(9))]);
+    }
+    #[test]
+    fn ranges_have_a_section_of_their_own() {
+        let (m, t, _, s) = game();
+        let v = Ranges { from: vec![Steps::new([(0, 615), (9, 0)])], body: vec![Steps::new([(0, 65)])], marked: vec![Marked { t: 1, t1: 2, by: 3, on: 7, from: 1400 }] };
+        let (mut r, mut got) = (Reader::default(), vec![]);
+        r.push(&with_ranges(write(&m, &t, None, None, &s), &v));
+        all(&mut r, &mut got);
+        assert_eq!(got.last(), Some(&Section::Ranges(v)));
+    }
+    #[test]
+    fn soldiers_have_a_section_of_their_own() {
+        let (m, t, _, s) = game();
+        let old = with_ranges(write(&m, &t, None, None, &s), &Ranges::default());
+        let v = Soldiers { stab: 300, command: 700 };
+        let read = |b: &[u8]| {
+            let (mut r, mut got) = (Reader::default(), vec![]);
+            r.push(b);
+            all(&mut r, &mut got);
+            got
+        };
+        let mut got = read(&with_soldiers(old.clone(), &v));
+        assert_eq!(got.pop(), Some(Section::Soldiers(v)));
+        assert_eq!(got, read(&old), "the rest is as it was");
+    }
+    #[test]
+    fn fights_come_back() {
+        let (m, t, _, s) = game();
+        let one = Fighter { player: 3, hp: 700, hp_max: 900, damage: 512, does: Does::Fights, ready: vec![(Tool::Q, Up::Ready), (Tool::R, Up::Back(9000)), (Tool::Flash, Up::NoMana)] };
+        let x = Fight { t: 1000, t1: 1250, says: Says::Ahead, lead: -31, kill: 42, die: 300, falls: [Some(8), None], why: "a".into(), back: Some(4000), turret: Some(true), sides: [vec![one], vec![]], unseen: vec![8], gone: vec![] };
+        let f = Fights { me: Some(3), why_not: String::new(), list: vec![x] };
+        let old = write(&m, &t, None, None, &s);
+        let (mut r, mut got) = (Reader::default(), vec![]);
+        r.push(&with_fights(old.clone(), &f));
+        all(&mut r, &mut got);
+        assert_eq!(got.pop(), Some(Section::Fights(f)));
+        let (mut r, mut before) = (Reader::default(), vec![]);
+        r.push(&old);
+        all(&mut r, &mut before);
+        assert_eq!(got, before, "the rest is as it was");
+    }
+    #[test]
+    fn bounces_have_a_section_of_their_own() {
+        let (m, t, _, s) = game();
+        let second = Second { hit: 9, from: [1, 2], at: [3, 4], to: [5, 6], went: Went::Champion(7) };
+        let b = Bounces {
+            of: vec![(3, Some(8))],
+            shots: vec![Ricochet { by: 3, t: 1, fired: 2, target: Some(0x4000_0200), ready: 7000, damage: None, then: Some(second) }],
+            ..Default::default()
+        };
+        let (mut r, mut got) = (Reader::default(), vec![]);
+        r.push(&with_bounces(write(&m, &t, None, None, &s), &b));
+        all(&mut r, &mut got);
+        assert_eq!(got.last(), Some(&Section::Bounces(b)));
     }
     #[test]
     fn skips_kinds_it_does_not_know() {

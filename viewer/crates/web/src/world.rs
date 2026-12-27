@@ -2,7 +2,10 @@
 //! everything without one, is `ovr_own`.
 use crate::dom::*;
 use crate::eye::Camera3;
-use crate::helpers::{self, Now, Paper, Switches};
+use crate::helpers::{self, Desk, Ground, Now, Paper, Switches};
+use ovr_player::calm::{busy, Rank};
+use ovr_player::places::Places;
+use ovr_player::room::Room;
 use crate::over::{self, Bar, Float, Over};
 use crate::panel::Whose;
 use crate::paint::{player_team, team_colour, Painter, Sight, PING_MS};
@@ -34,6 +37,8 @@ pub struct Numbers<'a> {
     /// Who is meant by "own".
     pub me: Option<u8>,
     pub helpers: &'a Switches,
+    /// What lies fixed over the picture.
+    pub panels: &'a [Room],
 }
 /// Files under way at the same time.
 const AT_ONCE: usize = 6;
@@ -100,12 +105,16 @@ pub struct World {
     pub covered: std::cell::Cell<[u32; 2]>,
     /// The health bars of units in the last picture: left, top, width, height.
     unit_bars: RefCell<HashMap<Who, [f64; 4]>>,
+    /// Where the words over the picture are.
+    places: Places,
+    /// Something was still missing in the last picture.
+    loading: bool,
 }
 
 impl World {
     /// Err if there is no graphics card. `assets`: address of a pack; if nothing can be read there it is done without.
     pub async fn new(canvas: HtmlCanvasElement, assets: Option<String>, only_webgl: bool) -> Result<World, String> {
-        async fn get<T: serde::de::DeserializeOwned>(assets: &Option<String>, name: &str) -> Option<Result<T, String>> {
+        async fn get<T: serde::de::DeserializeOwned + ovr_scene::Stored>(assets: &Option<String>, name: &str) -> Option<Result<T, String>> {
             let url = format!("{}/{name}.ova", assets.as_ref()?);
             Some(fetch(&url).await.and_then(|b| from_bytes::<T>(&b)).map_err(|e| format!("{name}: {e}")))
         }
@@ -113,12 +122,12 @@ impl World {
         let index = get::<Index>(&assets, "index").await.and_then(|r| r.map_err(|e| lost.push(e)).ok());
         // (no list of what it has: no pack)
         let assets = assets.filter(|_| index.is_some());
-        let mut timings = get::<Timings>(&assets, "timings").await.and_then(|r| r.map_err(|e| lost.push(e)).ok()).unwrap_or_default();
+        let mut timings = get::<Timings>(&assets, ovr_scene::TIMINGS).await.and_then(|r| r.map_err(|e| lost.push(e)).ok()).unwrap_or_default();
         timings.characters.sort_by(|a, b| a.name.cmp(&b.name));
         let terrain = get::<Terrain>(&assets, "terrain").await.and_then(|r| r.map_err(|e| lost.push(e)).ok());
         let size = (canvas.width().max(1), canvas.height().max(1));
         let renderer = Renderer::new(Target::Canvas(canvas), size, Options { only_webgl, ..Default::default() }).await?;
-        let mut w = World { renderer, index: index.unwrap_or_default(), timings, own_map: terrain.is_none(), own: HashMap::new(), cover: Cover::default(), dark: None, things: vec![], unit_bars: RefCell::default(), assets, post: Rc::default(), asked: HashSet::new(), failed: HashSet::new(), to_ask: VecDeque::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
+        let mut w = World { renderer, index: index.unwrap_or_default(), timings, own_map: terrain.is_none(), own: HashMap::new(), cover: Cover::default(), dark: None, things: vec![], unit_bars: RefCell::default(), places: Places::default(), loading: false, assets, post: Rc::default(), asked: HashSet::new(), failed: HashSet::new(), to_ask: VecDeque::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
         let terrain = terrain.unwrap_or_else(ovr_own::rift::terrain);
         w.things = terrain.things.clone();
         w.cover = Cover::new(&terrain.ground);
@@ -188,6 +197,9 @@ impl World {
     pub fn draw(&mut self, r: &Replay, t: f64, camera: &Camera3, sight: Sight, numbers: &Numbers, painter: &Painter, size: (f64, f64, f64)) -> Result<bool, JsValue> {
         let began = now();
         let more = self.tend();
+        if std::mem::replace(&mut self.loading, more) || more {
+            self.places.arriving(t);
+        }
         self.darken(r, t, sight);
         self.time_units(r, t);
         let (renderer, own) = (&self.renderer, &self.own);
@@ -207,8 +219,16 @@ impl World {
         };
         let mut stage = ovr_motion::stage(r, t, &how);
         let champions = r.champions(t);
-        stage.shapes.extend(r.draws(t as Ms).filter_map(coach_shape));
-        helpers::shapes(&at, &mut stage.shapes);
+        let busy = numbers.me.map_or(0., |me| busy(&champions, me));
+        let mut ground = Ground::default();
+        ground.at(Rank::Danger).extend(r.draws(t as Ms).filter_map(coach_shape));
+        helpers::shapes(&at, &mut ground);
+        let lens = self.renderer.view(&eye);
+        let there = |[x, y]: [f32; 2]| {
+            let p = lens.pixel([x, self.renderer.ground(x, y), y].into());
+            p.is_some_and(|p| (0. ..size.0 * size.2).contains(&(p[0] as f64)) && (0. ..size.1 * size.2).contains(&(p[1] as f64)))
+        };
+        stage.shapes.extend(ground.settle(busy, there));
         for a in &mut stage.actors {
             if camera.follow.map(u32::from) == Some(a.id) {
                 a.outline = Some([1., 0.95, 0.75]);
@@ -220,8 +240,9 @@ impl World {
         let decided = now();
         self.renderer.draw(&stage, &eye);
         self.stage = stage;
-        self.bars(r, t, sight, &eye, &champions, painter, size)?;
-        self.numbers(r, t, &eye, &champions, painter, size, view, numbers)?;
+        let desk = Desk::new([size.0, size.1], numbers.panels, busy);
+        self.bars(r, t, sight, &eye, &champions, painter, size, &desk)?;
+        self.numbers(r, t, &eye, &champions, painter, size, view, numbers, &desk);
         if eye.distance < 7000. {
             let (h, ratio) = (size.1, size.2);
             let lens = self.renderer.view(&eye);
@@ -234,9 +255,11 @@ impl World {
                     (p[0] > -60. && p[1] > -60. && p[0] < size.0 + 60. && p[1] < h + 60.).then_some(p)
                 },
                 bar: &|id| self.unit_bars.borrow().get(&id).copied(),
+                desk: &desk,
             };
             helpers::write(&Now { replay: r, t, me: numbers.me, on: numbers.helpers, px, timings: &self.timings }, &paper)?;
         }
+        desk.draw(painter.ctx(), &mut self.places, t)?;
         self.ms = [decided - began, now() - decided];
         Ok(more)
     }
@@ -288,6 +311,11 @@ impl World {
     /// Another game comes: the darkness has to be worked out again.
     pub fn forget(&mut self) {
         self.dark = Some((-1, Team::Neutral, 0));
+        self.places.clear();
+    }
+    /// A jump, or somebody else is followed: the words find their places anew.
+    pub fn jumped(&mut self) {
+        self.places.clear();
     }
     /// The ground that the chosen team doesn't see gets dark; reckoned ten times a second.
     fn darken(&mut self, r: &Replay, t: f64, sight: Sight) {
@@ -302,7 +330,7 @@ impl World {
         self.renderer.set_vision(Some(&seen));
     }
     #[allow(clippy::too_many_arguments)]
-    fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64)) -> Result<(), JsValue> {
+    fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), desk: &Desk) -> Result<(), JsValue> {
         let c = painter.ctx();
         c.set_transform(ratio, 0., 0., ratio, 0., 0.)?;
         c.clear_rect(0., 0., w, h);
@@ -391,28 +419,30 @@ impl World {
             let past = ((t - g.t as f64) / PING_MS as f64).clamp(0., 1.);
             c.set_global_alpha(1. - past);
             over::ring(c, p, (10. + 22. * (past * 3. % 1.)) * k, team_colour(player_team(g.by)), 2.5 * k)?;
-            over::words(c, g.kind.as_deref().unwrap_or("ping"), p[0], p[1] - 40. * k, 14. * k, "#ece9e1")?;
             c.set_global_alpha(1.);
+            desk.of((g.t, g.by)).say(c, Rank::Number, g.kind.as_deref().unwrap_or("ping"), [p[0], p[1] - 40. * k], 14. * k, "#ece9e1", 1. - past);
         }
         // the nearer ones over the farther ones
         list.sort_by(|a, b| matches!(a.bar, Bar::Champion { .. }).cmp(&matches!(b.bar, Bar::Champion { .. })).then(a.at[1].total_cmp(&b.at[1])));
-        self.covered.set(over::paint(c, &list, k)?);
+        let (covered, rooms) = over::paint(c, &list, k)?;
+        self.covered.set(covered);
+        desk.take(rooms);
         for d in r.draws(t as Ms).filter(|d| !d.text.is_empty()) {
             let at = match d.shape {
                 Shape::Ring { at, r } => [at[0] as f32, at[1] as f32 - r as f32 - 60.],
                 _ => continue,
             };
             if let Some(p) = view.pixel([at[0], self.renderer.ground(at[0], at[1]), at[1]].into()) {
-                over::words(c, &d.text, p[0] as f64 / ratio, p[1] as f64 / ratio, 15. * k.max(0.7), "#f3ead2")?;
+                desk.say(c, Rank::Danger, d.text.clone(), p.map(|v| v as f64 / ratio), 15. * k.max(0.7), "#f3ead2", 1.);
             }
         }
         Ok(())
     }
     /// Gold, damage and new levels over the heads.
     #[allow(clippy::too_many_arguments)]
-    fn numbers(&self, r: &Replay, t: f64, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), team: Option<Team>, n: &Numbers) -> Result<(), JsValue> {
+    fn numbers(&self, r: &Replay, t: f64, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), team: Option<Team>, n: &Numbers, desk: &Desk) {
         if eye.distance > 7000. {
-            return Ok(());
+            return;
         }
         let k = (h / 1080.).max(1.) * (2600. / eye.distance as f64).clamp(0.6, 1.);
         let view = self.renderer.view(eye);
@@ -440,7 +470,7 @@ impl World {
             let Some(p) = at.and_then(|(p, up)| pixel(p, up)) else { continue };
             let (up, alpha) = risen((t - hit.t as f64) / HIT_MS as f64);
             // several at once stand side by side; where one goes depends on nothing but the hit
-            let side = [0., 1., -1., 2., -2.][(hit.t as usize / 7 + hit.amount as usize) % 5] * 17.;
+            let side = [0., 1., -1., 2., -2.][(hit.t as usize / 7 + hit.amount as usize) % 5] * 26.;
             let taken = n.damage == Whose::Own && mine(hit.to);
             let colour = match hit.kind {
                 _ if taken => "#ff5a5f",
@@ -449,7 +479,7 @@ impl World {
                 Hurt::True => "#ffffff",
             };
             let text = if taken { format!("-{}", hit.amount) } else { hit.amount.to_string() };
-            list.push(Float { at: [p[0] + side * k, p[1] - up * k], text, colour, size: if hit.crit { 24. } else { 16. } * k, alpha });
+            list.push(Float { id: ("hit", hit.t, hit.by, hit.to, hit.amount as i64), rise: (44. - up) * k, at: [p[0] + side * k, p[1] - up * k], text, colour, size: if hit.crit { 24. } else { 16. } * k, alpha });
         }
         for c in champions.iter().filter(|c| !c.dead) {
             let Some((since, level)) = r.level_since(c.player, t as Ms).filter(|l| l.1 > 1 && t - (l.0 as f64) < LEVEL_MS as f64) else { continue };
@@ -459,7 +489,7 @@ impl World {
             }
             if let Some(p) = pixel(c.at, 330.) {
                 let (up, alpha) = risen((t - since as f64) / LEVEL_MS as f64);
-                list.push(Float { at: [p[0], p[1] - (40. + up) * k], text: format!("Level {level}"), colour: "#8fe3ff", size: 17. * k, alpha });
+                list.push(Float { id: ("level", since, c.player.into(), 0, level.into()), rise: (44. - up) * k, at: [p[0], p[1] - (40. + up) * k], text: format!("Level {level}"), colour: "#8fe3ff", size: 17. * k, alpha });
             }
         }
         let who = match n.gold {
@@ -468,8 +498,9 @@ impl World {
             Whose::All => 0..PLAYERS as u8,
         };
         for p in who.filter(|p| theirs(*p as Who)) {
-            let all = r.gold(p, t, GOLD_MS);
-            for (i, g) in all.iter().enumerate() {
+            // (those before them too: one that is over must not pull down the next)
+            let all = r.gold(p, t, GOLD_MS + 400);
+            for (i, g) in all.iter().enumerate().filter(|(_, g)| t - (g.t as f64) < GOLD_MS as f64) {
                 let up = if (g.on as usize) < PLAYERS { 300. } else { 230. };
                 // (paid for something without a place: over the one who gets it)
                 let Some(at) = r.whereabouts(g.on, g.t as f64).or_else(|| of(p as Who).map(|c| c.at)).and_then(|at| pixel(at, up)) else { continue };
@@ -478,11 +509,13 @@ impl World {
                 let gold = (g.tenths as f64 / 10.).round();
                 if gold != 0. {
                     let own = n.me == Some(p);
-                    list.push(Float { at: [at[0], at[1] - (rise - 19. * below) * k], text: format!("{}{gold}", if gold > 0. { "+" } else { "" }), colour: if own { "#ffd54a" } else { "#cfae5a" }, size: if own { 19. } else { 15. } * k, alpha });
+                    list.push(Float { id: ("gold", g.t, p.into(), g.on, g.tenths.into()), rise: (44. - rise) * k, at: [at[0], at[1] - (rise - 19. * below) * k], text: format!("{}{gold}", if gold > 0. { "+" } else { "" }), colour: if own { "#ffd54a" } else { "#cfae5a" }, size: if own { 19. } else { 15. } * k, alpha });
                 }
             }
         }
-        over::floats(painter.ctx(), &list)
+        for f in list {
+            desk.float(painter.ctx(), f);
+        }
     }
     /// The building at a place on the canvas, by its number in the tables.
     pub fn building_at(&self, r: &Replay, t: f64, c: &Camera3, p: [f64; 2], ratio: f64) -> Option<usize> {

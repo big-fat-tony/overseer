@@ -12,12 +12,29 @@ pub struct ChampionBody<'a> {
     r: &'a ChampionRows,
     /// Its deaths in the whole game: (death, back).
     pub dead: &'a [(Ms, Option<Ms>)],
+    /// How long its body walks on after a death.
+    pub(crate) walks_on: Ms,
+    /// It got up again after its last death: from, to.
+    pub(crate) risen: Option<(Ms, Ms)>,
 }
 impl<'a> ChampionBody<'a> {
     fn step(&self, t: f64) -> (usize, f64) {
         let s = ((t - self.part.s.t0 as f64) / PLACE_MS as f64).max(0.);
         let i = (s as usize).min(self.r.places.len().saturating_sub(1));
         (i, (s - i as f64).min(1.))
+    }
+    /// Since when its body lies there; None: it does not.
+    pub fn fell(&self, t: Ms) -> Option<Ms> {
+        let d = self.dead.iter().rev().find(|d| d.0 <= t).filter(|d| d.1.is_none_or(|b| t < b))?.0;
+        match self.risen.filter(|r| r.0 >= d) {
+            Some((up, _)) if t < up => Some(d),
+            Some((_, down)) => (down <= t).then_some(down),
+            None => Some(d + self.walks_on).filter(|f| *f <= t),
+        }
+    }
+    /// Dead, but up again and fighting.
+    pub fn risen(&self, t: Ms) -> bool {
+        self.risen.is_some_and(|r| r.0 <= t && t < r.1)
     }
     pub fn at(&self, t: f64) -> Option<[f64; 2]> {
         place(self.c, &self.r.places, t - self.part.s.t0 as f64).map(|p| p.0)
@@ -138,16 +155,24 @@ pub fn recalled(&(from, to, done, _): &(Ms, Ms, bool, bool), t: f64) -> f64 {
     ((t - from as f64) / whole as f64).clamp(0., 1.)
 }
 /// For how many milliseconds a champion's body walks on after its death, until it bursts.
-pub fn walks_on(champion: &str) -> Ms {
+fn walks_on(champion: &str) -> Ms {
     if champion.eq_ignore_ascii_case("kogmaw") { 4000 } else { 0 }
 }
+/// The form of one who got up again after his death, and the most milliseconds he lies before.
+const RISEN: (&str, Ms) = ("sionpassivezombie", 3000);
 
 impl Replay {
     pub fn champion_body(&self, h: u8, t: f64) -> Option<ChampionBody<'_>> {
         let part = self.part(t.max(0.) as Ms)?;
         let (c, r) = (part.s.champions.get(h as usize)?, &part.champions[h as usize]);
         let dead = self.tables.as_ref().and_then(|x| x.t.players.get(h as usize)).map_or(&[][..], |p| &p.dead);
-        (!r.places.is_empty()).then_some(ChampionBody { player: h, c, part, r, dead })
+        let walks_on = self.meta().and_then(|m| m.players.get(h as usize)).map_or(0, |p| walks_on(&p.champion));
+        let risen = dead.iter().rev().find(|d| d.0 as f64 <= t).and_then(|d| self.risen(h, d.0));
+        (!r.places.is_empty()).then_some(ChampionBody { player: h, c, part, r, dead, walks_on, risen })
+    }
+    fn risen(&self, h: u8, death: Ms) -> Option<(Ms, Ms)> {
+        let of = |t: Ms| self.champion_part(h, t)?.forms.iter().find(|f| f.2 == RISEN.0 && (death..death + RISEN.1).contains(&f.0)).map(|f| (f.0, f.1));
+        of(death).or_else(|| of(death + RISEN.1))
     }
     pub fn unit_bodies(&self, t: f64) -> impl Iterator<Item = UnitBody<'_>> {
         let ms = t.max(0.) as Ms;

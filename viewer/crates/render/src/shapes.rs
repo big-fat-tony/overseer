@@ -22,7 +22,7 @@ pub struct Corner {
     pub kind: [f32; 4],
 }
 pub fn on_ground(s: &Shape) -> bool {
-    matches!(s, Shape::Disc { .. } | Shape::Band { .. })
+    matches!(s, Shape::Disc { .. } | Shape::Fan { .. } | Shape::Band { .. } | Shape::Piece { .. })
 }
 /// A grid of (n + 1) x (m + 1) corners to triangles.
 fn grid(n: usize, m: usize, corner: impl Fn(f32, f32) -> Corner, out: &mut Vec<Corner>) {
@@ -60,6 +60,16 @@ pub fn add(d: &Drawn, ground: &Ground, view: &View, out: &mut Vec<Corner>) {
             };
             grid(steps(radius * (1. - from)), round, corner, out);
         }
+        Shape::Fan { at, from, to, turn, angle, body } => {
+            let corner = |k: f32, a: f32| {
+                let (r, side) = (from + (to - from) * k, a * 2. - 1.);
+                let wide = (angle + (body / r.max(body)).asin()).min(std::f32::consts::PI);
+                let (s, c) = (turn + side * wide).sin_cos();
+                Corner { at: lie(at[0] + s * r, at[1] + c * r), edge: [r / to, side], colour: d.colour, kind: [from / to, 0., glows, 0.] }
+            };
+            // (its sides are bent: more corners than the ground needs)
+            grid((((to - from) / FINE).ceil() as usize).clamp(1, 64), 32, corner, out);
+        }
         Shape::Band { from, to, half } => {
             let (x, z) = (to[0] - from[0], to[1] - from[1]);
             let l = x.hypot(z).max(1e-3);
@@ -69,6 +79,16 @@ pub fn add(d: &Drawn, ground: &Ground, view: &View, out: &mut Vec<Corner>) {
                 Corner { at: lie(from[0] + x * k + nx * w, from[1] + z * k + nz * w), edge: [w, k * 2. - 1.], colour: d.colour, kind: [0., 0., glows, 0.] }
             };
             grid(steps(l), steps(half * 2.) + 1, corner, out);
+        }
+        Shape::Piece { from, to } => {
+            let mix = |a: [f32; 2], b: [f32; 2], k: f32| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+            let long = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
+            // (no soft edge: the next piece goes on there)
+            let corner = |k: f32, w: f32| {
+                let p = mix(mix(from[0], to[0], k), mix(from[1], to[1], k), w);
+                Corner { at: lie(p[0], p[1]), edge: [0.; 2], colour: d.colour, kind: [0., 0., glows, 0.] }
+            };
+            grid(steps(long(from[0], to[0]).max(long(from[1], to[1]))), steps(long(from[0], from[1])) + 1, corner, out);
         }
         Shape::Bolt { at, tail, radius } => {
             fly(at.into(), at.into(), radius, radius, d, view, out);
@@ -112,7 +132,21 @@ mod tests {
         assert!(v.iter().all(|c| c.at[0] > 99.9));
     }
     #[test]
+    fn a_fan_holds_a_body_on_its_edge() {
+        let v = made(Shape::Fan { at: [100., 100.], from: 60., to: 90., turn: 0., angle: 0.3, body: 20. });
+        // as far beside the side of the cone, all along it
+        let aside = |c: &Corner| {
+            let (x, z) = (c.at[0] - 100., c.at[2] - 100.);
+            x * 0.3f32.cos() - z * 0.3f32.sin()
+        };
+        assert!(v.iter().filter(|c| c.edge[1] == 1.).all(|c| (aside(c) - 20.).abs() < 0.01));
+        assert!(v.iter().all(|c| (59.9..90.1).contains(&(c.at[0] - 100.).hypot(c.at[2] - 100.))));
+    }
+    #[test]
     fn a_band_is_as_wide_as_said() {
+        let v = made(Shape::Piece { from: [[20., 20.], [80., 20.]], to: [[0., 180.], [100., 180.]] });
+        let far = |k: usize| v.iter().map(|c| c.at[k]).fold(f32::MIN, f32::max);
+        assert!((far(0), far(2)) == (100., 180.) && v.iter().all(|c| c.edge == [0.; 2]));
         let v = made(Shape::Band { from: [50., 20.], to: [50., 180.], half: 30. });
         let (a, b) = v.iter().fold((9e9f32, -9e9f32), |(a, b), c| (a.min(c.at[0]), b.max(c.at[0])));
         assert!((a - 20.).abs() < 0.01 && (b - 80.).abs() < 0.01);

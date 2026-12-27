@@ -1,7 +1,7 @@
 //! Skill shots that come at the player: the ground they take, when they arrive, where to step. What was judged beforehand has its ground drawn
 //! here, and the drawing of spells leaves it out (`taken`); of any other shot that is about to hit, only the clock.
 use super::{Helper, Now, Paper};
-use crate::over::words;
+use ovr_player::calm::Rank;
 use ovr_player::dodge::{self, Lane, AFTER};
 use ovr_player::format::{Dodge, Way};
 use ovr_scene::stage::{Drawn, Shape};
@@ -153,11 +153,9 @@ pub fn shapes(n: &Now, out: &mut Vec<Drawn>) {
 }
 pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     let Some([x, y]) = place(n).and_then(|at| (p.pixel)(at, 0.)) else { return Ok(()) };
-    p.ctx.set_text_align("center");
-    p.ctx.set_text_baseline("middle");
     let mut y = y + 62. * p.k;
     if let Some((ms, _)) = clock(n).filter(|_| n.on.on(PATH)) {
-        words(p.ctx, &format!("{:.1}", ms / 1000.), x, y, 19. * p.k, "#ff9a5c")?;
+        p.say(Rank::Dodge, format!("{:.1}", ms / 1000.), [x, y], 19., "#ff9a5c");
         y += 22. * p.k;
     }
     let over = n.made().filter(|_| n.on.on(WORD)).into_iter().flat_map(|h| dodge::at(h, n.t)).filter(|d| d.t1 as f64 <= n.t).max_by_key(|d| d.t1);
@@ -170,9 +168,7 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
             Way::No => ("No way out", "#d9dfe6"),
         };
         // (whole for a while, then gone within the last part)
-        p.ctx.set_global_alpha((2.5 * left(d, n.t) as f64).min(1.));
-        words(p.ctx, word, x, y, 17. * p.k, colour)?;
-        p.ctx.set_global_alpha(1.);
+        p.say_faint(Rank::Dodge, word, [x, y], 17., colour, 2.5 * left(d, n.t) as f64);
     }
     Ok(())
 }

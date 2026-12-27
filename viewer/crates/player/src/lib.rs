@@ -1,19 +1,25 @@
 //! What is true at any moment of a replay (`Replay`), and the clock and camera of a viewer. No browser in here: everything can be tested as it is.
 mod body;
+pub mod bounce;
+pub mod calm;
 mod camera;
 mod clock;
 mod deals;
 pub mod dodge;
 mod eyes;
 pub mod farm;
+pub mod fight;
+mod followed;
 pub mod more;
 mod now;
+pub mod places;
 pub mod ranges;
 mod replay;
 pub mod room;
 pub mod switches;
+pub mod wave;
 pub mod words;
-pub use body::{recalled, walks_on, ChampionBody, Swing, UnitBody};
+pub use body::{recalled, ChampionBody, Swing, UnitBody};
 pub use camera::Camera;
 pub use clock::{Clock, SPEEDS};
 pub use deals::{deals, fresh, Deal, Ware};

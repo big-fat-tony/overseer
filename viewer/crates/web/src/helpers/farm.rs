@@ -1,6 +1,8 @@
 //! Last hits: which minion next and when, and which were missed.
+use super::desk::width;
 use super::{Helper, Now, Paper};
 use crate::over::{ring, words};
+use ovr_player::calm::Rank;
 use ovr_player::farm::{self, is_lane_minion, Takes};
 use ovr_player::format::{Mark, Ms, Team, Who};
 use ovr_scene::stage::{Drawn, Shape};
@@ -10,7 +12,7 @@ use wasm_bindgen::JsValue;
 const BARS: &str = "lasthit-bars";
 const NEXT: &str = "lasthit-next";
 const MISSED: &str = "lasthit-missed";
-pub const COUNT: &str = "lasthit-count";
+const COUNT: &str = "lasthit-count";
 const GROUP: &str = "Last hits";
 pub const LIST: &[Helper] = &[
     Helper {
@@ -49,8 +51,10 @@ fn colour(kills: bool, alpha: f32) -> [f32; 4] {
         [0.93, 0.91, 0.88, alpha]
     }
 }
+/// Of a minion their team sees.
 fn place(n: &Now, unit: Who) -> Option<[f64; 2]> {
-    n.replay.units(n.t).find(|u| u.unit.id == unit).map(|u| u.at)
+    let red = n.me? >= 5;
+    n.replay.units(n.t).find(|u| u.unit.id == unit && u.seen[red as usize]).map(|u| u.at)
 }
 
 pub fn shapes(n: &Now, out: &mut Vec<Drawn>) {
@@ -83,8 +87,6 @@ pub fn shapes(n: &Now, out: &mut Vec<Drawn>) {
 
 pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     bars(n, p);
-    p.ctx.set_text_align("center");
-    p.ctx.set_text_baseline("middle");
     let Some(f) = n.made().map(|h| &h.farm) else { return Ok(()) };
     if n.on.on(NEXT) {
         for (i, h) in farm::next(f, n.t).iter().enumerate() {
@@ -95,37 +97,34 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
             let Some([x, y]) = place(n, h.unit).and_then(|at| (p.pixel)([at[0], at[1] - RING as f64 * 1.15], 0.)) else { continue };
             let c = if h.kills { GOLD } else { WHITE };
             match (h.now, h.kills) {
-                (true, true) => words(p.ctx, "Last hit", x, y + 8. * p.k, 13. * p.k, c)?,
-                (true, false) => words(p.ctx, "Hit once", x, y + 8. * p.k, 13. * p.k, c)?,
-                _ if i > 0 => words(p.ctx, &(i + 1).to_string(), x, y + 7. * p.k, 12. * p.k, c)?,
+                (true, true) => p.of(h.unit).say(Rank::LastHit, "Last hit", [x, y + 8. * p.k], 13., c),
+                (true, false) => p.of(h.unit).say(Rank::LastHit, "Hit once", [x, y + 8. * p.k], 13., c),
+                _ if i > 0 => p.of(h.unit).say(Rank::LastHit, (i + 1).to_string(), [x, y + 7. * p.k], 12., c),
                 _ => {}
             }
         }
     }
     if n.on.on(MISSED) {
-        let mut taken: Vec<[f64; 2]> = vec![];
         for g in farm::missed(f, n.t, SAID_MS) {
             let Some([x, y]) = (p.pixel)(g.at.map(f64::from), 0.) else { continue };
             let left = 1. - (n.t - g.t as f64) / SAID_MS as f64;
             let c = if g.late.is_some() { GOLD } else { RED };
-            p.ctx.set_global_alpha((left * 3.).clamp(0., 1.));
+            let alpha = (left * 3.).clamp(0., 1.);
+            p.ctx.set_global_alpha(alpha * Rank::Past.left(p.desk.busy));
             ring(p.ctx, [x, y], 4. * p.k, c, 2. * p.k)?;
-            // two that died side by side: one line under the other
-            let mut line = y - 14. * p.k;
-            while taken.iter().any(|q| (q[0] - x).abs() < 190. * p.k && (q[1] - line).abs() < 15. * p.k) {
-                line -= 15. * p.k;
-            }
-            taken.push([x, line]);
-            words(p.ctx, &farm::why(g), x, line, 13. * p.k, c)?;
             p.ctx.set_global_alpha(1.);
+            p.of(g.unit).say_faint(Rank::Past, farm::why(g), [x, y - 14. * p.k], 13., c, alpha);
         }
     }
     // (the file speaks of one lane: whoever got nothing in it was in another)
     if n.on.on(COUNT) && f.gone.iter().any(|g| g.mark == Mark::Good) {
         let [got, missed, late] = farm::tally(f, n.t);
-        p.ctx.set_text_align("left");
-        words(p.ctx, &format!("Last hits in lane: {got} got, {missed} missed, {late} too late"), 12., 18., 13., WHITE)?;
-        p.ctx.set_text_align("center");
+        let s = format!("In lane: {got} last hits, {missed} missed, {late} late");
+        if let Some([x, y, ..]) = p.desk.corner([width(p.ctx, &s, 13.) + 4., 18.]) {
+            p.ctx.set_text_align("left");
+            p.ctx.set_text_baseline("middle");
+            words(p.ctx, &s, x + 2., y + 9., 13., WHITE)?;
+        }
     }
     Ok(())
 }

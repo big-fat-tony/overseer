@@ -13,6 +13,8 @@ pub struct Act {
     /// Seconds the clip is to last, stretched or squeezed; None: its own length.
     pub last: Option<f32>,
     pub loops: bool,
+    /// What the rest of the body does if the clip moves only a part of it (it throws while it stands or walks).
+    pub under: Option<Box<Act>>,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Actor {
@@ -45,8 +47,12 @@ pub struct Actor {
 pub enum Shape {
     /// Lies on the ground. `inner`: 0 a full disc, 1 only the edge. `angle`: half the opening of a cone looking along `turn`; PI: all around.
     Disc { at: [f32; 2], radius: f32, inner: f32, turn: f32, angle: f32 },
+    /// Lies on the ground, `from` to `to` away from its middle: a cone that is `body` wider on both sides, to hold whoever reaches into it.
+    Fan { at: [f32; 2], from: f32, to: f32, turn: f32, angle: f32, body: f32 },
     /// Lies on the ground from a to b.
     Band { from: [f32; 2], to: [f32; 2], half: f32 },
+    /// Lies on the ground: a piece of a way that bends, between its left and right side at one end and at the other.
+    Piece { from: [[f32; 2]; 2], to: [[f32; 2]; 2] },
     /// A flying thing with a tail behind it.
     Bolt { at: [f32; 3], tail: [f32; 3], radius: f32 },
     /// From one place to another in the air (tower shots, tethers).

@@ -24,6 +24,7 @@ mod world;
 use dom::*;
 use eye::Camera3;
 use ovr_player::format::{BuildingKind, Ms, Team, UnitKind, Who};
+use ovr_player::room::{hidden, Room};
 use ovr_player::{Camera, Clock, Replay};
 use paint::{Ground, Painter, Sight, View};
 use panel::{Ask, Panel, Whose};
@@ -62,6 +63,8 @@ struct App {
     dirty: Rc<Cell<bool>>,
     /// (the words are behind, last written at)
     words: (bool, f64),
+    /// What lies fixed over the picture, as of the last words.
+    fixed: Vec<Room>,
     frame: f64,
     waiting: bool,
     filled: bool,
@@ -111,9 +114,19 @@ impl App {
         if (self.clock.t() - was).abs() > STEP_MS || self.clock.t() < self.jumped {
             self.jumped = self.clock.t();
         }
+        // (also to where it already is: a moment looks the same whatever was before)
+        let by = self.clock.t() - was;
+        if by <= 0. || by > STEP_MS {
+            self.words_anew();
+        }
         self.told = self.clock.t();
         self.out.push(("time", (self.clock.t() / 1000.).into()));
         self.touch();
+    }
+    fn words_anew(&mut self) {
+        if let Some(w) = &mut self.world {
+            w.jumped();
+        }
     }
     fn following(&self) -> Option<u8> {
         if self.world.is_some() { self.camera3.follow } else { self.camera.follow }
@@ -129,6 +142,7 @@ impl App {
             }
             None => self.show_all(),
         }
+        self.words_anew();
         self.touch();
     }
     fn show_all(&mut self) {
@@ -160,12 +174,12 @@ impl App {
             Ask::Gold => self.gold = self.gold.next(),
             Ask::Damage => self.damage = self.damage.next(),
             Ask::Helpers => {
-                self.panel.menu.show(&self.switches);
+                self.panel.menu.show(&self.switches, &self.replay);
                 self.panel.menu.toggle();
             }
             Ask::Helper(id) => {
                 self.switches.toggle(&id);
-                self.panel.menu.show(&self.switches);
+                self.panel.menu.show(&self.switches, &self.replay);
             }
         }
         self.touch();
@@ -262,7 +276,7 @@ impl App {
             if let Some(x) = &mut self.world {
                 x.renderer.resize((self.painter.canvas.width(), self.painter.canvas.height()));
             }
-            self.dirty.set(true);
+            self.touch();
         }
         if let Some((w, h)) = self.mini.fit(window().device_pixel_ratio()) {
             self.mini_camera.resize(w, h);
@@ -293,6 +307,7 @@ impl App {
             self.words = (false, now);
             self.panel.update(&self.replay, t as u32, self.jumped as u32, self.following(), &self.icons, &self.book);
             self.panel.choices(self.clock.speed(), self.sight, self.following(), [self.gold, self.damage]);
+            self.fixed = self.panel.rooms();
             self.look();
         }
         if self.dirty.replace(false) {
@@ -314,7 +329,7 @@ impl App {
         let (w, h, ratio) = size;
         let corners = [[0., 0.], [w, 0.], [w, h], [0., h]];
         let mut seen = corners.map(|p| self.camera.to_map(p));
-        let numbers = world::Numbers { gold: self.gold, damage: self.damage, me: self.following().or_else(|| self.replay.meta().and_then(|m| m.pov)), helpers: &self.switches };
+        let numbers = world::Numbers { gold: self.gold, damage: self.damage, me: self.following().or_else(|| self.replay.meta().and_then(|m| m.pov)), helpers: &self.switches, panels: &self.fixed };
         let big = match &mut self.world {
             Some(x) => {
                 let eye = x.eye(&self.camera3);
@@ -527,6 +542,7 @@ impl Viewer {
             panel,
             dirty,
             words: (true, 0.),
+            fixed: vec![],
             frame: now(),
             waiting: false,
             filled: false,
@@ -672,6 +688,70 @@ impl Viewer {
         });
         made.flatten().unwrap_or(JsValue::NULL)
     }
+    /// For tests: draws the moment and says of everything written over the picture what it is and where, and whether anything else covers it:
+    /// [kind, left, top, right, bottom, covered]. Kinds: "words", "plate", "bar", "panel" (the last two are only what others can cover).
+    /// Then ["map wish" or "map name", covered]: names on the small map, as they would lie without making room, and as they do.
+    /// Then ["at " and whose words, x, y wanted, x, y drawn], the same whose from picture to picture.
+    pub fn overlaps(&self) -> js_sys::Array {
+        let list = self.with(|a| {
+            over::note();
+            a.paint();
+            let page = [a.painter.canvas.client_width() as f64, a.painter.canvas.client_height() as f64];
+            let inside = |r: &Room| r[2] > 0. && r[3] > 0. && r[0] < page[0] && r[1] < page[1];
+            let mut all: Vec<(&str, Room)> = vec![];
+            let mut small: Vec<(&str, Room)> = vec![];
+            let mut ids: Vec<JsValue> = vec![];
+            let mut plate: Option<Room> = None;
+            for (what, r) in over::noted().into_iter().filter(|(k, r)| matches!(k, over::Kind::At(_)) || inside(r)) {
+                match what {
+                    over::Kind::Words => {
+                        // (what stands on the plate that was just drawn is part of it)
+                        if plate.is_none_or(|p| r[0] < p[0] - 1. || r[2] > p[2] + 1. || r[1] < p[1] - 4. || r[3] > p[3] + 4.) {
+                            all.push(("words", r));
+                        }
+                    }
+                    over::Kind::Plate => {
+                        plate = Some(r);
+                        all.push(("plate", r));
+                    }
+                    over::Kind::Bar => all.push(("bar", r)),
+                    over::Kind::At(id) => ids.push(js_sys::Array::of5(&format!("at {id}").into(), &r[0].into(), &r[1].into(), &r[2].into(), &r[3].into()).into()),
+                    over::Kind::Small(what) => small.push((what, r)),
+                }
+            }
+            all.extend(a.panel.rooms().into_iter().map(|r| ("panel", r)));
+            let row = |(i, (what, r)): (usize, &(&str, Room))| -> JsValue {
+                let others = all.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, o)| &o.1);
+                let covered = matches!(*what, "words" | "plate") && hidden(r, others, page);
+                let list = js_sys::Array::of1(&(*what).into());
+                r.iter().for_each(|v| {
+                    list.push(&v.round().into());
+                });
+                list.push(&covered.into());
+                list.into()
+            };
+            // on the small map a name covers another or a camp's time
+            let of = |kind: &'static str| small.iter().enumerate().filter(move |s| s.1 .0 == kind);
+            let covered = |i: usize, kind: &str, r: &Room| small.iter().enumerate().any(|(j, o)| j != i && (o.0 == "time" || o.0 == kind) && hidden(r, [&o.1], [f64::MAX; 2]));
+            let names = ["wish", "name"].into_iter().flat_map(|kind| of(kind).map(move |(i, s)| (kind, i, s.1)));
+            let names = names.map(|(kind, i, r)| js_sys::Array::of2(&format!("map {kind}").into(), &covered(i, kind, &r).into()).into());
+            all.iter().enumerate().map(row).chain(names).chain(ids).collect()
+        });
+        list.unwrap_or_default()
+    }
+    /// For tests: draws the moment `n` times; milliseconds each took on this side of the graphics card, [deciding, drawing and writing].
+    pub fn pace(&self, n: u32) -> js_sys::Array {
+        let all = self.with(|a| {
+            let mut sum = [0.; 2];
+            for _ in 0..n.max(1) {
+                a.paint();
+                let ms = a.world.as_ref().map_or([f64::NAN; 2], |w| w.ms);
+                sum = [sum[0] + ms[0], sum[1] + ms[1]];
+            }
+            sum.map(|s| s / n.max(1) as f64)
+        });
+        all.into_iter().flatten().map(JsValue::from).collect()
+    }
     /// Milliseconds to draw one picture at the current moment, over `n` in a row.
     pub fn measure(&self, n: u32) -> f64 {
         self.with(|a| a.painter.measure(&a.view(), n.max(1)).unwrap_or(f64::NAN)).unwrap_or(f64::NAN)
@@ -715,6 +795,7 @@ impl Viewer {
             }
             (a.filled, a.waiting, a.told, a.jumped) = (false, false, 0., 0.);
             a.panel.clear();
+            a.panel.menu.close();
             a.panel.note("Loading");
             a.touch();
             a.load += 1;

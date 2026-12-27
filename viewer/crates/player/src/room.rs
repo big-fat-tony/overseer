@@ -2,7 +2,7 @@
 
 /// What a champion's bar takes with its words: left, top, right, bottom.
 pub type Room = [f64; 4];
-fn meet(a: &Room, b: &Room) -> bool {
+pub fn meet(a: &Room, b: &Room) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 /// How far up each must go so that none covers another. The one lowest in the picture stays, the others make room for it.
@@ -22,6 +22,11 @@ pub fn apart(rooms: &[Room]) -> Vec<f64> {
         taken.push(r);
     }
     up
+}
+/// Whether any of `others` covers more than the outermost pixel of it, or it sticks out of the page.
+pub fn hidden<'a>(a: &Room, others: impl IntoIterator<Item = &'a Room>, page: [f64; 2]) -> bool {
+    let a = [a[0] + 1., a[1] + 1., a[2] - 1., a[3] - 1.];
+    a[0] < 0. || a[1] < 0. || a[2] > page[0] || a[3] > page[1] || others.into_iter().any(|b| meet(&a, b))
 }
 /// How many of them cover each other, two by two.
 pub fn pairs(rooms: &[Room]) -> u32 {

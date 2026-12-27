@@ -138,7 +138,10 @@ fn doing(r: &Replay, b: &UnitBody, k: &Clips, t: f64) -> Doing {
 fn act(b: &UnitBody, k: &Clips, d: &Doing, t: f64) -> ovr_scene::stage::Act {
     match d {
         Doing::Dead(g) => k.once(&["Death", "Death1", "Death_Base", "Idle1"], t - *g as f64),
-        Doing::Blow(x) => blow_act(k, x, t),
+        Doing::Blow(x) => {
+            let goes = if b.walked(t).1 > 0. { Doing::Run } else { Doing::Idle };
+            blow_act(k, x, t, act(b, k, &goes, t))
+        }
         Doing::Spawn(a) => k.once(&["Spawn", "Idle_In", "Idle1"], t - *a as f64),
         Doing::Run => {
             let (walked, speed) = b.walked(t);
@@ -147,10 +150,11 @@ fn act(b: &UnitBody, k: &Clips, d: &Doing, t: f64) -> ovr_scene::stage::Act {
         Doing::Idle => k.idle(t, b.u.id),
     }
 }
-fn blow_act(k: &Clips, x: &Blow, t: f64) -> ovr_scene::stage::Act {
+/// `under`: what it does besides.
+fn blow_act(k: &Clips, x: &Blow, t: f64, under: ovr_scene::stage::Act) -> ovr_scene::stage::Act {
     let (clip, cast) = drawn(k, x);
     let at = moment(t - x.start, x.went - x.start, cast, x.rate);
-    ovr_scene::stage::Act { t: at as f32, ..k.once(&[clip, "Attack1", "Attack2", "Idle1"], 0.) }
+    ovr_scene::stage::Act { t: at as f32, under: Some(Box::new(under)), ..k.once(&[clip, "Attack1", "Attack2", "Idle1"], 0.) }
 }
 /// Where it looks: at what it strikes, else where it goes or went. None: nothing says so.
 fn look(r: &Replay, b: &UnitBody, k: &Clips, t: f64) -> Option<f64> {
@@ -243,7 +247,7 @@ pub fn buildings(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
             _ => {
                 let turret = Clips { t: o.timings.of("turret"), ..Default::default() };
                 let x = swing(r, &turret, strikes, t, |_| at).filter(|x| t < x.start + 1000.);
-                x.map_or_else(|| k.idle(t, n as u32), |x| blow_act(&k, &x, t))
+                x.map_or_else(|| k.idle(t, n as u32), |x| blow_act(&k, &x, t, k.idle(t, n as u32)))
             }
         };
         s.actors.push(Actor {

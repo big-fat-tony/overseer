@@ -3,6 +3,8 @@ use ovr_player::format::*;
 use ovr_scene::stage::{Actor, Drawn, Shape};
 use ovr_scene::{name_hash, Area, Kind, Spell, Stops, Strike, Timing};
 
+mod course;
+
 const N: usize = (SEGMENT_MS / PLACE_MS) as usize;
 
 /// A made-up game of two segments. Champion 0 stands and shoots champion 1 at 1.0 s, casts at 4.0 s, walks east from 6.0 s to 50 s with a dash at

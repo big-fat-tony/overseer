@@ -1,5 +1,6 @@
 //! Health bars over the 3D picture, drawn as the game does.
 use ovr_player::room::{apart, pairs, Room};
+use std::cell::RefCell;
 use wasm_bindgen::JsValue;
 use web_sys::{CanvasRenderingContext2d as Ctx, HtmlImageElement};
 
@@ -20,13 +21,57 @@ pub struct Over<'a> {
     pub before: Option<f64>,
     pub bar: Bar<'a>,
 }
-const FONT: &str = "Barlow, 'Segoe UI', system-ui, sans-serif";
+pub const FONT: &str = "Barlow, 'Segoe UI', system-ui, sans-serif";
 const DARK: &str = "#0b1014";
 /// A portrait is this wide and high.
 const FACE: f64 = 27.;
 
+/// What a picture has on it, for the check whether anything covers anything else (`Viewer::overlaps`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Words,
+    /// A plate with words of its own on it.
+    Plate,
+    /// A health bar, with the name over it.
+    Bar,
+    /// On the small map, in its pixels: a name as it is wanted and as it is drawn, and a camp's time.
+    Small(&'static str),
+    /// Whose words were just placed: where they wanted to be, where they are.
+    At(u64),
+}
+thread_local! {
+    /// None: nobody checks, which is always but in tests.
+    static NOTED: RefCell<Option<Vec<(Kind, Room)>>> = const { RefCell::new(None) };
+}
+/// Notes everything from now on.
+pub fn note() {
+    NOTED.set(Some(vec![]));
+}
+pub fn noted() -> Vec<(Kind, Room)> {
+    NOTED.take().unwrap_or_default()
+}
+/// Without noting: what `f` draws is not on the picture.
+pub fn unnoted<T>(f: impl FnOnce() -> T) -> T {
+    let was = NOTED.take();
+    let x = f();
+    NOTED.set(was);
+    x
+}
+pub fn mark(what: Kind, room: impl FnOnce() -> Room) {
+    NOTED.with_borrow_mut(|n| {
+        if let Some(n) = n {
+            n.push((what, room()));
+        }
+    });
+}
+
 pub fn words(c: &Ctx, s: &str, x: f64, y: f64, size: f64, colour: &str) -> Result<(), JsValue> {
     c.set_font(&format!("700 {size}px {FONT}"));
+    mark(Kind::Words, || {
+        let w = c.measure_text(s).map_or(0., |m| m.width());
+        let left = if c.text_align() == "left" { x } else { x - w / 2. };
+        [left, y - 0.5 * size, left + w, y + 0.5 * size]
+    });
     c.set_stroke_style_str("rgba(0,0,0,0.85)");
     c.set_line_width(3.);
     c.stroke_text(s, x, y)?;
@@ -51,21 +96,15 @@ pub fn ring(c: &Ctx, at: [f64; 2], r: f64, colour: &str, width: f64) -> Result<(
 }
 /// A number that rises and fades.
 pub struct Float {
+    /// What makes it this one and no other: kind, when, who, whom, how much.
+    pub id: (&'static str, u32, u32, u32, i64),
+    /// So much further up it will go.
+    pub rise: f64,
     pub at: [f64; 2],
     pub text: String,
     pub colour: &'static str,
     pub size: f64,
     pub alpha: f64,
-}
-pub fn floats(c: &Ctx, all: &[Float]) -> Result<(), JsValue> {
-    c.set_text_align("center");
-    c.set_text_baseline("middle");
-    for f in all {
-        c.set_global_alpha(f.alpha.clamp(0., 1.));
-        words(c, &f.text, f.at[0], f.at[1], f.size, f.colour)?;
-    }
-    c.set_global_alpha(1.);
-    Ok(())
 }
 fn fill(c: &Ctx, colour: &str, x: f64, y: f64, w: f64, h: f64) {
     c.set_fill_style_str(colour);
@@ -109,10 +148,23 @@ fn room(c: &Ctx, o: &Over, k: f64) -> Option<Room> {
     let bottom = if recall.is_some() { 24. } else { 19. };
     Some([x - w, y - top * k, x + w, y + bottom * k])
 }
-/// `k`: size, 1 for a picture 1080 pixels high. Returns how many pairs of champions' bars and words cover each other: where they belong, and as drawn.
-pub fn paint(c: &Ctx, all: &[Over], k: f64) -> Result<[u32; 2], JsValue> {
+/// The same of a unit's or a building's bar.
+fn plain_room(o: &Over, k: f64) -> Option<Room> {
+    let (w, h, edge) = match o.bar {
+        Bar::Unit { width, height } => (width * k, (height * k).max(2.), 1.),
+        Bar::Building => (236. * k, 13. * k, 3.),
+        Bar::Champion { .. } => return None,
+    };
+    let [x, y] = o.at.map(f64::round);
+    Some([x - w / 2. - edge, y - edge, x + w / 2. + edge, y + h + edge])
+}
+/// `k`: size, 1 for a picture 1080 pixels high. Returns how many pairs of champions' bars and words cover each other: where they belong, and as drawn; and
+/// what all bars take.
+pub fn paint(c: &Ctx, all: &[Over], k: f64) -> Result<([u32; 2], Vec<Room>), JsValue> {
     c.set_text_align("center");
     c.set_text_baseline("middle");
+    // (names and levels belong to their bars)
+    let from = NOTED.with_borrow(|n| n.as_ref().map_or(0, Vec::len));
     let (who, mut rooms): (Vec<usize>, Vec<Room>) = all.iter().enumerate().filter_map(|(i, o)| Some((i, room(c, o, k)?))).unzip();
     let before = pairs(&rooms);
     let up = apart(&rooms);
@@ -181,5 +233,9 @@ pub fn paint(c: &Ctx, all: &[Over], k: f64) -> Result<[u32; 2], JsValue> {
             }
         }
     }
-    Ok([before, pairs(&rooms)])
+    NOTED.with_borrow_mut(|n| n.iter_mut().for_each(|n| n.truncate(from)));
+    let now = pairs(&rooms);
+    rooms.extend(all.iter().filter_map(|o| plain_room(o, k)));
+    rooms.iter().for_each(|r| mark(Kind::Bar, || *r));
+    Ok(([before, now], rooms))
 }

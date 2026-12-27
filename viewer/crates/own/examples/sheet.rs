@@ -37,7 +37,7 @@ fn main() {
     r.set_terrain(field(8000.));
     let mut stage = Stage { seconds, ..Default::default() };
     let mut put = |model: String, x: f32, z: f32, turn: f32, clip: &str, t: f32| {
-        let now = Act { clips: vec![name_hash(clip)], t, last: None, loops: clip == "Idle1" || clip == "Run" };
+        let now = Act { clips: vec![name_hash(clip)], t, last: None, loops: clip == "Idle1" || clip == "Run", under: None };
         let id = stage.actors.len() as u32;
         stage.actors.push(Actor {
             id,

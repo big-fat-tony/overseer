@@ -154,6 +154,11 @@ mod tests {
         let r = game();
         assert_eq!(r.stretches(0).iter().map(|s| (s.t, s.go)).collect::<Vec<_>>(), [(5000, true), (9000, false)]);
         assert!(r.stretches(3).is_empty(), "about somebody else");
+        // what comes later is not told, nor how it ends
+        let until = |t: Ms| r.stretches_until(0, t).iter().map(|s| (s.t, s.t1, s.mark)).collect::<Vec<_>>();
+        let first = r.stretches(0)[0];
+        assert_eq!((until(4999), until(5000)), (vec![], vec![(5000, 5001, Mark::None)]));
+        assert_eq!(until(first.t1)[0], (5000, first.t1, first.mark));
         assert_eq!(r.lane(), (90_000, 91_000));
     }
 }

@@ -14,6 +14,8 @@ pub struct ChampionNow<'a> {
     pub shield: Option<i32>,
     pub level: Option<i32>,
     pub dead: bool,
+    /// Dead, but up again for a moment, walking and hitting (Sion).
+    pub risen: bool,
     /// While dead: back at; None: not before the end.
     pub back: Option<Ms>,
     pub seen_by_enemy: bool,

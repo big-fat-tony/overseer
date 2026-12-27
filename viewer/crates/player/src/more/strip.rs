@@ -30,6 +30,15 @@ impl Replay {
         out.sort_by_key(|s| s.t);
         out
     }
+    /// Those that have begun by `t`, as far as anybody can know then: not when one that goes on will end, nor what they made of it.
+    pub fn stretches_until(&self, me: u8, t: Ms) -> Vec<Stretch<'_>> {
+        let mut out = self.stretches(me);
+        out.retain(|s| s.t <= t);
+        for s in out.iter_mut().filter(|s| t < s.t1) {
+            (s.t1, s.mark) = (t + 1, Mark::None);
+        }
+        out
+    }
     /// The time the strip covers.
     pub fn lane(&self) -> (Ms, Ms) {
         let falls = |e: &&Event| matches!(e.what, What::Building { kind: BuildingKind::Outer, lane: Lane::Bot, .. });

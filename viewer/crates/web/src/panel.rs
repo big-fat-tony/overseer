@@ -7,6 +7,7 @@ use crate::hud::{item_picture, Hud};
 use crate::icons;
 use crate::paint::{player_team, Sight};
 use ovr_player::format::*;
+use ovr_player::room::Room;
 use ovr_player::{deals, fresh, Clock, Deal, Replay, SPEEDS};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, HtmlElement};
@@ -209,7 +210,7 @@ pub fn event_words(r: &Replay, w: &What) -> String {
     };
     match w {
         What::Kill { victim, killer, assists } => {
-            let by = killer.as_ref().map_or("No champion".into(), &name);
+            let by = killer.as_ref().map_or("No champion".into(), name);
             let help = if assists.is_empty() { String::new() } else { format!(" (with {})", assists.iter().map(&name).collect::<Vec<_>>().join(", ")) };
             format!("{by} killed {}{help}", name(victim))
         }
@@ -360,6 +361,14 @@ impl Panel {
         self.feed.0.clear();
         self.feed.1.set_text_content(None);
     }
+    /// Where something fixed lies over the picture, in pixels of the picture: small map, what was told, the followed champion, open menus.
+    pub fn rooms(&self) -> Vec<Room> {
+        const FIXED: &str = ".ovr-top, .ovr-camps, .ovr-told, .ovr-say, .ovr-note, .ovr-hud, .ovr-hud-channel.on, .ovr-hud-boons .on, .ovr-hud-deals > div, .ovr-mini, .ovr-menu, .ovr-about";
+        let Ok(list) = self.stage.query_selector_all(FIXED) else { return vec![] };
+        let o = self.stage.get_bounding_client_rect();
+        let all = (0..list.length()).filter_map(|i| Some(list.item(i)?.dyn_into::<Element>().ok()?.get_bounding_client_rect()));
+        all.filter(|r| r.width() > 0. && r.height() > 0.).map(|r| [r.left() - o.left(), r.top() - o.top(), r.right() - o.left(), r.bottom() - o.top()]).collect()
+    }
     pub fn note(&self, words: &str) {
         self.note.set(words);
         class(self.note.element(), "on", !words.is_empty());
@@ -440,7 +449,8 @@ impl Panel {
         let c = r.coach();
         let e = add(&self.side, "div", "ovr-coach");
         if c.moments.is_empty() && c.plan.is_empty() {
-            text(&e, "p", "ovr-none", "The coach has not looked at this game.");
+            let why = r.meta().and_then(|m| m.missing.iter().find(|x| x.what == "the coach's words"));
+            text(&e, "p", "ovr-none", &why.map_or("The coach has not looked at this game.".into(), |x| format!("Nothing from the coach: {}.", x.why)));
             return;
         }
         if !c.plan.is_empty() {

@@ -4,6 +4,7 @@
 //! calls; what a body did a moment ago, and how far the change from it has come, is worked out anew from the times in the replay.
 mod champion;
 pub mod clips;
+mod course;
 mod shapes;
 mod spells;
 #[cfg(test)]

@@ -14,9 +14,10 @@ const TABLES: u8 = 2;
 const SEGMENT: u8 = 3;
 const COACH: u8 = 4;
 const SHOWN: u8 = 5;
+const HELPERS: u8 = 6;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Section { Meta(Meta), Tables(Tables), Segment(Segment), Coach(Coach), Shown(Shown) }
+pub enum Section { Meta(Meta), Tables(Tables), Segment(Segment), Coach(Coach), Shown(Shown), Helpers(Helpers) }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error { NotAReplay, Version(u16), Broken(String) }
@@ -55,6 +56,11 @@ pub fn write(meta: &Meta, tables: &Tables, coach: Option<&Coach>, shown: Option<
         section(&mut v, SEGMENT, s);
     }
     v
+}
+/// `file` with these helpers after everything else, so that the game can be played before they are there.
+pub fn with_helpers(mut file: Vec<u8>, h: &Helpers) -> Vec<u8> {
+    section(&mut file, HELPERS, h);
+    file
 }
 
 /// Takes the file in pieces of any size and gives out sections as they are complete.
@@ -104,6 +110,7 @@ impl Reader {
                 SEGMENT => Some(Section::Segment(open(kind, d, plain)?)),
                 COACH => Some(Section::Coach(open(kind, d, plain)?)),
                 SHOWN => Some(Section::Shown(open(kind, d, plain)?)),
+                HELPERS => Some(Section::Helpers(open(kind, d, plain)?)),
                 _ => None,
             };
             self.at += SECTION_HEAD + packed;
@@ -215,6 +222,21 @@ mod tests {
             assert_eq!(got, want, "in pieces of {n}");
             assert_eq!(r.rest(), 0);
         }
+    }
+    #[test]
+    fn helpers_come_last() {
+        let (m, t, _, s) = game();
+        let h = Helpers {
+            me: Some(3),
+            reach: vec![Steps::new([(0, 680), (9, 730)])],
+            farm: Farm { next: vec![Next { t: 1, t1: 2, hits: vec![(0x4000_0200, 5, true)] }], ..Default::default() },
+            dodge: vec![Dodge { t: 1, t1: 2, by: Some(8), slot: Some(0), way: Way::Walk, from: [1, 2], to: Some([3, 4]), shapes: vec![([0, 0], [9, 9], 60)], detail: "a".into() }],
+            ..Default::default()
+        };
+        let (mut r, mut got) = (Reader::default(), vec![]);
+        r.push(&with_helpers(write(&m, &t, None, None, &s), &h));
+        all(&mut r, &mut got);
+        assert_eq!(got.last(), Some(&Section::Helpers(h)));
     }
     #[test]
     fn skips_kinds_it_does_not_know() {

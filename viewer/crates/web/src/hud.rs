@@ -4,7 +4,7 @@ use crate::dom::*;
 use crate::paint::SLOTS;
 use ovr_player::format::*;
 use ovr_player::words::clock_left;
-use ovr_player::Replay;
+use ovr_player::{Deal, Replay};
 use web_sys::HtmlElement;
 
 const BOONS: [(Boon, &str, &str, &str); 4] = [
@@ -43,6 +43,8 @@ pub struct Hud {
     kda: Words,
     cs: Words,
     gold: Words,
+    /// (what is told there now, where)
+    deals: (Vec<Deal>, HtmlElement),
 }
 fn bar(parent: &HtmlElement, class: &str) -> Bar {
     let e = add(parent, "div", class);
@@ -60,6 +62,18 @@ impl Bar {
             _ => "not known".into(),
         });
     }
+}
+/// "Bought 2"
+fn deal_words(d: &Deal) -> String {
+    let what = if d.sold { "Sold" } else { "Bought" };
+    if d.count > 1 {
+        format!("{what} {}", d.count)
+    } else {
+        what.into()
+    }
+}
+pub fn item_picture(r: &Replay, icons: &str, item: u32) -> String {
+    r.meta().filter(|m| !m.icons.is_empty()).map_or(String::new(), |m| format!("{icons}/{}/img/item/{item}.png", m.icons))
 }
 impl Hud {
     pub fn new(stage: &HtmlElement) -> Hud {
@@ -94,7 +108,24 @@ impl Hud {
         let stats = add(&root, "div", "ovr-hud-stats");
         let kda = Words::new(add(&stats, "b", ""));
         let (cs, gold) = (Words::new(add(&stats, "div", "")), Words::new(add(&stats, "div", "")));
-        Hud { boons, passive, channel, channel_done, channel_words, face: Picture::new(face_e.clone()), root, face_e, level, dead, keys, hp, mana, items, kda, cs, gold }
+        let deals = (vec![], add(&root, "div", "ovr-hud-deals"));
+        Hud { deals, boons, passive, channel, channel_done, channel_words, face: Picture::new(face_e.clone()), root, face_e, level, dead, keys, hp, mana, items, kda, cs, gold }
+    }
+    /// What the followed one just bought or sold, the newest below.
+    pub fn tell_deals(&mut self, r: &Replay, now: &[Deal], icons: &str) {
+        if self.deals.0 == now {
+            return;
+        }
+        self.deals.1.set_text_content(None);
+        for d in now {
+            let row = add(&self.deals.1, "div", if d.sold { "sold" } else { "" });
+            tip(&row, &format!("ware {}", d.item));
+            Picture::new(add(&row, "i", "")).set(&item_picture(r, icons, d.item));
+            let words = add(&row, "span", "");
+            text(&words, "b", "", r.item_name(d.item).unwrap_or("Item without a name"));
+            text(&words, "small", "", &deal_words(d));
+        }
+        self.deals.0 = now.to_vec();
     }
     /// `player` None: nobody is followed, nothing is shown.
     pub fn update(&self, r: &Replay, t: Ms, player: Option<u8>, icons: &str, book: &Book) {

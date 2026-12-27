@@ -1,0 +1,217 @@
+//! Skill shots that come at a player: how much of their ground they have taken, and how long until they are there. Those of `format::Dodge` were
+//! judged beforehand; any other one is worked out here from the shots in the air, for whoever is followed.
+use crate::Replay;
+use ovr_format::*;
+
+type At = [f64; 2];
+
+/// So long one stays after it hit or passed, with a word on how it went.
+pub const AFTER: f64 = 1000.;
+/// Half as wide as a champion.
+const BODY: f64 = 65.;
+/// A champion sees so far in the open: a shot out of the fog shows from here on.
+const SIGHT: f64 = 1200.;
+/// The list's places are rounded.
+const SAME: f64 = 3.;
+
+/// Those that are to be seen at `t`, by time.
+pub fn at(h: &Helpers, t: f64) -> impl Iterator<Item = &Dodge> {
+    h.dodge.iter().filter(move |d| d.t as f64 <= t && t < d.t1 as f64 + AFTER)
+}
+/// The one that arrives next, and in how many milliseconds.
+pub fn next(h: &Helpers, t: f64) -> Option<(&Dodge, f64)> {
+    at(h, t).map(|d| (d, d.t1 as f64 - t)).filter(|x| x.1 > 0.).min_by(|a, b| a.1.total_cmp(&b.1))
+}
+/// A piece of the ground a spell takes: everything within `half` of the way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lane {
+    pub from: At,
+    pub to: At,
+    pub half: f64,
+    /// 0-1: so far it has come. What lands all at once fills up until it does.
+    pub come: f64,
+    /// Something flies along it.
+    pub flies: bool,
+}
+/// `me`: at whom `d` came. What hit them stays there, whatever became of it.
+pub fn lanes(r: &Replay, me: Option<u8>, d: &Dodge, t: f64) -> Vec<Lane> {
+    let stood = me.and_then(|m| r.whereabouts(m as Who, d.t1 as f64));
+    let t = if d.way == Way::Dodged { t } else { t.min(d.t1 as f64) };
+    let lane = |&(from, to, half): &(Point, Point, u16)| {
+        let shot = shot(r, d, from, to, t);
+        let long = crate::replay::far(from, to);
+        let come = match shot {
+            Some(p) => {
+                let flown = |t: f64| p.speed as f64 * (t - p.t as f64).max(0.) / 1000.;
+                // some get faster or slower on their way, and the replay has only the speed they start with: at `t1` it is where they stood
+                let there = flown(d.t1 as f64);
+                let k =
+                    stood.filter(|_| there > 1.).and_then(|s| reach(from, to, half as f64, s)).map_or(1., |(a, b)| there.clamp(a.max(1.), b.max(1.)) / there);
+                // (gone: as far as it came)
+                k * flown(p.end.map_or(t, |e| t.min(e as f64))) / long.max(1.)
+            }
+            None => (t - d.t as f64) / (d.t1 as f64 - d.t as f64).max(1.),
+        };
+        Lane { from: from.map(f64::from), to: to.map(f64::from), half: half as f64, come: come.clamp(0., 1.), flies: shot.is_some() }
+    };
+    d.shapes.iter().map(lane).collect()
+}
+/// How far along its way something that wide first touches somebody at `me`, and is level with them; None: it goes by.
+fn reach(from: Point, to: Point, half: f64, me: At) -> Option<(f64, f64)> {
+    let long = crate::replay::far(from, to);
+    let (a, b) = (from.map(f64::from), to.map(f64::from));
+    let (e, d) = ([(b[0] - a[0]) / long, (b[1] - a[1]) / long], [me[0] - a[0], me[1] - a[1]]);
+    let (along, aside, wide) = (d[0] * e[0] + d[1] * e[1], (d[0] * e[1] - d[1] * e[0]).abs(), half + BODY);
+    let first = along - (wide * wide - aside * aside).sqrt();
+    // (NaN: too far aside)
+    (first <= long && along + wide >= 0.).then_some((first.max(0.), along.clamp(0., long)))
+}
+/// What flies along that way of `d`, also before it leaves.
+fn shot<'a>(r: &'a Replay, d: &Dodge, from: Point, to: Point, t: f64) -> Option<&'a Projectile> {
+    let same = |a: Point, b: Point| crate::replay::far(a, b) <= SAME;
+    // (one that leaves just after the border of two segments is only in the later one)
+    [t, d.t1 as f64]
+        .into_iter()
+        .filter_map(|t| r.part(t.max(0.) as Ms))
+        .flat_map(|p| &p.s.projectiles)
+        .find(|p| d.by.is_none_or(|b| b == p.by) && p.t <= d.t1 + 50 && p.t + FLOWN_MS > d.t && same(p.from, from) && same(p.to, to))
+}
+/// Whose spell it is, and on which key: as the list says, else as the shot does.
+pub fn whose(r: &Replay, d: &Dodge) -> Option<(u8, u8)> {
+    d.by.zip(d.slot).or_else(|| d.shapes.iter().find_map(|s| shot(r, d, s.0, s.1, d.t1 as f64)).map(|p| (p.by, p.slot)))
+}
+
+/// A shot that flies straight on and hits what is in its way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Straight {
+    /// Half its width.
+    pub half: f64,
+    /// Units a second it gains each second, and the speed it ends up with.
+    pub gains: Option<(f64, f64)>,
+}
+/// Milliseconds until `p` touches somebody who stays at `me`; None: it goes by, or has.
+pub fn touches(p: &Projectile, s: Straight, me: At, t: f64) -> Option<f64> {
+    if p.speed == 0 || p.from == p.to {
+        return None;
+    }
+    let (first, v) = (reach(p.from, p.to, s.half, me)?.0, p.speed as f64);
+    let takes = match s.gains.filter(|g| g.0 != 0. && g.1 > 0.) {
+        Some((a, top)) => {
+            let until = ((top - v) / a).max(0.);
+            let there = v * until + a / 2. * until * until;
+            if first >= there {
+                until + (first - there) / top
+            } else {
+                ((v * v + 2. * a * first).max(0.).sqrt() - v) / a
+            }
+        }
+        None => first / v,
+    };
+    Some(takes * 1000. - (t - p.t as f64)).filter(|left| *left > 0.)
+}
+/// Does the way of that shot alone tell whom it hits and when? The file lists those of which it was measured; others bend, stop, or are only for show.
+pub fn sound(h: &Helpers, spell: &str) -> bool {
+    h.sound.binary_search(&spell.to_lowercase()).is_ok()
+}
+/// Any other enemy shot that is about to touch `me`, and in how many milliseconds if they stay where they are. `list`: what was judged beforehand
+/// for `me`, left out here. `straight`: None for whatever is not one.
+pub fn loose<'a>(r: &'a Replay, list: Option<&Helpers>, me: u8, t: f64, straight: &dyn Fn(&Projectile) -> Option<Straight>) -> Option<(&'a Projectile, f64)> {
+    let my = r.champions(t).into_iter().find(|c| c.player == me && !c.dead)?;
+    let listed = |p: &Projectile| list.is_some_and(|h| at(h, t).any(|d| whose(r, d) == Some((p.by, p.slot))));
+    let part = r.part(t.max(0.) as Ms)?;
+    let seen = |p: &Projectile, now: At| {
+        let from = p.t.saturating_sub(300);
+        let caster = part.s.champions.get(p.by as usize).is_some_and(|c| c.seen.iter().any(|s| s.0 as f64 <= t && s.1 > from));
+        // (on its way to them it only comes nearer)
+        caster || (now[0] - my.at[0]).hypot(now[1] - my.at[1]) < SIGHT
+    };
+    r.shots(t)
+        .filter(|x| (x.shot.by < 5) != (me < 5) && !listed(x.shot) && seen(x.shot, x.at))
+        .filter_map(|x| Some((x.shot, touches(x.shot, straight(x.shot)?, my.at, t)?)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// Whose spells the list shows at `t`, and on which key: the drawing of spells leaves their ground to it.
+pub fn taken(r: &Replay, h: &Helpers, t: f64) -> Vec<(u8, u8)> {
+    at(h, t).filter_map(|d| whose(r, d)).collect()
+}
+/// Was this of the coach's drawings made from the same list? Then the helper shows it instead.
+pub(crate) fn drawn_twice(d: &Draw) -> bool {
+    match d.shape {
+        Shape::Line { half, .. } => half > 0 && d.tone == Tone::Danger,
+        Shape::Ring { .. } => d.text == "stand here",
+        Shape::Say => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOOK: Projectile = Projectile { by: 7, slot: 0, t: 1000, from: [0, 0], to: [1000, 0], speed: 1000, end: Some(1900), spell: String::new() };
+    fn dodge(t: Ms, t1: Ms, to: Point) -> Dodge {
+        Dodge { t, t1, by: Some(7), slot: Some(0), way: Way::Walk, from: [700, 0], to: Some([700, 150]), shapes: vec![([0, 0], to, 70)], detail: String::new() }
+    }
+    fn game(list: Vec<Dodge>) -> Replay {
+        let stands = |at: Point| Champion { places: Places::new(&[at; 301]), ..Default::default() };
+        let champions = (0..10).map(|i| stands(if i == 2 { [700, 0] } else { [9000, 9000] })).collect();
+        let s = Segment { t0: 0, champions, projectiles: vec![HOOK], ..Default::default() };
+        let meta = Meta { end: SEGMENT_MS, players: vec![Player::default(); 10], ..Default::default() };
+        let line = |half| Draw { t: 0, t1: 9000, shape: Shape::Line { from: [0, 0], to: [9, 9], half }, tone: Tone::Danger, text: String::new() };
+        let coach = Coach { draws: vec![line(0), line(70)], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&meta, &Tables::default(), Some(&coach), None, &[s])).unwrap();
+        assert_eq!(r.draws(5).count(), 2, "without the list the coach's own drawing stays");
+        r.push(&with_helpers(
+            write(&meta, &Tables::default(), Some(&coach), None, &[])[6..].to_vec(),
+            &Helpers { me: Some(2), dodge: list, ..Default::default() },
+        ))
+        .unwrap();
+        r
+    }
+
+    #[test]
+    fn a_shot_takes_its_way_as_it_flies() {
+        let r = game(vec![dodge(800, 1565, [1000, 0])]);
+        let h = r.helpers().unwrap();
+        let l = |t: f64| lanes(&r, h.me, &h.dodge[0], t)[0];
+        assert!(l(900.).flies && l(900.).come == 0. && l(1500.).come == 0.5 && l(2500.).come == 0.565);
+        assert_eq!((at(h, 799.).count(), at(h, 2564.).count(), at(h, 2565.).count()), (0, 1, 0));
+        assert_eq!((next(h, 1000.).unwrap().1, next(h, 1565.).is_none()), (565., true));
+        assert_eq!((taken(&r, h, 1000.), taken(&r, h, 5000.)), (vec![(7, 0)], vec![]));
+        assert_eq!(r.draws(5).count(), 1);
+    }
+    #[test]
+    fn one_that_slows_down_is_there_in_time() {
+        // 1000 a second would be level with them at 1700; it was at 2000
+        let r = game(vec![dodge(800, 2000, [1000, 0])]);
+        assert!((lanes(&r, Some(2), &r.helpers().unwrap().dodge[0], 1500.)[0].come - 0.35).abs() < 1e-6);
+    }
+    #[test]
+    fn what_lands_at_once_fills_up() {
+        let r = game(vec![dodge(1000, 2000, [0, 0])]);
+        let l = lanes(&r, Some(2), &r.helpers().unwrap().dodge[0], 1250.)[0];
+        assert_eq!((l.flies, l.come), (false, 0.25));
+    }
+    #[test]
+    fn when_it_touches() {
+        let left = |me: At, t: f64| touches(&HOOK, Straight { half: 70., gains: None }, me, t);
+        // 135 before their middle
+        assert!((left([700., 0.], 1100.).unwrap() - 465.).abs() < 0.01);
+        // slows from 1000 to 400 at 600 a second squared: 565 units take 0.722 s
+        let slow = touches(&HOOK, Straight { half: 70., gains: Some((-600., 400.)) }, [700., 0.], 1000.);
+        assert!((slow.unwrap() - 721.9).abs() < 1., "{slow:?}");
+        assert_eq!([left([700., 136.], 1100.), left([700., 0.], 1600.), left([1200., 0.], 1100.), left([-200., 0.], 1000.)], [None; 4]);
+    }
+    #[test]
+    fn a_shot_that_is_not_in_the_list() {
+        let h = Helpers { sound: vec!["a".into(), "hook".into()], ..Default::default() };
+        assert!(sound(&h, "Hook") && !sound(&h, "Smoke"));
+        let half = |_: &Projectile| Some(Straight { half: 70., gains: None });
+        let left = |r: &Replay, me: u8, t: f64| loose(r, r.helpers().filter(|h| h.me == Some(me)), me, t, &half).map(|x| x.1.round());
+        let r = game(vec![]);
+        assert_eq!((left(&r, 2, 1100.), left(&r, 3, 1100.), left(&r, 7, 1100.)), (Some(465.), None, None));
+        assert!(loose(&r, None, 2, 1100., &|_| None).is_none());
+        assert_eq!(left(&game(vec![dodge(800, 1565, [1000, 0])]), 2, 1100.), None, "the list shows it");
+    }
+}

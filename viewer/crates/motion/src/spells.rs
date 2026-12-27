@@ -1,10 +1,14 @@
 //! Stand-ins for spells: plain flat shapes where a spell hits, as large as the game's data says, when the replay says. While it is wound up its edge
 //! is there and fills; when it goes off (or lands) the whole area flashes; what stays, stays faint. All of it lies on the ground, under the champions.
 //!
+//! What hits several times (channels, waves, ground that burns) flashes at each of its hits on a champion, when the replay says: the whole area if the
+//! one it hit stands in it, else a ring around that one. In between it stays faint. Hits that nobody took are not in the replay, and not shown.
+//!
 //! What is worked out and not in the replay: a spell that flies without a projectile in the replay takes the way over the speed of its data; a line
 //! without one goes from the caster through the aim as far as its range (or to the hit that ended it, if its kind ends there); a recall that was broken off would have taken 8 seconds.
 use crate::{far, Options};
-use ovr_player::format::{Cast, Ms, Projectile, Team, Who, FLOWN_MS, SEGMENT_MS, SLOT_OTHER};
+use ovr_player::format::{Cast, Ms, Projectile, Team, Who, AROUND_MS, FLOWN_MS, PLAYERS, SEGMENT_MS, SLOT_OTHER};
+use ovr_player::dodge::Straight;
 use ovr_player::Replay;
 use ovr_scene::stage::{Drawn, Shape, Stage};
 use ovr_scene::{ranked, Area, Kind, Spell, Stops, Timing};
@@ -22,6 +26,8 @@ const FEET: f32 = 95.;
 const EDGE: f32 = 5.;
 /// Casts are looked for this far back: twice what the replay can be asked for at once.
 const BACK: Ms = 3000;
+/// So far ahead the next hit of a spell is looked for: until then its area stays.
+const AHEAD: f64 = AROUND_MS as f64;
 /// More missiles at once than this are a wall of them: the area of the spell shows it better.
 const MANY: usize = 12;
 
@@ -92,6 +98,8 @@ struct Paint<'a> {
     colour: [f32; 3],
     /// Ultimates have a stronger edge.
     edge: f32,
+    /// Its ground is drawn by somebody else (`Options::bare`).
+    bare: bool,
 }
 impl Paint<'_> {
     fn put(&mut self, shape: Shape, alpha: f32) {
@@ -109,6 +117,9 @@ impl Paint<'_> {
         self.put(Shape::Disc { at: flat(at), radius, inner, turn, angle }, alpha);
     }
     fn edge(&mut self, g: Ground, alpha: f32) {
+        if self.bare {
+            return;
+        }
         let e = self.edge;
         match g {
             Ground::Round { at, radius } => self.arc(at, radius, 0., PI, alpha),
@@ -132,7 +143,7 @@ impl Paint<'_> {
     }
     /// The first `k` of it, 0-1, from where it begins.
     fn fill(&mut self, g: Ground, k: f32, alpha: f32) {
-        if k <= 0.01 {
+        if k <= 0.01 || self.bare {
             return;
         }
         match g {
@@ -154,10 +165,12 @@ impl Paint<'_> {
             self.edge(g, 0.8 * k);
         }
         if t < ends {
-            let k = (1. - k) * fades(t - ends + FLASH, FLASH);
-            self.fill(g, 1., 0.1 * k);
-            self.edge(g, 0.4 * k);
+            self.stays(g, (1. - k) * fades(t - ends + FLASH, FLASH));
         }
+    }
+    fn stays(&mut self, g: Ground, k: f32) {
+        self.fill(g, 1., 0.1 * k);
+        self.edge(g, 0.4 * k);
     }
     fn feet(&mut self, at: At, radius: f32, alpha: f32) {
         self.put(Shape::Disc { at: flat(at), radius, inner: 0.86, turn: 0., angle: PI }, alpha);
@@ -172,8 +185,10 @@ impl Paint<'_> {
         let long = far(from, to);
         let (at, back) = (ahead(from, to, long * k), ahead(from, to, (long * k - 2. * half as f64).max(0.)));
         self.edge(Ground::Lane { from, to, half }, 0.45);
-        self.band(from, back, half, 0.07);
-        self.band(back, at, half, 0.42);
+        if !self.bare {
+            self.band(from, back, half, 0.07);
+            self.band(back, at, half, 0.42);
+        }
         self.bolt(o, from, to, k, (half * 0.4).clamp(14., 45.));
     }
     fn bolt(&mut self, o: &Options, from: At, to: At, k: f64, radius: f32) {
@@ -188,6 +203,18 @@ impl Paint<'_> {
     }
 }
 
+/// Damage of a spell to a champion, and where that one stood.
+#[derive(Clone, Copy)]
+struct Hit {
+    t: f64,
+    who: Who,
+    at: At,
+}
+/// What came of a cast: its hits around the moment that is drawn, by time, and when the spell is used the next time.
+struct Came {
+    struck: Vec<Hit>,
+    again: Option<Ms>,
+}
 /// The spells of the one who casts, and the piece of the replay that is asked.
 struct Of<'a> {
     r: &'a Replay,
@@ -206,6 +233,65 @@ impl<'a> Of<'a> {
         let (by, r) = (self.by, self.r);
         let old = (t >= BACK as f64).then(|| r.casts(t - BACK as f64, BACK));
         old.into_iter().flatten().chain(r.casts(t, BACK)).filter(move |c| c.by == by && c.slot < SLOT_OTHER)
+    }
+    /// The parts of its spells it casts by itself, for those whose own cast has no shape: (part, the slot of the spell).
+    fn parts(&self, t: f64) -> impl Iterator<Item = (&'a Cast, u8)> + use<'a, '_> {
+        let (by, r) = (self.by, self.r);
+        let old = (t >= BACK as f64).then(|| r.cast_parts(t - BACK as f64, BACK));
+        let all = old.into_iter().flatten().chain(r.cast_parts(t, BACK)).filter(move |c| c.by == by && !c.stopped);
+        all.filter_map(move |c| {
+            let s = self.spell(&c.spell).filter(|s| !s.root.is_empty() && !s.area.charged && has_shape(&s.area))?;
+            let whole = self.casts(c.t as f64).filter(|w| self.spell(&w.spell).is_some_and(|x| x.root == s.root)).last();
+            let shown = whole.and_then(|w| self.spell(&w.spell)).is_some_and(|w| !w.area.charged && has_shape(&w.area));
+            (!shown).then(|| (c, s.slot.or(whole.map(|w| w.slot)).unwrap_or(c.slot)))
+        })
+    }
+    /// The leap of `c`: from where to where, and when. The first towards the aim: some step back before.
+    fn leap(&self, c: &Cast, go: f64) -> Option<(At, At, f64, f64)> {
+        let to_aim = |(t0, t1, thrown): &(Ms, Ms, bool)| {
+            let (t0, t1) = (*t0 as f64, *t1 as f64);
+            if *thrown || t0 + LATE < c.t as f64 || t0 > go + LEAPS {
+                return None;
+            }
+            let (from, to) = (self.place(t0)?, self.place(t1)?);
+            let aim = c.aim.map_or(to, |a| a.map(f64::from));
+            let along = (0..2).map(|i| (to[i] - from[i]) * (aim[i] - from[i])).sum::<f64>();
+            (along > 0.).then_some((from, to, t0, t1))
+        };
+        // (one over the border of two segments may be only in the later one)
+        [go, go + LEAPS].iter().find_map(|t| self.r.champion_body(self.by, *t)?.c.dashes.iter().find_map(to_aim))
+    }
+    /// The casts of the last segment's length before `t`, and of what is looked ahead; by time.
+    fn long_casts(&self, t: f64) -> Vec<&'a Cast> {
+        let pieces = (0..=(SEGMENT_MS / BACK) as i32).rev().map(|k| t + AHEAD - (k * BACK as i32) as f64).filter(|t| *t >= 0.);
+        pieces.flat_map(|t| self.r.casts(t, BACK)).filter(|c| c.by == self.by && c.slot < SLOT_OTHER).collect()
+    }
+    /// What the spells of `casts` did to champions around `t`, each hit with the cast it belongs to: the last one of that spell before it.
+    fn struck(&self, casts: &[&'a Cast], t: f64) -> Vec<(&'a Cast, Hit)> {
+        let (r, by) = (self.r, self.by);
+        let end = (t + AHEAD).min(r.end() as f64 - 1.);
+        let past = r.dealt(by, t - BACK as f64, t);
+        // (what is not loaded yet is not there)
+        let next = r.dealt(by, t, end).filter(|h| h.t as f64 > t);
+        let of = |n: &str| self.spell(n).map(|s| s.root.as_str()).filter(|r| !r.is_empty());
+        past.chain(next)
+            .filter(|h| h.to < PLAYERS as Who)
+            .filter_map(|h| {
+                let root = of(h.spell.as_deref()?)?;
+                let c = casts.iter().rev().find(|c| c.t <= h.t && !c.stopped && of(&c.spell) == Some(root))?;
+                Some((*c, Hit { t: h.t as f64, who: h.to, at: r.place_of(h.to, h.t as f64)? }))
+            })
+            .collect()
+    }
+    /// Does the caster blink into the middle of his area as it lands? Then he carries it with him.
+    fn blinks_to(&self, middle: At, lands: f64) -> bool {
+        // (a jump is told at the first of his places after it, and they are a tenth of a second apart)
+        let there = |j: f64| (-NEAR..=2. * NEAR).contains(&(j - lands)) && self.place(j).is_some_and(|p| far(p, middle) <= FEET as f64);
+        // (one just after the border of two segments is only in the later one)
+        [lands, lands + 2. * NEAR].iter().any(|t| {
+            let began = (*t as Ms / SEGMENT_MS * SEGMENT_MS) as f64;
+            self.r.champion_body(self.by, *t).is_some_and(|b| b.c.jumps.iter().any(|j| there(began + *j as f64 * 100.)))
+        })
     }
     /// When a cast goes off.
     fn goes(&self, a: &Area, c: &Cast) -> f64 {
@@ -231,6 +317,32 @@ impl<'a> Of<'a> {
     }
 }
 
+/// So long after its cast goes off, in milliseconds, a leap belongs to it.
+const LEAPS: f64 = 300.;
+/// The two are not from the same tick always.
+const LATE: f64 = 30.;
+/// Does the data say how large it is?
+fn has_shape(a: &Area) -> bool {
+    match a.kind {
+        Kind::Circle | Kind::Around => !a.radius.is_empty(),
+        Kind::Line => !a.half.is_empty(),
+        Kind::Wall => !a.half.is_empty() && !a.radius.is_empty(),
+        Kind::Cone => a.angle.is_some() && !a.range.is_empty(),
+        Kind::Dash => !a.half.is_empty() || !a.radius.is_empty(),
+        Kind::Unknown | Kind::OnSelf | Kind::Target => false,
+    }
+}
+/// What a leap hits: along its way, and where it comes down; and when it begins and ends.
+fn leapt(f: &Of, a: &Area, c: &Cast, rank: usize) -> Option<(Option<Ground>, Option<Ground>, f64, f64)> {
+    if a.kind != Kind::Dash || !has_shape(a) {
+        return None;
+    }
+    let (from, to, t0, t1) = f.leap(c, f.goes(a, c))?;
+    // (what leaps reaches as far ahead as to its sides)
+    let way = ranked(&a.half, rank).map(|half| Ground::Lane { from, to: ahead(from, to, far(from, to) + half as f64), half });
+    Some((way, ranked(&a.radius, rank).map(|radius| Ground::Round { at: to, radius }), t0, t1))
+}
+
 /// Where the area of `c` lies at `t`; None: no area, or nothing says where. `go`: the time it goes off.
 fn ground(f: &Of, a: &Area, c: &Cast, rank: usize, t: f64, go: f64) -> Option<Ground> {
     // (a caster walks on after it went off, its area does not)
@@ -244,6 +356,10 @@ fn ground(f: &Of, a: &Area, c: &Cast, rank: usize, t: f64, go: f64) -> Option<Gr
             // (the numbers of all ranks: which one holds is known only for R)
             let most = a.range.iter().fold(0f32, |a, b| a.max(*b)) as f64;
             let at = aim.map_or(from, |p| if most > 0. && far(from, p) > most { ahead(from, p, most) } else { p });
+            let lands = go + a.delay.unwrap_or(0.) as f64 * 1000.;
+            // (one that hits once stays where it was, wherever he goes: only what lasts can go with him)
+            let carried = t > lands && a.lasts.is_some() && a.speed.is_none() && a.flight.is_none() && f.blinks_to(at, lands);
+            let at = if carried { f.place(t)? } else { at };
             Some(Ground::Round { at, radius })
         }
         Kind::Around => Some(Ground::Round { at: f.place(t)?, radius: ranked(&a.radius, rank)? }),
@@ -253,7 +369,9 @@ fn ground(f: &Of, a: &Area, c: &Cast, rank: usize, t: f64, go: f64) -> Option<Gr
         }
         Kind::Cone => {
             let to = aim?;
-            Some(Ground::Slice { at: from, radius: range?, turn: (to[0] - from[0]).atan2(to[1] - from[1]) as f32, angle: a.angle?.to_radians() })
+            // (some open at whom or where it is aimed, away from the caster)
+            let at = a.radius.first().map_or(from, |by| ahead(from, to, far(from, to) + *by as f64));
+            Some(Ground::Slice { at, radius: range?, turn: (to[0] - from[0]).atan2(to[1] - from[1]) as f32, angle: a.angle?.to_radians() })
         }
         Kind::Wall => {
             let (at, long) = (aim?, ranked(&a.radius, rank)? as f64);
@@ -345,7 +463,15 @@ fn lands(f: &Of, a: &Area, g: &Ground, shots: &[(&Projectile, f32)], go: f64) ->
     (hits + a.delay.unwrap_or(0.) as f64 * 1000., flies)
 }
 
-fn cast(f: &Of, c: &Cast, t: f64, rank: usize, o: &Options, p: &mut Paint) {
+/// When a spell that stays was used again before its end, if it was before `t`.
+fn burst(f: &Of, c: &Cast, t: f64) -> Option<f64> {
+    let s = f.spell(&c.spell).filter(|s| !s.root.is_empty())?;
+    let ends = f.goes(&s.area, c) + s.area.lasts? as f64 * 1000.;
+    let again = f.casts(t).filter(|n| n.t > c.t && (n.t as f64) < ends && !n.stopped && f.spell(&n.spell).is_some_and(|x| x.root == s.root));
+    again.map(|n| n.t as f64).reduce(f64::min)
+}
+
+fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut Paint) {
     let start = c.t as f64;
     if c.stopped && t >= c.until.map_or(start + c.windup as f64, f64::from) {
         return;
@@ -356,8 +482,23 @@ fn cast(f: &Of, c: &Cast, t: f64, rank: usize, o: &Options, p: &mut Paint) {
     let go = f.goes(a, c);
     let target = c.target.filter(|x| *x != c.by as u32);
     // what stays ends when the spell is used again
-    let again = f.casts(t).filter(|n| n.slot == c.slot && n.t > c.t && !n.stopped).map(|n| n.t).min();
-    let until = |hits: f64| a.lasts.map_or(0., |l| hits + l as f64 * 1000.).min(again.map_or(f64::MAX, f64::from));
+    let until = |hits: f64| a.lasts.map_or(0., |l| hits + l as f64 * 1000.).min(came.again.map_or(f64::MAX, f64::from));
+
+    let shots = spell.map_or(vec![], |s| f.launched(c, &s.root));
+    let flies = a.kind == Kind::Line && shots.iter().any(|s| s.1 > 0.);
+    let flight = flight(f, a, c, rank);
+    // the hits in its area; the others are shown on whom they hit
+    let stands = !a.charged && !flies && flight.is_none();
+    let (inside, outside): (Vec<Hit>, Vec<Hit>) =
+        came.struck.iter().partition(|h| stands && ground(f, a, c, rank, h.t, go).is_some_and(|g| g.outside(h.at) <= wide(h.who)));
+    for (i, h) in outside.iter().enumerate().filter(|h| h.1.t <= t) {
+        let last = !outside[i + 1..].iter().any(|x| x.who == h.who && x.t <= t);
+        if let Some(at) = f.r.place_of(h.who, t).filter(|_| last) {
+            p.feet(at, FEET, 0.75 * fades(t - h.t, FLASH));
+        }
+    }
+    // the damage itself, where it says when
+    let real = |v: &[Hit], hits: f64| v.iter().map(|h| h.t).filter(|x| (x - hits).abs() <= NEAR).min_by(|a, b| (a - hits).abs().total_cmp(&(b - hits).abs()));
 
     if a.charged {
         // when the key is let go is not in the replay's casts: only that it began
@@ -366,8 +507,16 @@ fn cast(f: &Of, c: &Cast, t: f64, rank: usize, o: &Options, p: &mut Paint) {
         }
         return;
     }
-    let shots = spell.map_or(vec![], |s| f.launched(c, &s.root));
-    if a.kind == Kind::Line && shots.iter().any(|s| s.1 > 0.) {
+    if let Some((way, end, t0, t1)) = leapt(f, a, c, rank) {
+        if let Some(way) = way.filter(|_| t >= t0) {
+            p.whole(way, t, t0, t1, 0.);
+        }
+        if let Some(end) = end.filter(|_| t >= t0) {
+            p.whole(end, t, t0, t1, 0.);
+        }
+        return;
+    }
+    if flies {
         for (x, half) in shots.iter().filter(|s| s.1 > 0.) {
             let g = Ground::Lane { from: x.from.map(f64::from), to: x.to.map(f64::from), half: *half };
             let end = x.end.map_or(go, f64::from);
@@ -383,7 +532,7 @@ fn cast(f: &Of, c: &Cast, t: f64, rank: usize, o: &Options, p: &mut Paint) {
         }
         return;
     }
-    if let Some(x) = flight(f, a, c, rank).filter(|x| t >= x.go) {
+    if let Some(x) = flight.filter(|x| t >= x.go) {
         let (long, end) = (far(x.from, x.to), spell.and_then(|s| stopped(f, &x, s, t)));
         if let Some((at, way)) = end {
             // it bursts where it ended
@@ -400,11 +549,26 @@ fn cast(f: &Of, c: &Cast, t: f64, rank: usize, o: &Options, p: &mut Paint) {
     }
     if let Some(g) = ground(f, a, c, rank, t, go) {
         let (hits, flies) = lands(f, a, &g, &shots, go);
+        let hits = real(&inside, hits).unwrap_or(hits);
+        // (one that came sooner: then that was it)
+        let hits = inside.first().map_or(hits, |h| h.t.min(hits));
         let there = hits - a.delay.unwrap_or(0.) as f64 * 1000.;
         if let (Ground::Round { at, .. }, Some(from), true) = (g, f.place(go), flies && (go..there).contains(&t)) {
             p.bolt(o, from, at, (t - go) / (there - go), 22.);
         }
-        p.whole(g, t, start, hits, until(hits));
+        // used again while it lies there: that sets it off
+        if let Some(b) = burst(f, c, t).filter(|b| *b > hits) {
+            p.whole(g, t, start, b, 0.);
+            return;
+        }
+        let last = inside.iter().map(|h| h.t).rfind(|x| *x <= t);
+        let next = inside.iter().map(|h| h.t).find(|x| *x > t).filter(|_| t >= hits);
+        if last.is_none() && next.is_some_and(|x| x - hits <= AHEAD - FLASH) {
+            // it is there, and its first damage comes later
+            p.stays(g, 1.);
+            return;
+        }
+        p.whole(g, t, start, last.map_or(hits, |x| x.max(hits)), until(hits).max(next.map_or(0., |x| x + FLASH)));
         return;
     }
     let (Some(me), Some(from)) = (f.place(t), f.place(go)) else { return };
@@ -417,6 +581,9 @@ fn cast(f: &Of, c: &Cast, t: f64, rank: usize, o: &Options, p: &mut Paint) {
     };
     let flown = a.takes(far(from, to) as f32).filter(|_| shots.is_empty()).map(|s| s as f64 * 1000.);
     let hits = a.delay.unwrap_or(0.) as f64 * 1000. + shots.iter().filter_map(|s| s.0.end).max().map_or(go + flown.unwrap_or(0.), f64::from);
+    let on_target: Vec<Hit> = outside.iter().filter(|h| Some(h.who) == target).copied().collect();
+    let told = real(&on_target, hits);
+    let hits = told.unwrap_or(hits);
     if t < go {
         p.feet(to, FEET, 0.45);
     } else if t < hits {
@@ -425,7 +592,9 @@ fn cast(f: &Of, c: &Cast, t: f64, rank: usize, o: &Options, p: &mut Paint) {
         }
     } else {
         let k = fades(t - hits, FLASH);
-        p.feet(to, FEET, 0.75 * k);
+        if told.is_none() {
+            p.feet(to, FEET, 0.75 * k);
+        }
         if let Some(radius) = ranked(&a.radius, rank) {
             p.whole(Ground::Round { at: to, radius }, t, start, hits, 0.);
         }
@@ -473,6 +642,21 @@ pub fn missile_at(r: &Replay, o: &Options, m: &Projectile, t: f64) -> Option<At>
     Some(ahead(from, to, far(from, to) * k))
 }
 
+/// A missile that flies straight on and hits what is in its way; None for all others. The spell it belongs to has to be a line too: others
+/// leave a smoke, a blade or a splash behind that only looks like one.
+pub fn straight(r: &Replay, timings: &ovr_scene::Timings, m: &Projectile) -> Option<Straight> {
+    let of = timings.of(&r.meta()?.players.get(m.by as usize)?.champion.to_lowercase())?;
+    let line = |s: &Spell| s.area.kind == Kind::Line;
+    let s = of.spell(&m.spell).filter(|s| s.area.flies && line(s) && of.spell(&s.root).is_some_and(line))?;
+    let half = s.area.half.first().copied().filter(|h| *h > 2.)?;
+    // (where nobody knows when it ended, it may be gone already)
+    m.end?;
+    // (one that arrives has the speed that takes it there, as in `way`)
+    let long = far(m.from.map(f64::from), m.to.map(f64::from)).max(1.);
+    let even = m.end.is_some_and(|e| (m.speed as f64 * (e as f64 - m.t as f64) / 1000. / long - 1.).abs() < 0.02);
+    Some(Straight { half: half as f64, gains: s.area.gains.filter(|_| !even).map(|g| (g.0 as f64, g.1 as f64)) })
+}
+
 /// Missiles in the air: half their width is on the ground under them, the way they have come behind them, and the rest of it as an edge before them.
 fn missiles(f: &Of, t: f64, o: &Options, s: &mut Stage) {
     let all: Vec<_> = f.r.shots(t).filter(|x| x.shot.by == f.by).collect();
@@ -486,7 +670,7 @@ fn missiles(f: &Of, t: f64, o: &Options, s: &mut Stage) {
         }
         let of = spell.filter(|s| !s.root.is_empty()).and_then(|s| f.casts(t).filter(|c| f.spell(&c.spell).is_some_and(|x| x.root == s.root)).last());
         let slot = of.map(|c| c.slot).or(spell.and_then(|s| s.slot)).unwrap_or(m.slot);
-        let mut p = Paint { s, colour: colour(side(f.by), slot), edge: EDGE };
+        let mut p = Paint { s, colour: colour(side(f.by), slot), edge: EDGE, bare: o.bare.contains(&(f.by, slot)) };
         let (from, to, k) = way(spell.map(|s| &s.area), m, t);
         // thrown onto its area: it flies over what lies between
         let thrown = of.is_some_and(|c| {
@@ -558,25 +742,51 @@ fn glows(r: &Replay, t: f64, shown: &dyn Fn(u8) -> bool, s: &mut Stage) {
         let kinds = [(jump(&hp, 1.), [0.35, 1., 0.45], 1.1), (jump(&shield, 1.), [1., 1., 0.9], 1.25), (jump(&hp, -1.), [1., 0.1, 0.05], 0.95)];
         for (i, colour, size) in kinds.into_iter().filter_map(|k| Some((k.0?, k.1, k.2))) {
             let k = 1. - i as f32 / 4.;
-            Paint { s, colour, edge: EDGE }.feet(c.at, FEET * size, 0.65 * k);
+            Paint { s, colour, edge: EDGE, bare: false }.feet(c.at, FEET * size, 0.65 * k);
         }
     }
 }
 
-/// The rank of R by the level: nearly everybody takes it at 6, 11 and 16. The others' ranks are not in the replay's file: the first.
-fn rank(slot: u8, level: i32) -> usize {
-    if slot == 3 { 1 + (level >= 11) as usize + (level >= 16) as usize } else { 1 }
+/// The rank of the spell. A file without ranks: R by the level, as nearly everybody takes it at 6, 11 and 16, the others the first.
+fn rank(f: &Of, c: &Cast, t: f64) -> usize {
+    if let Some(n) = f.r.rank(f.by, c.slot, c.t).filter(|n| *n > 0 && c.slot < 4) {
+        return n as usize;
+    }
+    let level = f.r.champions(t).iter().find(|x| x.player == f.by).and_then(|x| x.level).unwrap_or(1);
+    if c.slot == 3 {
+        1 + (level >= 11) as usize + (level >= 16) as usize
+    } else {
+        1
+    }
 }
 
-/// Units from the area that is drawn for `c` at `t` to `p`, 0 inside; None: no area is drawn for it, or its missiles show it. To check it with hits.
+/// Units from what is drawn for `c` at `t` to `p`, 0 inside: its area, or the nearest of its missiles' lanes, and where they burst. None: no area is
+/// drawn for it. To check it with hits.
 pub fn outside(r: &Replay, o: &Options, c: &Cast, t: f64, p: At) -> Option<f64> {
     let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by };
     let s = f.spell(&c.spell)?;
-    if s.area.charged || (s.area.kind == Kind::Line && f.launched(c, &s.root).iter().any(|x| x.1 > 0.)) {
-        return None;
+    let same = |n: &str| !s.root.is_empty() && f.spell(n).is_some_and(|x| x.root == s.root);
+    // what it is made of: its parts, and the area it left earlier and sets off now
+    let parts = f.parts(t).filter(|x| x.0.t >= c.t && same(&x.0.spell)).filter_map(|x| one(&f, &Cast { slot: x.1, ..x.0.clone() }, t, p));
+    let set_off = f.casts(c.t as f64).filter(|b| b.t < c.t && same(&b.spell) && burst(&f, b, c.t as f64) == Some(c.t as f64)).filter_map(|b| one(&f, b, t, p));
+    one(&f, c, t, p).into_iter().chain(parts).chain(set_off).reduce(f64::min)
+}
+fn one(f: &Of, c: &Cast, t: f64, p: At) -> Option<f64> {
+    let s = f.spell(&c.spell).filter(|s| !s.area.charged)?;
+    let rank = rank(f, c, t);
+    if let Some((way, end, ..)) = leapt(f, &s.area, c, rank) {
+        return way.into_iter().chain(end).map(|g| g.outside(p)).reduce(f64::min);
     }
-    let level = r.champions(t).iter().find(|x| x.player == c.by).and_then(|x| x.level).unwrap_or(1);
-    Some(ground(&f, &s.area, c, rank(c.slot, level), t, f.goes(&s.area, c))?.outside(p))
+    let shots = f.launched(c, &s.root);
+    if s.area.kind == Kind::Line && shots.iter().any(|x| x.1 > 0.) {
+        let one = |(x, half): &(&Projectile, f32)| {
+            let (from, to) = (x.from.map(f64::from), x.to.map(f64::from));
+            let lane = Ground::Lane { from, to, half: *half }.outside(p);
+            ranked(&s.area.radius, rank).map_or(lane, |radius| lane.min(Ground::Round { at: to, radius }.outside(p)))
+        };
+        return shots.iter().filter(|x| x.1 > 0.).map(one).reduce(f64::min);
+    }
+    Some(ground(f, &s.area, c, rank, t, f.goes(&s.area, c))?.outside(p))
 }
 
 /// What is drawn for a cast, to check it with hits.
@@ -593,8 +803,7 @@ pub fn shown<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<Shown<'a>> 
     if a.charged || c.stopped || (a.kind == Kind::Line && shots.iter().any(|x| x.1 > 0.)) {
         return None;
     }
-    let level = r.champions(go).iter().find(|x| x.player == c.by).and_then(|x| x.level).unwrap_or(1);
-    let rank = rank(c.slot, level);
+    let rank = rank(&f, c, go);
     if let Some(x) = flight(&f, a, c, rank) {
         return Some(Shown::Flies(x));
     }
@@ -604,19 +813,32 @@ pub fn shown<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<Shown<'a>> 
 /// `shown`: is this champion in the picture?
 pub fn spells(r: &Replay, t: f64, o: &Options, shown: &dyn Fn(u8) -> bool, s: &mut Stage) {
     let Some(meta) = r.meta() else { return };
-    let now = r.champions(t);
     for (h, who) in meta.players.iter().enumerate().take(10) {
         let f = Of { r, known: o.timings.of(&who.champion.to_lowercase()), by: h as u8 };
         if o.view.is_some_and(|v| v != side(f.by)) && !shown(f.by) {
             continue;
         }
-        let level = now.iter().find(|c| c.player == f.by).and_then(|c| c.level).unwrap_or(1);
-        for c in f.casts(t) {
+        let casts = f.long_casts(t);
+        let struck = f.struck(&casts, t);
+        for (i, c) in casts.iter().enumerate().filter(|c| c.1.t as f64 <= t) {
+            let mine: Vec<Hit> = struck.iter().filter(|h| std::ptr::eq(h.0, *c)).map(|h| h.1).collect();
+            // (one of long ago only while it still hits)
+            if mine.is_empty() && t >= c.t as f64 + 2. * BACK as f64 {
+                continue;
+            }
+            let again = casts[i + 1..].iter().find(|n| n.slot == c.slot && n.t > c.t && n.t as f64 <= t && !n.stopped).map(|n| n.t);
             let edge = if c.slot == 3 { 1.6 * EDGE } else { EDGE };
-            cast(&f, c, t, rank(c.slot, level), o, &mut Paint { s, colour: colour(side(f.by), c.slot), edge });
+            cast(&f, c, &Came { struck: mine, again }, t, rank(&f, c, t), o, &mut Paint { s, colour: colour(side(f.by), c.slot), edge, bare: o.bare.contains(&(f.by, c.slot)) });
+        }
+        for (c, slot) in f.parts(t) {
+            let whole = Cast { slot, ..c.clone() };
+            let edge = if slot == 3 { 1.6 * EDGE } else { EDGE };
+            // (its hits are shown with the whole cast)
+            let came = Came { struck: vec![], again: None };
+            cast(&f, c, &came, t, rank(&f, &whole, t), o, &mut Paint { s, colour: colour(side(f.by), slot), edge, bare: o.bare.contains(&(f.by, slot)) });
         }
         if shown(f.by) {
-            body(&f, t, &mut Paint { s, colour: [1.; 3], edge: EDGE });
+            body(&f, t, &mut Paint { s, colour: [1.; 3], edge: EDGE, bare: false });
         }
         missiles(&f, t, o, s);
     }

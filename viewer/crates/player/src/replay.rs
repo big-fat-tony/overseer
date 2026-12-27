@@ -17,7 +17,7 @@ fn during(v: &[(Ms, Ms)], t: Ms) -> bool {
 pub(crate) struct Part {
     pub s: Segment,
     pub champions: Vec<ChampionRows>,
-    units: Vec<[Rows; 2]>,
+    pub(crate) units: Vec<[Rows; 2]>,
     pub bodies: Vec<UnitRows>,
     /// Where a unit is in `units`.
     pub unit: HashMap<Who, usize>,
@@ -101,7 +101,10 @@ pub struct Replay {
     pub(crate) tables: Option<TableRows>,
     coach: Coach,
     shown: Option<Shown>,
-    parts: BTreeMap<u32, Part>,
+    helpers: Option<Helpers>,
+    pub(crate) parts: BTreeMap<u32, Part>,
+    /// The big monster of every camp that a champion killed: when it came, when it died, by whom, and where it stood.
+    pub(crate) big: HashMap<Who, (Ms, Ms, u8, Point)>,
 }
 impl Replay {
     /// More bytes of the file. After an error the file is of no use.
@@ -122,11 +125,17 @@ impl Replay {
                 }
                 Section::Coach(c) => self.coach = c,
                 Section::Shown(s) => self.shown = Some(s),
+                Section::Helpers(h) => self.helpers = Some(h),
                 Section::Segment(s) => {
                     let champions = s.champions.iter().map(ChampionRows::of).collect();
                     let units = s.units.iter().map(|u| [u.hp.rows(), u.hp_max.rows()]).collect();
                     let bodies = s.units.iter().map(UnitRows::of).collect();
                     let unit = s.units.iter().enumerate().map(|(i, u)| (u.id, i)).collect();
+                    for u in s.units.iter().filter(|u| u.kind == UnitKind::Monster) {
+                        if let (Some(gone), Some(by), Some(at)) = (u.gone, u.killer.filter(|k| *k < PLAYERS as Who), u.legs.first().and_then(|l| l.path.first())) {
+                            self.big.entry(u.id).or_insert((u.born, gone, by as u8, *at));
+                        }
+                    }
                     self.parts.insert(s.t0 / SEGMENT_MS, Part { s, champions, units, bodies, unit });
                 }
             }
@@ -153,6 +162,10 @@ impl Replay {
     pub fn coach(&self) -> &Coach {
         &self.coach
     }
+    /// What was worked out beforehand for the helpers; None: nothing, or it has not arrived.
+    pub fn helpers(&self) -> Option<&Helpers> {
+        self.helpers.as_ref()
+    }
     pub fn end(&self) -> Ms {
         self.meta.as_ref().map_or(0, |m| m.end)
     }
@@ -167,6 +180,14 @@ impl Replay {
         self.parts.get(&(t / SEGMENT_MS).min(last))
     }
 
+    pub(crate) fn champion_part(&self, h: u8, t: Ms) -> Option<&Champion> {
+        self.part(t)?.s.champions.get(h as usize)
+    }
+    /// When the other team last saw a champion; None: never, or in a part that is not loaded.
+    pub(crate) fn last_sight(&self, h: u8, t: Ms) -> Option<Ms> {
+        let parts = self.parts.range(..=t / SEGMENT_MS).rev();
+        parts.filter_map(|(_, p)| p.s.champions.get(h as usize)?.seen.iter().filter(|s| s.0 <= t).map(|s| s.1.min(t)).max()).next()
+    }
     /// The ten champions; empty where the game is not loaded. One whose place is not known is left out. `t` in milliseconds, with fractions.
     pub fn champions(&self, t: f64) -> Vec<ChampionNow<'_>> {
         let ms = t.max(0.) as Ms;
@@ -223,8 +244,15 @@ impl Replay {
         let ms = t.max(0.) as Ms;
         self.part(ms).into_iter().flat_map(move |p| p.s.projectiles.iter().filter_map(move |s| Some(ShotNow { shot: s, at: fly(s, t)? })))
     }
-    /// Casts of the last `back` milliseconds (at most 3 s).
+    /// Casts of the last `back` milliseconds (at most 3 s), without the parts of spells.
     pub fn casts(&self, t: f64, back: Ms) -> impl Iterator<Item = &Cast> {
+        self.all_casts(t, back).filter(|c| c.slot < SLOT_PART)
+    }
+    /// The same for the parts of spells, which champions cast by themselves.
+    pub fn cast_parts(&self, t: f64, back: Ms) -> impl Iterator<Item = &Cast> {
+        self.all_casts(t, back).filter(|c| c.slot >= SLOT_PART)
+    }
+    fn all_casts(&self, t: f64, back: Ms) -> impl Iterator<Item = &Cast> {
         let ms = t.max(0.) as Ms;
         self.part(ms).into_iter().flat_map(move |p| p.s.casts.iter().filter(move |c| c.t <= ms && ms < c.t + back))
     }
@@ -336,8 +364,10 @@ impl Replay {
     pub fn advice(&self, t: Ms) -> Option<&Advice> {
         self.coach.plan.iter().find(|a| a.t <= t && t < a.t1)
     }
+    /// Without the skill shots where the helpers have them.
     pub fn draws(&self, t: Ms) -> impl Iterator<Item = &Draw> {
-        self.coach.draws.iter().filter(move |d| d.t <= t && t < d.t1)
+        let twice = self.helpers.is_some();
+        self.coach.draws.iter().filter(move |d| d.t <= t && t < d.t1 && !(twice && crate::dodge::drawn_twice(d)))
     }
 }
 

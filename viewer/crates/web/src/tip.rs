@@ -109,6 +109,7 @@ fn key(k: &str, r: &Replay, t: f64, book: &Book) -> Option<Told> {
             let (p, slot) = (next()? as u8, next()?);
             item(r.score(p, ms).items.get(slot).copied().flatten()?, r, book)
         }
+        "ware" => item(next()? as u32, r, book),
         "spell" => spell(next()? as u8, next()?, r, ms, book),
         "passive" => {
             let c = book.champion(&r.meta()?.players.get(next()?)?.champion)?;

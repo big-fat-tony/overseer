@@ -76,7 +76,7 @@ pub enum Kind {
     Cone,
     /// Across the way to the aim, at the aim. `radius`: half its length, `half`: half its thickness.
     Wall,
-    /// The caster leaps.
+    /// The caster leaps. `half`: half as wide as what it hits on its way, `radius`: around where it comes down; empty: not said, or it hits nobody.
     Dash,
 }
 /// What ends the flight of a shot.
@@ -96,6 +96,7 @@ pub enum Stops {
 pub struct Area {
     pub kind: Kind,
     pub range: Vec<f32>,
+    /// Of a cone: how far beyond the aim it opens (less than 0: before it); empty: at the caster.
     pub radius: Vec<f32>,
     /// Half the width of a line, or of what flies.
     pub half: Vec<f32>,

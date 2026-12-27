@@ -3,14 +3,14 @@
 //! [`stage`] looks only at the time it is asked for: a jump to a moment gives the same as playing up to it. Nothing is remembered between two
 //! calls; what a body did a moment ago, and how far the change from it has come, is worked out anew from the times in the replay.
 mod champion;
-mod clips;
+pub mod clips;
 mod shapes;
 mod spells;
 #[cfg(test)]
 mod tests;
 mod unit;
 
-pub use spells::{ended, missile_at, outside, shown, Flight, Shown};
+pub use spells::{ended, missile_at, outside, shown, straight, Flight, Shown};
 pub use unit::name as unit_name;
 
 use ovr_player::format::{Team, What};
@@ -33,6 +33,8 @@ pub struct Options<'a> {
     pub view: Option<Team>,
     /// Drawn with an edge.
     pub follow: Option<u8>,
+    /// (player, slot) of spells whose ground somebody else draws at this moment: only what flies is drawn of them.
+    pub bare: &'a [(u8, u8)],
 }
 
 /// Milliseconds one clip takes to become another.

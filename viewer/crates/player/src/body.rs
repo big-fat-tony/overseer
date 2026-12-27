@@ -42,7 +42,7 @@ impl<'a> ChampionBody<'a> {
     }
     pub fn casts(&self) -> impl Iterator<Item = &'a Cast> {
         let me = self.player;
-        self.part.s.casts.iter().filter(move |c| c.by == me)
+        self.part.s.casts.iter().filter(move |c| c.by == me && c.slot < SLOT_PART)
     }
 }
 /// One blow or shot of a unit or a building, as far as the replay says it.

@@ -44,6 +44,10 @@ Gold, damage, kills, levels, timers and buffs are drawn from what the replay say
 not hold is left out. Healing is not among it. Tooltips take names and texts of items and abilities from Data Dragon, for the patch of the game;
 without internet they lack them. `G` and `D` switch the gold and damage numbers between the followed champion, everybody and nobody.
 
+Under the target button (`H`) are the helpers, each with a switch of its own: attack ranges and free hits, last hits, skill shots that come at you,
+their jungler, enemies out of sight, camps taken, key spells, hooks in reach, and when to go in or back off. Those that need more than the replay
+says are worked out by the program that decodes it, for the champion given with `--me`; without them the rest still works.
+
 ## Private files
 
 `.ova`, `.ovr` and `.rofl` files never belong in this repository. `cargo run -p ovr-clean -- repo` looks through every commit, and

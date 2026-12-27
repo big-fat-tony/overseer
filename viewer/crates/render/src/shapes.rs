@@ -8,6 +8,8 @@ use ovr_scene::Ground;
 const LIFT: f32 = 4.;
 /// Longest side of a triangle on the ground.
 const STEP: f32 = 70.;
+/// The same along a thin ring.
+const FINE: f32 = 25.;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -39,9 +41,13 @@ pub fn add(d: &Drawn, ground: &Ground, view: &View, out: &mut Vec<Corner>) {
     match d.shape {
         Shape::Disc { at, radius, inner, turn, angle } => {
             let whole = angle >= std::f32::consts::PI - 1e-3;
-            let inner = inner.clamp(0., 0.995);
+            let inner = inner.clamp(0., 0.999);
             let from = (inner - 0.02).max(0.);
-            let round = ((angle * 2. * 24. / std::f32::consts::PI).ceil() as usize).max(steps(angle * 2. * radius)).max(3);
+            let mut round = ((angle * 2. * 24. / std::f32::consts::PI).ceil() as usize).max(steps(angle * 2. * radius)).max(3);
+            if inner > 0.9 {
+                // a line: its corners would show from near
+                round = round.max(((angle * 2. * radius / FINE).ceil() as usize).min(256));
+            }
             let corner = |r: f32, a: f32| {
                 let (r, side) = (from + (1. - from) * r, a * 2. - 1.);
                 let (s, c) = (turn + side * angle).sin_cos();

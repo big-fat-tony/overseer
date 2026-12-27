@@ -12,6 +12,7 @@
 mod book;
 mod dom;
 mod eye;
+mod helpers;
 mod hud;
 mod icons;
 mod paint;
@@ -42,6 +43,9 @@ const WORDS_MS: f64 = 100.;
 /// A frame's jump in game time that counts as a seek and not as playing: no events are told for it.
 const LEAP_MS: f64 = 10_000.;
 
+/// A jump no longer than this is a step.
+const STEP_MS: f64 = 1000.;
+
 struct App {
     replay: Replay,
     clock: Clock,
@@ -64,6 +68,8 @@ struct App {
     /// The last time told to the page.
     told: f64,
     told_state: Option<(bool, f64, Option<u8>)>,
+    /// Where the last jump in time went; nothing from before it is told as news.
+    jumped: f64,
     /// Told after the borrow ends: the page may call back.
     out: Vec<(&'static str, JsValue)>,
     drag: Option<(i32, f64, f64, f64)>,
@@ -81,6 +87,7 @@ struct App {
     pointer: Option<([f64; 2], Element)>,
     gold: Whose,
     damage: Whose,
+    switches: helpers::Switches,
 }
 type Shared = Rc<RefCell<App>>;
 
@@ -98,7 +105,12 @@ impl App {
         self.words.0 = true;
     }
     fn seek(&mut self, t: f64) {
+        let was = self.clock.t();
         self.clock.seek(t);
+        // (step by step is like playing)
+        if (self.clock.t() - was).abs() > STEP_MS || self.clock.t() < self.jumped {
+            self.jumped = self.clock.t();
+        }
         self.told = self.clock.t();
         self.out.push(("time", (self.clock.t() / 1000.).into()));
         self.touch();
@@ -147,6 +159,14 @@ impl App {
             Ask::About => self.panel.toggle_about(),
             Ask::Gold => self.gold = self.gold.next(),
             Ask::Damage => self.damage = self.damage.next(),
+            Ask::Helpers => {
+                self.panel.menu.show(&self.switches);
+                self.panel.menu.toggle();
+            }
+            Ask::Helper(id) => {
+                self.switches.toggle(&id);
+                self.panel.menu.show(&self.switches);
+            }
         }
         self.touch();
     }
@@ -170,6 +190,7 @@ impl App {
             "i" | "I" => Ask::About,
             "g" | "G" => Ask::Gold,
             "d" | "D" => Ask::Damage,
+            "h" | "H" => Ask::Helpers,
             "Home" => Ask::Seek(0.),
             "End" => Ask::Seek(self.clock.end()),
             "v" | "V" => Ask::Sight(match self.sight {
@@ -177,6 +198,7 @@ impl App {
                 Sight::Team(Team::Blue) => Sight::Team(Team::Red),
                 _ => Sight::All,
             }),
+            "Escape" if self.panel.menu.close() => return true,
             "Escape" => {
                 self.panel.close_about();
                 return false;
@@ -269,7 +291,7 @@ impl App {
         }
         if self.words.0 && (now - self.words.1 >= WORDS_MS || !self.clock.playing()) {
             self.words = (false, now);
-            self.panel.update(&self.replay, t as u32, self.following(), &self.icons, &self.book);
+            self.panel.update(&self.replay, t as u32, self.jumped as u32, self.following(), &self.icons, &self.book);
             self.panel.choices(self.clock.speed(), self.sight, self.following(), [self.gold, self.damage]);
             self.look();
         }
@@ -292,7 +314,7 @@ impl App {
         let (w, h, ratio) = size;
         let corners = [[0., 0.], [w, 0.], [w, h], [0., h]];
         let mut seen = corners.map(|p| self.camera.to_map(p));
-        let numbers = world::Numbers { gold: self.gold, damage: self.damage, me: self.following().or_else(|| self.replay.meta().and_then(|m| m.pov)) };
+        let numbers = world::Numbers { gold: self.gold, damage: self.damage, me: self.following().or_else(|| self.replay.meta().and_then(|m| m.pov)), helpers: &self.switches };
         let big = match &mut self.world {
             Some(x) => {
                 let eye = x.eye(&self.camera3);
@@ -306,7 +328,12 @@ impl App {
         };
         // (seen from high above, the frame would be the whole small map)
         let window = (self.world.is_none() || !self.camera3.far_away()).then_some(seen);
-        let small = self.mini.paint(&View { camera: &self.mini_camera, window, ..self.view() });
+        let small = self.mini.paint(&View { camera: &self.mini_camera, window, ..self.view() }).and_then(|_| {
+            // (nothing on the small map asks for the size of a pixel or of a spell)
+            let none = ovr_scene::Timings::default();
+            let now = helpers::Now { replay: &self.replay, t, me: self.following().or_else(|| self.replay.meta().and_then(|m| m.pov)), on: &self.switches, px: 1., timings: &none };
+            helpers::map(&now, self.mini.ctx(), &self.mini_camera)
+        });
         for e in [big, small].into_iter().filter_map(Result::err) {
             log(&e);
         }
@@ -505,6 +532,7 @@ impl Viewer {
             filled: false,
             told: 0.,
             told_state: None,
+            jumped: 0.,
             out: vec![],
             drag: None,
             turning: false,
@@ -517,6 +545,7 @@ impl Viewer {
             pointer: None,
             gold: Whose::Own,
             damage: Whose::Own,
+            switches: helpers::Switches::load(),
         };
         let mut v = Viewer { app: Rc::new(RefCell::new(app)), tell: Tell::default(), listeners: Listeners::default(), frame: Frame::default(), handle: Rc::default() };
         v.listen(words("keys").as_deref() == Some("page"));
@@ -684,7 +713,7 @@ impl Viewer {
             if let Some(w) = &mut a.world {
                 w.forget();
             }
-            (a.filled, a.waiting, a.told) = (false, false, 0.);
+            (a.filled, a.waiting, a.told, a.jumped) = (false, false, 0., 0.);
             a.panel.clear();
             a.panel.note("Loading");
             a.touch();

@@ -1,6 +1,7 @@
 //! What Data Dragon says about items, abilities and summoner spells of the game's patch. Fetched once per patch, straight from Riot's own address;
 //! without it the tooltips have only what the replay knows.
 use crate::dom::*;
+use ovr_player::Ware;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue};
@@ -71,6 +72,27 @@ impl Book {
     pub fn item(&self, id: u32) -> Option<JsValue> {
         let v = at(&self.0.borrow().items, &[&id.to_string()]);
         v.is_object().then_some(v)
+    }
+    /// Whether the items have arrived.
+    pub fn has_items(&self) -> bool {
+        self.0.borrow().items.is_object()
+    }
+    pub fn ware(&self, id: u32) -> Option<Ware> {
+        let d = self.item(id)?;
+        let gold = |k: &str| number(&d, &["gold", k]).unwrap_or(0.) > 0.;
+        let yes = |path: &[&str]| at(&d, path).as_bool();
+        // (most items have no such list)
+        let list = |k: &str| at(&d, &[k]).dyn_into::<js_sys::Array>().unwrap_or_default();
+        let shop = yes(&["gold", "purchasable"]) == Some(true) && yes(&["inStore"]) != Some(false) && yes(&["hideFromAll"]) != Some(true);
+        // (what boots become later is a reward)
+        let boots = list("tags").includes(&"Boots".into(), 0);
+        Some(Ware {
+            bought: shop && gold("base"),
+            sells: gold("sell"),
+            consumed: yes(&["consumed"]) == Some(true),
+            finished: list("from").length() > 0 && (boots || list("into").length() == 0),
+            free: !gold("total"),
+        })
     }
     pub fn champion(&self, id: &str) -> Option<JsValue> {
         self.0.borrow().champions.iter().find(|c| c.0 == id).map(|c| c.1.clone())

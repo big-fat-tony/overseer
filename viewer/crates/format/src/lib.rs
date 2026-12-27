@@ -3,6 +3,6 @@
 mod file;
 mod track;
 mod types;
-pub use file::{write, Error, Reader, Section, MAGIC, VERSION};
+pub use file::{with_helpers, write, Error, Reader, Section, MAGIC, VERSION};
 pub use track::{Marks, Places, Steps};
 pub use types::*;

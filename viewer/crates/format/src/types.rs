@@ -244,6 +244,8 @@ pub struct Leg {
 }
 /// Slots: 0-3 Q W E R, 4-5 D F (summoner spells), 6 and up: anything else.
 pub const SLOT_OTHER: u8 = 6;
+/// From here to `SLOT_ATTACK`: the parts of its spells that a champion casts by itself, like what a charged spell lets go. Older files have none.
+pub const SLOT_PART: u8 = 45;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Projectile {
     pub by: u8,
@@ -357,4 +359,80 @@ pub enum Shape {
     Line { from: Point, to: Point, half: u16 },
     /// Only words, at the top.
     Say,
+}
+
+// ---------------------------------------------------------------------------------------------- Helpers
+/// What was worked out beforehand for the helpers drawn over the game: ranges, last hits, skill shots. A section of its own: files made
+/// before there was one, or without the tools, lack it. Everything here is for one player, `me`, but the ranges.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Helpers {
+    pub me: Option<u8>,
+    /// Per player by time: how far an attack reaches a champion, from middle to middle: the range at that moment and both bodies.
+    pub reach: Vec<Steps>,
+    /// Hits on their marksman that could not be answered, by time.
+    pub free: Vec<Free>,
+    pub farm: Farm,
+    pub dodge: Vec<Dodge>,
+    /// Stretches of time to say something about, by time: a strip of them, or a word at the top.
+    pub spans: Vec<Span>,
+    /// Lower case, in order: the shots whose way alone tells whom they hit and when.
+    pub sound: Vec<String>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Free { pub t: Ms, pub t1: Ms, pub on: u8, /** Good: taken, Unsure: taken and answered, Bad: let go */ pub mark: Mark }
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Farm {
+    /// From then on an attack takes `same` from `unit`, `new` from any other minion.
+    pub autos: Vec<Auto>,
+    /// Per unit: from then on a health this low is enough to begin the attack, for its own side's minions take the rest before it lands.
+    pub enough: Vec<(Who, Vec<(Ms, u16)>)>,
+    /// What to hit next, by time.
+    pub next: Vec<Next>,
+    /// Every lane minion of the other side that died near, by time.
+    pub gone: Vec<Gone>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Auto { pub t: Ms, pub unit: Who, pub same: u16, pub new: u16 }
+/// `hits`: (unit, when to begin the attack, it is the last hit; else one before it, as under a turret), in order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Next { pub t: Ms, pub t1: Ms, pub hits: Vec<(Who, Ms, bool)> }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gone {
+    pub t: Ms,
+    pub unit: Who,
+    pub at: Point,
+    /// Good: got, Bad: could have been, None: could not.
+    pub mark: Mark,
+    /// Why it was missed, in a few words; may be empty.
+    pub why: String,
+    /// So long after it died an attack at it landed.
+    pub late: Option<Ms>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Way { /** Hit, and a walk would have been out of it */ Walk, /** Hit, but not from a better spot near */ Spot, /** Hit, no way out */ No, Dodged }
+/// A skill shot that came at `me`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Dodge {
+    /// First to be seen, and when it hit or passed.
+    pub t: Ms,
+    pub t1: Ms,
+    pub by: Option<u8>,
+    pub slot: Option<u8>,
+    pub way: Way,
+    /// Where they stood, and where to step or stand.
+    pub from: Point,
+    pub to: Option<Point>,
+    /// The ground it takes: everything this close to a line.
+    pub shapes: Vec<(Point, Point, u16)>,
+    pub detail: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Span {
+    pub t: Ms,
+    pub t1: Ms,
+    /// What it is of: "go in", "back off", "hook", "bounce", "ultimate"
+    pub kind: String,
+    pub mark: Mark,
+    pub words: String,
+    pub detail: String,
 }

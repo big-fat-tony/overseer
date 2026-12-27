@@ -2,11 +2,12 @@
 //! pictures are touched.
 use crate::book::Book;
 use crate::dom::*;
-use crate::hud::Hud;
+use crate::helpers::Menu;
+use crate::hud::{item_picture, Hud};
 use crate::icons;
 use crate::paint::{player_team, Sight};
 use ovr_player::format::*;
-use ovr_player::{Clock, Replay, SPEEDS};
+use ovr_player::{deals, fresh, Clock, Deal, Replay, SPEEDS};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, HtmlElement};
 
@@ -26,6 +27,9 @@ pub enum Ask {
     /// The next choice of whose gold, whose damage is shown.
     Gold,
     Damage,
+    /// The menu of helpers, and one of its switches.
+    Helpers,
+    Helper(String),
 }
 /// Whose numbers float over the 3D picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +76,8 @@ impl Ask {
             "about" => Ask::About,
             "gold" => Ask::Gold,
             "damage" => Ask::Damage,
+            "helpers" => Ask::Helpers,
+            "helper" => Ask::Helper(rest.into()),
             _ => return None,
         })
     }
@@ -103,6 +109,7 @@ struct Listed {
 pub struct Panel {
     root: HtmlElement,
     pub stage: HtmlElement,
+    pub menu: Menu,
     pub side: HtmlElement,
     pub mini: HtmlElement,
     hud: Hud,
@@ -123,6 +130,10 @@ pub struct Panel {
     all: HtmlElement,
     /// (of what is told in the last seconds; where)
     feed: (Vec<usize>, HtmlElement),
+    /// Everything bought and sold, by time; None: Data Dragon's items are not here yet.
+    deals: Option<Vec<Deal>>,
+    /// (what is told of the others, where)
+    deals_told: (Vec<Deal>, HtmlElement),
     camps: Words,
     numbers: [(HtmlElement, Words); 2],
     say: Words,
@@ -242,13 +253,16 @@ impl Panel {
         let (kr, tr) = team("red");
         let camps = Words::new(add(&stage, "div", "ovr-camps"));
         tip(camps.element(), "say When the next dragon, voidgrubs, herald and Baron come");
-        let feed = (vec![], add(&stage, "div", "ovr-feed"));
+        let column = add(&stage, "div", "ovr-feed");
+        let feed = (vec![], add(&column, "div", ""));
+        let deals_told = (vec![], add(&column, "div", ""));
         let say = Words::new(add(&stage, "div", "ovr-say"));
         let note = Words::new(add(&stage, "div", "ovr-note"));
         let _ = note.element().set_attribute("role", "status");
         let hud = Hud::new(&stage);
         let mini = add(&stage, "div", "ovr-mini");
         let about = add(&stage, "div", "ovr-about");
+        let menu = Menu::new(&stage);
         let side = add(root, "div", "ovr-side");
 
         let bar = add(root, "div", "ovr-bar");
@@ -314,11 +328,12 @@ impl Panel {
             let w = Words::new(add(&b, "span", ""));
             (b, w)
         });
+        button(icons::TARGET, "Helpers: ranges, last hits, skill shots and more (H)", "helpers");
         let all = button(icons::MAP, "Whole map (M)", "all");
         button(icons::INFO, "Keys, and what this replay does not know (I)", "about");
         Panel {
-            root: root.clone(), stage, side, mini, hud, track, marks, done, head, there, time, total, kills: [kb, kr], towers: [tb, tr], play, playing: None, speeds, speed, sights, all,
-            say, note, about, feed, camps, numbers, rows: vec![],
+            root: root.clone(), stage, menu, side, mini, hud, track, marks, done, head, there, time, total, kills: [kb, kr], towers: [tb, tr], play, playing: None, speeds, speed, sights, all,
+            say, note, about, feed, deals: None, deals_told, camps, numbers, rows: vec![],
             now: Words::new(document().create_element("p").expect("p").unchecked_into()),
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
             next: Words::new(document().create_element("p").expect("p").unchecked_into()),
@@ -339,6 +354,9 @@ impl Panel {
         self.tool.clear();
         self.say.set("");
         self.camps.set("");
+        self.deals = None;
+        self.deals_told.0.clear();
+        self.deals_told.1.set_text_content(None);
         self.feed.0.clear();
         self.feed.1.set_text_content(None);
     }
@@ -518,6 +536,7 @@ impl Panel {
             ("1 to 9, 0", "follow a champion; the same key again: whole map"),
             ("M", "whole map"),
             ("V", "vision: all, blue, red"),
+            ("H", "helpers: ranges, last hits, skill shots and more"),
             ("G, D", "gold and damage numbers: of the followed champion, of all, off"),
             ("Home, End", "start, end"),
         ] {
@@ -575,8 +594,8 @@ impl Panel {
             w.set(n.words());
         }
     }
-    /// The words, a few times a second.
-    pub fn update(&mut self, r: &Replay, t: Ms, follow: Option<u8>, icons: &str, book: &Book) {
+    /// The words, a few times a second. `since`: where the last jump in time went.
+    pub fn update(&mut self, r: &Replay, t: Ms, since: Ms, follow: Option<u8>, icons: &str, book: &Book) {
         self.hud.update(r, t, follow, icons, book);
         let Some(m) = r.meta() else { return };
         let _ = self.track.set_attribute("aria-valuenow", &(t / 1000).to_string());
@@ -630,6 +649,7 @@ impl Panel {
         }
         self.light_up(t);
         self.tell_events(r, m, t, icons);
+        self.tell_deals(r, m, [since, t], follow, icons, book);
         self.camps.set(&coming(r, t));
         class(self.camps.element(), "on", r.shown().is_some());
     }
@@ -668,6 +688,38 @@ impl Panel {
             }
         }
         self.feed.0 = now;
+    }
+    /// Everything the followed one buys and sells, at its bars; of the others only finished items, below the kills.
+    fn tell_deals(&mut self, r: &Replay, m: &Meta, [since, t]: [Ms; 2], follow: Option<u8>, icons: &str, book: &Book) {
+        if self.deals.is_none() && book.has_items() && !r.lacks("items") {
+            let mut all: Vec<Deal> = r.tables().map_or(&[][..], |x| &x.players).iter().enumerate().flat_map(|(h, p)| deals(h as u8, &p.items, |i| book.ware(i))).collect();
+            all.sort_by_key(|d| d.t);
+            self.deals = Some(all);
+        }
+        let now = fresh(self.deals.as_deref().unwrap_or(&[]), since, t, TOLD_MS);
+        let last = |own: bool| -> Vec<Deal> {
+            let v: Vec<Deal> = now.iter().filter(|d| if own { follow == Some(d.player) } else { follow != Some(d.player) && d.finished && !d.sold }).copied().collect();
+            v[v.len().saturating_sub(5)..].to_vec()
+        };
+        self.hud.tell_deals(r, &last(true), icons);
+        let others = last(false);
+        if others == self.deals_told.0 {
+            return;
+        }
+        self.deals_told.1.set_text_content(None);
+        for d in &others {
+            let Some(p) = m.players.get(d.player as usize) else { continue };
+            let side = crate::tip::side(d.player);
+            let row = add(&self.deals_told.1, "div", &format!("ovr-told {side}"));
+            tip(&row, &format!("ware {}", d.item));
+            let face = Picture::new(add(&row, "i", side));
+            if !m.icons.is_empty() {
+                face.set(&format!("{icons}/{}/img/champion/{}.png", m.icons, p.champion));
+            }
+            text(&row, "span", "", &format!("{} bought {}", p.name, r.item_name(d.item).unwrap_or("an item")));
+            Picture::new(add(&row, "i", "item")).set(&item_picture(r, icons, d.item));
+        }
+        self.deals_told.0 = others;
     }
     /// The moment it is at, or the last one before it.
     fn light_up(&mut self, t: Ms) {

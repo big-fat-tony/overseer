@@ -1,6 +1,6 @@
 use crate::*;
 use ovr_player::format::*;
-use ovr_scene::stage::{Actor, Shape};
+use ovr_scene::stage::{Actor, Drawn, Shape};
 use ovr_scene::{name_hash, Area, Kind, Spell, Stops, Strike, Timing};
 
 const N: usize = (SEGMENT_MS / PLACE_MS) as usize;
@@ -120,7 +120,7 @@ fn timings() -> Timings {
 fn with(f: impl Fn(&dyn Fn(f64) -> Stage)) {
     let (r, timings, index) = (game(), timings(), Index::default());
     let things = [Thing { model: "unit/turret".into(), name: "T".into(), at: [5010., 7., 5000.], turn: 0., scale: 1. }];
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &things, ground: &|_, _| 0., view: None, follow: None };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &things, ground: &|_, _| 0., view: None, follow: None, bare: &[] };
     f(&|t| stage(&r, t, &o));
 }
 fn who(s: &Stage, id: u32) -> &Actor {
@@ -133,7 +133,7 @@ fn plays(a: &Actor, clip: &str) -> bool {
 #[test]
 fn a_jump_shows_what_playing_shows() {
     let (r, timings, index) = (game(), timings(), Index::default());
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
     let forward: Vec<Stage> = (0..3750).map(|i| stage(&r, i as f64 * 16., &o)).collect();
     let fresh = game();
     for i in (0..3750).rev().step_by(37) {
@@ -221,7 +221,7 @@ fn a_turret_shoots_and_falls() {
 fn only_what_a_team_sees() {
     let (r, timings, index) = (game(), timings(), Index::default());
     let seen = |view| {
-        stage(&r, 1000., &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None }).actors.len()
+        stage(&r, 1000., &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] }).actors.len()
     };
     // both champions are blue, nobody ever saw the red minion
     assert_eq!((seen(None), seen(Some(Team::Blue)), seen(Some(Team::Red))), (3, 2, 1));
@@ -233,6 +233,9 @@ fn drawn(area: Area, change: impl Fn(&mut Cast, &mut Vec<Projectile>), t: f64) -
 }
 /// `dealt`: the damage champion 0 did.
 fn drawn_with(area: Area, change: impl Fn(&mut Cast, &mut Vec<Projectile>), dealt: Vec<Dealt>, t: f64) -> Vec<Shape> {
+    drawn_colours(area, change, dealt, t).into_iter().map(|d| d.shape).collect()
+}
+fn drawn_colours(area: Area, change: impl Fn(&mut Cast, &mut Vec<Projectile>), dealt: Vec<Dealt>, t: f64) -> Vec<Drawn> {
     let mut c = Cast { by: 0, slot: 0, t: 1000, aim: Some([0, 5000]), target: None, stopped: false, spell: "S".into(), windup: 500, total: 500, until: None };
     let mut projectiles = vec![];
     change(&mut c, &mut projectiles);
@@ -246,8 +249,100 @@ fn drawn_with(area: Area, change: impl Fn(&mut Cast, &mut Vec<Projectile>), deal
     let missile = Area { kind: Kind::Line, half: vec![60.], flies: true, ..Default::default() };
     let a = Timing { name: "a".into(), spells: vec![one("s", area), one("smis", missile)], ..Default::default() };
     let (timings, index) = (Timings { patch: String::new(), characters: vec![a] }, Index::default());
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None };
-    stage(&r, t, &o).shapes.into_iter().map(|d| d.shape).collect()
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+    stage(&r, t, &o).shapes
+}
+/// The same with several spells of one ability: champion 0 stands at the origin, then leaps back 100 at 1.0 s and north by 600 from 1.2 s to 1.8 s.
+fn leaps_and_casts(spells: Vec<Spell>, casts: Vec<Cast>, ranks: Vec<(Ms, u8, u8)>, f: impl Fn(&Replay, &Options)) {
+    let z = |i: usize| if i <= 10 { 0 } else { (i.clamp(12, 18) as i16 - 12) * 100 - 100 };
+    let me = Champion {
+        places: Places::new(&(0..=N).map(|i| [0, z(i)]).collect::<Vec<_>>()),
+        dashes: vec![(1000, 1100, false), (1200, 1800, false)],
+        ..Default::default()
+    };
+    let segment = Segment { t0: 0, champions: vec![me], casts, ..Default::default() };
+    let meta = Meta { end: 30_000, players: vec![Player { champion: "A".into(), ..Default::default() }], ..Default::default() };
+    let shown = ovr_player::format::Shown { ranks: vec![ranks], ..Default::default() };
+    let mut r = Replay::default();
+    r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, Some(&shown), &[segment])).unwrap();
+    let (timings, index) = (Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells, ..Default::default() }] }, Index::default());
+    f(&r, &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] });
+}
+fn of_s(name: &str, area: Area) -> Spell {
+    Spell { name: name.into(), root: "s".into(), slot: Some(0), area, ..Default::default() }
+}
+fn north(spell: &str, slot: u8, t: Ms, windup: u16) -> Cast {
+    Cast { by: 0, slot, t, aim: Some([0, 2000]), target: None, stopped: false, spell: spell.into(), windup, total: 500, until: None }
+}
+fn discs(r: &Replay, o: &Options, t: f64, size: f32) -> usize {
+    stage(r, t, o).shapes.iter().filter(|d| matches!(d.shape, Shape::Disc { radius, .. } if radius == size)).count()
+}
+#[test]
+fn a_leap_hits_along_its_way_and_where_it_lands() {
+    let area = Area { kind: Kind::Dash, range: vec![9000.], half: vec![150.], radius: vec![300.], ..Default::default() };
+    leaps_and_casts(vec![of_s("s", area)], vec![north("S", 0, 1000, 0)], vec![], |r, o| {
+        let c = r.casts(1500., 3000).next().unwrap();
+        let out = |x, z| outside(r, o, c, 1500., [x, z]).unwrap().round();
+        // from -100 to 500 and as far ahead as to its sides; 300 around where it ends
+        assert_eq!((out(150., 0.), out(160., 0.), out(0., -300.), out(0., 850.), out(300., 500.)), (0., 10., 200., 50., 0.));
+        assert_eq!((discs(r, o, 1100., 300.), discs(r, o, 1810., 300.) > 0), (0, true));
+    });
+}
+#[test]
+fn what_a_charged_spell_lets_go_is_drawn() {
+    let held = Area { kind: Kind::Around, radius: vec![200.], charged: true, ..Default::default() };
+    let let_go = Area { kind: Kind::Around, radius: vec![400.], ..Default::default() };
+    let casts = || vec![north("S", 0, 3000, 0), north("S2", SLOT_PART, 4000, 250)];
+    leaps_and_casts(vec![of_s("s", held), of_s("s2", let_go.clone())], casts(), vec![], |r, o| {
+        assert_eq!((discs(r, o, 3500., 400.), discs(r, o, 4100., 400.), discs(r, o, 4260., 400.)), (0, 1, 2));
+        assert!(r.casts(4100., 3000).all(|c| c.slot == 0), "not one of its casts");
+    });
+    // a spell with an area of its own is not drawn twice
+    leaps_and_casts(vec![of_s("s", Area { radius: vec![200.], ..let_go.clone() }), of_s("s2", let_go)], casts(), vec![], |r, o| {
+        assert_eq!(discs(r, o, 4260., 400.), 0);
+    });
+}
+#[test]
+fn used_again_it_sets_off_what_lies_there() {
+    let lies = Area { kind: Kind::Circle, radius: vec![250.], lasts: Some(5.), ..Default::default() };
+    let set_off = Area { kind: Kind::OnSelf, ..Default::default() };
+    leaps_and_casts(vec![of_s("s", lies), of_s("s2", set_off)], vec![north("S", 0, 3000, 0), north("S2", 0, 4500, 0)], vec![], |r, o| {
+        let flash = |t| stage(r, t, o).shapes.iter().any(|d| matches!(d.shape, Shape::Disc { radius: 250., inner: 0., .. }) && d.colour[3] > 0.4);
+        assert_eq!((flash(3010.), flash(4400.), flash(4510.), flash(4900.)), (true, false, true, false));
+        let again = r.casts(4500., 3000).find(|c| c.spell == "S2").unwrap();
+        assert_eq!(outside(r, o, again, 4500., [0., 2300.]).map(f64::round), Some(50.));
+    });
+}
+#[test]
+fn an_area_he_blinks_into_goes_with_him() {
+    // he stands at the origin, is 1000 north from 3.0 s on, and walks east from 3.5 s
+    let at = |i: usize| [(i.clamp(35, 65) as i16 - 35) * 20, if i < 30 { 0 } else { 1000 }];
+    let seen = |jumps: Vec<u16>, t: f64| {
+        let me = Champion { places: Places::new(&(0..=N).map(at).collect::<Vec<_>>()), jumps, ..Default::default() };
+        let mut c = north("S", 0, 2000, 0);
+        c.aim = Some([0, 1000]);
+        let segment = Segment { t0: 0, champions: vec![me], casts: vec![c], ..Default::default() };
+        let meta = Meta { end: 30_000, players: vec![Player { champion: "A".into(), ..Default::default() }], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &[segment])).unwrap();
+        let area = Area { kind: Kind::Circle, radius: vec![500.], delay: Some(0.95), lasts: Some(3.), ..Default::default() };
+        let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }] };
+        let index = Index::default();
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+        let s = stage(&r, t, &o);
+        s.shapes.iter().find_map(|d| if let Shape::Disc { at, radius: 500., .. } = d.shape { Some(at) } else { None })
+    };
+    assert_eq!((seen(vec![30], 2500.), seen(vec![30], 5000.)), (Some([0., 1000.]), Some([300., 1000.])));
+    assert_eq!(seen(vec![], 5000.), Some([0., 1000.]), "he walked there: it lies where it was cast");
+}
+#[test]
+fn cones_beyond_the_aim_and_sizes_by_rank() {
+    let cone = |by: f32| Area { kind: Kind::Cone, range: vec![500., 700.], angle: Some(30.), radius: vec![by], ..Default::default() };
+    leaps_and_casts(vec![of_s("s", cone(-125.))], vec![north("S", 0, 3000, 0)], vec![(0, 0, 1), (2000, 0, 2)], |r, o| {
+        let c = r.casts(3000., 3000).next().unwrap();
+        let out = |z| outside(r, o, c, 3000., [0., z]).unwrap().round();
+        assert_eq!((out(1800.), out(1900.), out(2575.), out(2600.)), (75., 0., 0., 25.), "700 from 125 before the aim, at rank 2");
+    });
 }
 /// (how far it reaches from its start, half) of the widest band.
 fn lane(v: &[Shape]) -> Option<(f32, f32)> {
@@ -299,6 +394,54 @@ fn a_shot_ends_at_the_first_it_hits() {
     let v = drawn_with(a(Stops::AtChampion), |_, _| (), v.to_vec(), 2210.);
     assert!(v.iter().any(|s| matches!(s, Shape::Disc { at, .. } if at[0].abs() < 1. && (675. ..=800.).contains(&at[1]))), "{v:?}");
 }
+/// (areas that flash, the brightest of them; rings that flash around champion 1; areas that stay faintly)
+fn flashes(area: Area, dealt: &[Dealt], change: impl Fn(&mut Cast), t: f64) -> (usize, f32, usize, usize) {
+    let v = drawn_colours(area, |c, _| change(c), dealt.to_vec(), t);
+    let disc = |d: &&Drawn, ring: bool| matches!(d.shape, Shape::Disc { inner, .. } if (inner > 0.) == ring);
+    let whole: Vec<f32> = v.iter().filter(|d| disc(d, false)).map(|d| d.colour[3]).collect();
+    let on = v.iter().filter(|d| disc(d, true) && matches!(d.shape, Shape::Disc { at: [0., 800.], radius, .. } if radius < 100.));
+    let faint = whole.iter().filter(|a| (0.05..0.11).contains(*a)).count();
+    (whole.iter().filter(|a| **a > 0.2).count(), whole.iter().copied().fold(0., f32::max), on.count(), faint)
+}
+#[test]
+fn what_hits_several_times_flashes_each_time() {
+    let area = |radius| Area { kind: Kind::Around, radius: vec![radius], ..Default::default() };
+    let hit = |t, spell: &str| Dealt { t, to: 1, spell: Some(spell.into()) };
+    // it goes off at 1500; champion 1 is 800 away, and takes damage at 2000, 2500 and 3000
+    let v = [hit(2000, "S"), hit(2500, "SMis"), hit(3000, "S")];
+    let at = |t| flashes(area(900.), &v, |_| (), t);
+    assert_eq!((at(1510.).0, at(1510.).3), (0, 1), "there, but nobody was hurt yet");
+    for t in [2000., 2500., 3000.] {
+        let (n, bright, rings, _) = at(t + 5.);
+        assert!(n == 1 && bright > 0.4 && rings == 0, "at {t}");
+        assert_eq!(at(t - 5.).0, 0, "not before {t}");
+    }
+    assert_eq!((at(2400.).3, at(3400.)), (1, (0, 0., 0, 0)), "stays between two hits, not after the last");
+    // out of its reach: around the one it hit
+    let at = |t| flashes(area(300.), &v, |_| (), t);
+    assert_eq!([1995., 2005., 2350., 2505.].map(|t| at(t).2), [0, 1, 0, 1]);
+    assert_eq!((at(1510.).0, at(2005.).0), (1, 0), "the area flashes as it lands, as always");
+    // another spell, and one that never went off
+    let other = [hit(2000, "X"), Dealt { t: 2500, to: 1, spell: None }];
+    assert_eq!((flashes(area(900.), &other, |_| (), 2005.).0, flashes(area(900.), &other, |_| (), 2505.).0), (0, 0));
+    assert_eq!(flashes(area(900.), &v, |c| c.stopped = true, 2005.).0, 0);
+}
+#[test]
+fn a_long_channel_flashes_to_its_end() {
+    // longer than casts are looked for otherwise, over the time a cast stays in the pieces of the file
+    let v: Vec<Dealt> = (0..20).map(|i| Dealt { t: 2000 + i * 500, to: 1, spell: Some("S".into()) }).collect();
+    let area = || Area { kind: Kind::Around, radius: vec![900.], ..Default::default() };
+    assert!(v.iter().all(|h| flashes(area(), &v, |_| (), h.t as f64 + 5.).0 == 1));
+    assert_eq!(flashes(area(), &v, |_| (), 12_000.).0, 0);
+}
+#[test]
+fn damage_close_to_the_landing_is_the_landing() {
+    let area = || Area { kind: Kind::Circle, range: vec![900.], radius: vec![250.], ..Default::default() };
+    let at = |hit: Ms, t| flashes(area(), &[Dealt { t: hit, to: 1, spell: Some("S".into()) }], |_| (), t);
+    // later than worked out (1500), and sooner
+    assert_eq!((at(1560, 1510.).0, at(1560, 1565.).0, at(1450, 1455.).0), (0, 1, 1));
+    assert!(at(1450, 1505.).1 < 0.4, "one flash, not two");
+}
 #[test]
 fn delays_and_speeds_that_change() {
     let bolt = |a: Area, change: &dyn Fn(&mut Cast, &mut Vec<Projectile>), t| {
@@ -323,7 +466,7 @@ fn a_missile_in_the_replay_keeps_its_end() {
         let who = r.meta().unwrap().players[m.by as usize].champion.to_lowercase();
         let c = timings.characters.iter_mut().find(|c| c.name == who).unwrap();
         c.spells.push(Spell { name: "back".into(), area: area.clone(), ..Default::default() });
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
         missile_at(&r, &o, m, t).unwrap()[1].round()
     };
     // 1000 units in a second: slow at first, there in time
@@ -348,7 +491,7 @@ fn units_outside_an_area() {
     let (r, timings, index) = (game(), timings(), Index::default());
     let mut t = timings;
     t.characters[1].spells[0].area = Area { kind: Kind::Line, half: vec![50.], range: vec![500.], ..Default::default() };
-    let o = Options { timings: &t, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None };
+    let o = Options { timings: &t, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
     let c = r.casts(4500., 3000).next().unwrap().clone();
     let far = |p| outside(&r, &o, &c, 4500., p).unwrap().round();
     assert_eq!((far([40., 100.]), far([80., 100.]), far([0., 600.]), far([80., 540.])), (0., 30., 100., 50.));

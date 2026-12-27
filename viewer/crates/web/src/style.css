@@ -29,10 +29,11 @@
 .ovr-time { font: 700 20px/1 var(--o-display); min-width: 64px; text-align: center; }
 .ovr-camps { position: absolute; top: 46px; left: 50%; transform: translateX(-50%); padding: 2px 10px 3px; background: rgba(10, 13, 17, .72); border-radius: 4px; color: var(--o-muted); font-size: 12px; font-weight: 600; white-space: pre; pointer-events: none; display: none; }
 .ovr-camps.on:not(:empty) { display: block; }
-.ovr-feed { position: absolute; top: 10px; right: 10px; display: grid; gap: 4px; justify-items: end; pointer-events: none; }
+.ovr-feed { position: absolute; top: 10px; right: 10px; pointer-events: none; }
+.ovr-feed, .ovr-feed > div { display: grid; gap: 4px; justify-items: end; } .ovr-feed > div:empty { display: none; }
 .ovr-told { display: flex; align-items: center; gap: 8px; padding: 4px 8px; max-width: 420px; background: rgba(10, 13, 17, .85); border-right: 3px solid var(--o-muted); border-radius: 4px; }
 .ovr-told.blue { border-color: var(--o-blue); } .ovr-told.red { border-color: var(--o-red); }
-.ovr-told i { flex: none; width: 28px; height: 28px; border-radius: 4px; border: 2px solid; background: var(--o-3) center / 112% no-repeat; } .ovr-told i.blue { border-color: var(--o-blue); } .ovr-told i.red { border-color: var(--o-red); }
+.ovr-told i { flex: none; width: 28px; height: 28px; border-radius: 4px; border: 2px solid; background: var(--o-3) center / 112% no-repeat; } .ovr-told i.blue { border-color: var(--o-blue); } .ovr-told i.red { border-color: var(--o-red); } .ovr-told i.item { border: 1px solid #3d3523; background-size: cover; }
 .ovr-told b { font-weight: 600; } .ovr-told small { display: block; color: var(--o-gold); font-size: 12px; font-weight: 600; }
 /* what the pointer is over */
 .ovr { position: relative; }
@@ -72,6 +73,12 @@
 .ovr-hud-boons { position: absolute; left: 0; bottom: calc(100% + 29px); display: flex; gap: 6px; }
 .ovr-hud-boons span { display: none; padding: 2px 7px; background: rgba(12, 16, 21, .85); border-left: 3px solid #d95050; font-size: 12px; font-weight: 700; pointer-events: auto; } .ovr-hud-boons .on { display: block; }
 .ovr-hud-boons .blue { border-color: #4f8fe8; } .ovr-hud-boons .baron { border-color: #a45ee5; } .ovr-hud-boons .elder { border-color: #e8e2d0; }
+/* what it just bought or sold, over its items */
+.ovr-hud-deals { position: absolute; right: 0; bottom: calc(100% + 6px); display: grid; gap: 4px; justify-items: end; }
+.ovr-hud-deals div { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 4px; background: rgba(10, 13, 17, .88); border-right: 3px solid var(--o-gold); border-radius: 4px; }
+.ovr-hud-deals .sold { border-color: var(--o-muted); }
+.ovr-hud-deals i { flex: none; width: 28px; height: 28px; background: var(--o-3) center / cover no-repeat; border: 1px solid #3d3523; }
+.ovr-hud-deals b { display: block; font-size: 13px; line-height: 1.2; font-weight: 600; white-space: nowrap; } .ovr-hud-deals small { display: block; font-size: 12px; line-height: 1.2; color: var(--o-gold); font-weight: 600; } .ovr-hud-deals .sold small { color: var(--o-muted); }
 .ovr-hud-stats { white-space: nowrap; }
 .ovr-hud-bar { position: relative; height: 15px; background: #11161c; border: 1px solid #000; }
 .ovr-hud-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #2fae57; }
@@ -83,6 +90,12 @@
 .ovr-hud-stats { font-size: 12px; line-height: 1.35; text-align: right; min-width: 58px; } .ovr-hud-stats b { display: block; font: 700 18px/1.1 var(--o-display); }
 .ovr-mini { position: absolute; right: 10px; bottom: 10px; width: clamp(150px, 26vh, 260px); aspect-ratio: 1; border: 2px solid #4b412b; background: var(--o-bg); cursor: pointer; }
 .ovr-mini canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+
+.ovr-menu { position: absolute; right: 10px; bottom: 10px; z-index: 3; display: none; width: 270px; max-height: calc(100% - 20px); overflow: auto; padding: 4px 6px 8px; background: var(--o-1); border: 1px solid var(--o-line-2); border-radius: 4px; pointer-events: auto; } .ovr-menu.on { display: block; }
+.ovr-menu .ovr-side-name { margin: 0; color: var(--o-muted); }
+.ovr button.ovr-switch { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 5px 6px; font-size: 13px; text-align: left; } .ovr button.ovr-switch:hover { background: var(--o-2); }
+.ovr-switch::after { content: ""; width: 26px; height: 14px; border-radius: 7px; background: radial-gradient(circle at 7px 50%, var(--o-text) 4.5px, transparent 5px) var(--o-line-2); }
+.ovr-switch[aria-checked="true"]::after { background: radial-gradient(circle at 19px 50%, #16120a 4.5px, transparent 5px) var(--o-gold); }
 
 /* scoreboard and coach */
 .ovr-side { grid-area: 1 / 2; min-height: 0; display: flex; flex-direction: column; background: var(--o-1); border-left: 1px solid var(--o-line); }

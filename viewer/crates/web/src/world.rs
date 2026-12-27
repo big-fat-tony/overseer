@@ -2,6 +2,7 @@
 //! everything without one, is `ovr_own`.
 use crate::dom::*;
 use crate::eye::Camera3;
+use crate::helpers::{self, Now, Paper, Switches};
 use crate::over::{self, Bar, Float, Over};
 use crate::panel::Whose;
 use crate::paint::{player_team, team_colour, Painter, Sight, PING_MS};
@@ -27,11 +28,12 @@ const LEVEL_MS: Ms = 2200;
 /// So long lost health is still seen in a bar.
 const LOST_MS: f64 = 700.;
 /// Whose gold and damage are written over the heads.
-pub struct Numbers {
+pub struct Numbers<'a> {
     pub gold: Whose,
     pub damage: Whose,
     /// Who is meant by "own".
     pub me: Option<u8>,
+    pub helpers: &'a Switches,
 }
 /// Files under way at the same time.
 const AT_ONCE: usize = 6;
@@ -96,6 +98,8 @@ pub struct World {
     pub ms: [f64; 2],
     /// Pairs of champions whose bars and words cover each other: where they belong, as drawn.
     pub covered: std::cell::Cell<[u32; 2]>,
+    /// The health bars of units in the last picture: left, top, width, height.
+    unit_bars: RefCell<HashMap<Who, [f64; 4]>>,
 }
 
 impl World {
@@ -114,7 +118,7 @@ impl World {
         let terrain = get::<Terrain>(&assets, "terrain").await.and_then(|r| r.map_err(|e| lost.push(e)).ok());
         let size = (canvas.width().max(1), canvas.height().max(1));
         let renderer = Renderer::new(Target::Canvas(canvas), size, Options { only_webgl, ..Default::default() }).await?;
-        let mut w = World { renderer, index: index.unwrap_or_default(), timings, own_map: terrain.is_none(), own: HashMap::new(), cover: Cover::default(), dark: None, things: vec![], assets, post: Rc::default(), asked: HashSet::new(), failed: HashSet::new(), to_ask: VecDeque::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
+        let mut w = World { renderer, index: index.unwrap_or_default(), timings, own_map: terrain.is_none(), own: HashMap::new(), cover: Cover::default(), dark: None, things: vec![], unit_bars: RefCell::default(), assets, post: Rc::default(), asked: HashSet::new(), failed: HashSet::new(), to_ask: VecDeque::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
         let terrain = terrain.unwrap_or_else(ovr_own::rift::terrain);
         w.things = terrain.things.clone();
         w.cover = Cover::new(&terrain.ground);
@@ -188,6 +192,9 @@ impl World {
         self.time_units(r, t);
         let (renderer, own) = (&self.renderer, &self.own);
         let view = if let Sight::Team(t) = sight { Some(t) } else { None };
+        let eye = self.eye(camera);
+        let px = 2. * eye.distance as f64 * (eye.fov as f64 / 2.).tan() / size.1.max(1.);
+        let at = Now { replay: r, t, me: numbers.me, on: numbers.helpers, px, timings: &self.timings };
         let how = ovr_motion::Options {
             timings: &self.timings,
             index: &self.index,
@@ -196,10 +203,12 @@ impl World {
             ground: &|x, z| renderer.ground(x, z),
             view,
             follow: None,
+            bare: &helpers::taken(&at),
         };
         let mut stage = ovr_motion::stage(r, t, &how);
         let champions = r.champions(t);
         stage.shapes.extend(r.draws(t as Ms).filter_map(coach_shape));
+        helpers::shapes(&at, &mut stage.shapes);
         for a in &mut stage.actors {
             if camera.follow.map(u32::from) == Some(a.id) {
                 a.outline = Some([1., 0.95, 0.75]);
@@ -208,12 +217,26 @@ impl World {
         let wanted: Vec<String> = stage.actors.iter().filter(|a| !self.asked.contains(&a.model)).map(|a| a.model.clone()).collect();
         wanted.iter().for_each(|m| self.want(m));
         self.stand_in(r, t, &mut stage);
-        let eye = self.eye(camera);
         let decided = now();
         self.renderer.draw(&stage, &eye);
         self.stage = stage;
         self.bars(r, t, sight, &eye, &champions, painter, size)?;
         self.numbers(r, t, &eye, &champions, painter, size, view, numbers)?;
+        if eye.distance < 7000. {
+            let (h, ratio) = (size.1, size.2);
+            let lens = self.renderer.view(&eye);
+            let paper = Paper {
+                ctx: painter.ctx(),
+                k: (h / 1080.).max(1.) * (2600. / eye.distance as f64).clamp(0.6, 1.),
+                pixel: &|at, up| {
+                    let [x, z] = at.map(|v| v as f32);
+                    let p = lens.pixel([x, self.renderer.ground(x, z) + up, z].into())?.map(|v| v as f64 / ratio);
+                    (p[0] > -60. && p[1] > -60. && p[0] < size.0 + 60. && p[1] < h + 60.).then_some(p)
+                },
+                bar: &|id| self.unit_bars.borrow().get(&id).copied(),
+            };
+            helpers::write(&Now { replay: r, t, me: numbers.me, on: numbers.helpers, px, timings: &self.timings }, &paper)?;
+        }
         self.ms = [decided - began, now() - decided];
         Ok(more)
     }
@@ -306,6 +329,8 @@ impl World {
             })
             .collect();
         let mut list: Vec<Over> = vec![];
+        let mut unit_bars = self.unit_bars.borrow_mut();
+        unit_bars.clear();
         if eye.distance < 7000. {
             for u in r.units(t) {
                 use UnitKind::*;
@@ -326,6 +351,7 @@ impl World {
                     }
                 }
                 if let Some(at) = place(u.unit.id, height * k) {
+                    unit_bars.insert(u.unit.id, [at[0].round() - width * k / 2., at[1].round(), width * k, (height * k).max(2.)]);
                     list.push(Over { at, colour: team_colour(u.unit.team), hp: u.hp.zip(u.hp_max), before: before(r, u.unit.id, t), bar: Bar::Unit { width, height } });
                 }
             }

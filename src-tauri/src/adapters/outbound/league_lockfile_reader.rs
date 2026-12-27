@@ -17,6 +17,7 @@ impl LeagueLockfileReader {
 
 impl LockfilePort for LeagueLockfileReader {
     fn read_lockfile(&self) -> Result<LockfileData> {
+        crate::adapters::inbound::league_lockfile_provider::league_allowed()?;
         let content = fs::read_to_string(&self.path)?;
         let parts: Vec<&str> = content.trim().split(':').collect();
 

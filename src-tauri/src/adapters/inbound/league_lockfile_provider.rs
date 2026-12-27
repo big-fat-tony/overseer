@@ -5,6 +5,16 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
 use crate::domain::ports::{LockfileData, LockfilePort};
 
+/// Set to anything: overseer leaves the League client alone, as if none ran. For trying out a build
+/// beside the overseer that is in use.
+const NO_LEAGUE: &str = "OVERSEER_NO_LEAGUE";
+
+/// An error when this overseer is to leave the League client alone.
+pub fn league_allowed() -> anyhow::Result<()> {
+    anyhow::ensure!(std::env::var_os(NO_LEAGUE).is_none(), "{NO_LEAGUE} is set");
+    Ok(())
+}
+
 pub struct LeagueLockfileProvider {
     explicit_path: Option<PathBuf>,
 }
@@ -66,6 +76,7 @@ impl LeagueLockfileProvider {
 
 impl LockfilePort for LeagueLockfileProvider {
     fn read_lockfile(&self) -> anyhow::Result<LockfileData> {
+        league_allowed()?;
         let path = self.find_lockfile_path()?;
         let content = fs::read_to_string(&path)?.trim().to_string();
 

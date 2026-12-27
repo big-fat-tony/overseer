@@ -1,0 +1,9 @@
+[package]
+name = "ovr-clean"
+description = "Fails when a file made from the game, or a replay, would get into the repository or a release"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }

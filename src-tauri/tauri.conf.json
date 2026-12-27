@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "pnpm viewer && pnpm build",
     "frontendDist": "../build"
   },
   "app": {
@@ -26,12 +26,12 @@
     "security": {
       "csp": {
         "default-src": "'self'",
-        "script-src": "'self'",
+        "script-src": "'self' 'wasm-unsafe-eval'",
         "style-src": "'self' 'unsafe-inline'",
         "img-src": "'self' https://ddragon.leagueoflegends.com https://raw.communitydragon.org",
         "media-src": "'self' asset: http://asset.localhost http://127.0.0.1:*",
         "font-src": "'self'",
-        "connect-src": "ipc: http://ipc.localhost",
+        "connect-src": "'self' ipc: http://ipc.localhost viewer: http://viewer.localhost",
         "object-src": "'none'",
         "frame-src": "'none'",
         "base-uri": "'self'",

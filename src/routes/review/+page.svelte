@@ -7,6 +7,7 @@
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
     import { methodById, trends, categoryById } from "$lib/review/methods.js"
     import PageHead from "$lib/components/PageHead.svelte"
+    import Replays3d from "$lib/components/review/Replays3d.svelte"
     import { layoutFrom, placeOr, placeNotes, DEFAULT_LAYOUT } from "$lib/review/layout.js"
     import { NotebookPen, ArrowRight, Target, TrendingUp, Bookmark, ChevronRight, Lock, X, Save, LayoutPanelLeft, RotateCcw, CircleCheck } from "@lucide/svelte"
 
@@ -121,6 +122,8 @@
             </div>
         {/if}
     </section>
+
+    <Replays3d {name} {won} />
 
     <section class="section">
         <div class="section-head"><h3>Learning objective</h3></div>

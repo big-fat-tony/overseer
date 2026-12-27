@@ -10,6 +10,7 @@ pub mod log_commands;
 pub mod match_stats_commands;
 pub mod recorder_commands;
 pub mod replay_commands;
+pub mod replay_viewer;
 pub mod review_commands;
 pub mod review_dictate;
 pub mod speech;

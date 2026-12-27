@@ -1,0 +1,29 @@
+[package]
+name = "ovr-web"
+description = "The replay viewer in a web page: painting, controls and the embed API"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ovr-player = { workspace = true }
+ovr-map = { workspace = true }
+ovr-motion = { workspace = true }
+ovr-render = { path = "../render" }
+ovr-scene = { workspace = true }
+ovr-own = { workspace = true }
+wasm-bindgen = "0.2.131"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+serde = { workspace = true }
+
+[dependencies.web-sys]
+version = "0.3"
+features = [
+    "CanvasRenderingContext2d", "TextMetrics", "CanvasWindingRule", "CssStyleDeclaration", "Document", "DomRect", "DomTokenList", "Element", "Event", "EventTarget",
+    "HtmlCanvasElement", "HtmlElement", "HtmlImageElement", "KeyboardEvent", "MouseEvent", "Node", "Path2d", "Performance", "PointerEvent",
+    "ReadableStream", "ReadableStreamDefaultReader", "Response", "WheelEvent", "Window", "console",
+]

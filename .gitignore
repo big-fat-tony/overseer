@@ -11,3 +11,11 @@ vite.config.ts.timestamp-*
 
 # Side tooling: training data, models, research scripts (not part of the app)
 /tools/
+
+# The 3D viewer, built from viewer/ by `pnpm viewer`
+/static/viewer/
+# Decoded replays and models made from the game's files never belong here
+*.ova
+*.ovr
+*.ovmap
+*.rofl

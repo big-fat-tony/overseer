@@ -1,0 +1,870 @@
+//! The replay viewer for web pages and web views. From JavaScript:
+//!
+//! ```js
+//! import init, { Viewer } from "./pkg/ovr_web.js"
+//! await init()
+//! const v = new Viewer(element, { map: "map11.ovmap" })
+//! await v.load("game.ovr")   // or v.loadBytes(uint8array)
+//! v.on("time", s => ...)           // also "event", "state", "ready", "error"
+//! v.seek(754.2); v.play(); v.follow(3); v.destroy()
+//! ```
+//! Times are seconds of game time, players 0-9.
+mod dom;
+mod eye;
+mod hud;
+mod icons;
+mod paint;
+mod over;
+mod panel;
+mod world;
+
+use dom::*;
+use eye::Camera3;
+use ovr_player::format::Team;
+use ovr_player::{Camera, Clock, Replay};
+use paint::{Ground, Painter, Sight, View};
+use panel::{Ask, Panel};
+use world::World;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+use wasm_bindgen::{closure::Closure, prelude::*, JsCast};
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{Element, HtmlElement, KeyboardEvent, MouseEvent, PointerEvent, ReadableStreamDefaultReader, Response, WheelEvent};
+
+const DDRAGON: &str = "https://ddragon.leagueoflegends.com/cdn";
+/// So much of the map is across the screen when following starts.
+const FOLLOW_WIDTH: f64 = 3800.;
+/// The words around the map change this often while it plays, in ms.
+const WORDS_MS: f64 = 100.;
+/// A frame's jump in game time that counts as a seek and not as playing: no events are told for it.
+const LEAP_MS: f64 = 10_000.;
+
+struct App {
+    replay: Replay,
+    clock: Clock,
+    /// Of the flat map, which is there until the 3D picture is, or where that can't be.
+    camera: Camera,
+    world: Option<World>,
+    camera3: Camera3,
+    sight: Sight,
+    painter: Painter,
+    /// The map in the corner, always whole.
+    mini: Painter,
+    mini_camera: Camera,
+    panel: Panel,
+    dirty: Rc<Cell<bool>>,
+    /// (the words are behind, last written at)
+    words: (bool, f64),
+    frame: f64,
+    waiting: bool,
+    filled: bool,
+    /// The last time told to the page.
+    told: f64,
+    told_state: Option<(bool, f64, Option<u8>)>,
+    /// Told after the borrow ends: the page may call back.
+    out: Vec<(&'static str, JsValue)>,
+    drag: Option<(i32, f64, f64, f64)>,
+    /// The drag turns the camera instead of moving it.
+    turning: bool,
+    scrub: Option<i32>,
+    /// The pointer that holds the small map.
+    on_mini: Option<i32>,
+    /// Which loading is the current one.
+    load: u32,
+    icons: String,
+}
+type Shared = Rc<RefCell<App>>;
+
+fn object(fields: &[(&str, JsValue)]) -> JsValue {
+    let o = js_sys::Object::new();
+    for (k, v) in fields {
+        let _ = js_sys::Reflect::set(&o, &(*k).into(), v);
+    }
+    o.into()
+}
+
+impl App {
+    fn touch(&mut self) {
+        self.dirty.set(true);
+        self.words.0 = true;
+    }
+    fn seek(&mut self, t: f64) {
+        self.clock.seek(t);
+        self.told = self.clock.t();
+        self.out.push(("time", (self.clock.t() / 1000.).into()));
+        self.touch();
+    }
+    fn following(&self) -> Option<u8> {
+        if self.world.is_some() { self.camera3.follow } else { self.camera.follow }
+    }
+    fn follow(&mut self, p: Option<u8>) {
+        match p.filter(|p| self.replay.meta().is_some_and(|m| (*p as usize) < m.players.len())) {
+            Some(p) => {
+                self.camera3.follow(p);
+                if self.camera.follow.is_none() {
+                    self.camera.show_width(FOLLOW_WIDTH);
+                }
+                self.camera.follow = Some(p);
+            }
+            None => self.show_all(),
+        }
+        self.touch();
+    }
+    fn show_all(&mut self) {
+        self.camera.show_all();
+        self.camera3.whole_map();
+    }
+    fn do_it(&mut self, a: Ask) {
+        match a {
+            Ask::Toggle if self.clock.playing() => self.clock.pause(),
+            Ask::Toggle => self.clock.play(),
+            Ask::By(ms) => {
+                if ms.abs() < 1000. {
+                    self.clock.pause();
+                }
+                self.seek(self.clock.t() + ms)
+            }
+            Ask::Seek(t) => self.seek(t),
+            Ask::Jump(on) => {
+                if let Some(t) = self.panel.neighbour(&self.replay, self.clock.t(), on) {
+                    self.seek(t)
+                }
+            }
+            Ask::Speed(s) => self.clock.set_speed(s),
+            Ask::Follow(p) => self.follow((self.following() != Some(p)).then_some(p)),
+            Ask::ShowAll => self.show_all(),
+            Ask::Sight(s) => self.sight = s,
+            Ask::Tool(t) => self.panel.set_tool(&t),
+            Ask::About => self.panel.toggle_about(),
+        }
+        self.touch();
+    }
+    /// True if the key was for the viewer.
+    fn key(&mut self, e: &KeyboardEvent) -> bool {
+        if e.ctrl_key() || e.meta_key() || e.alt_key() {
+            return false;
+        }
+        let step = if e.shift_key() { 1000. } else { 10_000. };
+        let ask = match e.key().as_str() {
+            // on a button, space and enter press the button
+            " " if e.target().and_then(|t| t.dyn_into::<Element>().ok()).is_some_and(|t| t.tag_name() == "BUTTON") => return false,
+            " " | "k" => Ask::Toggle,
+            "ArrowLeft" => Ask::By(-step),
+            "ArrowRight" => Ask::By(step),
+            "," => Ask::By(-100.),
+            "." => Ask::By(100.),
+            "n" | "N" => Ask::Jump(true),
+            "p" | "P" => Ask::Jump(false),
+            "m" | "M" => Ask::ShowAll,
+            "i" | "I" => Ask::About,
+            "Home" => Ask::Seek(0.),
+            "End" => Ask::Seek(self.clock.end()),
+            "v" | "V" => Ask::Sight(match self.sight {
+                Sight::All => Sight::Team(Team::Blue),
+                Sight::Team(Team::Blue) => Sight::Team(Team::Red),
+                _ => Sight::All,
+            }),
+            "Escape" => {
+                self.panel.close_about();
+                return false;
+            }
+            "ArrowUp" | "ArrowDown" => {
+                self.clock.shift_speed(e.key() == "ArrowUp");
+                self.touch();
+                return true;
+            }
+            k => match k.parse::<u8>() {
+                Ok(n) if k.len() == 1 => Ask::Follow((n + 9) % 10),
+                _ => return false,
+            },
+        };
+        self.do_it(ask);
+        true
+    }
+    /// Where on the timeline the pointer is, as a time.
+    fn on_track(&self, x: f64) -> f64 {
+        let r = self.panel.track.get_bounding_client_rect();
+        self.clock.end() * ((x - r.left()) / r.width().max(1.)).clamp(0., 1.)
+    }
+
+    /// More of the file has arrived.
+    fn arrived(&mut self) {
+        if !self.filled && self.replay.meta().is_some() && self.replay.loaded() > 0 {
+            self.filled = true;
+            self.clock.set_end(self.replay.end() as f64);
+            self.panel.fill(&self.replay, &self.icons);
+            self.panel.note("");
+            if let Some(w) = &mut self.world {
+                w.prepare(&self.replay);
+            }
+            self.out.push(("ready", JsValue::UNDEFINED));
+        }
+        self.touch();
+    }
+    fn failed(&mut self, words: &str) {
+        self.panel.note(words);
+        self.out.push(("error", words.into()));
+    }
+
+    fn frame(&mut self, now: f64) {
+        let real = now - std::mem::replace(&mut self.frame, now);
+        let was = self.clock.t();
+        let loaded = self.replay.loaded();
+        let waits = self.clock.tick(real, loaded as f64);
+        if self.filled && waits != self.waiting {
+            self.waiting = waits;
+            self.panel.note(if waits { "Loading" } else { "" });
+        }
+        let t = self.clock.t();
+        if t != was {
+            self.touch();
+        }
+        if let Some((w, h)) = self.painter.fit(window().device_pixel_ratio()) {
+            self.camera.resize(w, h);
+            if let Some(x) = &mut self.world {
+                x.renderer.resize((self.painter.canvas.width(), self.painter.canvas.height()));
+            }
+            self.dirty.set(true);
+        }
+        if let Some((w, h)) = self.mini.fit(window().device_pixel_ratio()) {
+            self.mini_camera.resize(w, h);
+            self.dirty.set(true);
+        }
+        let state = (self.clock.playing(), self.clock.speed(), self.following());
+        if self.told_state != Some(state) {
+            self.told_state = Some(state);
+            let follow = state.2.map_or(JsValue::NULL, |p| p.into());
+            self.out.push(("state", object(&[("playing", state.0.into()), ("speed", state.1.into()), ("follow", follow)])));
+            self.touch();
+        }
+        if t != self.told {
+            if t > self.told && t - self.told < LEAP_MS {
+                let events = self.replay.tables().map_or(&[][..], |x| &x.events);
+                for e in events.iter().filter(|e| (e.t as f64) > self.told && e.t as f64 <= t) {
+                    let (at, kind, words) = panel::event_for_page(&self.replay, e);
+                    self.out.push(("event", object(&[("time", at.into()), ("kind", kind.into()), ("text", words.into())])));
+                }
+                for m in self.replay.coach().moments.iter().filter(|m| (m.t as f64) > self.told && m.t as f64 <= t) {
+                    self.out.push(("event", object(&[("time", (m.t as f64 / 1000.).into()), ("kind", "coach".into()), ("text", m.name.as_str().into()), ("tool", m.tool.as_str().into())])));
+                }
+            }
+            self.told = t;
+            self.out.push(("time", (t / 1000.).into()));
+        }
+        if self.words.0 && (now - self.words.1 >= WORDS_MS || !self.clock.playing()) {
+            self.words = (false, now);
+            self.panel.update(&self.replay, t as u32, self.following(), &self.icons);
+            self.panel.choices(self.clock.speed(), self.sight, self.following());
+        }
+        if self.dirty.replace(false) {
+            self.panel.tick(&self.clock, loaded);
+            self.paint();
+        }
+    }
+    fn paint(&mut self) {
+        let t = self.clock.t();
+        if let Some(p) = self.following() {
+            if let Some(c) = self.replay.champions(t).iter().find(|c| c.player == p) {
+                self.camera.look_at(c.at);
+                self.camera3.look_at(c.at.map(|v| v as f32));
+            }
+        }
+        let size = (self.painter.canvas.client_width() as f64, self.painter.canvas.client_height() as f64, window().device_pixel_ratio());
+        let (w, h, ratio) = size;
+        let corners = [[0., 0.], [w, 0.], [w, h], [0., h]];
+        let mut seen = corners.map(|p| self.camera.to_map(p));
+        let big = match &mut self.world {
+            Some(x) => {
+                let eye = x.eye(&self.camera3);
+                for (s, p) in seen.iter_mut().zip(corners) {
+                    let at = x.renderer.unproject(&eye, p.map(|v| (v * ratio) as f32));
+                    *s = at.map_or(*s, |a| [a[0] as f64, a[2] as f64]);
+                }
+                x.draw(&self.replay, t, &self.camera3, self.sight, self.painter.ctx(), size).map(|more| self.dirty.set(self.dirty.get() || more))
+            }
+            None => self.painter.paint(&self.view()),
+        };
+        // (seen from high above, the frame would be the whole small map)
+        let window = (self.world.is_none() || !self.camera3.far_away()).then_some(seen);
+        let small = self.mini.paint(&View { camera: &self.mini_camera, window, ..self.view() });
+        for e in [big, small].into_iter().filter_map(Result::err) {
+            log(&e);
+        }
+    }
+    fn view(&self) -> View<'_> {
+        View { replay: &self.replay, t: self.clock.t(), camera: &self.camera, sight: self.sight, window: None }
+    }
+    /// The pointer went from one pixel to another with the map in its hand.
+    fn pull(&mut self, from: [f64; 2], to: [f64; 2]) {
+        self.camera.drag(to[0] - from[0], to[1] - from[1]);
+        if let Some(w) = &self.world {
+            let (k, eye) = (window().device_pixel_ratio(), w.eye(&self.camera3));
+            let at = |p: [f64; 2]| w.renderer.unproject(&eye, p.map(|v| (v * k) as f32)).map(|a| [a[0], a[2]]);
+            if let (Some(a), Some(b)) = (at(from), at(to)) {
+                self.camera3.pull(a, b);
+            }
+        }
+    }
+    fn look_from_mini(&mut self, p: [f64; 2]) {
+        let at = self.mini_camera.to_map(p);
+        self.camera3.follow = None;
+        if self.camera3.far_away() {
+            self.camera3.as_in_game();
+        }
+        self.camera3.look_at(at.map(|v| v as f32));
+        self.camera.follow = None;
+        self.camera.show_width(FOLLOW_WIDTH);
+        self.camera.look_at(at);
+        self.touch();
+    }
+    /// The champion at a place on the canvas.
+    fn champion_at(&self, x: f64, y: f64) -> Option<u8> {
+        if let Some(w) = &self.world {
+            let k = window().device_pixel_ratio();
+            return w.renderer.pick(&w.eye(&self.camera3), [(x * k) as f32, (y * k) as f32]).filter(|i| *i < 10).map(|i| i as u8);
+        }
+        let r = Painter::radius(&self.camera) + 2.;
+        let near = |c: &ovr_player::ChampionNow| {
+            let p = self.camera.to_screen(c.at);
+            (p[0] - x).hypot(p[1] - y)
+        };
+        self.replay.champions(self.clock.t()).iter().map(|c| (near(c), c.player)).filter(|c| c.0 <= r).min_by(|a, b| a.0.total_cmp(&b.0)).map(|c| c.1)
+    }
+}
+
+type Tell = Rc<RefCell<Vec<(String, js_sys::Function)>>>;
+type Frame = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
+
+/// Runs `f` on the app and then tells the page what came of it, when nothing is borrowed any more.
+fn with<T>(app: &Shared, tell: &Tell, f: impl FnOnce(&mut App) -> T) -> Option<T> {
+    // (busy: the page called back from inside; cannot happen as long as everything is told here)
+    let (x, out) = {
+        let mut a = app.try_borrow_mut().ok()?;
+        let x = f(&mut a);
+        (x, std::mem::take(&mut a.out))
+    };
+    for (name, v) in out {
+        let to: Vec<_> = tell.borrow().iter().filter(|t| t.0 == name).map(|t| t.1.clone()).collect();
+        for f in to {
+            if let Err(e) = f.call1(&JsValue::NULL, &v) {
+                log(&e);
+            }
+        }
+    }
+    Some(x)
+}
+
+#[wasm_bindgen]
+pub struct Viewer {
+    app: Shared,
+    tell: Tell,
+    listeners: Listeners,
+    frame: Frame,
+    handle: Rc<Cell<i32>>,
+}
+
+/// The viewer's own look, once a page.
+fn style_page() -> Result<(), JsValue> {
+    if document().get_element_by_id("ovr-style").is_none() {
+        let e = document().create_element("style")?;
+        e.set_id("ovr-style");
+        e.set_text_content(Some(include_str!("style.css")));
+        document().document_element().ok_or("no page")?.append_child(&e)?;
+    }
+    Ok(())
+}
+fn option(o: &JsValue, k: &str) -> Option<JsValue> {
+    js_sys::Reflect::get(o, &k.into()).ok().filter(|v| !v.is_undefined() && !v.is_null())
+}
+/// On which team's side a page wants to see.
+fn sight(s: &str) -> Sight {
+    match s {
+        "blue" => Sight::Team(Team::Blue),
+        "red" => Sight::Team(Team::Red),
+        _ => Sight::All,
+    }
+}
+
+#[wasm_bindgen]
+impl Viewer {
+    /// `options`: `map` (address of the terrain, map11.ovmap), `icons` (Data Dragon's cdn folder), `panel: false` (only map and timeline),
+    /// `assets` (address of a pack of models; what it lacks, or all without it, comes from ovr-own), `view: "flat"` or `"webgl"` (not WebGPU), for tests,
+    /// `keys: "page"` (keys work anywhere on the page, not only when the viewer has the focus).
+    #[wasm_bindgen(constructor)]
+    pub fn new(host: HtmlElement, options: JsValue) -> Result<Viewer, JsValue> {
+        let words = |k: &str| option(&options, k).and_then(|v| v.as_string());
+        host.set_text_content(None);
+        style_page()?;
+        let root = add(&host, "div", "");
+        let panel = Panel::new(&root, option(&options, "panel").is_none_or(|v| v.is_truthy()));
+        let canvas = document().create_element("canvas")?;
+        panel.stage.insert_before(&canvas, panel.stage.first_child().as_ref())?;
+        let dirty = Rc::new(Cell::new(true));
+        let icons = words("icons").unwrap_or(DDRAGON.into()).trim_end_matches('/').to_string();
+        let painter = Painter::new(canvas.unchecked_into(), icons.clone(), false, dirty.clone())?;
+        let mini = Painter::new(add(&panel.mini, "canvas", "").unchecked_into(), icons.clone(), true, dirty.clone())?;
+        let app = App {
+            replay: Replay::default(),
+            clock: Clock::default(),
+            camera: Camera::default(),
+            world: None,
+            camera3: Camera3::default(),
+            sight: Sight::All,
+            painter,
+            mini,
+            mini_camera: Camera::default(),
+            panel,
+            dirty,
+            words: (true, 0.),
+            frame: now(),
+            waiting: false,
+            filled: false,
+            told: 0.,
+            told_state: None,
+            out: vec![],
+            drag: None,
+            turning: false,
+            scrub: None,
+            on_mini: None,
+            load: 0,
+            icons,
+        };
+        let mut v = Viewer { app: Rc::new(RefCell::new(app)), tell: Tell::default(), listeners: Listeners::default(), frame: Frame::default(), handle: Rc::default() };
+        v.listen(words("keys").as_deref() == Some("page"));
+        v.run()?;
+        v.get_map(words("map"));
+        if words("view").as_deref() != Some("flat") {
+            v.get_world(words("assets").map(|u| u.trim_end_matches('/').to_string()), words("view").as_deref() == Some("webgl"));
+        }
+        Ok(v)
+    }
+
+    /// Loads a replay from an address; it can play as soon as its start has arrived.
+    pub fn load(&self, url: String) -> js_sys::Promise {
+        let (app, tell, n) = (Rc::downgrade(&self.app), self.tell.clone(), self.begin());
+        wasm_bindgen_futures::future_to_promise(async move {
+            let done = stream(&app, &tell, &url, n).await;
+            if let (Err(e), Some(app)) = (&done, app.upgrade()) {
+                let words = e.as_string().or_else(|| e.dyn_ref::<js_sys::Error>().map(|e| String::from(e.message()))).unwrap_or("not readable".into());
+                with(&app, &tell, |a| (a.load == n).then(|| a.failed(&format!("This replay cannot be shown: {words}"))));
+            }
+            done.map(|_| JsValue::UNDEFINED)
+        })
+    }
+    /// The same with the whole file in hand.
+    #[wasm_bindgen(js_name = loadBytes)]
+    pub fn load_bytes(&self, bytes: &[u8]) -> Result<(), JsValue> {
+        self.begin();
+        let done = self.with(|a| {
+            let done = a.replay.push(bytes).and_then(|_| a.replay.finish());
+            match &done {
+                Ok(()) => a.arrived(),
+                Err(e) => a.failed(&format!("This replay cannot be shown: {e}")),
+            }
+            done.map_err(|e| JsValue::from(js_sys::Error::new(&e.to_string())))
+        });
+        done.unwrap_or(Ok(()))
+    }
+    pub fn play(&self) {
+        self.with(|a| a.clock.play());
+    }
+    pub fn pause(&self) {
+        self.with(|a| a.clock.pause());
+    }
+    pub fn seek(&self, seconds: f64) {
+        self.with(|a| a.seek(seconds * 1000.));
+    }
+    /// 0.1 to 32
+    #[wasm_bindgen(js_name = setSpeed)]
+    pub fn set_speed(&self, speed: f64) {
+        self.with(|a| a.clock.set_speed(speed));
+    }
+    /// A player 0-9, or null for the whole map.
+    pub fn follow(&self, player: Option<u8>) {
+        self.with(|a| a.follow(player));
+    }
+    /// "all", "blue", "red"
+    #[wasm_bindgen(js_name = setVision)]
+    pub fn set_vision(&self, of: &str) {
+        self.with(|a| {
+            a.sight = sight(of);
+            a.touch()
+        });
+    }
+    #[wasm_bindgen(getter)]
+    pub fn time(&self) -> f64 {
+        self.with(|a| a.clock.t() / 1000.).unwrap_or(0.)
+    }
+    #[wasm_bindgen(getter)]
+    pub fn duration(&self) -> f64 {
+        self.with(|a| a.clock.end() / 1000.).unwrap_or(0.)
+    }
+    #[wasm_bindgen(getter)]
+    pub fn playing(&self) -> bool {
+        self.with(|a| a.clock.playing()).unwrap_or(false)
+    }
+    /// "time" (seconds), "event" ({time, kind, text, tool}: kills, objectives, coach moments passed while playing),
+    /// "state" ({playing, speed, follow}), "ready", "error" (words).
+    pub fn on(&self, name: String, f: js_sys::Function) {
+        self.tell.borrow_mut().push((name, f));
+    }
+    pub fn off(&self, name: &str, f: &js_sys::Function) {
+        self.tell.borrow_mut().retain(|t| t.0 != name || &t.1 != f);
+    }
+    /// What is drawn at this moment, for tests: per champion [player, x, y, health, dead], places in map units.
+    pub fn champions(&self) -> js_sys::Array {
+        let list = self.with(|a| {
+            let row = |c: &ovr_player::ChampionNow| -> JsValue {
+                let hp = c.hp.map_or(JsValue::NULL, |h| h.into());
+                js_sys::Array::of5(&c.player.into(), &c.at[0].into(), &c.at[1].into(), &hp, &c.dead.into()).into()
+            };
+            a.replay.champions(a.clock.t()).iter().map(row).collect()
+        });
+        list.unwrap_or_default()
+    }
+    /// Looks at a place of the map, as in the game: x to the east, z to the north. `distance` in the game's units (the game's camera: 2100), kept if
+    /// left out. `pitch` and `yaw` in degrees, 56 and 0 if left out. Ends following.
+    #[wasm_bindgen(js_name = lookAt)]
+    pub fn look_at(&self, x: f64, z: f64, distance: Option<f64>, pitch: Option<f64>, yaw: Option<f64>) {
+        self.with(|a| {
+            let c = &mut a.camera3;
+            c.follow = None;
+            c.look_at([x as f32, z as f32]);
+            c.zoom(distance.map_or(1., |d| c.distance / (d as f32).max(1.)));
+            c.pitch = (pitch.unwrap_or(eye::PITCH as f64) as f32).to_radians().clamp(0.3, 1.55);
+            c.yaw = (yaw.unwrap_or(0.) as f32).to_radians();
+            a.camera.look_at([x, z]);
+            a.touch();
+        });
+    }
+    /// About the 3D picture, for tests: null, or {backend, draws, triangles, actors, memory, waiting, lost, decide, draw}.
+    pub fn stats(&self) -> JsValue {
+        let made = self.with(|a| {
+            let w = a.world.as_ref()?;
+            let s = w.renderer.stats();
+            let lost: js_sys::Array = w.lost.iter().map(|l| JsValue::from(l.as_str())).collect();
+            let error = w.renderer.error().map_or(JsValue::NULL, |e| e.into());
+            let n = |x: f64| JsValue::from(x);
+            Some(object(&[("backend", w.renderer.backend().into()), ("draws", n(s.draws as f64)), ("triangles", n(s.triangles as f64)), ("actors", n(s.actors as f64)), ("memory", n(s.memory as f64)), ("waiting", n(s.waiting as f64)), ("lost", lost.into()), ("covered", w.covered.get().iter().map(|x| JsValue::from(*x)).collect::<js_sys::Array>().into()), ("error", error), ("decide", n(w.ms[0])), ("draw", n(w.ms[1]))]))
+        });
+        made.flatten().unwrap_or(JsValue::NULL)
+    }
+    /// Milliseconds to draw one picture at the current moment, over `n` in a row.
+    pub fn measure(&self, n: u32) -> f64 {
+        self.with(|a| a.painter.measure(&a.view(), n.max(1)).unwrap_or(f64::NAN)).unwrap_or(f64::NAN)
+    }
+    /// Stops everything and empties the element. The viewer is of no use afterwards.
+    pub fn destroy(mut self) {
+        self.stop();
+    }
+}
+
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+impl Viewer {
+    fn with<T>(&self, f: impl FnOnce(&mut App) -> T) -> Option<T> {
+        with(&self.app, &self.tell, f)
+    }
+    fn stop(&mut self) {
+        let _ = window().cancel_animation_frame(self.handle.get());
+        self.listeners = Listeners::default();
+        self.tell.borrow_mut().clear();
+        // (frees the closure, which holds the app only weakly)
+        self.frame.borrow_mut().take();
+        if let Ok(mut a) = self.app.try_borrow_mut() {
+            a.load += 1;
+            a.panel.root().remove();
+        }
+    }
+    /// Empty, for a new replay.
+    fn begin(&self) -> u32 {
+        let n = self.with(|a| {
+            a.replay = Replay::default();
+            a.clock = Clock::default();
+            a.camera.show_all();
+            a.camera3.whole_map();
+            a.camera3.follow = None;
+            if let Some(w) = &mut a.world {
+                w.forget();
+            }
+            (a.filled, a.waiting, a.told) = (false, false, 0.);
+            a.panel.clear();
+            a.panel.note("Loading");
+            a.touch();
+            a.load += 1;
+            a.load
+        });
+        n.unwrap_or(0)
+    }
+    fn get_world(&self, url: Option<String>, only_webgl: bool) {
+        let (app, tell) = (Rc::downgrade(&self.app), self.tell.clone());
+        let canvas: web_sys::HtmlCanvasElement = {
+            let a = self.app.borrow();
+            let c = document().create_element("canvas").expect("a canvas");
+            let _ = a.panel.stage.insert_before(&c, a.panel.stage.first_child().as_ref());
+            c.unchecked_into()
+        };
+        canvas.set_width(canvas.client_width().max(1) as u32);
+        canvas.set_height(canvas.client_height().max(1) as u32);
+        wasm_bindgen_futures::spawn_local(async move {
+            let made = World::new(canvas.clone(), url, only_webgl).await;
+            let Some(app) = app.upgrade() else { return };
+            with(&app, &tell, |a| match made {
+                Ok(mut w) => {
+                    w.renderer.resize((a.painter.canvas.width(), a.painter.canvas.height()));
+                    w.prepare(&a.replay);
+                    a.camera3.whole_map();
+                    if let Some(p) = a.camera.follow {
+                        a.camera3.follow(p);
+                    }
+                    a.world = Some(w);
+                    a.out.push(("world", JsValue::UNDEFINED));
+                    a.touch();
+                }
+                Err(e) => {
+                    canvas.remove();
+                    log(&format!("no 3D picture, the map stays flat: {e}").into());
+                }
+            });
+        });
+    }
+    fn get_map(&self, url: Option<String>) {
+        let app = Rc::downgrade(&self.app);
+        wasm_bindgen_futures::spawn_local(async move {
+            let got: Result<Ground, JsValue> = async {
+                let file = match &url {
+                    Some(u) => world::fetch(u).await.and_then(|b| ovr_map::RiftMap::decode(&b)).map_err(|e| log(&e.into())).ok(),
+                    None => None,
+                };
+                Ground::new(&file.unwrap_or_else(ovr_own::rift::map))
+            }
+            .await;
+            match (got, app.upgrade()) {
+                (Ok(g), Some(app)) => {
+                    let mut a = app.borrow_mut();
+                    let g = Rc::new(g);
+                    a.mini.ground = Some(g.clone());
+                    a.painter.ground = Some(g);
+                    a.dirty.set(true);
+                }
+                (Err(e), _) => log(&e),
+                _ => {}
+            }
+        });
+    }
+    fn run(&self) -> Result<(), JsValue> {
+        let (app, tell, frame, handle) = (Rc::downgrade(&self.app), self.tell.clone(), Rc::downgrade(&self.frame), self.handle.clone());
+        let next = move |frame: &Weak<RefCell<Option<Closure<dyn FnMut(f64)>>>>| {
+            if let Some(f) = frame.upgrade() {
+                if let Some(c) = &*f.borrow() {
+                    handle.set(window().request_animation_frame(c.as_ref().unchecked_ref()).unwrap_or(0));
+                }
+            }
+        };
+        let c = Closure::<dyn FnMut(f64)>::new(move |now: f64| {
+            // the next one first: a page's callback may destroy the viewer, which cancels it
+            next(&frame);
+            if let Some(app) = app.upgrade() {
+                with(&app, &tell, |a| a.frame(now));
+            }
+        });
+        self.handle.set(window().request_animation_frame(c.as_ref().unchecked_ref())?);
+        *self.frame.borrow_mut() = Some(c);
+        Ok(())
+    }
+    fn listen(&mut self, keys_of_page: bool) {
+        let (root, canvas, track, side, mini) = {
+            let a = self.app.borrow();
+            (a.panel.root().clone(), a.painter.canvas.clone(), a.panel.track.clone(), a.panel.side.clone(), a.panel.mini.clone())
+        };
+        // each listener holds the app weakly
+        let act = {
+            let (app, tell) = (Rc::downgrade(&self.app), self.tell.clone());
+            move |f: &mut dyn FnMut(&mut App)| {
+                if let Some(app) = app.upgrade() {
+                    with(&app, &tell, f);
+                }
+            }
+        };
+        let l = &mut self.listeners;
+        let place = |e: &MouseEvent, c: &Element| {
+            let r = c.get_bounding_client_rect();
+            [e.client_x() as f64 - r.left(), e.client_y() as f64 - r.top()]
+        };
+
+        let f = act.clone();
+        l.on(&root, "click", move |e: MouseEvent| {
+            // (marks on the timeline are taken when the pointer goes down)
+            let on_track = e.target().and_then(|t| t.dyn_into::<Element>().ok()).is_some_and(|t| t.closest(".ovr-track").ok().flatten().is_some());
+            if let (Some(a), false) = (Ask::at(e.target()), on_track) {
+                f(&mut |app| app.do_it(a.clone()));
+            }
+        });
+        let keys: web_sys::EventTarget = if keys_of_page { document().into() } else { root.clone().into() };
+        let f = act.clone();
+        l.on(&keys, "keydown", move |e: KeyboardEvent| {
+            let typing = e.target().and_then(|t| t.dyn_into::<Element>().ok()).is_some_and(|t| t.closest("input, textarea, select, [contenteditable]").ok().flatten().is_some());
+            if !typing {
+                f(&mut |app| {
+                    if app.key(&e) {
+                        e.prevent_default();
+                    }
+                });
+            }
+        });
+        let (f, c) = (act.clone(), canvas.clone());
+        l.on(&canvas, "wheel", move |e: WheelEvent| {
+            e.prevent_default();
+            let lines = if e.delta_mode() == 0 { 1. } else { 30. };
+            let p = place(&e, &c);
+            f(&mut |app| {
+                let by = (-e.delta_y() * lines * 0.0015).clamp(-0.7, 0.7).exp();
+                app.camera.zoom(by, p);
+                app.camera3.zoom(by as f32);
+                app.touch()
+            });
+        });
+        let (f, c) = (act.clone(), canvas.clone());
+        l.on(&canvas, "pointerdown", move |e: PointerEvent| {
+            let _ = c.set_pointer_capture(e.pointer_id());
+            let p = place(&e, &c);
+            f(&mut |app| {
+                app.drag = Some((e.pointer_id(), p[0], p[1], 0.));
+                app.turning = e.button() != 0;
+            });
+        });
+        let (f, c) = (act.clone(), canvas.clone());
+        l.on(&canvas, "pointermove", move |e: PointerEvent| {
+            let p = place(&e, &c);
+            f(&mut |app| {
+                let Some((id, x, y, far)) = app.drag.filter(|d| d.0 == e.pointer_id()) else { return };
+                let (dx, dy) = (p[0] - x, p[1] - y);
+                // a click that trembles is no drag
+                if far + dx.hypot(dy) > 4. {
+                    if app.turning {
+                        app.camera3.turn(dx as f32 * 0.005, dy as f32 * 0.004);
+                    } else {
+                        app.pull([x, y], p);
+                    }
+                    app.drag = Some((id, p[0], p[1], 1e9));
+                    app.touch();
+                }
+            });
+        });
+        let (f, c) = (act.clone(), canvas.clone());
+        l.on(&canvas, "pointerup", move |e: PointerEvent| {
+            let p = place(&e, &c);
+            f(&mut |app| {
+                if app.drag.take().is_some_and(|d| d.3 < 1e9) && !app.turning {
+                    if let Some(h) = app.champion_at(p[0], p[1]) {
+                        app.do_it(Ask::Follow(h));
+                    }
+                }
+            });
+        });
+        l.on(&canvas, "contextmenu", |e: MouseEvent| e.prevent_default());
+        let f = act.clone();
+        l.on(&canvas, "pointercancel", move |_: PointerEvent| f(&mut |app| app.drag = None));
+
+        let (f, c) = (act.clone(), mini.clone());
+        l.on(&mini, "pointerdown", move |e: PointerEvent| {
+            let _ = c.set_pointer_capture(e.pointer_id());
+            let p = place(&e, &c);
+            f(&mut |app| {
+                app.on_mini = Some(e.pointer_id());
+                app.look_from_mini(p);
+            });
+        });
+        let (f, c) = (act.clone(), mini.clone());
+        l.on(&mini, "pointermove", move |e: PointerEvent| {
+            let p = place(&e, &c);
+            f(&mut |app| {
+                if app.on_mini == Some(e.pointer_id()) {
+                    app.look_from_mini(p)
+                }
+            });
+        });
+        for name in ["pointerup", "pointercancel"] {
+            let f = act.clone();
+            l.on(&mini, name, move |_: PointerEvent| f(&mut |app| app.on_mini = None));
+        }
+
+        let (f, c) = (act.clone(), track.clone());
+        l.on(&track, "pointerdown", move |e: PointerEvent| {
+            if e.button() != 0 {
+                return;
+            }
+            let mark = Ask::at(e.target());
+            if mark.is_none() {
+                let _ = c.set_pointer_capture(e.pointer_id());
+            }
+            f(&mut |app| match &mark {
+                Some(a) => app.do_it(a.clone()),
+                None => {
+                    app.scrub = Some(e.pointer_id());
+                    app.seek(app.on_track(e.client_x() as f64));
+                }
+            });
+        });
+        let f = act.clone();
+        l.on(&track, "pointermove", move |e: PointerEvent| {
+            f(&mut |app| {
+                if app.scrub == Some(e.pointer_id()) {
+                    app.seek(app.on_track(e.client_x() as f64));
+                }
+            })
+        });
+        for name in ["pointerup", "pointercancel"] {
+            let f = act.clone();
+            l.on(&track, name, move |_: PointerEvent| f(&mut |app| app.scrub = None));
+        }
+        for (name, over) in [("pointerenter", true), ("pointerleave", false)] {
+            let f = act.clone();
+            l.on(&side, name, move |_: PointerEvent| f(&mut |app| app.panel.over_list = over));
+        }
+    }
+}
+
+async fn stream(app: &Weak<RefCell<App>>, tell: &Tell, url: &str, n: u32) -> Result<(), JsValue> {
+    let bad = |w: String| JsValue::from(js_sys::Error::new(&w));
+    let r: Response = JsFuture::from(window().fetch_with_str(url)).await?.dyn_into()?;
+    if !r.ok() {
+        return Err(bad(format!("the server answered {}", r.status())));
+    }
+    let body = r.body().ok_or_else(|| bad("the answer is empty".into()))?;
+    let reader: ReadableStreamDefaultReader = body.get_reader().dyn_into()?;
+    loop {
+        let part = JsFuture::from(reader.read()).await?;
+        let more = js_sys::Reflect::get(&part, &"value".into())?.dyn_into::<js_sys::Uint8Array>().ok();
+        let app = app.upgrade().ok_or_else(|| bad("the viewer was closed".into()))?;
+        let last = more.is_none();
+        let step = with(&app, tell, |a| {
+            // another replay was asked for meanwhile
+            if a.load != n {
+                return Ok(false);
+            }
+            match &more {
+                Some(b) => a.replay.push(&b.to_vec()),
+                None => a.replay.finish(),
+            }
+            .map_err(|e| e.to_string())?;
+            a.arrived();
+            Ok(true)
+        });
+        match step.unwrap_or(Ok(true)) {
+            Err(e) => {
+                let _ = reader.cancel();
+                return Err(bad(e));
+            }
+            Ok(false) => {
+                let _ = reader.cancel();
+                return Ok(());
+            }
+            Ok(true) if last => return Ok(()),
+            Ok(true) => {}
+        }
+    }
+}

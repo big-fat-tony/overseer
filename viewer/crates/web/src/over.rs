@@ -1,0 +1,138 @@
+//! Health bars over the 3D picture, drawn as the game does.
+use ovr_player::room::{apart, pairs, Room};
+use wasm_bindgen::JsValue;
+use web_sys::CanvasRenderingContext2d as Ctx;
+
+pub enum Bar<'a> {
+    Champion { name: &'a str, level: Option<i32>, mana: Option<(i32, i32)>, shield: i32, control: &'a str, back: Option<String>, recall: Option<f64> },
+    Unit { width: f64, height: f64 },
+    /// Turrets, inhibitors, the nexus: with a golden frame, in thirds.
+    Building,
+}
+pub struct Over<'a> {
+    /// Where the bar's middle goes, in pixels of the page.
+    pub at: [f64; 2],
+    pub colour: &'a str,
+    /// (now, full); None: not known.
+    pub hp: Option<(i32, i32)>,
+    pub bar: Bar<'a>,
+}
+const FONT: &str = "Barlow, 'Segoe UI', system-ui, sans-serif";
+const DARK: &str = "#0b1014";
+
+pub fn words(c: &Ctx, s: &str, x: f64, y: f64, size: f64, colour: &str) -> Result<(), JsValue> {
+    c.set_font(&format!("700 {size}px {FONT}"));
+    c.set_stroke_style_str("rgba(0,0,0,0.85)");
+    c.set_line_width(3.);
+    c.stroke_text(s, x, y)?;
+    c.set_fill_style_str(colour);
+    c.fill_text(s, x, y)
+}
+fn fill(c: &Ctx, colour: &str, x: f64, y: f64, w: f64, h: f64) {
+    c.set_fill_style_str(colour);
+    c.fill_rect(x, y, w.max(0.), h);
+}
+/// The filled part, with the shield after it; a hatch if nothing is known.
+fn health(c: &Ctx, o: &Over, shield: i32, x: f64, y: f64, w: f64, h: f64) -> f64 {
+    fill(c, "rgba(8,12,16,0.92)", x, y, w, h);
+    let Some((now, full)) = o.hp.filter(|h| h.1 > 0) else {
+        let mut i = 0.;
+        while i < w {
+            fill(c, "#59636f", x + i, y, 2., h);
+            i += 5.;
+        }
+        return 0.;
+    };
+    let all = full.max(now + shield) as f64;
+    fill(c, o.colour, x, y, w * now.max(0) as f64 / all, h);
+    // lighter above, as a rounded bar would be
+    fill(c, "rgba(255,255,255,0.18)", x, y, w * now.max(0) as f64 / all, h * 0.4);
+    fill(c, "#d9dfe6", x + w * now.max(0) as f64 / all, y, w * shield as f64 / all, h);
+    all
+}
+fn room(c: &Ctx, o: &Over, k: f64) -> Option<Room> {
+    let Bar::Champion { name, control, back, recall, .. } = &o.bar else { return None };
+    let [x, y] = o.at.map(f64::round);
+    let wide = |s: &str, size: f64| {
+        c.set_font(&format!("700 {size}px {FONT}"));
+        c.measure_text(s).map_or(0., |m| m.width())
+    };
+    if let Some(b) = back {
+        let w = wide(b, 20. * k) / 2. + 2.;
+        return Some([x - w, y - 11. * k, x + w, y + 11. * k]);
+    }
+    let k = k.max(0.6);
+    let w = [131. * k + 4., wide(name, 12. * k), wide(control, 13. * k)].into_iter().fold(0., f64::max) / 2.;
+    let top = if !control.is_empty() { 33. } else if !name.is_empty() { 17. } else { 3. };
+    let bottom = if recall.is_some() { 24. } else { 19. };
+    Some([x - w, y - top * k, x + w, y + bottom * k])
+}
+/// `k`: size, 1 for a picture 1080 pixels high. Returns how many pairs of champions' bars and words cover each other: where they belong, and as drawn.
+pub fn paint(c: &Ctx, all: &[Over], k: f64) -> Result<[u32; 2], JsValue> {
+    c.set_text_align("center");
+    c.set_text_baseline("middle");
+    let (who, mut rooms): (Vec<usize>, Vec<Room>) = all.iter().enumerate().filter_map(|(i, o)| Some((i, room(c, o, k)?))).unzip();
+    let before = pairs(&rooms);
+    let up = apart(&rooms);
+    rooms.iter_mut().zip(&up).for_each(|(r, u)| (r[1], r[3]) = (r[1] - u, r[3] - u));
+    for (i, o) in all.iter().enumerate() {
+        let [x, mut y] = o.at.map(f64::round);
+        y -= who.iter().position(|w| *w == i).map_or(0., |n| up[n].round());
+        match &o.bar {
+            Bar::Unit { width, height } => {
+                let (w, h) = (width * k, (height * k).max(2.));
+                fill(c, DARK, x - w / 2. - 1., y - 1., w + 2., h + 2.);
+                health(c, o, 0, x - w / 2., y, w, h);
+            }
+            Bar::Building => {
+                let (w, h) = (236. * k, 13. * k);
+                let left = x - w / 2.;
+                fill(c, "#8a7440", left - 3., y - 3., w + 6., h + 6.);
+                fill(c, DARK, left - 1., y - 1., w + 2., h + 2.);
+                health(c, o, 0, left, y, w, h);
+                (1..3).for_each(|i| fill(c, DARK, left + w * i as f64 / 3. - 1., y, 2., h));
+            }
+            Bar::Champion { name, level, mana, shield, control, back, recall } => {
+                if let Some(b) = back {
+                    words(c, b, x, y, 20. * k, "#ece9e1")?;
+                    continue;
+                }
+                let k = k.max(0.6);
+                let (w, h, box_w) = (108. * k, 11. * k, 23. * k);
+                let left = x - (w + box_w) / 2.;
+                fill(c, DARK, left - 1.5, y - 1.5, box_w + w + 4., h + 6. * k + 3.);
+                words(c, &level.map_or("?".into(), |l| l.to_string()), left + box_w / 2., y + (h + 5. * k) / 2. + 0.5, 13. * k, "#ece9e1")?;
+                let bx = left + box_w;
+                let all = health(c, o, *shield, bx, y, w, h);
+                // a line every hundred, a stronger one every thousand
+                if all > 0. {
+                    let mut n = 100;
+                    while (n as f64) < all {
+                        let thousand = n % 1000 == 0;
+                        fill(c, "rgba(0,0,0,0.75)", bx + w * n as f64 / all - 0.5, y, if thousand { 2. } else { 1. }, if thousand { h } else { h * 0.55 });
+                        n += 100;
+                    }
+                }
+                let my = y + h + 1.5 * k;
+                match mana {
+                    Some((n, f)) if *f > 0 => {
+                        fill(c, "rgba(8,12,16,0.92)", bx, my, w, 3.5 * k);
+                        fill(c, "#6fb4f2", bx, my, w * (*n).clamp(0, *f) as f64 / *f as f64, 3.5 * k);
+                    }
+                    Some(_) => fill(c, "#2a323c", bx, my, w, 3.5 * k),
+                    // not known
+                    None => (0..6).for_each(|i| fill(c, "#59636f", bx + w * i as f64 / 6., my, w / 12., 3.5 * k)),
+                }
+                words(c, name, x, y - 10. * k, 12. * k, "#ece9e1")?;
+                if !control.is_empty() {
+                    words(c, control, x, y - 25. * k, 13. * k, "#ffd166")?;
+                }
+                if let Some(d) = recall {
+                    fill(c, DARK, bx - 1., my + 6. * k, w + 2., 5. * k);
+                    fill(c, "#8fe3ff", bx, my + 7. * k, w * d.clamp(0., 1.), 3. * k);
+                }
+            }
+        }
+    }
+    Ok([before, pairs(&rooms)])
+}

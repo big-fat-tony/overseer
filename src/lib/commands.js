@@ -24,6 +24,16 @@ export function setFeatureSetting(id, key, value) {
     });
 }
 
+/** The folders of the 3D viewer and the decoded games there. */
+export function viewerState() {
+    return invoke("viewer_state");
+}
+
+/** Chooses where decoded games (or the viewer's models) are; null: back to the usual. */
+export function viewerSetFolder(models, folder) {
+    return invoke("viewer_set_folder", { models, folder });
+}
+
 export function listChampions() {
     return invoke("list_champions");
 }

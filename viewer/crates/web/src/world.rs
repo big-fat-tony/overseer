@@ -1,0 +1,354 @@
+//! The 3D picture: draws a moment with the bars over it. Models and map come from a pack of files where the page has one; whatever it lacks, or
+//! everything without one, is `ovr_own`.
+use crate::dom::*;
+use crate::eye::Camera3;
+use crate::over::{self, Bar, Over};
+use crate::paint::{player_team, team_colour, Sight};
+use ovr_player::format::*;
+use ovr_player::{ChampionNow, Replay};
+use ovr_render::{Options, Renderer, Target};
+use ovr_scene::sight::{Cover, Watcher};
+use ovr_scene::stage::{Drawn, Eye, Shape as Solid, Stage};
+use ovr_own::figures::{self, Building as Own};
+use ovr_scene::{from_bytes, Index, Model, Terrain, Thing, Timings};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::{spawn_local, JsFuture};
+use web_sys::{CanvasRenderingContext2d as Ctx, HtmlCanvasElement, Response};
+
+const YOU: &str = "#3ddc97";
+/// Files under way at the same time.
+const AT_ONCE: usize = 6;
+/// What the names of our own models begin with.
+const OWN: &str = "own/";
+
+fn own_building(b: &Building) -> Option<String> {
+    let kind = match b.kind {
+        BuildingKind::Fountain => return None,
+        BuildingKind::Crystal => Own::Inhibitor,
+        // (the replay names the towers of the nexus so)
+        _ => Own::Turret,
+    };
+    Some(figures::building(kind, b.team == Team::Red))
+}
+/// A building where the replay says one stands, looking to the enemy's side.
+fn own_thing(b: &Building, r: &Renderer) -> Option<Thing> {
+    let [x, z] = b.at.map(f32::from);
+    let turn = std::f32::consts::FRAC_PI_4 + if b.team == Team::Red { std::f32::consts::PI } else { 0. };
+    Some(Thing { model: own_building(b)?, name: String::new(), at: [x, r.ground(x, z), z], turn, scale: 1. })
+}
+
+pub async fn fetch(url: &str) -> Result<Vec<u8>, String> {
+    let words = |e: JsValue| e.dyn_ref::<js_sys::Error>().map_or(format!("{e:?}"), |e| String::from(e.message()));
+    let r: Response = JsFuture::from(window().fetch_with_str(url)).await.map_err(words)?.dyn_into().map_err(words)?;
+    if !r.ok() {
+        return Err(format!("{url}: the server answered {}", r.status()));
+    }
+    let b = JsFuture::from(r.array_buffer().map_err(words)?).await.map_err(words)?;
+    Ok(js_sys::Uint8Array::new(&b).to_vec())
+}
+
+/// What has arrived and waits to be taken over, and what is still to be asked for.
+#[derive(Default)]
+struct Post {
+    models: VecDeque<(String, Result<Model, String>)>,
+    under_way: usize,
+}
+pub struct World {
+    pub renderer: Renderer,
+    pub index: Index,
+    timings: Timings,
+    cover: Cover,
+    /// What the ground's darkness was last worked out for: tenth of a second, team, how much of the game was there.
+    dark: Option<(i64, Team, Ms)>,
+    /// The map's buildings: they stand, shoot and fall as `ovr_motion` says.
+    things: Vec<Thing>,
+    /// Address of the pack; None: everything is our own.
+    assets: Option<String>,
+    /// The map is our own: its buildings stand where the replay says.
+    own_map: bool,
+    /// Files the pack could not give, and what stands in for each; None: nothing does.
+    own: HashMap<String, Option<String>>,
+    post: Rc<RefCell<Post>>,
+    asked: HashSet<String>,
+    failed: HashSet<String>,
+    to_ask: VecDeque<String>,
+    /// Files that could not be had, for the user.
+    pub lost: Vec<String>,
+    pub stage: Stage,
+    /// Milliseconds of the last picture: deciding who does what, making it.
+    pub ms: [f64; 2],
+    /// Pairs of champions whose bars and words cover each other: where they belong, as drawn.
+    pub covered: std::cell::Cell<[u32; 2]>,
+}
+
+impl World {
+    /// Err if there is no graphics card. `assets`: address of a pack; if nothing can be read there it is done without.
+    pub async fn new(canvas: HtmlCanvasElement, assets: Option<String>, only_webgl: bool) -> Result<World, String> {
+        async fn get<T: serde::de::DeserializeOwned>(assets: &Option<String>, name: &str) -> Option<Result<T, String>> {
+            let url = format!("{}/{name}.ova", assets.as_ref()?);
+            Some(fetch(&url).await.and_then(|b| from_bytes::<T>(&b)).map_err(|e| format!("{name}: {e}")))
+        }
+        let mut lost = vec![];
+        let index = get::<Index>(&assets, "index").await.and_then(|r| r.map_err(|e| lost.push(e)).ok());
+        // (no list of what it has: no pack)
+        let assets = assets.filter(|_| index.is_some());
+        let mut timings = get::<Timings>(&assets, "timings").await.and_then(|r| r.map_err(|e| lost.push(e)).ok()).unwrap_or_default();
+        timings.characters.sort_by(|a, b| a.name.cmp(&b.name));
+        let terrain = get::<Terrain>(&assets, "terrain").await.and_then(|r| r.map_err(|e| lost.push(e)).ok());
+        let size = (canvas.width().max(1), canvas.height().max(1));
+        let renderer = Renderer::new(Target::Canvas(canvas), size, Options { only_webgl, ..Default::default() }).await?;
+        let mut w = World { renderer, index: index.unwrap_or_default(), timings, own_map: terrain.is_none(), own: HashMap::new(), cover: Cover::default(), dark: None, things: vec![], assets, post: Rc::default(), asked: HashSet::new(), failed: HashSet::new(), to_ask: VecDeque::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
+        let terrain = terrain.unwrap_or_else(ovr_own::rift::terrain);
+        w.things = terrain.things.clone();
+        w.cover = Cover::new(&terrain.ground);
+        w.renderer.set_terrain(terrain);
+        for m in w.renderer.thing_models() {
+            w.want(&m);
+        }
+        w.renderer.show_things(|_| false);
+        Ok(w)
+    }
+    pub fn want(&mut self, model: &str) {
+        if self.assets.is_some() && !model.starts_with(OWN) && !model.is_empty() && self.asked.insert(model.to_string()) {
+            self.to_ask.push_back(model.into());
+        }
+    }
+    /// The champions first: whoever plays in this game.
+    pub fn prepare(&mut self, r: &Replay) {
+        // (who is on which side changes with the game)
+        self.own.clear();
+        if self.own_map {
+            self.things = r.tables().map_or(vec![], |t| t.buildings.iter().filter_map(|b| own_thing(b, &self.renderer)).collect());
+        }
+        if self.assets.is_none() {
+            return;
+        }
+        let list: Vec<String> = r.meta().iter().flat_map(|m| &m.players).filter_map(|p| Some(self.index.champion(&p.champion, p.skin.unwrap_or(0) as u32)?.to_string())).collect();
+        for m in list.iter().rev() {
+            if self.asked.insert(m.clone()) {
+                self.to_ask.push_front(m.clone());
+            }
+        }
+    }
+    /// Takes over what has arrived, asks for more. True while something is still missing.
+    fn tend(&mut self) -> bool {
+        // one a frame: a model costs a few milliseconds
+        let one = self.post.borrow_mut().models.pop_front();
+        match one {
+            Some((name, Ok(m))) => self.renderer.add_model(&name, m),
+            Some((name, Err(e))) => {
+                self.lost.push(format!("{name}: {e}"));
+                self.failed.insert(name);
+            }
+            None => {}
+        }
+        while self.post.borrow().under_way < AT_ONCE {
+            let Some(name) = self.to_ask.pop_front() else { break };
+            let (post, url) = (self.post.clone(), format!("{}/{name}.ova", self.assets.as_deref().unwrap_or("")));
+            post.borrow_mut().under_way += 1;
+            spawn_local(async move {
+                let m = fetch(&url).await.and_then(|b| from_bytes::<Model>(&b));
+                let mut p = post.borrow_mut();
+                p.under_way -= 1;
+                p.models.push_back((name, m));
+            });
+        }
+        let p = self.post.borrow();
+        p.under_way > 0 || !p.models.is_empty() || self.renderer.stats().waiting > 0
+    }
+    pub fn eye(&self, c: &Camera3) -> Eye {
+        // the ground around the middle, so that a step in it doesn't jerk the picture
+        let around = [[0., 0.], [500., 0.], [-500., 0.], [0., 500.], [0., -500.]];
+        let h = around.iter().map(|d| self.renderer.ground(c.at[0] + d[0], c.at[1] + d[1])).sum::<f32>() / around.len() as f32;
+        c.eye(h)
+    }
+    /// True if there is more to come and the picture should be made again.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&mut self, r: &Replay, t: f64, camera: &Camera3, sight: Sight, over: &Ctx, size: (f64, f64, f64)) -> Result<bool, JsValue> {
+        let began = now();
+        let more = self.tend();
+        self.darken(r, t, sight);
+        self.time_units(r, t);
+        let (renderer, own) = (&self.renderer, &self.own);
+        let view = if let Sight::Team(t) = sight { Some(t) } else { None };
+        let how = ovr_motion::Options {
+            timings: &self.timings,
+            index: &self.index,
+            model: &|m| renderer.model(m).or_else(|| renderer.model(own.get(m)?.as_deref()?)),
+            things: &self.things,
+            ground: &|x, z| renderer.ground(x, z),
+            view,
+            follow: None,
+        };
+        let mut stage = ovr_motion::stage(r, t, &how);
+        let champions = r.champions(t);
+        stage.shapes.extend(r.draws(t as Ms).filter_map(coach_shape));
+        for a in &mut stage.actors {
+            if camera.follow.map(u32::from) == Some(a.id) {
+                a.outline = Some([1., 0.95, 0.75]);
+            }
+        }
+        let wanted: Vec<String> = stage.actors.iter().filter(|a| !self.asked.contains(&a.model)).map(|a| a.model.clone()).collect();
+        wanted.iter().for_each(|m| self.want(m));
+        self.stand_in(r, t, &mut stage);
+        let eye = self.eye(camera);
+        let decided = now();
+        self.renderer.draw(&stage, &eye);
+        self.stage = stage;
+        self.bars(r, t, &eye, &champions, over, size)?;
+        self.ms = [decided - began, now() - decided];
+        Ok(more)
+    }
+    /// Whoever the files say nothing about gets numbers of our own.
+    fn time_units(&mut self, r: &Replay, t: f64) {
+        let mut add = |name: String| {
+            if let (false, Err(i)) = (name.is_empty(), self.timings.characters.binary_search_by(|c| c.name.cmp(&name))) {
+                self.timings.characters.insert(i, figures::timing(&name));
+            }
+        };
+        if self.assets.is_none() {
+            add("turret".into());
+            r.meta().iter().flat_map(|m| &m.players).for_each(|p| add(p.champion.to_lowercase()));
+            r.units(t).for_each(|u| add(ovr_motion::unit_name(u.unit)));
+        }
+    }
+    /// Gives those whose model cannot be had one of our own.
+    fn stand_in(&mut self, r: &Replay, t: f64, stage: &mut Stage) {
+        for a in &mut stage.actors {
+            let lost = self.assets.is_none() || self.failed.contains(&a.model);
+            if !lost && !a.model.starts_with(OWN) || self.renderer.has_model(&a.model) {
+                continue;
+            }
+            let own = if a.model.starts_with(OWN) {
+                Some(a.model.clone())
+            } else if a.id < PLAYERS as u32 {
+                r.meta().and_then(|m| m.players.get(a.id as usize)).map(|p| figures::champion(&p.champion, a.id >= 5))
+            } else if let Some(u) = r.unit_body(a.id, t).map(|b| b.u) {
+                figures::unit(&ovr_motion::unit_name(u), (u.team != Team::Neutral).then_some(u.team == Team::Red))
+            } else {
+                let b = r.tables().and_then(|t| t.buildings.iter().find(|b| b.id == a.id));
+                b.and_then(own_building)
+            };
+            if let Some(name) = &own {
+                if !self.renderer.has_model(name) {
+                    if let Some(m) = figures::model(name) {
+                        self.renderer.add_model(name, m);
+                    }
+                }
+            }
+            let file = std::mem::replace(&mut a.model, own.clone().unwrap_or_default());
+            if !file.starts_with(OWN) {
+                self.own.insert(file, own);
+            }
+        }
+        // nothing to draw: nobody should see it (what a spell leaves behind to work with)
+        stage.actors.retain(|a| !a.model.is_empty());
+    }
+    /// Another game comes: the darkness has to be worked out again.
+    pub fn forget(&mut self) {
+        self.dark = Some((-1, Team::Neutral, 0));
+    }
+    /// The ground that the chosen team doesn't see gets dark; reckoned ten times a second.
+    fn darken(&mut self, r: &Replay, t: f64, sight: Sight) {
+        let now = if let Sight::Team(team) = sight { Some(((t / 100.).floor() as i64, team, r.loaded())) } else { None };
+        if now == self.dark || self.cover.side() == 0 {
+            return;
+        }
+        self.dark = now;
+        let Some((_, team, _)) = now else { return self.renderer.set_vision(None) };
+        let watchers: Vec<_> = r.eyes(t, team).iter().map(|e| Watcher { at: e.0.map(|v| v as f32), range: e.1 as f32, over_walls: e.2 }).collect();
+        let seen = self.cover.soft(&self.cover.seen(&watchers));
+        self.renderer.set_vision(Some(&seen));
+    }
+    fn bars(&self, r: &Replay, t: f64, eye: &Eye, champions: &[ChampionNow], c: &Ctx, (w, h, ratio): (f64, f64, f64)) -> Result<(), JsValue> {
+        c.set_transform(ratio, 0., 0., ratio, 0., 0.)?;
+        c.clear_rect(0., 0., w, h);
+        let Some(m) = r.meta() else { return Ok(()) };
+        // the bars keep their size when the camera comes nearer, as in the game; from far away they get smaller
+        let far = (2600. / eye.distance as f64).clamp(0.45, 1.);
+        let k = (h / 1080.).max(1.) * far;
+        let view = self.renderer.view(eye);
+        // `tall`: of the bar, in pixels
+        let place = |id: u32, tall: f64| -> Option<[f64; 2]> {
+            let a = self.stage.actors.iter().find(|a| a.id == id)?;
+            let p = self.renderer.bar(a).unwrap_or([a.at[0], self.renderer.ground(a.at[0], a.at[1]) + 100., a.at[1]]);
+            let mut p = view.pixel(p.into())?.map(|x| x as f64 / ratio);
+            p[1] -= self.renderer.bar_lift(a) as f64 * h * far + tall;
+            (p[0] > -80. && p[1] > -40. && p[0] < w + 80. && p[1] < h + 40.).then_some(p)
+        };
+        let control: Vec<String> = champions
+            .iter()
+            .map(|c| {
+                let mut v: Vec<_> = c.control.iter().map(|x| x.to_string()).collect();
+                v.sort();
+                v.dedup();
+                v.join(", ")
+            })
+            .collect();
+        let mut list: Vec<Over> = vec![];
+        if eye.distance < 7000. {
+            for u in r.units(t) {
+                use UnitKind::*;
+                let (width, height) = match u.unit.kind {
+                    Melee | Caster => (62., 4.),
+                    Siege | Super => (72., 5.),
+                    SmallMonster | Scuttle | Grub => (64., 4.5),
+                    Monster => (104., 7.),
+                    Dragon | Baron | Herald => (150., 9.),
+                    _ => continue,
+                };
+                if let Some(at) = place(u.unit.id, height * k) {
+                    list.push(Over { at, colour: team_colour(u.unit.team), hp: u.hp.zip(u.hp_max), bar: Bar::Unit { width, height } });
+                }
+            }
+            for b in r.buildings(t as Ms).filter(|b| b.standing && b.building.hp_max.is_some() && b.building.kind != BuildingKind::Fountain) {
+                let [x, z] = b.building.at.map(f32::from);
+                let up = if b.building.kind == BuildingKind::Crystal { 300. } else { 620. };
+                if let Some(p) = view.pixel([x, self.renderer.ground(x, z) + up, z].into()) {
+                    let at = p.map(|v| v as f64 / ratio);
+                    list.push(Over { at, colour: team_colour(b.building.team), hp: b.hp.zip(b.building.hp_max), bar: Bar::Building });
+                }
+            }
+        }
+        for (x, control) in champions.iter().zip(&control) {
+            // from far away only the bars: with words they would be pushed far from their champions
+            let words = eye.distance < 7000.;
+            let Some(at) = place(x.player as u32, 20. * k.max(0.6)) else { continue };
+            let back = x.dead.then(|| x.back.map_or("-".into(), |b| ((b as f64 - t) / 1000.).ceil().max(0.).to_string()));
+            let bar = Bar::Champion { name: if words { &m.players[x.player as usize].name } else { "" }, level: x.level, mana: x.mana.zip(x.mana_max), shield: x.shield.unwrap_or(0), control: if words { control } else { "" }, back, recall: x.recall.map(|r| r.0) };
+            list.push(Over { at, colour: if m.pov == Some(x.player) { YOU } else { team_colour(player_team(x.player)) }, hp: x.hp.zip(x.hp_max), bar });
+        }
+        // the nearer ones over the farther ones
+        list.sort_by(|a, b| matches!(a.bar, Bar::Champion { .. }).cmp(&matches!(b.bar, Bar::Champion { .. })).then(a.at[1].total_cmp(&b.at[1])));
+        self.covered.set(over::paint(c, &list, k)?);
+        for d in r.draws(t as Ms).filter(|d| !d.text.is_empty()) {
+            let at = match d.shape {
+                Shape::Ring { at, r } => [at[0] as f32, at[1] as f32 - r as f32 - 60.],
+                _ => continue,
+            };
+            if let Some(p) = view.pixel([at[0], self.renderer.ground(at[0], at[1]), at[1]].into()) {
+                over::words(c, &d.text, p[0] as f64 / ratio, p[1] as f64 / ratio, 15. * k.max(0.7), "#f3ead2")?;
+            }
+        }
+        Ok(())
+    }
+}
+fn coach_shape(d: &Draw) -> Option<Drawn> {
+    let c = match d.tone {
+        Tone::Go => [0.24, 0.86, 0.59],
+        Tone::Danger => [1., 0.62, 0.2],
+        Tone::Ours => [0.29, 0.64, 1.],
+        Tone::Theirs => [1., 0.35, 0.37],
+        Tone::Assumed => [0.79, 0.65, 1.],
+        Tone::Plain => [0.95, 0.85, 0.55],
+    };
+    let (shape, alpha) = match d.shape {
+        Shape::Ring { at, r } => (Solid::Disc { at: at.map(f32::from), radius: r as f32, inner: (1. - 14. / r.max(28) as f32).max(0.5), turn: 0., angle: std::f32::consts::PI }, 0.85),
+        Shape::Line { from, to, half } => (Solid::Band { from: from.map(f32::from), to: to.map(f32::from), half: (half as f32).max(8.) }, if half > 0 { 0.35 } else { 0.8 }),
+        Shape::Say => return None,
+    };
+    Some(Drawn { shape, colour: [c[0], c[1], c[2], alpha], glows: false })
+}

@@ -1,0 +1,21 @@
+//! Lucide icons (lucide.dev, ISC licence), as the rest of Overseer uses.
+macro_rules! icon {
+    ($name:ident, $body:literal) => {
+        pub const $name: &str = concat!(
+            r#"<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">"#,
+            $body,
+            "</svg>"
+        );
+    };
+}
+icon!(PLAY, r#"<polygon points="6 3 20 12 6 21 6 3"/>"#);
+icon!(PAUSE, r#"<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>"#);
+icon!(BACK, r#"<polygon points="11 19 2 12 11 5 11 19"/><polygon points="22 19 13 12 22 5 22 19"/>"#);
+icon!(FORWARD, r#"<polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/>"#);
+icon!(STEP_BACK, r#"<line x1="18" x2="18" y1="20" y2="4"/><polygon points="14,20 4,12 14,4"/>"#);
+icon!(STEP_FORWARD, r#"<line x1="6" x2="6" y1="4" y2="20"/><polygon points="10,4 20,12 10,20"/>"#);
+icon!(PREVIOUS, r#"<polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/>"#);
+icon!(NEXT, r#"<polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/>"#);
+icon!(MAP, r#"<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>"#);
+icon!(EYE, r#"<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>"#);
+icon!(INFO, r#"<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>"#);

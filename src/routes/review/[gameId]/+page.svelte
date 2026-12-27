@@ -4,7 +4,7 @@
     import { onMount, onDestroy, tick } from "svelte"
     import { page } from "$app/stores"
     import { goto } from "$app/navigation"
-    import { listMatchStats, listChampions, youtubeRecordings, reviewSave } from "$lib/commands.js"
+    import { listMatchStats, listChampions, youtubeRecordings, reviewSave, viewerState } from "$lib/commands.js"
     import { book, refreshBook } from "$lib/stores/review.js"
     import { features } from "$lib/stores/features.js"
     import { hasTimeline } from "$lib/stats/phases.js"
@@ -28,7 +28,7 @@
     import { listen } from "@tauri-apps/api/event"
     import {
         NotebookPen, Play, Plus, X, Check, Bookmark, Target, Lock, Crosshair, HeartPulse, Compass,
-        Swords, SkipForward, LoaderCircle, CircleCheck, Skull, Hourglass, Upload, Undo2,
+        Swords, SkipForward, Rotate3d, LoaderCircle, CircleCheck, Skull, Hourglass, Upload, Undo2,
     } from "@lucide/svelte"
 
     const METHOD_ICONS = { Crosshair, HeartPulse, Compass, Skull }
@@ -43,6 +43,8 @@
     let recordings = []
     let champions = new Map()
     let loaded = false
+    /** Whether this game can be watched in 3D. */
+    let in3d = false
     let waited = 0
     /** @type {any} */
     let review = null
@@ -54,6 +56,7 @@
     let pollTimer = 0
 
     onMount(async () => {
+        viewerState().then((f) => (in3d = f.games.some((/** @type {any} */ g) => g.gameId === gameId)), () => {})
         await refreshBook()
         const [c, v] = await Promise.allSettled([listChampions(), youtubeRecordings()])
         if (c.status === "fulfilled") champions = new Map(c.value.map(([name, id]) => [id, name]))
@@ -457,6 +460,9 @@
                 <button class="btn btn-ghost" on:click={() => (skipping = !skipping)} aria-expanded={skipping}>
                     <SkipForward size={16} aria-hidden="true" />Skip
                 </button>
+            {/if}
+            {#if in3d}
+                <a class="btn" href="/review/{gameId}/replay"><Rotate3d size={16} aria-hidden="true" />Watch in 3D</a>
             {/if}
             {#if video}
                 <button class="btn" on:click={() => watch(0, 0)}><Play size={16} aria-hidden="true" />Watch the game</button>

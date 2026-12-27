@@ -24,6 +24,7 @@ use crate::application::log_commands::*;
 use crate::application::match_stats_commands::*;
 use crate::application::recorder_commands::*;
 use crate::application::replay_commands::*;
+use crate::application::replay_viewer::{self, viewer_set_folder, viewer_state, ViewerFiles};
 use crate::application::review_commands::*;
 use crate::application::support_pillar_commands::*;
 use crate::application::tauri_commands::*;
@@ -166,6 +167,11 @@ fn setup_services(
     league_pub.subscribe(Arc::new(ReplaySubscriber(replays.clone())));
     tauri::async_runtime::spawn(replays.run());
 
+    app.manage(ViewerFiles::new(
+        store.clone(),
+        app.path().app_data_dir()?.join("replays-3d"),
+    ));
+
     let youtube = YouTubeService::new(
         &app.path().app_data_dir()?,
         store.clone(),
@@ -279,6 +285,7 @@ pub fn run() {
         )
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol(replay_viewer::SCHEME, replay_viewer::serve)
         .invoke_handler(tauri::generate_handler![
             list_features,
             enable_feature,
@@ -307,6 +314,8 @@ pub fn run() {
             reveal_in_explorer,
             replay_trouble,
             replay_retry,
+            viewer_state,
+            viewer_set_folder,
             open_log_folder,
             log_feed_open,
             log_feed_close,

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
-    "dev:app": "node scripts/dev.mjs",
+    "dev:app": "(npm run viewer || echo The 3D viewer was not built) && node scripts/dev.mjs",
     "build": "vite build",
     "viewer": "cd viewer && cargo run --release -p ovr-build -- ../static/viewer",
     "preview": "vite preview",

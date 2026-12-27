@@ -226,6 +226,11 @@ impl Replay {
         let ms = t.max(0.) as Ms;
         self.part(ms).into_iter().flat_map(move |p| p.s.casts.iter().filter(move |c| c.t <= ms && ms < c.t + back))
     }
+    /// The damage a champion did other than with attacks from `since` to `t`, at most FLOWN_MS of it.
+    pub fn dealt(&self, by: u8, since: f64, t: f64) -> impl Iterator<Item = &Dealt> {
+        let v = self.part(t.max(0.) as Ms).and_then(|p| p.s.champions.get(by as usize)).map_or(&[][..], |c| &c.dealt);
+        v[v.partition_point(|x| (x.t as f64) < since)..].iter().take_while(move |x| x.t as f64 <= t)
+    }
     pub fn pings(&self, t: f64, back: Ms) -> impl Iterator<Item = &Ping> {
         let ms = t.max(0.) as Ms;
         self.part(ms).into_iter().flat_map(move |p| p.s.pings.iter().filter(move |c| c.t <= ms && ms < c.t + back))

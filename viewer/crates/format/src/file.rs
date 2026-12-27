@@ -4,7 +4,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use std::{format, string::String, vec::Vec};
 
 pub const MAGIC: [u8; 4] = *b"OVRP";
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 const HEAD: usize = 6;
 const SECTION_HEAD: usize = 10;
 /// No section of a real game comes near this; a broken length must not eat the memory.

@@ -79,6 +79,18 @@ pub enum Kind {
     /// The caster leaps.
     Dash,
 }
+/// What ends the flight of a shot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Stops {
+    /// Neither the game's data nor the games say.
+    #[default]
+    Unknown,
+    /// Nothing before its range.
+    Never,
+    /// The first enemy it hits, or the first champion.
+    AtFirst,
+    AtChampion,
+}
 /// Where a spell hits, in map units and seconds. For numbers that differ by rank one for each, else one; empty or None: the game's data does not say.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Area {
@@ -95,10 +107,32 @@ pub struct Area {
     /// From the moment it goes off (or lands) until it hits, and how long the area then stays.
     pub delay: Option<f32>,
     pub lasts: Option<f32>,
+    /// Units a second it gains each second on top of `speed`, less than 0: it slows down; and the speed it ends up with.
+    pub gains: Option<(f32, f32)>,
+    /// It goes off as the cast begins; the windup that is announced is only for show.
+    pub at_once: bool,
+    pub stops: Stops,
     /// Goes off when the player lets go of the key, not after its windup.
     pub charged: bool,
     /// Something that flies and can be seen; false: also one that only makes a sound.
     pub flies: bool,
+}
+impl Area {
+    /// Units flown after `s` seconds.
+    pub fn flown(&self, s: f32) -> Option<f32> {
+        let v = self.speed?;
+        let Some((a, top)) = self.gains.filter(|g| g.0 != 0.) else { return Some(v * s) };
+        let until = ((top - v) / a).clamp(0., s);
+        Some(v * until + a / 2. * until * until + top * (s - until))
+    }
+    /// Seconds until it has flown `long` units.
+    pub fn takes(&self, long: f32) -> Option<f32> {
+        let v = self.speed.filter(|v| *v > 0.)?;
+        let Some((a, top)) = self.gains.filter(|g| g.0 != 0.) else { return Some(long / v) };
+        let until = ((top - v) / a).max(0.);
+        let there = v * until + a / 2. * until * until;
+        Some(if long >= there { until + (long - there) / top } else { ((v * v + 2. * a * long).max(0.).sqrt() - v) / a })
+    }
 }
 /// The number of a rank, 1 and up.
 pub fn ranked(v: &[f32], rank: usize) -> Option<f32> {
@@ -124,4 +158,14 @@ impl Timing {
 #[test]
 fn numbers_by_rank() {
     assert_eq!((ranked(&[], 1), ranked(&[5.], 3), ranked(&[5., 6.], 2), ranked(&[5., 6.], 4)), (None, Some(5.), Some(6.), Some(6.)));
+}
+#[test]
+fn a_shot_that_gains_speed() {
+    let a = |speed, gains| Area { speed: Some(speed), gains: Some(gains), ..Default::default() };
+    // three seconds from 1500 to 2100, then as it is
+    let up = a(1500., (200., 2100.));
+    assert_eq!((up.flown(3.), up.flown(4.), up.takes(5400.), up.takes(7500.)), (Some(5400.), Some(7500.), Some(3.), Some(4.)));
+    let down = a(2500., (-3000., 1000.));
+    assert_eq!((down.flown(0.5), down.flown(1.5)), (Some(875.), Some(1875.)));
+    assert!((down.takes(700.).unwrap() - 0.356).abs() < 1e-3 && Area::default().takes(1.).is_none());
 }

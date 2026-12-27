@@ -15,7 +15,7 @@ pub use pose::*;
 pub use timings::*;
 
 /// Goes up with every change to a type here; the converter makes everything anew then.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 const MAGIC: [u8; 4] = *b"OVA1";
 
 /// The game's hash of a class, field, bone, submesh or clip name: FNV-1a of the lower case.

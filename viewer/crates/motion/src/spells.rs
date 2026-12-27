@@ -2,12 +2,12 @@
 //! is there and fills; when it goes off (or lands) the whole area flashes; what stays, stays faint. All of it lies on the ground, under the champions.
 //!
 //! What is worked out and not in the replay: a spell that flies without a projectile in the replay takes the way over the speed of its data; a line
-//! without one goes from the caster through the aim as far as its range (also when it hit somebody and ended there: that is not in the replay); a recall that was broken off would have taken 8 seconds.
+//! without one goes from the caster through the aim as far as its range (or to the hit that ended it, if its kind ends there); a recall that was broken off would have taken 8 seconds.
 use crate::{far, Options};
-use ovr_player::format::{Cast, Ms, Projectile, Team, SEGMENT_MS, SLOT_OTHER};
+use ovr_player::format::{Cast, Ms, Projectile, Team, Who, FLOWN_MS, SEGMENT_MS, SLOT_OTHER};
 use ovr_player::Replay;
 use ovr_scene::stage::{Drawn, Shape, Stage};
-use ovr_scene::{ranked, Area, Kind, Spell, Timing};
+use ovr_scene::{ranked, Area, Kind, Spell, Stops, Timing};
 use std::f32::consts::PI;
 
 type At = [f64; 2];
@@ -207,6 +207,10 @@ impl<'a> Of<'a> {
         let old = (t >= BACK as f64).then(|| r.casts(t - BACK as f64, BACK));
         old.into_iter().flatten().chain(r.casts(t, BACK)).filter(move |c| c.by == by && c.slot < SLOT_OTHER)
     }
+    /// When a cast goes off.
+    fn goes(&self, a: &Area, c: &Cast) -> f64 {
+        c.t as f64 + if a.at_once { 0. } else { c.windup as f64 }
+    }
     /// The missiles that leave when `c` goes off, with half their width.
     fn launched(&self, c: &Cast, root: &str) -> Vec<(&'a Projectile, f32)> {
         let go = c.t + c.windup as Ms;
@@ -217,7 +221,12 @@ impl<'a> Of<'a> {
             let mine = p.by == self.by && c.t <= p.t + 20 && p.t <= go + 60 && !root.is_empty() && of && s.area.flies;
             mine.then(|| (p, s.area.half.first().copied().unwrap_or(0.)))
         };
-        let v: Vec<_> = self.r.shots(go as f64 + 45.).filter_map(|x| flies(x.shot)).collect();
+        let mut v: Vec<_> = self.r.shots(go as f64 + 45.).filter_map(|x| flies(x.shot)).collect();
+        for x in self.r.shots(c.t as f64 + 45.).filter_map(|x| flies(x.shot)) {
+            if !v.iter().any(|y| std::ptr::eq(x.0, y.0)) {
+                v.push(x);
+            }
+        }
         if v.len() > MANY { vec![] } else { v }
     }
 }
@@ -256,14 +265,95 @@ fn ground(f: &Of, a: &Area, c: &Cast, rank: usize, t: f64, go: f64) -> Option<Gr
     }
 }
 
+/// A shot that is not among the replay's projectiles: as fast as the data says, from the caster through the aim to its range.
+#[derive(Clone, Copy, Debug)]
+pub struct Flight<'a> {
+    pub go: f64,
+    pub from: At,
+    pub to: At,
+    pub half: f32,
+    pub area: &'a Area,
+}
+/// So far off, in milliseconds, may a hit be from when the shot is there: places are known ten times a second.
+const NEAR: f64 = 100.;
+/// Half as wide as a champion, and as anything else.
+fn wide(who: Who) -> f64 {
+    if who < 10 { 65. } else { 48. }
+}
+impl Flight<'_> {
+    /// When it has come `long` units far.
+    pub fn when(&self, long: f64) -> f64 {
+        self.go + self.area.takes(long.max(0.) as f32).unwrap_or(0.) as f64 * 1000.
+    }
+    pub fn ends(&self) -> f64 {
+        self.when(far(self.from, self.to))
+    }
+    /// How far along its way somebody at `p` is touched by it, and passed; None: it goes by.
+    pub fn meets(&self, p: At, body: f64) -> Option<(f64, f64)> {
+        let l = far(self.from, self.to).max(1e-3);
+        let (e, d) = ([(self.to[0] - self.from[0]) / l, (self.to[1] - self.from[1]) / l], [p[0] - self.from[0], p[1] - self.from[1]]);
+        let (along, aside, reach) = (d[0] * e[0] + d[1] * e[1], (d[0] * e[1] - d[1] * e[0]).abs(), self.half as f64 + body);
+        let long = (reach * reach - aside * aside).sqrt();
+        // (NaN: too far aside)
+        (long >= 0. && along + long >= 0. && along - long <= l).then_some((along - long, along))
+    }
+    /// How much too late (more than 0) or too early the shot is for a hit at `t`; 0: just there.
+    pub fn off(&self, t: f64, p: At, body: f64) -> Option<f64> {
+        let (a, b) = self.meets(p, body)?;
+        Some((self.when(a) - t).max(0.) + (self.when(b) - t).min(0.))
+    }
+}
+fn flight<'a>(f: &Of, a: &'a Area, c: &Cast, rank: usize) -> Option<Flight<'a>> {
+    let speed = a.speed.filter(|_| a.kind == Kind::Line)?;
+    let go = f.goes(a, c) + a.delay.unwrap_or(0.) as f64 * 1000.;
+    let Ground::Lane { from, to, half } = ground(f, a, c, rank, go, go)? else { return None };
+    // no range: it flies on
+    let to = if a.range.is_empty() { ahead(from, to, a.gains.map_or(speed, |g| g.1.max(speed)) as f64 * FLOWN_MS as f64 / 1000.) } else { to };
+    Some(Flight { go, from, to, half, area: a })
+}
+/// The hit that ended a shot, if it was before `t`: when, and how far along its way.
+fn stopped(f: &Of, x: &Flight, of: &Spell, t: f64) -> Option<(f64, f64)> {
+    let units = match x.area.stops {
+        Stops::AtFirst => true,
+        Stops::AtChampion => false,
+        Stops::Unknown | Stops::Never => return None,
+    };
+    f.r.dealt(f.by, x.go, t).find_map(|h| {
+        // (what hit something else than a champion has no name)
+        let mine = h.spell.as_ref().map_or(units, |n| n.eq_ignore_ascii_case(&of.name) || (!of.root.is_empty() && f.spell(n).is_some_and(|s| s.root == of.root)));
+        let (at, body) = (h.t as f64, wide(h.to));
+        let p = f.r.place_of(h.to, at).filter(|_| mine)?;
+        let close = x.off(at, p, body).is_some_and(|o| o.abs() <= NEAR);
+        let (touched, passed) = x.meets(p, body)?;
+        let way = x.area.flown(((at - x.go) / 1000.) as f32)? as f64;
+        close.then_some((at, way.clamp(touched.max(0.), passed.max(0.))))
+    })
+}
+/// When the area `g` of `c` hits, and whether something flies there that is not among the replay's projectiles.
+fn lands(f: &Of, a: &Area, g: &Ground, shots: &[(&Projectile, f32)], go: f64) -> (f64, bool) {
+    let (mut hits, mut flies) = (go, false);
+    if let (Ground::Round { at, .. }, Kind::Circle, Some(from)) = (g, a.kind, f.place(go)) {
+        let lands = shots.iter().filter(|s| far(s.0.to.map(f64::from), *at) < 200.).filter_map(|s| s.0.end).max();
+        hits = match (lands, a.speed, a.flight) {
+            (Some(e), ..) => go.max(e as f64),
+            (_, Some(_), _) => go + a.takes(far(from, *at) as f32).unwrap_or(0.) as f64 * 1000.,
+            (.., Some(s)) => go + s as f64 * 1000.,
+            _ => go,
+        };
+        flies = lands.is_none() && hits > go;
+    }
+    (hits + a.delay.unwrap_or(0.) as f64 * 1000., flies)
+}
+
 fn cast(f: &Of, c: &Cast, t: f64, rank: usize, o: &Options, p: &mut Paint) {
-    let (start, go) = (c.t as f64, c.t as f64 + c.windup as f64);
-    if c.stopped && t >= c.until.map_or(go, f64::from) {
+    let start = c.t as f64;
+    if c.stopped && t >= c.until.map_or(start + c.windup as f64, f64::from) {
         return;
     }
     let spell = f.spell(&c.spell);
     let nothing = Area::default();
     let a = spell.map_or(&nothing, |s| &s.area);
+    let go = f.goes(a, c);
     let target = c.target.filter(|x| *x != c.by as u32);
     // what stays ends when the spell is used again
     let again = f.casts(t).filter(|n| n.slot == c.slot && n.t > c.t && !n.stopped).map(|n| n.t).min();
@@ -293,33 +383,27 @@ fn cast(f: &Of, c: &Cast, t: f64, rank: usize, o: &Options, p: &mut Paint) {
         }
         return;
     }
-    if let (Some(Ground::Lane { from, to, half }), Kind::Line, Some(v), true) = (ground(f, a, c, rank, t, go), a.kind, a.speed, t >= go) {
-        // the missiles of some spells are not in the replay (Ashe's R, Kog'Maw's Q): as fast as the data says. No range: it flies on
-        let to = if a.range.is_empty() { ahead(from, to, v as f64 * 2. * BACK as f64 / 1000.) } else { to };
-        let hits = go + far(from, to) / v as f64 * 1000.;
-        if t < hits {
-            p.flying(o, from, to, half, (t - go) / (hits - go));
+    if let Some(x) = flight(f, a, c, rank).filter(|x| t >= x.go) {
+        let (long, end) = (far(x.from, x.to), spell.and_then(|s| stopped(f, &x, s, t)));
+        if let Some((at, way)) = end {
+            // it bursts where it ended
+            let radius = ranked(&a.radius, rank).unwrap_or(x.half.max(FEET));
+            p.whole(Ground::Round { at: ahead(x.from, x.to, way), radius }, t, start, at, 0.);
+        } else if t < x.ends() {
+            p.flying(o, x.from, x.to, x.half, a.flown(((t - x.go) / 1000.) as f32).unwrap_or(0.) as f64 / long);
         }
-        if t < until(go) {
-            p.whole(Ground::Lane { from, to, half }, t, start, go, until(go));
+        if t < until(x.go) {
+            let to = end.map_or(x.to, |e| ahead(x.from, x.to, e.1));
+            p.whole(Ground::Lane { from: x.from, to, half: x.half }, t, start, x.go, until(x.go));
         }
         return;
     }
     if let Some(g) = ground(f, a, c, rank, t, go) {
-        let mut hits = go;
-        if let (Ground::Round { at, .. }, Kind::Circle, Some(from)) = (g, a.kind, f.place(go)) {
-            let lands = shots.iter().filter(|s| far(s.0.to.map(f64::from), at) < 200.).filter_map(|s| s.0.end).max();
-            hits = match (lands, a.speed, a.flight) {
-                (Some(e), ..) => go.max(e as f64),
-                (_, Some(v), _) => go + far(from, at) / v as f64 * 1000.,
-                (.., Some(s)) => go + s as f64 * 1000.,
-                _ => go,
-            };
-            if lands.is_none() && hits > go && (go..hits).contains(&t) {
-                p.bolt(o, from, at, (t - go) / (hits - go), 22.);
-            }
+        let (hits, flies) = lands(f, a, &g, &shots, go);
+        let there = hits - a.delay.unwrap_or(0.) as f64 * 1000.;
+        if let (Ground::Round { at, .. }, Some(from), true) = (g, f.place(go), flies && (go..there).contains(&t)) {
+            p.bolt(o, from, at, (t - go) / (there - go), 22.);
         }
-        hits += a.delay.unwrap_or(0.) as f64 * 1000.;
         p.whole(g, t, start, hits, until(hits));
         return;
     }
@@ -331,8 +415,8 @@ fn cast(f: &Of, c: &Cast, t: f64, rank: usize, o: &Options, p: &mut Paint) {
         p.feet(me, FEET * if t < go { 1. } else { 1.35 - 0.35 * fades(t - go, RING) }, k);
         return;
     };
-    let flown = a.speed.filter(|_| shots.is_empty()).map(|v| far(from, to) / v as f64 * 1000.);
-    let hits = shots.iter().filter_map(|s| s.0.end).max().map_or(go + flown.unwrap_or(0.), f64::from);
+    let flown = a.takes(far(from, to) as f32).filter(|_| shots.is_empty()).map(|s| s as f64 * 1000.);
+    let hits = a.delay.unwrap_or(0.) as f64 * 1000. + shots.iter().filter_map(|s| s.0.end).max().map_or(go + flown.unwrap_or(0.), f64::from);
     if t < go {
         p.feet(to, FEET, 0.45);
     } else if t < hits {
@@ -351,6 +435,44 @@ fn cast(f: &Of, c: &Cast, t: f64, rank: usize, o: &Options, p: &mut Paint) {
     }
 }
 
+/// From where to where a missile flies, and how much of its way it has at `t`, 0-1.
+fn way(a: Option<&Area>, m: &Projectile, t: f64) -> (At, At, f64) {
+    let (from, to) = (m.from.map(f64::from), m.to.map(f64::from));
+    let long = far(from, to).max(1.);
+    let took = m.end.map(|e| (e as f64 - m.t as f64) / 1000.);
+    // (one that arrives has the speed that takes it there; of others the replay has the speed they start with)
+    let whole = took.filter(|s| (m.speed as f64 * s / long - 1.).abs() < 0.02);
+    let s = (t - m.t as f64) / 1000.;
+    let gains = a.filter(|a| a.gains.is_some());
+    let flown = |s: f64| gains.and_then(|a| a.flown(s as f32)).map_or(m.speed as f64 * s, f64::from);
+    let k = match whole.filter(|w| *w > 0.) {
+        Some(w) if gains.is_some() => flown(s) / flown(w).max(1.),
+        Some(w) => s / w,
+        None => flown(s) / long,
+    };
+    (from, to, k.clamp(0., 1.))
+}
+/// When the drawn shot of a cast ends at somebody it hits, if it does.
+pub fn ended<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<f64> {
+    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by };
+    let Shown::Flies(x) = shown(r, o, c)? else { return None };
+    // (what is asked for has to be in one piece of the file)
+    let mut t = x.go;
+    while t < x.ends() + NEAR {
+        t += 1000.;
+        if let Some(e) = stopped(&f, &x, f.spell(&c.spell)?, t) {
+            return Some(e.0);
+        }
+    }
+    None
+}
+/// Where a missile is drawn at `t`, to check it with hits.
+pub fn missile_at(r: &Replay, o: &Options, m: &Projectile, t: f64) -> Option<At> {
+    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(m.by as usize)?.champion.to_lowercase()), by: m.by };
+    let (from, to, k) = way(f.spell(&m.spell).map(|s| &s.area), m, t);
+    Some(ahead(from, to, far(from, to) * k))
+}
+
 /// Missiles in the air: half their width is on the ground under them, the way they have come behind them, and the rest of it as an edge before them.
 fn missiles(f: &Of, t: f64, o: &Options, s: &mut Stage) {
     let all: Vec<_> = f.r.shots(t).filter(|x| x.shot.by == f.by).collect();
@@ -365,8 +487,7 @@ fn missiles(f: &Of, t: f64, o: &Options, s: &mut Stage) {
         let of = spell.filter(|s| !s.root.is_empty()).and_then(|s| f.casts(t).filter(|c| f.spell(&c.spell).is_some_and(|x| x.root == s.root)).last());
         let slot = of.map(|c| c.slot).or(spell.and_then(|s| s.slot)).unwrap_or(m.slot);
         let mut p = Paint { s, colour: colour(side(f.by), slot), edge: EDGE };
-        let (from, to) = (m.from.map(f64::from), m.to.map(f64::from));
-        let k = (far(from, x.at) / far(from, to).max(1.)).min(1.);
+        let (from, to, k) = way(spell.map(|s| &s.area), m, t);
         // thrown onto its area: it flies over what lies between
         let thrown = of.is_some_and(|c| {
             f.spell(&c.spell).is_some_and(|s| s.area.kind == Kind::Circle) && c.aim.is_some_and(|a| far(a.map(f64::from), to) < 200.)
@@ -455,7 +576,29 @@ pub fn outside(r: &Replay, o: &Options, c: &Cast, t: f64, p: At) -> Option<f64> 
         return None;
     }
     let level = r.champions(t).iter().find(|x| x.player == c.by).and_then(|x| x.level).unwrap_or(1);
-    Some(ground(&f, &s.area, c, rank(c.slot, level), t, c.t as f64 + c.windup as f64)?.outside(p))
+    Some(ground(&f, &s.area, c, rank(c.slot, level), t, f.goes(&s.area, c))?.outside(p))
+}
+
+/// What is drawn for a cast, to check it with hits.
+pub enum Shown<'a> {
+    /// Its area flashes then.
+    At(f64),
+    Flies(Flight<'a>),
+}
+/// None: nothing with a moment of its own, or its missiles in the replay show it.
+pub fn shown<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<Shown<'a>> {
+    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by };
+    let s = f.spell(&c.spell)?;
+    let (a, go, shots) = (&s.area, f.goes(&s.area, c), f.launched(c, &s.root));
+    if a.charged || c.stopped || (a.kind == Kind::Line && shots.iter().any(|x| x.1 > 0.)) {
+        return None;
+    }
+    let level = r.champions(go).iter().find(|x| x.player == c.by).and_then(|x| x.level).unwrap_or(1);
+    let rank = rank(c.slot, level);
+    if let Some(x) = flight(&f, a, c, rank) {
+        return Some(Shown::Flies(x));
+    }
+    Some(Shown::At(lands(&f, a, &ground(&f, a, c, rank, go, go)?, &shots, go).0))
 }
 
 /// `shown`: is this champion in the picture?

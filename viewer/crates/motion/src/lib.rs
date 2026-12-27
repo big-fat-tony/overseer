@@ -10,7 +10,7 @@ mod spells;
 mod tests;
 mod unit;
 
-pub use spells::outside;
+pub use spells::{ended, missile_at, outside, shown, Flight, Shown};
 pub use unit::name as unit_name;
 
 use ovr_player::format::{Team, What};

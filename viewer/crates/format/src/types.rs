@@ -13,6 +13,8 @@ pub type Who = u32;
 pub const PLAYERS: usize = 10;
 /// So much of the time before and after a segment is in it where something under way matters: attacks, casts, looks, the dead.
 pub const AROUND_MS: Ms = 3000;
+/// No shot is followed for longer than this.
+pub const FLOWN_MS: Ms = 6000;
 /// A dead unit is in the segments for this much longer.
 pub const BODY_MS: Ms = 5000;
 /// Length of a segment and time between two places of a champion.
@@ -153,6 +155,8 @@ pub struct Champion {
     /// Which way it turns to, in tenths of a degree from north to the east, at the moment it begins to. Starts AROUND_MS before t0 with what held then.
     pub look: Steps,
     pub attacks: Vec<Attack>,
+    /// The damage it did other than with attacks, by time, from FLOWN_MS before t0 on: what a shot that is not among the projectiles hit.
+    pub dealt: Vec<Dealt>,
     /// Attack speed in hundredths of the one it starts with; empty: not known.
     pub attack_speed: Steps,
     /// Moves that are not walking: (from, to, against its will).
@@ -164,6 +168,13 @@ pub struct Champion {
     pub forms: Vec<(Ms, Ms, String)>,
     /// Units walked before t0, so that the feet go on over the border of two segments.
     pub walked: u32,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Dealt {
+    pub t: Ms,
+    pub to: Who,
+    /// The game's name of the spell or effect; None: not known, as for everything that is not a champion.
+    pub spell: Option<String>,
 }
 /// A basic attack of a champion.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

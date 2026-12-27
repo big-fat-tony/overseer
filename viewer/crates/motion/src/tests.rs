@@ -1,7 +1,7 @@
 use crate::*;
 use ovr_player::format::*;
 use ovr_scene::stage::{Actor, Shape};
-use ovr_scene::{name_hash, Area, Kind, Spell, Strike, Timing};
+use ovr_scene::{name_hash, Area, Kind, Spell, Stops, Strike, Timing};
 
 const N: usize = (SEGMENT_MS / PLACE_MS) as usize;
 
@@ -229,11 +229,15 @@ fn only_what_a_team_sees() {
 
 /// Champion 0 at the origin casts one spell north at 1.0 s that goes off at 1.5 s; champion 1 stands 800 north. The flat shapes at a time.
 fn drawn(area: Area, change: impl Fn(&mut Cast, &mut Vec<Projectile>), t: f64) -> Vec<Shape> {
+    drawn_with(area, change, vec![], t)
+}
+/// `dealt`: the damage champion 0 did.
+fn drawn_with(area: Area, change: impl Fn(&mut Cast, &mut Vec<Projectile>), dealt: Vec<Dealt>, t: f64) -> Vec<Shape> {
     let mut c = Cast { by: 0, slot: 0, t: 1000, aim: Some([0, 5000]), target: None, stopped: false, spell: "S".into(), windup: 500, total: 500, until: None };
     let mut projectiles = vec![];
     change(&mut c, &mut projectiles);
     let stands = |z: i16| Champion { places: Places::new(&vec![[0, z]; N + 1]), ..Default::default() };
-    let segment = Segment { t0: 0, champions: vec![stands(0), stands(800)], casts: vec![c], projectiles, ..Default::default() };
+    let segment = Segment { t0: 0, champions: vec![Champion { dealt, ..stands(0) }, stands(800)], casts: vec![c], projectiles, ..Default::default() };
     let player = |c: &str| Player { champion: c.into(), ..Default::default() };
     let meta = Meta { end: 30_000, players: vec![player("A"), player("B")], ..Default::default() };
     let mut r = Replay::default();
@@ -277,6 +281,57 @@ fn a_lane_is_the_way_of_its_missile() {
     let fast = |range| Area { speed: Some(1000.), range, ..a() };
     assert_eq!(bolt(drawn(fast(vec![1000.]), |_, _| (), 2000.)), Some(500.));
     assert_eq!((bolt(drawn(fast(vec![1000.]), |_, _| (), 2600.)), bolt(drawn(fast(vec![]), |_, _| (), 3500.))), (None, Some(2000.)));
+}
+#[test]
+fn a_shot_ends_at_the_first_it_hits() {
+    let a = |stops| Area { kind: Kind::Line, range: vec![2000.], half: vec![60.], speed: Some(1000.), stops, ..Default::default() };
+    let hit = |t, to, spell: Option<&str>| Dealt { t, to, spell: spell.map(String::from) };
+    let flies = |stops, dealt: &[Dealt], t| drawn_with(a(stops), |_, _| (), dealt.to_vec(), t).iter().any(|s| matches!(s, Shape::Bolt { .. }));
+    // it leaves at 1500, and champion 1 is 800 away
+    let v = [hit(2200, 1, Some("SMis"))];
+    assert_eq!([2190., 2200., 3000.].map(|t| flies(Stops::AtFirst, &v, t)), [true, false, false]);
+    assert!([Stops::Never, Stops::Unknown].iter().all(|s| flies(*s, &v, 3000.)), "it goes on");
+    // another spell, the wrong moment, and something without a place
+    for other in [hit(2200, 1, Some("X")), hit(1700, 1, Some("SMis")), hit(2200, 0x4000_0001, None)] {
+        assert!(flies(Stops::AtFirst, &[other], 3000.));
+    }
+    // it bursts where it was
+    let v = drawn_with(a(Stops::AtChampion), |_, _| (), v.to_vec(), 2210.);
+    assert!(v.iter().any(|s| matches!(s, Shape::Disc { at, .. } if at[0].abs() < 1. && (675. ..=800.).contains(&at[1]))), "{v:?}");
+}
+#[test]
+fn delays_and_speeds_that_change() {
+    let bolt = |a: Area, change: &dyn Fn(&mut Cast, &mut Vec<Projectile>), t| {
+        drawn(a, change, t).iter().find_map(|s| if let Shape::Bolt { at, .. } = s { Some(at[2].round()) } else { None })
+    };
+    let a = |delay, gains| Area { kind: Kind::Line, range: vec![2000.], half: vec![60.], speed: Some(1000.), delay, gains, ..Default::default() };
+    assert_eq!((bolt(a(Some(0.2), None), &|_, _| (), 1650.), bolt(a(Some(0.2), None), &|_, _| (), 2000.)), (None, Some(300.)));
+    assert_eq!(bolt(a(None, Some((1000., 2000.))), &|_, _| (), 2000.), Some(625.));
+    // around the caster, as the cast begins or after its windup
+    let round = |at_once, t| {
+        let v = drawn(Area { kind: Kind::Around, radius: vec![300.], at_once, ..Default::default() }, |_, _| (), t);
+        v.iter().any(|s| matches!(s, Shape::Disc { radius: 300., inner: 0., .. }))
+    };
+    assert_eq!((round(true, 1010.), round(true, 1510.), round(false, 1010.), round(false, 1510.)), (true, false, false, true));
+}
+#[test]
+fn a_missile_in_the_replay_keeps_its_end() {
+    let area = Area { kind: Kind::Line, half: vec![60.], speed: Some(100.), gains: Some((1800., 2000.)), flies: true, ..Default::default() };
+    let known = |m: &Projectile, t: f64| {
+        let (r, index) = (game(), Index::default());
+        let mut timings = timings();
+        let who = r.meta().unwrap().players[m.by as usize].champion.to_lowercase();
+        let c = timings.characters.iter_mut().find(|c| c.name == who).unwrap();
+        c.spells.push(Spell { name: "back".into(), area: area.clone(), ..Default::default() });
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None };
+        missile_at(&r, &o, m, t).unwrap()[1].round()
+    };
+    // 1000 units in a second: slow at first, there in time
+    let mut m = Projectile { by: 0, slot: 0, t: 1000, from: [0, 0], to: [0, 1000], speed: 1000, end: Some(2000), spell: "Back".into() };
+    assert_eq!((known(&m, 1000.), known(&m, 1500.), known(&m, 2000.)), (0., 275., 1000.));
+    // removed on its way: as fast as the data says
+    m.speed = 100;
+    assert_eq!(known(&m, 1500.), 275.);
 }
 #[test]
 fn cones_targets_and_what_is_not_known() {

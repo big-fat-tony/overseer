@@ -156,7 +156,7 @@ impl Figure {
             clips,
             animations,
             scale: self.scale,
-            self_light: 0.3,
+            self_light: 0.5,
             size: Size { radius, tall, bar_height: bar },
             ..Default::default()
         }

@@ -224,5 +224,5 @@ pub fn cannon(red: bool, sentry: bool) -> Figure {
         }
     });
     rig.add("Spawn", 0.7, false, |t, f| f.0[BODY].size = [smooth(t).max(0.05); 3]);
-    Figure { rig, shape: s, scale: if sentry { 0.6 } else { 0.85 }, size: [65., 130., if sentry { 100. } else { 90. }] }
+    Figure { rig, shape: s, scale: if sentry { 0.6 } else { 0.64 }, size: [65., 130., if sentry { 100. } else { 110. }] }
 }

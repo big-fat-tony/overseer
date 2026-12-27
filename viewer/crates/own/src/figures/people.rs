@@ -28,7 +28,7 @@ pub const WOOD: Colour = [128, 88, 54];
 /// The team's colour: usual, dark, light, shining.
 pub fn team(red: bool) -> [Colour; 4] {
     if red {
-        [[206, 56, 52], [128, 32, 38], [240, 118, 96], [255, 190, 130]]
+        [[206, 56, 52], [128, 32, 38], [240, 118, 96], [255, 140, 104]]
     } else {
         [[48, 112, 220], [28, 58, 134], [104, 170, 246], [150, 236, 255]]
     }
@@ -70,7 +70,7 @@ fn stance(fight: Fight, f: &mut Frame) {
         Fight::Knives => {
             &[(l, [10., 0., -26.]), (fl, [-62., 0., 0.]), (r, [10., 0., 26.]), (fr, [-62., 0., 0.]), (CHEST, [12., 0., 0.]), (HEAD, [-10., 0., 0.])]
         }
-        Fight::Sword => &[(r, [-6., 0., 22.]), (fr, [-46., 0., 0.]), (l, [4., 0., -16.]), (fl, [-28., 0., 0.])],
+        Fight::Sword => &[(r, [-16., 0., 26.]), (fr, [-92., 0., 0.]), (l, [4., 0., -16.]), (fl, [-28., 0., 0.])],
         Fight::Shield => &[(l, [-28., 0., -10.]), (fl, [-62., 26., 0.]), (r, [2., 0., 20.]), (fr, [-58., 0., 0.])],
         Fight::Fists => &[(l, [-6., 0., -18.]), (fl, [-24., 0., 0.]), (r, [-6., 0., 18.]), (fr, [-24., 0., 0.])],
     };
@@ -129,7 +129,9 @@ fn moves(rig: &mut Rig, fight: Fight, heavy: bool) {
             f.keys(t, &[(0., &[]), (0.17, back), (0.3, hit), (0.44, hit), (0.95, &[])]);
         });
     };
-    let ahead = [(ll, [-22., 0., 0.]), (sl, [18., 0., 0.]), (lr, [16., 0., 0.]), (sr, [12., 0., 0.])];
+    // (a robe hides the legs only while they stay under it)
+    let k = if fight == Fight::Staff { 0.35 } else { 1. };
+    let ahead = [(ll, [-22. * k, 0., 0.]), (sl, [18. * k, 0., 0.]), (lr, [16. * k, 0., 0.]), (sr, [12. * k, 0., 0.])];
     let mut go = |name, back: &[(usize, V)], hit: &[(usize, V)]| blow(name, back, &[hit, &ahead].concat());
     match fight {
         Fight::Shoot => {
@@ -154,44 +156,44 @@ fn moves(rig: &mut Rig, fight: Fight, heavy: bool) {
             go(
                 "Attack1",
                 &[(r, [38., 0., 40.]), (CHEST, [0., 34., 0.])],
-                &[(r, [-84., 0., -34.]), (fr, [44., 0., 0.]), (CHEST, [14., -40., 0.]), (HEAD, [0., 30., 0.])],
+                &[(r, [-46., 0., -34.]), (fr, [56., 0., 0.]), (CHEST, [14., -40., 0.]), (HEAD, [0., 30., 0.])],
             );
             go(
                 "Attack2",
                 &[(l, [38., 0., -40.]), (CHEST, [0., -34., 0.])],
-                &[(l, [-84., 0., 34.]), (fl, [44., 0., 0.]), (CHEST, [14., 40., 0.]), (HEAD, [0., -30., 0.])],
+                &[(l, [-46., 0., 34.]), (fl, [56., 0., 0.]), (CHEST, [14., 40., 0.]), (HEAD, [0., -30., 0.])],
             );
             go(
                 "Crit",
                 &[(l, [-130., 0., -20.]), (r, [-130., 0., 20.]), (CHEST, [-20., 0., 0.])],
-                &[(l, [-62., 0., 26.]), (r, [-62., 0., -26.]), (fl, [40., 0., 0.]), (fr, [40., 0., 0.]), (CHEST, [32., 0., 0.])],
+                &[(l, [-34., 0., 26.]), (r, [-34., 0., -26.]), (fl, [54., 0., 0.]), (fr, [54., 0., 0.]), (CHEST, [32., 0., 0.])],
             );
         }
         Fight::Sword => {
             go(
                 "Attack1",
                 &[(r, [-150., 0., 34.]), (fr, [-30., 0., 0.]), (CHEST, [-12., 30., 0.])],
-                &[(r, [-58., 0., -26.]), (fr, [40., 0., 0.]), (CHEST, [26., -34., 0.]), (HEAD, [-12., 24., 0.])],
+                &[(r, [-22., 0., -26.]), (fr, [82., 0., 0.]), (CHEST, [26., -34., 0.]), (HEAD, [-12., 24., 0.])],
             );
             go(
                 "Attack2",
                 &[(r, [-60., 0., -70.]), (fr, [-40., 0., 0.]), (CHEST, [0., -50., 0.])],
-                &[(r, [-70., 0., 48.]), (fr, [42., 0., 0.]), (CHEST, [12., 44., 0.]), (HEAD, [0., -30., 0.])],
+                &[(r, [-30., 0., 48.]), (fr, [82., 0., 0.]), (CHEST, [12., 44., 0.]), (HEAD, [0., -30., 0.])],
             );
             go(
                 "Crit",
                 &[(r, [-170., 0., 10.]), (l, [-150., 0., -10.]), (CHEST, [-24., 0., 0.])],
-                &[(r, [-50., 0., -20.]), (l, [-50., 0., 20.]), (fr, [40., 0., 0.]), (CHEST, [42., 0., 0.]), (HEAD, [-24., 0., 0.])],
+                &[(r, [-12., 0., -20.]), (l, [-30., 0., 20.]), (fr, [82., 0., 0.]), (CHEST, [42., 0., 0.]), (HEAD, [-24., 0., 0.])],
             );
         }
         Fight::Shield => {
             go(
                 "Attack1",
                 &[(r, [-120., 0., 30.]), (fr, [-30., 0., 0.]), (CHEST, [-8., 30., 0.])],
-                &[(r, [-58., 0., -18.]), (fr, [32., 0., 0.]), (CHEST, [22., -30., 0.])],
+                &[(r, [-34., 0., -18.]), (fr, [48., 0., 0.]), (CHEST, [22., -30., 0.])],
             );
             go("Attack2", &[(l, [30., 0., -16.]), (CHEST, [0., -34., 0.])], &[(l, [-46., 0., 10.]), (fl, [30., 0., 0.]), (CHEST, [14., 34., 0.])]);
-            go("Crit", &[(r, [-160., 0., 10.]), (CHEST, [-22., 0., 0.])], &[(r, [-48., 0., -10.]), (fr, [32., 0., 0.]), (CHEST, [38., 0., 0.])]);
+            go("Crit", &[(r, [-160., 0., 10.]), (CHEST, [-22., 0., 0.])], &[(r, [-24., 0., -10.]), (fr, [48., 0., 0.]), (CHEST, [38., 0., 0.])]);
         }
         Fight::Fists => {
             go("Attack1", &[(r, [-150., 0., 24.]), (CHEST, [-10., 28., 0.])], &[(r, [-62., 0., -16.]), (CHEST, [28., -28., 0.])]);
@@ -423,7 +425,7 @@ pub fn champion(class: Class, red: bool) -> Figure {
             c
         }
         Class::Mage => {
-            let c = Cut { fight: Fight::Staff, wide: 22., limb: 7., torso: main, arms: main, hands: SKIN, belt: GOLD, ..base };
+            let c = Cut { fight: Fight::Staff, wide: 22., limb: 7., torso: main, arms: main, hands: SKIN, legs: main, belt: GOLD, ..base };
             body(&mut s, &c);
             robe(&mut s, 25., 6., main, GOLD);
             // a stripe down the front
@@ -509,7 +511,7 @@ pub fn champion(class: Class, red: bool) -> Figure {
             }
             shoulders(&mut s, &c, 22., main, GOLD);
             for (_, k) in SIDES {
-                s.on(HIPS).plate(&[[k * 8., 94., 14.], [k * 27., 94., 4.], [k * 30., 58., 7.], [k * 11., 54., 20.]], [0., 0., 5.], main);
+                s.on(HIPS).plate(&[[k * 6., 96., 20.], [k * 29., 96., 11.], [k * 32., 58., 13.], [k * 9., 54., 25.]], [0., 0., 5.], main);
             }
             // the shield hangs before the left fist: out to the side at rest, ahead when the arm is up
             let [x, y, _] = fist(&c, false);
@@ -618,7 +620,7 @@ pub fn minion(kind: Minion, red: bool) -> Figure {
             c
         }
         Minion::Caster => {
-            let c = Cut { fight: Fight::Staff, wide: 27., limb: 9., torso: main, arms: main, hands: DARK, legs: DARK, boots: DARK, belt: GOLD };
+            let c = Cut { fight: Fight::Staff, wide: 27., limb: 9., torso: main, arms: main, hands: DARK, legs: main, boots: DARK, belt: GOLD };
             body(&mut s, &c);
             robe(&mut s, 33., 8., main, deep);
             // a deep hood with two lights in it

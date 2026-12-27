@@ -1,0 +1,326 @@
+//! What the renderer draws. Two sources make it: `ovr-own`, our own shapes in code, and a pack of files on the user's computer. One file is one [`Model`], [`Terrain`] or [`Index`].
+//!
+//! Everything is in the game's own space: x to the east, y up, z to the north, map units, left-handed; the front of a triangle winds as in
+//! the game's files. Angles in radians. Buffers go to the graphics card as they are, so they are little endian and packed as said here.
+//!
+//! A pack made from the game's files holds Riot's work: it stays on the computer it was made on and is never part of this repository or the app.
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+
+pub mod act;
+pub mod sight;
+mod pose;
+pub mod stage;
+mod timings;
+pub use pose::*;
+pub use timings::*;
+
+/// Goes up with every change to a type here; the converter makes everything anew then.
+pub const VERSION: u32 = 4;
+const MAGIC: [u8; 4] = *b"OVA1";
+
+/// The game's hash of a class, field, bone, submesh or clip name: FNV-1a of the lower case.
+pub fn name_hash(name: &str) -> u32 {
+    name.bytes().fold(0x811c_9dc5, |h, b| (h ^ b.to_ascii_lowercase() as u32).wrapping_mul(0x0100_0193))
+}
+
+pub fn to_bytes<T: Serialize>(x: &T) -> Vec<u8> {
+    let mut b = MAGIC.to_vec();
+    b.extend(VERSION.to_le_bytes());
+    b.extend(postcard::to_allocvec(x).expect("plain data"));
+    b
+}
+pub fn from_bytes<T: DeserializeOwned>(b: &[u8]) -> Result<T, String> {
+    if b.len() < 8 || b[..4] != MAGIC {
+        return Err("not a file of the viewer's cache".into());
+    }
+    let v = u32::from_le_bytes(b[4..8].try_into().unwrap());
+    if v != VERSION {
+        return Err(format!("made by another version ({v}, this is {VERSION}): convert the game's files again"));
+    }
+    postcard::from_bytes(&b[8..]).map_err(|e| e.to_string())
+}
+
+// ------------------------------------------------------------------------------------------------ pictures
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Pixels {
+    /// Block compressed, as in the game's files.
+    Bc1,
+    Bc3,
+    Bc5,
+    Bc7,
+    Rgba8,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Texture {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Pixels,
+    /// Levels from the largest on, one after the other without gaps. Colours are sRGB.
+    pub levels: u32,
+    #[serde(with = "serde_bytes")]
+    pub data: Vec<u8>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Blend {
+    /// No pixel shows what is behind it, but those under `cutoff` are left out.
+    Solid,
+    /// rgb * a + behind * (1 - a). With a `cutoff` it is an edge made soft (leaves): writes depth, needs no sorting. Without: it lies on
+    /// something, writes no depth, and is drawn in the order of the pieces.
+    Alpha,
+    /// Colour already multiplied by alpha.
+    Premultiplied,
+    Add,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Material {
+    /// Number in `textures`; None: white.
+    pub texture: Option<u32>,
+    /// Glow, added unlit.
+    pub glow: Option<u32>,
+    pub blend: Blend,
+    /// Alpha below this is not drawn; 0: everything is.
+    pub cutoff: f32,
+    pub tint: [f32; 4],
+    pub two_sided: bool,
+    /// Not lit: sun and sky do nothing (on the map their light is painted in). Shadows of units may still fall on it.
+    pub unlit: bool,
+    /// Clamp instead of repeat, across and down.
+    pub clamp: [bool; 2],
+    /// The picture moves by this much of itself a second (water).
+    pub scroll: [f32; 2],
+    /// How far it leans with the wind at most, map units (grass, leaves); 0: nothing.
+    pub sway: f32,
+}
+impl Default for Material {
+    fn default() -> Self {
+        Material { texture: None, glow: None, blend: Blend::Solid, cutoff: 0., tint: [1.; 4], two_sided: false, unlit: false, clamp: [false; 2], scroll: [0.; 2], sway: 0. }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ the map
+/// One vertex of the map: 28 bytes.
+/// position f32x3, normal snorm8x4 (w 0), colour unorm8x4, uv f32x2 (halves are too coarse: walls repeat their picture many times).
+///
+/// The map's colour, all of it with the numbers as they are in the picture files (gamma encoded, NOT made linear):
+///   out.rgb = picture.rgb * tint.rgb * colour.rgb        out.a = picture.a * tint.a
+/// Nothing else: the light of the Rift is painted into its pictures (the game's materials all say NO_BAKED_LIGHTING), so the sun and sky of
+/// [`Light`] are for models only. The game's "tint * 2" is already in `tint`. Then what the material's `blend` says, and dimmer where the
+/// viewer's team does not see.
+/// colour.rgb: white, but for the brush, where it is the ground's tint. colour.a is no opacity: it says how much of `Material::sway` this
+/// vertex takes (0 at the root of a blade, 1 at its tip).
+pub const TERRAIN_STRIDE: usize = 28;
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Terrain {
+    /// "16.24.8469498", and which look of the map ("base_srx").
+    pub patch: String,
+    pub look: String,
+    #[serde(with = "serde_bytes")]
+    pub vertices: Vec<u8>,
+    /// u32 each
+    #[serde(with = "serde_bytes")]
+    pub indices: Vec<u8>,
+    pub materials: Vec<Material>,
+    pub textures: Vec<Texture>,
+    /// Sorted so that neighbours can be drawn together; solid ones first.
+    pub pieces: Vec<Piece>,
+    pub light: Light,
+    /// Height of the ground on a grid, to stand things on it.
+    pub ground: Ground,
+    /// Buildings that stand and fall, and things that only decorate (shop keepers): models drawn at a place.
+    pub things: Vec<Thing>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Piece {
+    pub material: u32,
+    /// Baked light, a number in `textures`. The Rift has none: always None, and there is no second uv for it.
+    pub baked: Option<u32>,
+    pub first: u32,
+    pub count: u32,
+    pub low: [f32; 3],
+    pub high: [f32; 3],
+    /// Which states of the map it belongs to: bit 0 the usual one, then the changes that dragons make: 1 infernal, 2 mountain, 3 ocean,
+    /// 4 cloud, 5 hextech, 6 chemtech.
+    pub layers: u8,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Light {
+    pub sun: [f32; 3],
+    /// To where it shines.
+    pub direction: [f32; 3],
+    pub sky: [f32; 3],
+    pub horizon: [f32; 3],
+    pub below: [f32; 3],
+    /// Baked light is multiplied by this.
+    pub baked_scale: f32,
+    pub fog: [f32; 4],
+    /// Heights between which the fog begins and is full.
+    pub fog_from_to: [f32; 2],
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Ground {
+    pub low: [f32; 2],
+    pub cell: f32,
+    pub width: u32,
+    pub height: u32,
+    /// Row by row from the south, west to east.
+    pub heights: Vec<f32>,
+    /// What the square is whose south west corner that place is: 1 a wall that nobody sees through, 2 brush. As many as heights, or none.
+    pub cells: Vec<u8>,
+}
+impl Ground {
+    /// Height at a place, between its four neighbours.
+    pub fn at(&self, x: f32, z: f32) -> f32 {
+        if self.width < 2 || self.height < 2 || self.cell <= 0. {
+            return 0.;
+        }
+        let u = ((x - self.low[0]) / self.cell).clamp(0., self.width as f32 - 1.001);
+        let v = ((z - self.low[1]) / self.cell).clamp(0., self.height as f32 - 1.001);
+        let (i, j) = (u as usize, v as usize);
+        let h = |i: usize, j: usize| self.heights.get(j * self.width as usize + i).copied().unwrap_or(0.);
+        let (a, b) = (u.fract(), v.fract());
+        (h(i, j) * (1. - a) + h(i + 1, j) * a) * (1. - b) + (h(i, j + 1) * (1. - a) + h(i + 1, j + 1) * a) * b
+    }
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Thing {
+    /// File of its model in the cache, without the ending: "unit/sruap_turret_chaos1".
+    pub model: String,
+    /// The game's name of the object: "Turret_T1_C_05_A".
+    pub name: String,
+    pub at: [f32; 3],
+    /// Turn around the upright axis.
+    pub turn: f32,
+    pub scale: f32,
+}
+
+// ------------------------------------------------------------------------------------------------ models
+/// One vertex of a model: 28 bytes.
+/// position f32x3, normal snorm8x4 (w 0), uv f16x2, bones u8x4 (numbers in `Skeleton::bones`), weights unorm8x4.
+pub const MODEL_STRIDE: usize = 28;
+/// Bones a model can have at most.
+pub const MAX_BONES: usize = 256;
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Model {
+    pub patch: String,
+    /// "Jinx" and the skin's number
+    pub name: String,
+    pub skin: u32,
+    #[serde(with = "serde_bytes")]
+    pub vertices: Vec<u8>,
+    /// u16 each
+    #[serde(with = "serde_bytes")]
+    pub indices: Vec<u8>,
+    pub parts: Vec<Part>,
+    pub materials: Vec<Material>,
+    pub textures: Vec<Texture>,
+    pub skeleton: Skeleton,
+    pub clips: Vec<Clip>,
+    pub animations: Vec<Animation>,
+    /// The whole model is drawn this much larger.
+    pub scale: f32,
+    /// How much of its colours shows whatever the light (0-1); champions stand out from the map by it.
+    pub self_light: f32,
+    pub size: Size,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Size {
+    /// Radius of the body on the ground and the height of its head, in map units (`scale` is in both already).
+    pub radius: f32,
+    pub tall: f32,
+    /// The game's own number for the health bar, 100 for most champions. Its lower edge is as many map units above the ground, and from there
+    /// this times [`act::BAR_LIFT`] picture heights higher on the screen, however near the camera is.
+    pub bar_height: f32,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Part {
+    pub name: String,
+    pub material: u32,
+    pub first: u32,
+    pub count: u32,
+    /// Hidden until a clip shows it.
+    pub hidden: bool,
+}
+
+/// Which model belongs to what a replay names. Names are in lower case, models without the ending: "champion/jinx_0", "unit/sru_blue".
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Index {
+    pub patch: String,
+    /// (the game's name of a unit, model), by name; "turret_3" is skin 3. Also the kinds of ovr-format that have no name with them:
+    /// "melee_blue", "siege_red", "wardcontrol", "baron".
+    pub units: Vec<(String, String)>,
+    /// (Data Dragon's id of a champion, skin, model), by name and skin
+    pub champions: Vec<(String, u32, String)>,
+}
+impl Index {
+    pub fn unit(&self, name: &str) -> Option<&str> {
+        let n = name.to_lowercase();
+        self.units.binary_search_by(|u| u.0.as_str().cmp(&n)).ok().map(|i| self.units[i].1.as_str())
+    }
+    /// The base skin if that one is not there.
+    pub fn champion(&self, id: &str, skin: u32) -> Option<&str> {
+        let n = id.to_lowercase();
+        let of = |s: u32| self.champions.iter().find(|c| c.0 == n && c.1 == s).map(|c| c.2.as_str());
+        of(skin).or_else(|| of(0))
+    }
+}
+
+/// A name in the animation graph of the game: "Run", "Attack1", "Spell2"; what plays when it is asked for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Clip {
+    /// [`name_hash`] of its name; the files have only this.
+    pub id: u32,
+    /// Where it is one of the names the converter knows.
+    pub name: Option<String>,
+    pub play: Play,
+    pub loops: bool,
+    /// Parts shown and hidden while it plays: (from, to in seconds, part, shown). `to` is f32::MAX if it stays so as long as the clip does.
+    pub parts: Vec<(f32, f32, u32, bool)>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Play {
+    /// `mask`: weight per bone 0-1, for clips that move only a part of the body; empty: all of it.
+    One { animation: u32, mask: Vec<f32> },
+    /// One after the other; the last one stays or loops.
+    Sequence(Vec<u32>),
+    /// One of these, with these weights.
+    Choice(Vec<(u32, f32)>),
+    /// By a value of the game, smallest first: (clip, number). `steps`: the last one whose number is not above the value (the first if all are);
+    /// else the nearest, or the two around it mixed. `what` as the game calls it: "MoveSpeed" (units a second), "LogicDriverBool AhriR" (0 or 1:
+    /// is that spell on), "Facing", "TurnAngle" (degrees), "EnemyDistance"; a hash where nobody knows the name. Whoever does not know the value
+    /// takes 0, or for "EnemyDistance" (camps sleep when nobody is near) a large one.
+    ByValue { what: String, steps: bool, clips: Vec<(u32, f32)> },
+    /// All at once, on different parts of the body.
+    Together(Vec<u32>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn there_and_back() {
+        let m = Model { name: "Test".into(), vertices: vec![1, 2, 3], scale: 1.5, ..Default::default() };
+        let b = to_bytes(&m);
+        assert_eq!(from_bytes::<Model>(&b).unwrap(), m);
+        assert!(from_bytes::<Model>(&b[..6]).is_err() && from_bytes::<Model>(b"nonsense, really").is_err());
+        let mut other = b.clone();
+        other[4] ^= 1;
+        assert!(from_bytes::<Model>(&other).unwrap_err().contains("version"));
+    }
+    #[test]
+    fn names_as_the_game_hashes_them() {
+        assert_eq!(name_hash("SkinCharacterDataProperties"), 0x9b67_e9f6);
+        assert_eq!(name_hash("Run"), name_hash("RUN"));
+    }
+    #[test]
+    fn models_by_name() {
+        let two = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let i = Index { patch: String::new(), units: vec![two("a", "unit/a"), two("sru_blue", "unit/b")], champions: vec![("test".into(), 0, "champion/test_0".into())] };
+        assert_eq!((i.unit("SRU_Blue"), i.unit("x"), i.champion("Test", 7), i.champion("Other", 0)), (Some("unit/b"), None, Some("champion/test_0"), None));
+    }
+    #[test]
+    fn stands_on_the_ground() {
+        let g = Ground { low: [0., 0.], cell: 10., width: 2, height: 2, heights: vec![0., 10., 20., 30.], cells: vec![] };
+        assert!((g.at(5., 5.) - 15.).abs() < 0.01 && (g.at(0., 0.)).abs() < 0.01);
+        assert!(g.at(-100., 1e6) <= 30. && Ground::default().at(1., 2.) == 0.);
+    }
+}

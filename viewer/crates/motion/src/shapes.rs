@@ -1,0 +1,79 @@
+//! What lies between the bodies: the spells, and the shots of attacks, minions and turrets.
+use crate::clips::Clips;
+use crate::spells::{colour as tone, spells, CHEST};
+use crate::{far, unit, Options};
+use ovr_player::format::{BuildingKind, Ms, Team, UnitKind};
+use ovr_player::{Replay, Swing};
+use ovr_scene::stage::{Drawn, Shape, Stage};
+
+/// Height of the top of a turret.
+const TOP: f64 = 420.;
+/// No shot flies longer, in milliseconds.
+const LONGEST: Ms = 2500;
+
+/// Of an attack.
+fn colour(team: Team) -> [f32; 4] {
+    let [r, g, b] = tone(team, 9);
+    [r, g, b, 0.9]
+}
+struct Flight {
+    from: [f64; 2],
+    to: [f64; 2],
+    /// Heights over the ground.
+    up: (f64, f64),
+    /// How far it has come, 0-1.
+    k: f64,
+    radius: f32,
+    colour: [f32; 4],
+}
+fn bolt(o: &Options, f: Flight, s: &mut Stage) {
+    let long = far(f.from, f.to).max(1.);
+    let at = |k: f64| {
+        let p: [f64; 2] = std::array::from_fn(|i| f.from[i] + k * (f.to[i] - f.from[i]));
+        let ground = (o.ground)(p[0] as f32, p[1] as f32);
+        [p[0] as f32, ground + (f.up.0 + k * (f.up.1 - f.up.0)) as f32, p[1] as f32]
+    };
+    let tail = (f.k - 6. * f.radius as f64 / long).max(0.);
+    s.shapes.push(Drawn { shape: Shape::Bolt { at: at(f.k), tail: at(tail), radius: f.radius }, colour: f.colour, glows: true });
+}
+
+pub fn shapes(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
+    let ms = t.max(0.) as Ms;
+    // only what flies from or to somebody in the picture
+    let shown: std::collections::HashSet<u32> = s.actors.iter().map(|a| a.id).collect();
+    let side = |h: u8| if h < 5 { Team::Blue } else { Team::Red };
+    spells(r, t, o, &|h| shown.contains(&(h as u32)), s);
+    for h in 0..10u8 {
+        let Some(b) = r.champion_body(h, t).filter(|_| shown.contains(&(h as u32))) else { continue };
+        for a in &b.c.attacks {
+            let (Some(f), Some(hit), Some(u)) = (a.fired, a.hit, a.target) else { continue };
+            if f <= ms && ms < hit {
+                if let (Some(from), Some(to)) = (r.place_of(h as u32, f as f64), r.place_of(u, t)) {
+                    let k = (t - f as f64) / (hit - f) as f64;
+                    bolt(o, Flight { from, to, up: (CHEST, CHEST), k, radius: 12., colour: colour(side(h)) }, s);
+                }
+            }
+        }
+    }
+    let mut shot = |k: &Clips, swings: &[Swing], from: &dyn Fn(f64) -> [f64; 2], up: f64, radius: f32, team: Team| {
+        // (one can be on its way while the arm goes up for the next: every one that has yet to hit, by itself)
+        let key = |x: &Swing| x.hit.or(x.start).unwrap_or(0);
+        let ahead = swings[swings.partition_point(|x| key(x) <= ms)..].iter().take_while(|x| key(x) < ms + LONGEST);
+        for one in ahead.filter(|x| x.hit.is_some()) {
+            let Some(x) = unit::swing(r, k, std::slice::from_ref(one), key(one) as f64, from).filter(|x| x.landed && x.went <= t) else { continue };
+            if let Some(to) = r.place_of(x.target, t) {
+                bolt(o, Flight { from: from(x.went), to, up: (up, CHEST), k: (t - x.went) / (x.hit as f64 - x.went).max(1.), radius, colour: colour(team) }, s);
+            }
+        }
+    };
+    for b in r.unit_bodies(t).filter(|b| shown.contains(&b.u.id) && !b.swings().is_empty()) {
+        // (few monsters shoot, and those that do have a speed for it)
+        let radius = if b.u.kind == UnitKind::Siege { 18. } else { 10. };
+        let k = Clips { t: o.timings.of(&unit::name(b.u)), ..Default::default() };
+        shot(&k, b.swings(), &|t| b.at(t), CHEST / 2., radius, b.u.team);
+    }
+    let turret = Clips { t: o.timings.of("turret"), ..Default::default() };
+    for (i, b) in r.tables().map_or(&[][..], |t| &t.buildings).iter().enumerate().filter(|b| b.1.kind != BuildingKind::Crystal) {
+        shot(&turret, r.building_swings(i), &|_| b.at.map(f64::from), TOP, 24., b.team);
+    }
+}

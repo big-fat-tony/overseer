@@ -1,0 +1,247 @@
+//! The container: a head, then sections that can be read one by one while the rest is still on its way.
+use crate::types::*;
+use serde::{de::DeserializeOwned, Serialize};
+use std::{format, string::String, vec::Vec};
+
+pub const MAGIC: [u8; 4] = *b"OVRP";
+pub const VERSION: u16 = 3;
+const HEAD: usize = 6;
+const SECTION_HEAD: usize = 10;
+/// No section of a real game comes near this; a broken length must not eat the memory.
+const MOST: usize = 64 << 20;
+const META: u8 = 1;
+const TABLES: u8 = 2;
+const SEGMENT: u8 = 3;
+const COACH: u8 = 4;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Section { Meta(Meta), Tables(Tables), Segment(Segment), Coach(Coach) }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error { NotAReplay, Version(u16), Broken(String) }
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Error::NotAReplay => write!(f, "this is not a replay viewer file"),
+            Error::Version(v) => write!(f, "this file has format version {v}, this viewer reads version {VERSION}: export the game again or update the viewer"),
+            Error::Broken(w) => write!(f, "the file is broken: {w}"),
+        }
+    }
+}
+impl std::error::Error for Error {}
+
+fn section(out: &mut Vec<u8>, kind: u8, v: &impl Serialize) {
+    let plain = postcard::to_allocvec(v).expect("plain data always serializes");
+    let packed = miniz_oxide::deflate::compress_to_vec(&plain, 9);
+    out.extend([kind, 0]);
+    out.extend((packed.len() as u32).to_le_bytes());
+    out.extend((plain.len() as u32).to_le_bytes());
+    out.extend(packed);
+}
+/// `segments` by time.
+pub fn write(meta: &Meta, tables: &Tables, coach: Option<&Coach>, segments: &[Segment]) -> Vec<u8> {
+    let mut v = MAGIC.to_vec();
+    v.extend(VERSION.to_le_bytes());
+    section(&mut v, META, meta);
+    section(&mut v, TABLES, tables);
+    if let Some(c) = coach {
+        section(&mut v, COACH, c);
+    }
+    for s in segments {
+        section(&mut v, SEGMENT, s);
+    }
+    v
+}
+
+/// Takes the file in pieces of any size and gives out sections as they are complete.
+#[derive(Default)]
+pub struct Reader { buf: Vec<u8>, at: usize, started: bool }
+impl Reader {
+    pub fn push(&mut self, b: &[u8]) {
+        if self.at > 0 {
+            self.buf.drain(..self.at);
+            self.at = 0;
+        }
+        self.buf.extend_from_slice(b);
+    }
+    /// The next whole section; None: more bytes are needed.
+    #[allow(clippy::should_implement_trait)]
+    pub fn next(&mut self) -> Result<Option<Section>, Error> {
+        if !self.started {
+            let b = &self.buf[self.at..];
+            let n = b.len().min(4);
+            if b[..n] != MAGIC[..n] {
+                return Err(Error::NotAReplay);
+            }
+            if b.len() < HEAD {
+                return Ok(None);
+            }
+            let v = u16::from_le_bytes([b[4], b[5]]);
+            if v != VERSION {
+                return Err(Error::Version(v));
+            }
+            self.at += HEAD;
+            self.started = true;
+        }
+        loop {
+            let b = &self.buf[self.at..];
+            if b.len() < SECTION_HEAD {
+                return Ok(None);
+            }
+            let size = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as usize;
+            let (kind, packed, plain) = (b[0], size(2), size(6));
+            if packed > MOST || plain > MOST {
+                return Err(Error::Broken(format!("section {kind} says it is {plain} bytes long")));
+            }
+            let Some(d) = b.get(SECTION_HEAD..SECTION_HEAD + packed) else { return Ok(None) };
+            let s = match kind {
+                META => Some(Section::Meta(open(kind, d, plain)?)),
+                TABLES => Some(Section::Tables(open(kind, d, plain)?)),
+                SEGMENT => Some(Section::Segment(open(kind, d, plain)?)),
+                COACH => Some(Section::Coach(open(kind, d, plain)?)),
+                _ => None,
+            };
+            self.at += SECTION_HEAD + packed;
+            if s.is_some() {
+                return Ok(s);
+            }
+        }
+    }
+    /// Bytes that wait for the rest of their section: more than 0 at the end means the file was cut off.
+    pub fn rest(&self) -> usize {
+        self.buf.len() - self.at
+    }
+}
+fn open<T: DeserializeOwned>(kind: u8, d: &[u8], plain: usize) -> Result<T, Error> {
+    let p = miniz_oxide::inflate::decompress_to_vec_with_limit(d, plain).map_err(|e| Error::Broken(format!("section {kind} does not unpack: {e}")))?;
+    if p.len() != plain {
+        return Err(Error::Broken(format!("section {kind} has {} bytes, not {plain}", p.len())));
+    }
+    postcard::from_bytes(&p).map_err(|e| Error::Broken(format!("section {kind} does not read: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Marks, Places, Steps};
+
+    fn game() -> (Meta, Tables, Coach, Vec<Segment>) {
+        let meta = Meta {
+            game: "1".into(),
+            patch: "16.24".into(),
+            end: 60_000,
+            pov: Some(3),
+            winner: Some(Team::Red),
+            players: vec![Player {
+                champion: "MonkeyKing".into(),
+                name: "Wukong".into(),
+                summoner: None,
+                spells: vec!["MonkeyKingDoubleAttack.png".into()],
+                skin: Some(4),
+            }],
+            missing: vec![Missing { what: "wards".into(), why: "é".into() }],
+            ..Default::default()
+        };
+        let tables = Tables {
+            players: vec![PlayerTable {
+                level: Steps::new([(0, 1), (90, 2)]),
+                items: vec![(3, 6, Some(3340), 1), (9, 6, None, 0)],
+                dead: vec![(5, None)],
+                ..Default::default()
+            }],
+            events: vec![Event { t: 5, at: Some([-1, 9]), what: What::Kill { victim: 0, killer: None, assists: vec![7, 8] } }],
+            ..Default::default()
+        };
+        let coach = Coach {
+            moments: vec![Moment { t: 1, t1: 2, name: "a".into(), detail: "b".into(), ask: Some("c".into()), mark: Mark::Unsure, tool: "ideas".into() }],
+            plan: vec![],
+            draws: vec![Draw { t: 1, t1: 2, shape: Shape::Line { from: [1, 2], to: [3, 4], half: 45 }, tone: Tone::Go, text: String::new() }],
+        };
+        let seg = |t0| Segment {
+            t0,
+            champions: vec![Champion { places: Places::new(&[[1, 2], [3, 4]]), jumps: vec![1], ..Default::default() }],
+            units: vec![Unit {
+                id: 0x4000_0200,
+                kind: UnitKind::Siege,
+                team: Team::Blue,
+                name: None,
+                owner: None,
+                born: 4,
+                gone: None,
+                killer: Some(3),
+                legs: vec![Leg { t: 4, speed: 350, path: vec![[0, 0], [9, 9]], dash: false }],
+                walked: 0,
+                strikes: Marks::new([(9, 3), (9, 3)]),
+                starts: Marks::new([(8, 3)]),
+                slots: vec![65],
+                windups: vec![534],
+                hp: Steps::new([(4, 835)]),
+                hp_max: Steps::new([(4, 835)]),
+                seen: [vec![], vec![(4, 9)]],
+            }],
+            ..Default::default()
+        };
+        (meta, tables, coach, vec![seg(0), seg(30_000)])
+    }
+    fn all(r: &mut Reader, out: &mut Vec<Section>) {
+        while let Some(s) = r.next().unwrap() {
+            out.push(s)
+        }
+    }
+
+    #[test]
+    fn comes_back_whole_and_in_any_pieces() {
+        let (m, t, c, s) = game();
+        let b = write(&m, &t, Some(&c), &s);
+        let want = vec![Section::Meta(m), Section::Tables(t), Section::Coach(c), Section::Segment(s[0].clone()), Section::Segment(s[1].clone())];
+        for n in [1, 7, 1000, b.len()] {
+            let (mut r, mut got) = (Reader::default(), vec![]);
+            for p in b.chunks(n) {
+                r.push(p);
+                all(&mut r, &mut got);
+            }
+            assert_eq!(got, want, "in pieces of {n}");
+            assert_eq!(r.rest(), 0);
+        }
+    }
+    #[test]
+    fn skips_kinds_it_does_not_know() {
+        let (m, t, _, s) = game();
+        let mut b = write(&m, &t, None, &[]);
+        section(&mut b, 200, &"from the future");
+        section(&mut b, SEGMENT, &s[0]);
+        let (mut r, mut got) = (Reader::default(), vec![]);
+        r.push(&b);
+        all(&mut r, &mut got);
+        assert_eq!(got.len(), 3);
+    }
+    #[test]
+    fn says_what_is_wrong() {
+        let (m, t, c, s) = game();
+        let good = write(&m, &t, Some(&c), &s);
+        let first = |b: &[u8]| {
+            let mut r = Reader::default();
+            r.push(b);
+            r.next()
+        };
+        assert_eq!(first(b"RIOT...."), Err(Error::NotAReplay));
+        let mut b = good.clone();
+        b[4] = 99;
+        assert_eq!(first(&b), Err(Error::Version(99)));
+        let mut b = good.clone();
+        b[HEAD + 5] = 0xff;
+        assert!(matches!(first(&b), Err(Error::Broken(_))));
+        // any single broken byte: an error or other content, never a crash
+        for i in 0..good.len() {
+            let mut b = good.clone();
+            b[i] ^= 0x55;
+            let mut r = Reader::default();
+            r.push(&b);
+            while let Ok(Some(_)) = r.next() {}
+        }
+        let mut r = Reader::default();
+        r.push(&good[..good.len() - 1]);
+        while r.next().unwrap().is_some() {}
+        assert!(r.rest() > 0);
+    }
+}

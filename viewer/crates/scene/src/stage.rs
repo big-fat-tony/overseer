@@ -1,0 +1,80 @@
+//! One picture: who stands where doing what, and what lies between them. Made anew for every frame from the time alone, so that a jump to a
+//! moment shows exactly what playing up to it would show.
+//!
+//! Places are map units x, z (north) and the height y; see the top of the crate.
+
+/// A clip that plays. Names instead of numbers, because who decides does not know the model.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Act {
+    /// [`crate::name_hash`] of the clips to try, best first; the model's own first idle or rest pose if it has none of them.
+    pub clips: Vec<u32>,
+    /// Seconds since it began, with `speed` already in it.
+    pub t: f32,
+    /// Seconds the clip is to last, stretched or squeezed; None: its own length.
+    pub last: Option<f32>,
+    pub loops: bool,
+}
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Actor {
+    /// The same one in every frame: 0-9 the champions, else the unit's id.
+    pub id: u32,
+    /// Its model's file in the cache without the ending: "champion/jinx_4", "unit/sru_blue".
+    pub model: String,
+    /// x, y, z. None for y: on the ground.
+    pub at: [f32; 2],
+    pub height: Option<f32>,
+    /// Around the upright axis: 0 looks north (+z), a quarter turn looks east (+x).
+    pub turn: f32,
+    pub scale: f32,
+    pub now: Act,
+    /// What it did before, and how much of `now` has taken over (0-1).
+    pub before: Option<(Act, f32)>,
+    /// 0-1; under 1 also for one that fades away.
+    pub alpha: f32,
+    /// Multiplied into its colours.
+    pub tint: [f32; 3],
+    /// Edge glow (the one followed, or under the pointer).
+    pub outline: Option<[f32; 3]>,
+    /// Parts shown or hidden whatever the clip says, by [`crate::name_hash`] of their names.
+    pub parts: Vec<(u32, bool)>,
+    /// Map units a second, for models that run differently when fast; None: not known, an ordinary speed is taken.
+    pub speed: Option<f32>,
+}
+/// Plain shapes: stand-ins for effects, and what the coach draws.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape {
+    /// Lies on the ground. `inner`: 0 a full disc, 1 only the edge. `angle`: half the opening of a cone looking along `turn`; PI: all around.
+    Disc { at: [f32; 2], radius: f32, inner: f32, turn: f32, angle: f32 },
+    /// Lies on the ground from a to b.
+    Band { from: [f32; 2], to: [f32; 2], half: f32 },
+    /// A flying thing with a tail behind it.
+    Bolt { at: [f32; 3], tail: [f32; 3], radius: f32 },
+    /// From one place to another in the air (tower shots, tethers).
+    Beam { from: [f32; 3], to: [f32; 3], radius: f32 },
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drawn {
+    pub shape: Shape,
+    /// With alpha.
+    pub colour: [f32; 4],
+    pub glows: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Eye {
+    /// What it looks at: x, y, z.
+    pub at: [f32; 3],
+    /// Down from the horizon, and around (0: from the south to the north).
+    pub pitch: f32,
+    pub yaw: f32,
+    pub distance: f32,
+    /// Of the height of the picture.
+    pub fov: f32,
+}
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Stage {
+    pub seconds: f32,
+    pub actors: Vec<Actor>,
+    pub shapes: Vec<Drawn>,
+    /// State of the map: 0 the usual one, else the dragon's (bit of `Piece::layers`).
+    pub layer: u8,
+}

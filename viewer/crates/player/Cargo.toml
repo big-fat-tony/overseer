@@ -1,0 +1,9 @@
+[package]
+name = "ovr-player"
+description = "What is true at any moment of a replay, and the clock and camera that go with it. Knows nothing of a browser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ovr-format = { workspace = true }

@@ -1,0 +1,6 @@
+[package]
+name = "ovr-map"
+description = "Summoner's Rift as shapes: walls, brush, water"
+version.workspace = true
+edition.workspace = true
+license.workspace = true

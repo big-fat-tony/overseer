@@ -1,0 +1,10 @@
+[package]
+name = "ovr-build"
+description = "Builds the viewer for web pages: web/pkg/ovr_web.js and .wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+wasm-bindgen-cli-support = "0.2.131"

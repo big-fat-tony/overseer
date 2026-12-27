@@ -1,0 +1,10 @@
+[package]
+name = "ovr-own"
+description = "The viewer's own models and map, made by code: nothing in it comes from the game's files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ovr-scene = { workspace = true }
+ovr-map = { workspace = true }

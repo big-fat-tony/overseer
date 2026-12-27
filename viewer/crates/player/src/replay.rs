@@ -1,0 +1,485 @@
+//! The game in memory, filled as the file arrives, and questions about a moment.
+use crate::now::*;
+use crate::body::{swings, Swing};
+use ovr_format::*;
+use std::collections::{BTreeMap, HashMap};
+
+pub(crate) type Rows = Vec<(Ms, i32)>;
+/// The value that holds at `t`; None before the first.
+pub(crate) fn held(v: &[(Ms, i32)], t: Ms) -> Option<i32> {
+    v.partition_point(|r| r.0 <= t).checked_sub(1).map(|i| v[i].1)
+}
+fn during(v: &[(Ms, Ms)], t: Ms) -> bool {
+    v.iter().any(|s| s.0 <= t && t < s.1)
+}
+
+/// A segment with its rows unpacked.
+pub(crate) struct Part {
+    pub s: Segment,
+    pub champions: Vec<ChampionRows>,
+    units: Vec<[Rows; 2]>,
+    pub bodies: Vec<UnitRows>,
+    /// Where a unit is in `units`.
+    pub unit: HashMap<Who, usize>,
+}
+pub(crate) struct UnitRows {
+    pub strikes: Vec<(Ms, Who)>,
+    pub swings: Vec<Swing>,
+    /// Units walked until the start of each leg.
+    pub walked: Vec<f64>,
+}
+pub(crate) struct ChampionRows {
+    pub places: Vec<Point>,
+    /// Units walked until each place.
+    pub walked: Vec<f64>,
+    pub look: Rows,
+    pub attack_speed: Rows,
+    hp: Rows,
+    hp_max: Rows,
+    mana: Rows,
+    mana_max: Rows,
+    shield: Rows,
+}
+pub(crate) struct TableRows {
+    pub t: Tables,
+    pub strikes: Vec<Vec<(Ms, Who)>>,
+    pub swings: Vec<Vec<Swing>>,
+    level: Vec<Rows>,
+    gold: Vec<Rows>,
+    hp: Vec<Rows>,
+}
+
+impl ChampionRows {
+    fn of(c: &Champion) -> ChampionRows {
+        let places = c.places.rows();
+        let mut sum = c.walked as f64;
+        let walked = (0..places.len()).map(|i| {
+            if i > 0 && !c.jumps.contains(&(i as u16)) {
+                sum += far(places[i - 1], places[i]);
+            }
+            sum
+        });
+        ChampionRows {
+            walked: walked.collect(),
+            look: c.look.rows(),
+            attack_speed: c.attack_speed.rows(),
+            hp: c.hp.rows(),
+            hp_max: c.hp_max.rows(),
+            mana: c.mana.rows(),
+            mana_max: c.mana_max.rows(),
+            shield: c.shield.rows(),
+            places,
+        }
+    }
+}
+impl UnitRows {
+    fn of(u: &Unit) -> UnitRows {
+        let mut sum = u.walked as f64;
+        let walked = u.legs.iter().enumerate().map(|(i, l)| {
+            let before = sum;
+            if let Some(n) = u.legs.get(i + 1).filter(|_| !l.dash) {
+                sum += on_foot(l, n.t as f64);
+            }
+            before
+        });
+        let strikes = u.strikes.rows();
+        UnitRows { walked: walked.collect(), swings: swings(&u.starts.rows(), &u.slots, &u.windups, &strikes), strikes }
+    }
+}
+/// Units walked on a leg until `t`.
+pub(crate) fn on_foot(l: &Leg, t: f64) -> f64 {
+    (l.speed as f64 * (t - l.t as f64).max(0.) / 1000.).min(l.path.windows(2).map(|w| far(w[0], w[1])).sum())
+}
+pub(crate) fn far(a: Point, b: Point) -> f64 {
+    (b[0] as f64 - a[0] as f64).hypot(b[1] as f64 - a[1] as f64)
+}
+
+#[derive(Default)]
+pub struct Replay {
+    reader: Reader,
+    meta: Option<Meta>,
+    pub(crate) tables: Option<TableRows>,
+    coach: Coach,
+    parts: BTreeMap<u32, Part>,
+}
+impl Replay {
+    /// More bytes of the file. After an error the file is of no use.
+    pub fn push(&mut self, b: &[u8]) -> Result<(), Error> {
+        self.reader.push(b);
+        while let Some(s) = self.reader.next()? {
+            match s {
+                Section::Meta(m) => self.meta = Some(m),
+                Section::Tables(t) => {
+                    self.tables = Some(TableRows {
+                        level: t.players.iter().map(|p| p.level.rows()).collect(),
+                        gold: t.players.iter().map(|p| p.gold.rows()).collect(),
+                        hp: t.buildings.iter().map(|b| b.hp.rows()).collect(),
+                        strikes: t.buildings.iter().map(|b| b.strikes.rows()).collect(),
+                        swings: t.buildings.iter().map(|b| swings(&b.starts.rows(), &[], &b.windups, &b.strikes.rows())).collect(),
+                        t,
+                    })
+                }
+                Section::Coach(c) => self.coach = c,
+                Section::Segment(s) => {
+                    let champions = s.champions.iter().map(ChampionRows::of).collect();
+                    let units = s.units.iter().map(|u| [u.hp.rows(), u.hp_max.rows()]).collect();
+                    let bodies = s.units.iter().map(UnitRows::of).collect();
+                    let unit = s.units.iter().enumerate().map(|(i, u)| (u.id, i)).collect();
+                    self.parts.insert(s.t0 / SEGMENT_MS, Part { s, champions, units, bodies, unit });
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Call when the last byte is in: a file that stops in the middle of a section was cut off.
+    pub fn finish(&self) -> Result<(), Error> {
+        if self.reader.rest() > 0 || self.meta.is_none() || self.tables.is_none() || self.loaded() < self.end() {
+            return Err(Error::Broken("it stops before the end of the game; the rest of the file is missing".into()));
+        }
+        Ok(())
+    }
+    pub fn meta(&self) -> Option<&Meta> {
+        self.meta.as_ref()
+    }
+    /// Whether the decoder could not read this table (or a part of it).
+    pub fn lacks(&self, table: &str) -> bool {
+        self.meta.as_ref().is_some_and(|m| m.missing.iter().any(|x| x.what.split(':').next() == Some(table)))
+    }
+    pub fn tables(&self) -> Option<&Tables> {
+        self.tables.as_ref().map(|t| &t.t)
+    }
+    pub fn coach(&self) -> &Coach {
+        &self.coach
+    }
+    pub fn end(&self) -> Ms {
+        self.meta.as_ref().map_or(0, |m| m.end)
+    }
+    /// Up to here everything has arrived without a gap.
+    pub fn loaded(&self) -> Ms {
+        let n = self.parts.keys().enumerate().take_while(|(i, k)| *i as u32 == **k).count() as Ms;
+        (n * SEGMENT_MS).min(self.end())
+    }
+    /// The segment of that time; the very end belongs to the last one.
+    pub(crate) fn part(&self, t: Ms) -> Option<&Part> {
+        let last = self.end().saturating_sub(1) / SEGMENT_MS;
+        self.parts.get(&(t / SEGMENT_MS).min(last))
+    }
+
+    /// The ten champions; empty where the game is not loaded. One whose place is not known is left out. `t` in milliseconds, with fractions.
+    pub fn champions(&self, t: f64) -> Vec<ChampionNow<'_>> {
+        let ms = t.max(0.) as Ms;
+        let Some(p) = self.part(ms) else { return vec![] };
+        (0..p.champions.len())
+            .filter_map(|h| {
+                let (c, r) = (&p.s.champions[h], &p.champions[h]);
+                let (mut at, mut unsure) = place(c, &r.places, t - p.s.t0 as f64)?;
+                let death = self.tables.as_ref().and_then(|x| x.t.players.get(h)?.dead.iter().rev().find(|d| d.0 <= ms)).filter(|d| d.1.is_none_or(|b| b > ms));
+                // a body stays where it fell; the replay's walking orders may go on
+                if let Some(d) = death {
+                    let fell = d.0 + self.meta().and_then(|m| m.players.get(h)).map_or(0, |p| crate::walks_on(&p.champion));
+                    let there = || {
+                        let q = self.part(fell).filter(|_| fell < ms)?;
+                        place(q.s.champions.get(h)?, &q.champions.get(h)?.places, (fell - q.s.t0) as f64)
+                    };
+                    (at, unsure) = there().unwrap_or((at, unsure));
+                }
+                Some(ChampionNow {
+                    player: h as u8,
+                    at,
+                    unsure,
+                    hp: held(&r.hp, ms),
+                    hp_max: held(&r.hp_max, ms),
+                    mana: held(&r.mana, ms),
+                    mana_max: held(&r.mana_max, ms),
+                    shield: held(&r.shield, ms),
+                    level: self.level(h, ms),
+                    dead: death.is_some(),
+                    back: death.and_then(|d| d.1),
+                    seen_by_enemy: during(&c.seen, ms),
+                    control: c.control.iter().filter(|x| x.0 <= ms && ms < x.1).map(|x| x.2.as_str()).collect(),
+                    recall: c.recall.iter().find(|x| x.0 <= ms && ms < x.1).map(|x| (crate::recalled(x, t), x.3)),
+                })
+            })
+            .collect()
+    }
+    fn level(&self, h: usize, t: Ms) -> Option<i32> {
+        held(self.tables.as_ref()?.level.get(h)?, t)
+    }
+    pub fn units(&self, t: f64) -> impl Iterator<Item = UnitNow<'_>> {
+        let ms = t.max(0.) as Ms;
+        self.part(ms).into_iter().flat_map(move |p| {
+            p.s.units.iter().zip(&p.units).filter(move |(u, _)| u.born <= ms && u.gone.is_none_or(|g| ms < g)).map(move |(u, r)| UnitNow {
+                unit: u,
+                at: on_legs(&u.legs, t),
+                hp: held(&r[0], ms),
+                hp_max: held(&r[1], ms),
+                seen: [u.team == Team::Blue || during(&u.seen[0], ms), u.team == Team::Red || during(&u.seen[1], ms)],
+            })
+        })
+    }
+    pub fn shots(&self, t: f64) -> impl Iterator<Item = ShotNow<'_>> {
+        let ms = t.max(0.) as Ms;
+        self.part(ms).into_iter().flat_map(move |p| p.s.projectiles.iter().filter_map(move |s| Some(ShotNow { shot: s, at: fly(s, t)? })))
+    }
+    /// Casts of the last `back` milliseconds (at most 3 s).
+    pub fn casts(&self, t: f64, back: Ms) -> impl Iterator<Item = &Cast> {
+        let ms = t.max(0.) as Ms;
+        self.part(ms).into_iter().flat_map(move |p| p.s.casts.iter().filter(move |c| c.t <= ms && ms < c.t + back))
+    }
+    pub fn pings(&self, t: f64, back: Ms) -> impl Iterator<Item = &Ping> {
+        let ms = t.max(0.) as Ms;
+        self.part(ms).into_iter().flat_map(move |p| p.s.pings.iter().filter(move |c| c.t <= ms && ms < c.t + back))
+    }
+    pub fn buildings(&self, t: Ms) -> impl Iterator<Item = BuildingNow<'_>> {
+        self.tables.iter().flat_map(move |x| {
+            x.t.buildings.iter().zip(&x.hp).map(move |(b, hp)| BuildingNow {
+                building: b,
+                standing: b.standing.iter().rev().find(|s| s.0 <= t).is_none_or(|s| s.1),
+                hp: held(hp, t),
+                target: b.target.partition_point(|x| x.0 <= t).checked_sub(1).and_then(|i| b.target[i].1),
+            })
+        })
+    }
+    pub fn score(&self, h: u8, t: Ms) -> Score {
+        let Some(x) = &self.tables else { return Score::default() };
+        let Some(p) = x.t.players.get(h as usize) else { return Score::default() };
+        let mut s = Score { gold: held(&x.gold[h as usize], t), level: self.level(h as usize, t), ..Default::default() };
+        for e in x.t.events.iter().take_while(|e| e.t <= t) {
+            if let What::Kill { victim, killer, assists } = &e.what {
+                s.kills += (*killer == Some(h)) as u32;
+                s.deaths += (*victim == h) as u32;
+                s.assists += assists.contains(&h) as u32;
+            }
+        }
+        let camps: u32 = p.monsters.iter().take_while(|m| m.0 <= t).map(|m| m.1 as u32).sum();
+        s.cs = p.minions.partition_point(|m| *m <= t) as u32 + camps / 100;
+        for (_, slot, item, _) in p.items.iter().take_while(|i| i.0 <= t) {
+            if let Some(i) = s.items.get_mut(*slot as usize) {
+                *i = *item;
+            }
+        }
+        for (_, slot, at) in p.cooldowns.iter().take_while(|c| c.0 <= t) {
+            if let Some(r) = s.ready_at.get_mut(*slot as usize) {
+                *r = Some(*at);
+            }
+        }
+        s
+    }
+    pub fn item_name(&self, id: u32) -> Option<&str> {
+        self.tables.as_ref()?.t.items.iter().find(|i| i.0 == id).map(|i| i.1.as_str())
+    }
+    /// What the coach says to do now.
+    pub fn advice(&self, t: Ms) -> Option<&Advice> {
+        self.coach.plan.iter().find(|a| a.t <= t && t < a.t1)
+    }
+    pub fn draws(&self, t: Ms) -> impl Iterator<Item = &Draw> {
+        self.coach.draws.iter().filter(move |d| d.t <= t && t < d.t1)
+    }
+}
+
+/// `t` from the start of the segment. Straight between two steps; a jump happens at its step.
+pub(crate) fn place(c: &Champion, p: &[Point], t: f64) -> Option<([f64; 2], bool)> {
+    let last = p.len().checked_sub(1)?;
+    let s = (t / PLACE_MS as f64).max(0.);
+    let i = (s as usize).min(last);
+    let k = s - i as f64;
+    let a = p[i].map(f64::from);
+    let unsure = c.unsure.iter().any(|u| (u.0..u.1).contains(&(i as u16)));
+    if i == last || c.jumps.contains(&(i as u16 + 1)) {
+        return Some((a, unsure));
+    }
+    let b = p[i + 1].map(f64::from);
+    Some(([a[0] + k * (b[0] - a[0]), a[1] + k * (b[1] - a[1])], unsure))
+}
+fn along(path: &[Point], mut d: f64) -> [f64; 2] {
+    for w in path.windows(2) {
+        let (a, b) = (w[0].map(f64::from), w[1].map(f64::from));
+        let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if d < l {
+            let k = d / l;
+            return [a[0] + k * (b[0] - a[0]), a[1] + k * (b[1] - a[1])];
+        }
+        d -= l;
+    }
+    path.last().map_or([0., 0.], |p| p.map(f64::from))
+}
+pub(crate) fn on_legs(l: &[Leg], t: f64) -> [f64; 2] {
+    let i = l.partition_point(|l| l.t as f64 <= t).saturating_sub(1);
+    let Some(l) = l.get(i) else { return [0., 0.] };
+    along(&l.path, l.speed as f64 * (t - l.t as f64).max(0.) / 1000.)
+}
+/// None before it starts and after it is over.
+pub(crate) fn fly(s: &Projectile, t: f64) -> Option<[f64; 2]> {
+    let dt = t - s.t as f64;
+    if dt < 0. || s.end.is_some_and(|e| t >= e as f64) || s.speed == 0 {
+        return None;
+    }
+    let (a, b) = (s.from.map(f64::from), s.to.map(f64::from));
+    let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+    let d = s.speed as f64 * dt / 1000.;
+    if d >= l {
+        // without an end it is over when it is there
+        return s.end.map(|_| b);
+    }
+    Some([a[0] + d / l * (b[0] - a[0]), a[1] + d / l * (b[1] - a[1])])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit(id: Who, born: Ms, gone: Option<Ms>, legs: Vec<Leg>) -> Unit {
+        Unit {
+            id,
+            kind: UnitKind::Melee,
+            team: Team::Blue,
+            name: None,
+            owner: None,
+            born,
+            gone,
+            killer: None,
+            legs,
+            hp: Steps::new([(born, 465)]),
+            hp_max: Steps::new([(born, 465)]),
+            strikes: Marks::default(),
+            starts: Marks::default(),
+            slots: vec![],
+            windups: vec![],
+            walked: 0,
+            seen: [vec![], vec![(100, 200)]],
+        }
+    }
+    /// Two segments; champion 0 walks 10 units a step to the right and blinks by 400 at step 5.
+    fn game() -> (Vec<u8>, usize) {
+        let n = (SEGMENT_MS / PLACE_MS) as i16;
+        let x = |i: i16| 10 * i + if i >= 5 { 400 } else { 0 };
+        let seg = |k: i16| {
+            let places: Vec<Point> = (0..=n).map(|i| [x(k * n + i), 50]).collect();
+            let c = Champion {
+                places: Places::new(&places),
+                jumps: if k == 0 { vec![5] } else { vec![] },
+                unsure: if k == 0 { vec![(5, 15)] } else { vec![] },
+                hp: if k == 0 { Steps::new([(1000, 500), (29_000, 300)]) } else { Steps::new([(30_000, 300), (31_000, 0)]) },
+                seen: vec![(k as Ms * SEGMENT_MS, k as Ms * SEGMENT_MS + 500)],
+                recall: vec![(1000, 9000, false, false)],
+                ..Default::default()
+            };
+            let leg = |t, speed, path: &[Point]| Leg { t, speed, path: path.to_vec(), dash: false };
+            let units =
+                if k == 0 { vec![unit(7, 100, Some(5000), vec![leg(1000, 100, &[[0, 0], [100, 0], [100, 100]]), leg(4000, 100, &[[9, 9]])])] } else { vec![] };
+            let shot = |t, speed, end| Projectile { by: 0, slot: 0, t, from: [0, 0], to: [1000, 0], speed, end, spell: String::new() };
+            Segment {
+                t0: k as Ms * SEGMENT_MS,
+                champions: vec![c, Champion::default()],
+                units,
+                projectiles: vec![shot(1000, 1000, Some(1500)), shot(3000, 1000, None), shot(9000, 0, None)],
+                ..Default::default()
+            }
+        };
+        let players = vec![
+            PlayerTable { level: Steps::new([(0, 1), (5000, 2)]), dead: vec![(31_000, Some(41_000)), (50_000, None)], minions: vec![10, 20], monsters: vec![(5, 200), (6, 100), (7, 100)], items: vec![(1, 0, Some(1055), 1), (9, 0, None, 0), (9, 6, Some(3340), 1)], cooldowns: vec![(100, 0, 8100)], ..Default::default() },
+            PlayerTable::default(),
+        ];
+        let events = vec![Event { t: 31_000, at: None, what: What::Kill { victim: 0, killer: Some(1), assists: vec![1] } }];
+        let buildings = vec![Building {
+            id: 9,
+            team: Team::Red,
+            kind: BuildingKind::Nexus,
+            lane: Lane::Base,
+            at: [0, 0],
+            hp: Steps::new([(0, 5000)]),
+            hp_max: Some(5000),
+            standing: vec![(100, false), (300, true)],
+            target: vec![(50, Some(3)), (60, None)],
+            strikes: Marks::default(),
+            starts: Marks::default(),
+            windups: vec![],
+        }];
+        let coach =
+            Coach { plan: vec![Advice { t: 10, t1: 20, now: "go".into(), why: String::new(), next: None, mark: Mark::None, did: None }], ..Default::default() };
+        let meta = Meta { end: 55_000, ..Default::default() };
+        let head = write(&meta, &Tables { players: players.clone(), buildings: buildings.clone(), events: events.clone(), items: vec![] }, Some(&coach), &[seg(0)]).len();
+        (write(&meta, &Tables { players, buildings, events, items: vec![] }, Some(&coach), &[seg(0), seg(1)]), head)
+    }
+    fn open() -> Replay {
+        let mut r = Replay::default();
+        r.push(&game().0).unwrap();
+        r.finish().unwrap();
+        r
+    }
+
+    #[test]
+    fn places_between_steps_and_at_a_jump() {
+        let r = open();
+        let x = |t: f64| (r.champions(t)[0].at[0], r.champions(t)[0].unsure);
+        assert_eq!(x(150.), (15., false));
+        assert_eq!(x(499.), (40., false), "no slide into a blink");
+        assert_eq!(x(500.), (450., true));
+        // over the border of two segments
+        assert_eq!((x(29_950.).0, x(30_000.).0, x(30_050.).0), (3395., 3400., 3405.));
+        assert_eq!(x(45_000.).0, 4900.);
+        assert_eq!(r.champions(150.).len(), 1, "a champion without a place is not drawn somewhere");
+    }
+    #[test]
+    fn any_seek_gives_the_same_as_playing() {
+        let r = open();
+        let forward: Vec<_> = (0..550).map(|i| format!("{:?}", r.champions(i as f64 * 100.))).collect();
+        for i in (0..550).rev().step_by(7) {
+            assert_eq!(format!("{:?}", r.champions(i as f64 * 100.)), forward[i]);
+        }
+    }
+    #[test]
+    fn numbers_hold_until_they_change() {
+        let r = open();
+        let hp = |t: f64| r.champions(t)[0].hp;
+        assert_eq!([hp(999.), hp(1000.), hp(28_999.), hp(29_999.), hp(30_999.), hp(31_000.)], [None, Some(500), Some(500), Some(300), Some(300), Some(0)]);
+        let c = &r.champions(5000.)[0];
+        assert_eq!((c.level, c.mana, c.recall), (Some(2), None, Some((0.5, false))));
+        assert!(r.champions(499.)[0].seen_by_enemy && !r.champions(500.)[0].seen_by_enemy);
+    }
+    #[test]
+    fn deaths() {
+        let r = open();
+        let d = |t: f64| (r.champions(t)[0].dead, r.champions(t)[0].back);
+        assert_eq!([d(30_999.), d(31_000.), d(41_000.), d(54_000.)], [(false, None), (true, Some(41_000)), (false, None), (true, None)]);
+        let x = |t: f64| r.champions(t)[0].at[0];
+        assert_eq!([x(31_000.), x(35_000.), x(41_000.)], [3500., 3500., 4500.], "a body stays where it fell");
+    }
+    #[test]
+    fn units_walk_their_orders() {
+        let r = open();
+        let u = |t: f64| r.units(t).map(|u| u.at).next();
+        assert_eq!([u(99.), u(100.), u(1500.), u(2500.), u(3500.), u(4500.), u(5000.)], [None, Some([0., 0.]), Some([50., 0.]), Some([100., 50.]), Some([100., 100.]), Some([9., 9.]), None]);
+        let seen = |t: f64| r.units(t).next().unwrap().seen;
+        assert_eq!((seen(150.), seen(250.)), ([true, true], [true, false]));
+    }
+    #[test]
+    fn shots_fly() {
+        let r = open();
+        let s = |t: f64| r.shots(t).map(|s| s.at[0]).collect::<Vec<_>>();
+        assert_eq!((s(1250.), s(1500.)), (vec![250.], vec![]), "stopped on its way");
+        assert_eq!((s(3999.), s(4000.), s(9500.)), (vec![999.], vec![], vec![]));
+    }
+    #[test]
+    fn scores_and_buildings() {
+        let r = open();
+        let s = r.score(0, 9);
+        assert_eq!((s.cs, s.items[0], s.items[6], s.deaths), (4, None, Some(3340), 0));
+        assert_eq!((r.score(0, 8).items[0], r.score(0, 20).cs, r.score(0, 100).ready_at[0], r.score(0, 99).ready_at[0]), (Some(1055), 6, Some(8100), None));
+        let k = r.score(1, 31_000);
+        assert_eq!((k.kills, k.assists, k.gold), (1, 1, None));
+        let b = |t| r.buildings(t).map(|b| (b.standing, b.target)).next().unwrap();
+        assert_eq!([b(55), b(99), b(100), b(300)], [(true, Some(3)), (true, None), (false, None), (true, None)]);
+        assert!(r.advice(9).is_none() && r.advice(10).is_some() && r.advice(20).is_none());
+    }
+    #[test]
+    fn plays_while_loading() {
+        let (b, first) = game();
+        let mut r = Replay::default();
+        r.push(&b[..first]).unwrap();
+        assert_eq!((r.loaded(), r.champions(100.).len(), r.champions(30_100.).len()), (30_000, 1, 0));
+        assert!(r.finish().is_err());
+        r.push(&b[first..]).unwrap();
+        assert_eq!((r.loaded(), r.finish()), (55_000, Ok(())));
+    }
+}

@@ -1,0 +1,10 @@
+target/
+data/
+web/
+# Nothing made from the game's files, and no replay, belongs in the repository.
+*.ova
+*.ovmap
+*.ovr
+*.rofl
+cache/
+._*

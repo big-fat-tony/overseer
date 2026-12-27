@@ -1,0 +1,303 @@
+//! What is in the file. Times are milliseconds of game time, places are map units (0,0 = blue base corner), players are 0-9 in the match record's
+//! order: 0-4 blue, 5-9 red. `None` always means "not known", never "none" or zero, unless said otherwise.
+//!
+//! postcard has no field names: any change to a type here is a new `VERSION`, or a new section kind.
+use crate::track::{Marks, Places, Steps};
+use serde::{Deserialize, Serialize};
+use std::{string::String, vec::Vec};
+
+pub type Ms = u32;
+pub type Point = [i16; 2];
+/// A champion by its number 0-9, or a unit by its id in the replay (always above 0x4000_0000).
+pub type Who = u32;
+pub const PLAYERS: usize = 10;
+/// So much of the time before and after a segment is in it where something under way matters: attacks, casts, looks, the dead.
+pub const AROUND_MS: Ms = 3000;
+/// A dead unit is in the segments for this much longer.
+pub const BODY_MS: Ms = 5000;
+/// Length of a segment and time between two places of a champion.
+pub const SEGMENT_MS: Ms = 30_000;
+pub const PLACE_MS: Ms = 100;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Team { Blue, Red, Neutral }
+
+// ---------------------------------------------------------------------------------------------- Meta
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Meta {
+    pub game: String,
+    /// "16.24"
+    pub patch: String,
+    /// Data Dragon's version for the icons: "16.24.1"
+    pub icons: String,
+    pub end: Ms,
+    pub players: Vec<Player>,
+    /// The player the coach speaks to.
+    pub pov: Option<u8>,
+    /// The team that won, if the match record says so.
+    pub winner: Option<Team>,
+    /// What this file does not know, in words for the user.
+    pub missing: Vec<Missing>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Missing { pub what: String, pub why: String }
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Player {
+    /// Data Dragon's id: "MonkeyKing"
+    pub champion: String,
+    /// As people say it: "Wukong"
+    pub name: String,
+    pub summoner: Option<String>,
+    /// Icon files of Q W E R, D F ("ThreshQ.png"); empty if not known.
+    pub spells: Vec<String>,
+    /// Number of the skin worn; for a chroma that of the skin it belongs to.
+    pub skin: Option<u16>,
+}
+
+// ---------------------------------------------------------------------------------------------- Tables
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Tables {
+    /// One per player.
+    pub players: Vec<PlayerTable>,
+    pub buildings: Vec<Building>,
+    /// By time.
+    pub events: Vec<Event>,
+    /// Names of the items that appear.
+    pub items: Vec<(u32, String)>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlayerTable {
+    pub level: Steps,
+    /// Gold earned in all; at most one change a second.
+    pub gold: Steps,
+    /// (time, slot 0-5 items, 6 trinket, more: special; item, None: now empty; count)
+    pub items: Vec<(Ms, u8, Option<u32>, u16)>,
+    /// (death, back in the game; None: not before the end)
+    pub dead: Vec<(Ms, Option<Ms>)>,
+    /// Times of lane minions killed.
+    pub minions: Vec<Ms>,
+    /// (time of a monster's death, hundredths it adds to the creep score: a camp is 400)
+    pub monsters: Vec<(Ms, u16)>,
+    /// (time, slot 0-3 Q W E R, 4-5 D F; ready at)
+    pub cooldowns: Vec<(Ms, u8, Ms)>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BuildingKind { Outer, Inner, Inhibitor, Nexus, Fountain, /** the inhibitor itself */ Crystal }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Lane { Top, Mid, Bot, Base }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Building {
+    pub id: Who,
+    pub team: Team,
+    pub kind: BuildingKind,
+    pub lane: Lane,
+    pub at: Point,
+    /// Health at each change; empty: not known.
+    pub hp: Steps,
+    pub hp_max: Option<i32>,
+    /// (time, now standing); before the first: standing.
+    pub standing: Vec<(Ms, bool)>,
+    /// (time, whom it shoots at; None: nobody)
+    pub target: Vec<(Ms, Option<Who>)>,
+    /// Its shots: when each hit, and whom.
+    pub strikes: Marks,
+    /// Its shots: when each began, and at whom; and milliseconds from there until it leaves, 0: not known.
+    pub starts: Marks,
+    pub windups: Vec<u16>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Event { pub t: Ms, pub at: Option<Point>, pub what: What }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum What {
+    /// `killer` None: not a champion.
+    Kill { victim: u8, killer: Option<u8>, assists: Vec<u8> },
+    /// "dragon_fire", "baron", "herald", "grub"
+    Epic { name: String, team: Option<Team>, killer: Option<u8> },
+    /// `team`: who lost it.
+    Building { kind: BuildingKind, lane: Lane, team: Team, killer: Option<u8> },
+}
+
+// ---------------------------------------------------------------------------------------------- Segment
+/// Everything that moves in [t0, t0 + SEGMENT_MS), complete in itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Segment {
+    pub t0: Ms,
+    /// One per player.
+    pub champions: Vec<Champion>,
+    pub units: Vec<Unit>,
+    pub projectiles: Vec<Projectile>,
+    pub casts: Vec<Cast>,
+    pub pings: Vec<Ping>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Champion {
+    /// Every PLACE_MS from t0 on, one more than the segment is long, so that the last stretch can be drawn. Empty: never moved, place not known.
+    pub places: Places,
+    /// Steps (numbers in `places`) that are reached by a jump: nothing in between.
+    pub jumps: Vec<u16>,
+    /// Steps [from, to) whose place the decoder calls unsure.
+    pub unsure: Vec<(u16, u16)>,
+    /// These start with what held at t0; before their first row: not known.
+    pub hp: Steps,
+    pub hp_max: Steps,
+    /// Mana or whatever the champion uses instead.
+    pub mana: Steps,
+    pub mana_max: Steps,
+    pub shield: Steps,
+    /// Spans seen by the other team.
+    pub seen: Vec<(Ms, Ms)>,
+    /// Crowd control: (from, to, "stun").
+    pub control: Vec<(Ms, Ms, String)>,
+    /// Channels home or teleports: (from, to, came through, teleport).
+    pub recall: Vec<(Ms, Ms, bool, bool)>,
+    /// Which way it turns to, in tenths of a degree from north to the east, at the moment it begins to. Starts AROUND_MS before t0 with what held then.
+    pub look: Steps,
+    pub attacks: Vec<Attack>,
+    /// Attack speed in hundredths of the one it starts with; empty: not known.
+    pub attack_speed: Steps,
+    /// Moves that are not walking: (from, to, against its will).
+    pub dashes: Vec<(Ms, Ms, bool)>,
+    /// Not moving a finger (Zhonya).
+    pub frozen: Vec<(Ms, Ms)>,
+    pub stealth: Vec<(Ms, Ms)>,
+    /// In another shape than usual: (from, to, the buff that goes with it).
+    pub forms: Vec<(Ms, Ms, String)>,
+    /// Units walked before t0, so that the feet go on over the border of two segments.
+    pub walked: u32,
+}
+/// A basic attack of a champion.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Attack {
+    /// The arm goes up.
+    pub t: Ms,
+    pub target: Option<Who>,
+    /// The shot leaves; None: struck by hand, or it never went off.
+    pub fired: Option<Ms>,
+    /// It arrives, or its damage is done.
+    pub hit: Option<Ms>,
+    pub stopped: Option<Ms>,
+    /// Which of its attacks: `SLOT_ATTACK` and up the usual ones, `SLOT_CRIT` and up those that crit, others: see `spell`. None: not known.
+    pub slot: Option<u8>,
+    /// The game's 28-bit hash (ELF) of the attack's name, if it is not one of the usual ones.
+    pub spell: Option<u32>,
+}
+/// The first of the usual attacks, in the order of the champion's file, and the first of those that crit; nine of each at most.
+pub const SLOT_ATTACK: u8 = 64;
+pub const SLOT_CRIT: u8 = 73;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UnitKind {
+    Melee, Caster, Siege, Super,
+    /// Jungle monsters; the big one of a camp, and the small ones with it.
+    Monster, SmallMonster,
+    Dragon, Baron, Herald, Grub, Scuttle,
+    WardTrinket, WardStealth, WardControl, WardFarsight,
+    /// Plants, traps, pets: see `name`.
+    Other,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Unit {
+    pub id: Who,
+    pub kind: UnitKind,
+    pub team: Team,
+    /// The game's name, for monsters and `Other`.
+    pub name: Option<String>,
+    pub owner: Option<u8>,
+    /// First and last moment in the whole game, not only in this segment; None: still there at the end.
+    pub born: Ms,
+    pub gone: Option<Ms>,
+    /// Killed by; None: not known, or it ran out.
+    pub killer: Option<Who>,
+    /// Walking orders, the first from before the segment. Never empty.
+    pub legs: Vec<Leg>,
+    pub hp: Steps,
+    pub hp_max: Steps,
+    /// Its blows: when each did its damage, and to whom.
+    pub strikes: Marks,
+    /// When it began to strike at whom, and with which attack (`Attack::slot`). Minions and monsters say so only for the first blow of several.
+    pub starts: Marks,
+    pub slots: Vec<u8>,
+    /// Milliseconds from each start until the shot leaves; 0: not known, or struck by hand.
+    pub windups: Vec<u16>,
+    /// Units walked before its first leg here.
+    pub walked: u32,
+    /// Spans seen by blue, by red. A unit's own team always sees it: its list is empty.
+    pub seen: [Vec<(Ms, Ms)>; 2],
+}
+/// From `t` on along `path` at `speed` units a second, and stay at its end. `dash`: a leap, or thrown, not walked.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Leg {
+    pub t: Ms,
+    pub speed: u16,
+    pub path: Vec<Point>,
+    pub dash: bool,
+}
+/// Slots: 0-3 Q W E R, 4-5 D F (summoner spells), 6 and up: anything else.
+pub const SLOT_OTHER: u8 = 6;
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Projectile {
+    pub by: u8,
+    pub slot: u8,
+    pub t: Ms,
+    pub from: Point,
+    pub to: Point,
+    /// Units a second; 0: not known.
+    pub speed: u16,
+    /// When it arrived or was removed; None: not known, the speed decides.
+    pub end: Option<Ms>,
+    /// The game's name of what flies: "EzrealQ"
+    pub spell: String,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cast {
+    pub by: u8,
+    pub slot: u8,
+    pub t: Ms,
+    /// Where it was aimed; None: at itself or not known.
+    pub aim: Option<Point>,
+    pub target: Option<Who>,
+    /// Stopped before it went off.
+    pub stopped: bool,
+    /// The game's name of the spell: "EzrealQ"
+    pub spell: String,
+    /// Milliseconds until it goes off, and until the caster is done with it as announced.
+    pub windup: u16,
+    pub total: u16,
+    /// Broken off, before or after it went off.
+    pub until: Option<Ms>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ping { pub by: u8, pub t: Ms, /** "enemy missing"; None: a kind without a name yet */ pub kind: Option<String>, pub at: Point }
+
+// ---------------------------------------------------------------------------------------------- Coach
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mark { Good, Bad, Unsure, None }
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Coach { pub moments: Vec<Moment>, pub plan: Vec<Advice>, pub draws: Vec<Draw> }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Moment {
+    pub t: Ms,
+    pub t1: Ms,
+    /// "Plan followed"
+    pub name: String,
+    pub detail: String,
+    /// A question to answer before reading on.
+    pub ask: Option<String>,
+    pub mark: Mark,
+    /// The coach's tool that says so: "review", "dodge", "ideas"...
+    pub tool: String,
+}
+/// What to do now, for a while.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Advice { pub t: Ms, pub t1: Ms, pub now: String, pub why: String, pub next: Option<(Ms, String)>, pub mark: Mark, pub did: Option<String> }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tone { Go, Danger, Ours, Theirs, Assumed, Plain }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Draw { pub t: Ms, pub t1: Ms, pub shape: Shape, pub tone: Tone, pub text: String }
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Shape {
+    Ring { at: Point, r: u16 },
+    /// `half`: half its width.
+    Line { from: Point, to: Point, half: u16 },
+    /// Only words, at the top.
+    Say,
+}

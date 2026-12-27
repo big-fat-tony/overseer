@@ -1,0 +1,22 @@
+[package]
+name = "ovr-render"
+description = "Draws the 3D scene with wgpu: in a page (WebGPU, else WebGL2) or natively to a picture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ovr-scene = { workspace = true }
+glam = "0.34"
+bytemuck = { version = "1", features = ["derive"] }
+bcdec_rs = "0.2"
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "webgpu", "webgl"] }
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement", "Window", "Performance"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "metal", "dx12", "vulkan"] }

@@ -1,0 +1,11 @@
+[package]
+name = "ovr-format"
+description = "The replay viewer's file: types, writer, and a reader that takes bytes as they arrive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+postcard = { workspace = true }
+miniz_oxide = { workspace = true }

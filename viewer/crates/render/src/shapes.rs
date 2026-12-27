@@ -1,0 +1,114 @@
+//! Plain shapes as triangles: the flat ones follow the ground, the flying ones turn to the eye.
+use crate::eye::View;
+use glam::Vec3;
+use ovr_scene::stage::{Drawn, Shape};
+use ovr_scene::Ground;
+
+/// Above the ground.
+const LIFT: f32 = 4.;
+/// Longest side of a triangle on the ground.
+const STEP: f32 = 70.;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Corner {
+    pub at: [f32; 3],
+    /// 1 at the edge, 0 in the middle.
+    pub edge: [f32; 2],
+    pub colour: [f32; 4],
+    /// Inner radius; 1: in the air; 1: only adds light; nothing.
+    pub kind: [f32; 4],
+}
+pub fn on_ground(s: &Shape) -> bool {
+    matches!(s, Shape::Disc { .. } | Shape::Band { .. })
+}
+/// A grid of (n + 1) x (m + 1) corners to triangles.
+fn grid(n: usize, m: usize, corner: impl Fn(f32, f32) -> Corner, out: &mut Vec<Corner>) {
+    let c = |i: usize, j: usize| corner(i as f32 / n as f32, j as f32 / m as f32);
+    for i in 0..n {
+        for j in 0..m {
+            let (a, b, d, e) = (c(i, j), c(i + 1, j), c(i, j + 1), c(i + 1, j + 1));
+            out.extend([a, b, d, d, b, e]);
+        }
+    }
+}
+pub fn add(d: &Drawn, ground: &Ground, view: &View, out: &mut Vec<Corner>) {
+    let glows = f32::from(d.glows);
+    let lie = |x: f32, z: f32| [x, ground.at(x, z) + LIFT, z];
+    let steps = |l: f32| ((l / STEP).ceil() as usize).clamp(1, 64);
+    match d.shape {
+        Shape::Disc { at, radius, inner, turn, angle } => {
+            let whole = angle >= std::f32::consts::PI - 1e-3;
+            let inner = inner.clamp(0., 0.995);
+            let from = (inner - 0.02).max(0.);
+            let round = ((angle * 2. * 24. / std::f32::consts::PI).ceil() as usize).max(steps(angle * 2. * radius)).max(3);
+            let corner = |r: f32, a: f32| {
+                let (r, side) = (from + (1. - from) * r, a * 2. - 1.);
+                let (s, c) = (turn + side * angle).sin_cos();
+                Corner {
+                    at: lie(at[0] + s * r * radius, at[1] + c * r * radius),
+                    edge: [r, if whole { 0. } else { side }],
+                    colour: d.colour,
+                    kind: [inner, 0., glows, 0.],
+                }
+            };
+            grid(steps(radius * (1. - from)), round, corner, out);
+        }
+        Shape::Band { from, to, half } => {
+            let (x, z) = (to[0] - from[0], to[1] - from[1]);
+            let l = x.hypot(z).max(1e-3);
+            let (nx, nz) = (z / l * half, -x / l * half);
+            let corner = |k: f32, w: f32| {
+                let w = w * 2. - 1.;
+                Corner { at: lie(from[0] + x * k + nx * w, from[1] + z * k + nz * w), edge: [w, k * 2. - 1.], colour: d.colour, kind: [0., 0., glows, 0.] }
+            };
+            grid(steps(l), steps(half * 2.) + 1, corner, out);
+        }
+        Shape::Bolt { at, tail, radius } => {
+            fly(at.into(), at.into(), radius, radius, d, view, out);
+            fly(tail.into(), at.into(), radius * 0.15, radius * 0.75, d, view, out);
+        }
+        Shape::Beam { from, to, radius } => fly(from.into(), to.into(), radius, radius, d, view, out),
+    }
+}
+/// A soft line from a to b that always shows its broad side; a ball if both are the same.
+fn fly(a: Vec3, b: Vec3, ra: f32, rb: f32, d: &Drawn, view: &View, out: &mut Vec<Corner>) {
+    let along = (b - a).try_normalize().unwrap_or(view.up);
+    let side = along.cross(view.from - b).try_normalize().unwrap_or(view.right);
+    let corner = |p: Vec3, s: f32, e: f32| Corner { at: p.into(), edge: [s, e], colour: d.colour, kind: [0., 1., f32::from(d.glows), 0.] };
+    // rounded ends, then the line between them
+    let rows = [(a - along * ra, ra, -1.), (a, ra, 0.), (b, rb, 0.), (b + along * rb, rb, 1.)];
+    for w in rows.windows(2) {
+        let ((p, rp, ep), (q, rq, eq)) = (w[0], w[1]);
+        let (a, b, c, e) = (corner(p - side * rp, -1., ep), corner(p + side * rp, 1., ep), corner(q - side * rq, -1., eq), corner(q + side * rq, 1., eq));
+        out.extend([a, b, c, c, b, e]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn made(shape: Shape) -> Vec<Corner> {
+        let g = Ground { low: [0.; 2], cell: 100., width: 3, height: 3, heights: vec![0., 0., 0., 50., 50., 50., 100., 100., 100.], cells: vec![] };
+        let mut out = vec![];
+        add(&Drawn { shape, colour: [1.; 4], glows: false }, &g, &View::new(&crate::eye::usual([100., 0., 100.]), (100, 100)), &mut out);
+        out
+    }
+    #[test]
+    fn a_disc_lies_on_the_slope() {
+        let v = made(Shape::Disc { at: [100., 100.], radius: 80., inner: 0., turn: 0., angle: std::f32::consts::PI });
+        assert!(v.len() % 3 == 0 && v.iter().all(|c| (c.at[1] - LIFT - c.at[2] / 2.).abs() < 0.01));
+        assert!(v.iter().all(|c| ((c.at[0] - 100.).hypot(c.at[2] - 100.) / 80. - c.edge[0]).abs() < 0.01));
+    }
+    #[test]
+    fn a_cone_looks_where_it_is_turned() {
+        let v = made(Shape::Disc { at: [100., 100.], radius: 80., inner: 0., turn: std::f32::consts::FRAC_PI_2, angle: 0.3 });
+        assert!(v.iter().all(|c| c.at[0] > 99.9));
+    }
+    #[test]
+    fn a_band_is_as_wide_as_said() {
+        let v = made(Shape::Band { from: [50., 20.], to: [50., 180.], half: 30. });
+        let (a, b) = v.iter().fold((9e9f32, -9e9f32), |(a, b), c| (a.min(c.at[0]), b.max(c.at[0])));
+        assert!((a - 20.).abs() < 0.01 && (b - 80.).abs() < 0.01);
+    }
+}

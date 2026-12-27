@@ -1,0 +1,10 @@
+[package]
+name = "ovr-motion"
+description = "From a decoded replay to one picture of the 3D view: who stands where, looks where, and plays which clip at which moment"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ovr-player = { workspace = true }
+ovr-scene = { workspace = true }

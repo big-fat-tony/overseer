@@ -1,0 +1,19 @@
+//! `cargo run --release -p ovr-build [OUT]`: compiles ovr-web to WebAssembly and writes its JavaScript glue, by default to viewer/web/pkg.
+//! The same as `wasm-bindgen --target web`, but its version comes from Cargo.lock and nothing has to be installed.
+use anyhow::{ensure, Context, Result};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn main() -> Result<()> {
+    let viewer = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).context("no viewer folder")?;
+    let out = std::env::args().nth(1).map_or(viewer.join("web/pkg"), PathBuf::from);
+    let cargo = std::env::var("CARGO").unwrap_or("cargo".into());
+    let ok = Command::new(cargo).current_dir(viewer).args(["build", "--release", "-p", "ovr-web", "--target", "wasm32-unknown-unknown"]).status()?.success();
+    ensure!(ok, "ovr-web does not build");
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or(viewer.join("target"), PathBuf::from);
+    let wasm = target.join("wasm32-unknown-unknown/release/ovr_web.wasm");
+    wasm_bindgen_cli_support::Bindgen::new().input_path(&wasm).web(true)?.omit_default_module_path(false).typescript(true).generate(&out)?;
+    let size = std::fs::metadata(out.join("ovr_web_bg.wasm"))?.len();
+    println!("{}: {} KB of WebAssembly", out.display(), size / 1000);
+    Ok(())
+}

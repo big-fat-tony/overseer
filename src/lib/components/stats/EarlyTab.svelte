@@ -1,4 +1,5 @@
 <script>
+    import ReviewButton from "$lib/components/review/ReviewButton.svelte"
     import { ChartColumn } from "@lucide/svelte"
     import LineChart from "./LineChart.svelte"
     import MetricChart from "./MetricChart.svelte"
@@ -135,6 +136,7 @@
                     <th class="num">CS diff then</th><th class="num">Gold diff then</th>
                     <th class="num">CS diff 10</th><th class="num">Gold diff {earlyEnd}</th>
                     <th class="num">Deaths &lt; {earlyEnd}</th>
+                    <th><span class="sr-only">Actions</span></th>
                 </tr>
                 </thead>
                 <tbody>
@@ -155,6 +157,7 @@
                         <td class="num">{signed(diffAt(g, "cs", 10))}</td>
                         <td class="num">{signed(diffAt(g, "gold", earlyEnd))}</td>
                         <td class="num">{stats.get(g)?.deaths ?? "–"}</td>
+                        <td class="action"><ReviewButton gameId={g.gameId} /></td>
                     </tr>
                 {/each}
                 </tbody>

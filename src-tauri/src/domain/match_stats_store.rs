@@ -235,6 +235,19 @@ impl MatchStatsStore {
             .optional()?)
     }
 
+    /// When a game started, Unix milliseconds.
+    pub fn played_at(&self, game_id: i64) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .lock_or_recover()
+            .query_row(
+                "SELECT played_at FROM games WHERE game_id = ?1",
+                [game_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn contains(&self, game_id: i64) -> Result<bool> {
         let conn = self.conn.lock_or_recover();
         Ok(conn

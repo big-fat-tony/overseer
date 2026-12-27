@@ -4,6 +4,7 @@
     import { page } from "$app/stores"
     import PageHead from "$lib/components/PageHead.svelte"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
+    import ReviewButton from "$lib/components/review/ReviewButton.svelte"
     import SkinSummary from "$lib/components/pool/SkinSummary.svelte"
     import { skinSplashUrl, tileUrl } from "$lib/championArt.js"
     import { recordingFor } from "$lib/videos/match.js"
@@ -284,11 +285,14 @@
                                 </span>
                                 <span class="row-meta">{kda(r.g.me)} · {r.g.me.cs} CS · {date(r.g.playedAt)}</span>
                             </div>
-                            {#if r.video}
-                                <button class="btn btn-sm row-action" on:click={() => watch(r.video)}>
-                                    <Play size={14} aria-hidden="true" />Watch
-                                </button>
-                            {:else}<span></span>{/if}
+                            <span class="cluster">
+                                <ReviewButton gameId={r.g.gameId} kind="btn-sm row-action" />
+                                {#if r.video}
+                                    <button class="btn btn-sm row-action" on:click={() => watch(r.video)}>
+                                        <Play size={14} aria-hidden="true" />Watch
+                                    </button>
+                                {/if}
+                            </span>
                         </li>
                     {/each}
                 </ul>

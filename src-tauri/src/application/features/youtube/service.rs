@@ -934,6 +934,10 @@ impl YouTubeService {
             let upload = book.get(&path).cloned();
             let mut info = summary.clone().unwrap_or_else(|| info_from_name(&p));
             self.enrich(&mut info, &history, &mut names).await;
+            if info.game_id.is_none() {
+                let said = self.store.get(crate::application::replay_viewer::VIDEOS);
+                info.game_id = said.and_then(|v| v.get(&path)?.as_i64());
+            }
             info.alt_account = cfg.alt_account(info.account.as_deref());
             let title = upload
                 .as_ref()

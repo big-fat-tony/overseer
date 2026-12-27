@@ -21,8 +21,21 @@ none). `pnpm viewer` in the repository's folder builds it into `static/viewer`; 
 **Our own** (`own`) are code and ship with overseer. They are not made from the game's files: the shapes are written by hand, and the walls of
 the map come from where champions walked in decoded games (`own/examples/trodden.rs`). They leave out the brush.
 
-**A pack** is a folder of `.ova` files chosen on the Review page. Overseer only reads it. Packs made from League's files hold Riot's work: they
+**A pack** is a folder of `.ova` files. Overseer only reads it. Packs made from League's files hold Riot's work: they
 stay on the computer they were made on. What a pack lacks is drawn with our own models.
+
+## Games
+
+Every game has a Review button. What is missing is made ready when it is pressed: the replay is downloaded through the League client, then decoded.
+The program that decodes is **not part of overseer**. Overseer calls one that is on the computer already as
+
+    TOOL replay FILE.rofl --out FOLDER --progress
+
+which has to write `FOLDER/<game id>.ovr`, and may print `progress <0 to 1> <what it does>`. New replays are decoded by themselves, at low
+priority; while a game is running nothing is decoded.
+
+Decoded games, models and program are chosen on the Review page. Not chosen, they are looked for in `overseer-replays/viewer` at the root of a
+drive or in the user's folder: the games in it, the models in `cache`, the program as `tool/ovr`.
 
 ## What it shows
 

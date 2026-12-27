@@ -268,7 +268,8 @@ fn process_exe(name: &str) -> Option<Option<PathBuf>> {
         .map(|p| p.exe().map(Path::to_path_buf))
 }
 
-fn game_running() -> bool {
+/// Whether the game itself is open, played or watched.
+pub fn game_running() -> bool {
     process_exe(WINDOW_PROCESS).is_some()
 }
 

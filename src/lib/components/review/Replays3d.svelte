@@ -2,8 +2,8 @@
     // The Review page's decoded games: open one in 3D, and where the files are.
     import { onMount } from "svelte"
     import { open } from "@tauri-apps/plugin-dialog"
-    import { viewerState, viewerSetFolder } from "$lib/commands.js"
-    import { Rotate3d, FolderOpen, Box, RotateCcw, ChevronRight } from "@lucide/svelte"
+    import { viewerState, viewerChoose, viewerDecodeNew } from "$lib/commands.js"
+    import { Rotate3d, FolderOpen, Box, RotateCcw, ChevronRight, FileCog } from "@lucide/svelte"
 
     /** A game's name for people. @type {(id: number) => string} */
     export let name
@@ -25,12 +25,22 @@
     }
     onMount(load)
 
-    async function choose(/** @type {boolean} */ models) {
-        const folder = await open({ directory: true, title: models ? "Folder with models" : "Folder with decoded games" })
-        if (typeof folder === "string") await set(models, folder)
+    const TITLES = { games: "Folder with decoded games", models: "Folder with models", decoder: "Program that decodes replays" }
+    async function choose(/** @type {"games" | "models" | "decoder"} */ what) {
+        const path = await open({ directory: what !== "decoder", title: TITLES[what] })
+        if (typeof path === "string") await set(what, path)
     }
-    async function set(/** @type {boolean} */ models, /** @type {string | null} */ folder) {
-        await viewerSetFolder(models, folder)
+    async function set(/** @type {string} */ what, /** @type {string | null} */ path) {
+        await viewerChoose(what, path)
+        await load()
+    }
+    async function decodeNew(/** @type {boolean} */ on) {
+        await viewerDecodeNew(on)
+        await load()
+    }
+    $: chosen = files?.folderChosen || files?.modelsChosen || files?.decoderChosen
+    async function automatic() {
+        for (const what of ["games", "models", "decoder"]) await viewerChoose(what, null)
         await load()
     }
     $: games = files?.games ?? []
@@ -38,7 +48,7 @@
 
 <section class="section">
     <div class="section-head">
-        <h3>Watch in 3D</h3>
+        <h3>Review in 3D</h3>
         {#if games.length}<span class="muted small">{games.length} decoded</span>{/if}
     </div>
     {#if trouble}
@@ -46,7 +56,7 @@
     {:else if files && !games.length}
         <div class="empty inline">
             <div class="empty-icon"><Rotate3d size={16} /></div>
-            <p>No decoded games yet. Games decoded on this computer show up here, to watch without League.</p>
+            <p>No decoded games yet. Press Review on any game, and it is made ready to watch in 3D, without League.</p>
         </div>
     {:else}
         <ul class="rows">
@@ -66,12 +76,24 @@
     {/if}
     {#if files}
         <div class="cluster">
-            <button class="btn btn-sm" title={files.folder} on:click={() => choose(false)}><FolderOpen size={14} aria-hidden="true" />Folder of games</button>
-            <button class="btn btn-sm" title={files.models ?? "Overseer's own models"} on:click={() => choose(true)}><Box size={14} aria-hidden="true" />Folder of models</button>
+            <button class="btn btn-sm" title={files.folder} on:click={() => choose("games")}><FolderOpen size={14} aria-hidden="true" />Folder of games</button>
+            <button class="btn btn-sm" title={files.models ?? "Overseer's own models"} on:click={() => choose("models")}><Box size={14} aria-hidden="true" />Folder of models</button>
             {#if files.models}
-                <button class="btn btn-sm btn-ghost" on:click={() => set(true, null)}><RotateCcw size={14} aria-hidden="true" />Overseer's own models</button>
+                <button class="btn btn-sm btn-ghost" on:click={() => set("models", "")}><Box size={14} aria-hidden="true" />Overseer's own models</button>
+            {/if}
+            <button class="btn btn-sm" title={files.decoder ?? "Not found"} on:click={() => choose("decoder")}><FileCog size={14} aria-hidden="true" />Decoder</button>
+            {#if chosen}
+                <button class="btn btn-sm btn-ghost" title="Forget what was chosen" on:click={automatic}><RotateCcw size={14} aria-hidden="true" />Find them by itself</button>
             {/if}
         </div>
+        {#if files.decoder}
+            <label class="check">
+                <input type="checkbox" class="switch" checked={files.decodeNew} on:change={(e) => decodeNew(e.currentTarget.checked)} />
+                <span>Decode new replays by itself, never while a game is running</span>
+            </label>
+        {:else}
+            <p class="muted small">The program that decodes replays isn't on this computer. Without it, only games that are decoded already can be watched.</p>
+        {/if}
         {#if files.models && !files.modelsReady}
             <p class="muted small">There are no models in that folder, so Overseer's own are used.</p>
         {/if}
@@ -79,6 +101,12 @@
 </section>
 
 <style>
+    .check {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--sp-2);
+        cursor: pointer;
+    }
     .small {
         font-size: var(--fs-sm);
         margin: 0;

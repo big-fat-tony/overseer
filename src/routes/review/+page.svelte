@@ -7,6 +7,7 @@
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
     import { methodById, trends, categoryById } from "$lib/review/methods.js"
     import PageHead from "$lib/components/PageHead.svelte"
+    import ReviewButton from "$lib/components/review/ReviewButton.svelte"
     import Replays3d from "$lib/components/review/Replays3d.svelte"
     import { layoutFrom, placeOr, placeNotes, DEFAULT_LAYOUT } from "$lib/review/layout.js"
     import { NotebookPen, ArrowRight, Target, TrendingUp, Bookmark, ChevronRight, Lock, X, Save, LayoutPanelLeft, RotateCcw, CircleCheck } from "@lucide/svelte"
@@ -103,7 +104,7 @@
         {#if $book.pending.length}
             <ul class="rows">
                 {#each [...$book.pending].reverse() as id}
-                    <li>
+                    <li class="with-3d">
                         <a class="list-row" class:win={won(id) === true} class:loss={won(id) === false} href="/review/{id}">
                             <span class="row-lead"><NotebookPen size={16} aria-hidden="true" /></span>
                             <div class="row-main">
@@ -112,6 +113,7 @@
                             </div>
                             <span class="btn btn-sm btn-primary row-action">Review<ArrowRight size={14} aria-hidden="true" /></span>
                         </a>
+                        <ReviewButton gameId={id} label="In 3D" />
                     </li>
                 {/each}
             </ul>
@@ -215,7 +217,7 @@
         {#if done.length}
             <ul class="rows">
                 {#each done.slice(0, 30) as r}
-                    <li>
+                    <li class="with-3d">
                         <a class="list-row" class:win={won(r.gameId) === true} class:loss={won(r.gameId) === false} href="/review/{r.gameId}">
                             <span class="row-time">{when(r.doneAt)}</span>
                             <div class="row-main">
@@ -226,6 +228,7 @@
                             </div>
                             <ChevronRight size={16} aria-hidden="true" class="muted" />
                         </a>
+                        <ReviewButton gameId={r.gameId} label="In 3D" />
                     </li>
                 {/each}
             </ul>
@@ -238,6 +241,15 @@
 <style>
     .small {
         font-size: var(--fs-sm);
+    }
+    .with-3d {
+        display: flex;
+        align-items: center;
+        gap: var(--sp-2);
+    }
+    .with-3d .list-row {
+        flex: 1;
+        min-width: 0;
     }
     .objective {
         display: flex;

@@ -1,5 +1,6 @@
 <script>
     // Whole-game numbers: win rate, end-of-game stats, rank and MMR, recent games.
+    import ReviewButton from "$lib/components/review/ReviewButton.svelte"
     import { ChartColumn, Trash2, TrendingUp } from "@lucide/svelte"
     import LineChart from "./LineChart.svelte"
     import {
@@ -220,7 +221,7 @@
                 <tr>
                     <th>Date</th><th>Queue</th><th>Position</th><th>Champion</th><th>Result</th>
                     <th class="num">K / D / A</th><th class="num">CS</th><th class="num">Gold</th>
-                    <th class="num">vs opp.</th><th class="num">LP</th><th><span class="sr-only">Remove</span></th>
+                    <th class="num">vs opp.</th><th class="num">LP</th><th><span class="sr-only">Actions</span></th>
                 </tr>
                 </thead>
                 <tbody>
@@ -241,6 +242,7 @@
                         <td class="num" class:pos={gd > 0} class:neg={gd < 0}>{gd == null ? "–" : signed(gd)}</td>
                         <td class="num" class:pos={g.lp?.delta > 0} class:neg={g.lp?.delta < 0}>{g.lp ? signed(g.lp.delta) : "–"}</td>
                         <td class="action">
+                            <ReviewButton gameId={g.gameId} />
                             <button class="btn btn-ghost btn-icon btn-sm" title="Remove this game from the stats"
                                     aria-label="Remove this game from the stats"
                                     on:click={() => remove(g.gameId)}><Trash2 size={14} strokeWidth={2} aria-hidden="true" /></button>

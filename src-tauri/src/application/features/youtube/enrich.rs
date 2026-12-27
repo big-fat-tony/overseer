@@ -83,6 +83,14 @@ pub fn same_champion(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
+/// Whether the recording can be of this game, as far as its summary knows the score.
+pub fn same_score(info: &GameInfo, rec: &MatchRecord) -> bool {
+    let same = |a: Option<u32>, b: i64| a.is_none_or(|a| i64::from(a) == b);
+    same(info.kills, rec.me.kills)
+        && same(info.deaths, rec.me.deaths)
+        && same(info.assists, rec.me.assists)
+}
+
 /// Fill the fields the recording does not know; anything it knows is kept.
 pub fn apply(
     info: &mut GameInfo,
@@ -90,6 +98,9 @@ pub fn apply(
     my_champion: Option<&str>,
     opponent: Option<&str>,
 ) {
+    if info.game_id.is_none() && same_score(info, rec) {
+        info.game_id = Some(rec.game_id);
+    }
     if info.champion.is_empty() {
         if let Some(c) = my_champion {
             info.champion = c.to_string();
@@ -248,6 +259,28 @@ mod tests {
         assert_eq!(info.cs, Some(210));
         assert_eq!(info.duration_s, 1888.0);
         assert!(metadata::description(&info).contains("Length: 31m 28s"));
+    }
+
+    #[test]
+    fn the_game_id_comes_from_the_game_with_the_same_score() {
+        let rec = record(7, 1888, false);
+        let mut old = metadata::info_from_file_name("2026-12-15_19-37 Miss Fortune");
+        apply(&mut old, &rec, None, None);
+        assert_eq!(old.game_id, Some(7));
+        let mut other = GameInfo {
+            kills: Some(1),
+            deaths: Some(8),
+            assists: Some(9),
+            ..Default::default()
+        };
+        apply(&mut other, &rec, None, None);
+        assert_eq!(other.game_id, None);
+        let mut known = GameInfo {
+            game_id: Some(5),
+            ..Default::default()
+        };
+        apply(&mut known, &rec, None, None);
+        assert_eq!(known.game_id, Some(5));
     }
 
     #[test]

@@ -8,7 +8,7 @@ const WINDOW_MS = 15 * 60 * 1000
 const norm = (s) => String(s ?? "").replace(/[^a-z]/gi, "").toLowerCase()
 
 /**
- * The recording of a game: started within 15 minutes after the game's creation, of the same
+ * The recording of a game: the one that says it is of this game, else started within 15 minutes after the game's creation, of the same
  * champion when both are known; the closest one wins.
  * @param {any} game a Match Stats record
  * @param {any[]} rows recordings (with `info`)
@@ -18,8 +18,11 @@ export function recordingFor(game, rows, champion) {
     let best = null
     let bestGap = Infinity
     for (const r of rows) {
+        const id = r.info?.gameId
+        if (id && id !== game.gameId) continue
         // on disk, or uploaded (it plays from YouTube)
         if ((!r.exists && !r.url) || r.recording) continue
+        if (id) return r
         const gap = playedAt(r) - game.playedAt
         if (gap < -2 * 60 * 1000 || gap > WINDOW_MS) continue
         if (champion && r.info?.champion && norm(r.info.champion) !== norm(champion)) continue

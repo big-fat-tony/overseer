@@ -1,4 +1,5 @@
 <script>
+    import ReviewButton from "$lib/components/review/ReviewButton.svelte"
     import { Swords } from "@lucide/svelte"
     import LineChart from "./LineChart.svelte"
     import { hasOpponent, firstDeath } from "$lib/stats/phases.js"
@@ -166,6 +167,7 @@
                     <th>Date</th><th>Matchup</th><th>Result</th>
                     <th><div class="strip-head"><span>0:00</span><span>{span}:00</span></div></th>
                     <th class="num">Lvl 2</th><th class="num">1st item</th><th>At first death</th>
+                    <th><span class="sr-only">Actions</span></th>
                 </tr>
                 </thead>
                 <tbody>
@@ -230,6 +232,7 @@
                                 <span class="muted">{clock(f?.tMs)}</span>
                             {:else}–{/if}
                         </td>
+                        <td class="action"><ReviewButton gameId={g.gameId} /></td>
                     </tr>
                 {/each}
                 </tbody>

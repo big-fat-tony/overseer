@@ -1,0 +1,58 @@
+// The 3D viewer's page while a game is not ready yet: what `viewer_prepare` says, in words.
+
+/** Where a game is watched again in 3D. Without a game id the page asks which game it is. */
+export function replayUrl(/** @type {number | null | undefined} */ gameId, /** @type {{ video?: string, t?: number }} */ { video, t } = {}) {
+    const q = new URLSearchParams()
+    if (video) q.set("video", video)
+    if (t) q.set("t", String(Math.max(0, Math.round(t))))
+    return `/review/${gameId || 0}/replay${q.size ? `?${q}` : ""}`
+}
+
+const SERVERS = /** @type {Record<string, string>} */ ({
+    EUW1: "EU West", EUN1: "EU Nordic & East", NA1: "North America", KR: "Korea", TR1: "Türkiye", BR1: "Brazil",
+    OC1: "Oceania", JP1: "Japan", LA1: "Latin America North", LA2: "Latin America South", RU: "Russia", ME1: "Middle East",
+})
+
+/**
+ * @typedef {{ title: string, text: string, busy: boolean, part?: number, wait?: boolean, again?: boolean, setup?: boolean }} Words
+ * busy: work goes on by itself, `part` of it (0 to 1) done. wait: it goes on as soon as what the text asks for is done.
+ * again: offer another try. setup: offer to choose the decoder.
+ */
+
+/** @returns {Words} */
+export function wordsFor(/** @type {any} */ p, /** @type {number} */ now = Date.now()) {
+    const pct = (/** @type {number} */ from, /** @type {number} */ to) => from + (to - from) * (p.part ?? 0)
+    switch (p?.state) {
+        case "downloading":
+            return { title: "Downloading the replay", text: "The League client is getting it from Riot.", busy: true, part: pct(0, 0.3) }
+        case "inLine":
+            return { title: "Next in line", text: "Another game is being decoded first.", busy: true, part: 0.3 }
+        case "decoding":
+            return { title: "Decoding the replay", text: `${p.what}. It takes about half a minute.`, busy: true, part: pct(0.3, 1) }
+        case "held": {
+            const min = Math.max(1, Math.ceil((p.until - now) / 60000))
+            const when = `The next try is in ${min} minute${min === 1 ? "" : "s"}, by itself.`
+            return p.limited
+                ? { title: "Riot's download limit", text: `Riot only allows a few replay downloads an hour. ${when}`, busy: false, wait: true }
+                : { title: "The replay can't be saved", text: `The League client could not save the last replay. ${when}`, busy: false, wait: true }
+        }
+        case "playing":
+            return { title: "After your game", text: "League is running, and preparing a replay would slow it down. It starts by itself when the game is over.", busy: false, wait: true }
+        case "noClient":
+            return { title: "Open the League client", text: "This game's replay isn't on this computer yet. Sign in to the account you played it on, and it downloads by itself.", busy: false, wait: true }
+        case "otherServer":
+            return {
+                title: "Sign in to the other account",
+                text: `This game was played on ${p.server ? SERVERS[p.server] ?? p.server : "another server or account"}. Sign in to that account in the League client, and the replay downloads by itself.`,
+                busy: false, wait: true,
+            }
+        case "gone":
+            return { title: "This replay is gone", text: "Riot no longer has it: replays are kept for a short time, and only for the current patch. It can't be watched in 3D any more.", busy: false, again: true }
+        case "noDecoder":
+            return { title: "The decoder is missing", text: "The replay is here, but the program that turns it into a 3D game is not on this computer. It isn't part of Overseer.", busy: false, setup: true }
+        case "failed":
+            return { title: "The replay could not be decoded", text: p.why, busy: false, again: true }
+        default:
+            return { title: "Looking for the replay", text: "", busy: true, part: 0 }
+    }
+}

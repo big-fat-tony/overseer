@@ -10,6 +10,7 @@ use crate::application::features::hud::service::HudService;
 use crate::application::features::lobby_reveal::service::LobbyRevealService;
 use crate::application::features::match_stats::service::MatchStatsService;
 use crate::application::features::recorder::status::RecorderStatus;
+use crate::application::features::replays::decode::Decoder;
 use crate::application::features::replays::service::{ReplayService, ReplaySubscriber};
 use crate::application::features::review::service::ReviewService;
 use crate::application::features::wad_swap::service::WadSwapService;
@@ -24,7 +25,10 @@ use crate::application::log_commands::*;
 use crate::application::match_stats_commands::*;
 use crate::application::recorder_commands::*;
 use crate::application::replay_commands::*;
-use crate::application::replay_viewer::{self, viewer_set_folder, viewer_state, ViewerFiles};
+use crate::application::replay_viewer::{
+    self, viewer_choose, viewer_decode_new, viewer_link_video, viewer_prepare, viewer_state,
+    AppDecodeHost, ViewerFiles,
+};
 use crate::application::review_commands::*;
 use crate::application::support_pillar_commands::*;
 use crate::application::tauri_commands::*;
@@ -167,10 +171,16 @@ fn setup_services(
     league_pub.subscribe(Arc::new(ReplaySubscriber(replays.clone())));
     tauri::async_runtime::spawn(replays.run());
 
-    app.manage(ViewerFiles::new(
-        store.clone(),
-        app.path().app_data_dir()?.join("replays-3d"),
-    ));
+    let viewer_files =
+        ViewerFiles::new(store.clone(), app.path().app_data_dir()?.join("replays-3d"));
+    app.manage(viewer_files.clone());
+    app.manage(match_stats.store().clone());
+    let decoder = Decoder::new(Box::new(AppDecodeHost {
+        files: viewer_files,
+        store: match_stats.store().clone(),
+    }));
+    app.manage(decoder.clone());
+    tauri::async_runtime::spawn(decoder.run());
 
     let youtube = YouTubeService::new(
         &app.path().app_data_dir()?,
@@ -315,7 +325,10 @@ pub fn run() {
             replay_trouble,
             replay_retry,
             viewer_state,
-            viewer_set_folder,
+            viewer_choose,
+            viewer_decode_new,
+            viewer_link_video,
+            viewer_prepare,
             open_log_folder,
             log_feed_open,
             log_feed_close,

@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const ID: i64 = 8_087_953_312;
+/// When the games of the client's match history started.
+const CREATED: i64 = 900_000_000_000;
 
 /// A League client whose answers the test sets.
 struct FakeClient {
@@ -52,6 +54,14 @@ impl LcuApiPort for FakeClient {
             "/lol-replays/v1/rofls/path/default" => json!(self.folder.to_string_lossy()),
             "/lol-settings/v2/local/lol-replays" => {
                 json!({ "data": { "dontShowEogUsageTip": true }, "schemaVersion": 1 })
+            }
+            p if p.starts_with("/lol-match-history/v1/games/") => {
+                let id: i64 = p.rsplit('/').next().unwrap().parse().unwrap();
+                let history = self.history.lock().unwrap();
+                let Some((id, v)) = history.iter().find(|h| h.0 == id) else {
+                    return Err(anyhow!("404"));
+                };
+                json!({ "gameId": id, "queueId": 420, "gameVersion": v, "gameCreation": CREATED })
             }
             p if p.starts_with("/lol-match-history/") => {
                 let games: Vec<Value> = (self.history.lock().unwrap().iter())
@@ -514,4 +524,76 @@ async fn live_download() {
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
     assert_eq!(store.replay(id).unwrap().unwrap().status, DONE);
+}
+
+/// The user opens a game overseer never noted, with "Download the replay after each game" off.
+#[tokio::test]
+async fn a_game_the_user_wants_to_see_is_downloaded() {
+    let mut t = Rig::new("wanted");
+    t.host = host(t.client.folder.join("own"), false);
+    t.restart();
+    let ask = |t: &Rig| {
+        let service = t.service.clone();
+        async move { service.fetch(ID, Some(CREATED), false).await.unwrap() }
+    };
+    t.client.open.store(false, Ordering::SeqCst);
+    assert_eq!(ask(&t).await, Fetch::NoClient);
+    t.client.open.store(true, Ordering::SeqCst);
+    assert_eq!(
+        ask(&t).await,
+        Fetch::OtherServer(None),
+        "not in this history"
+    );
+    *t.client.history.lock().unwrap() = vec![(ID, "16.24.846.9498"), (5, "16.24.846.9498")];
+    *t.client.phase.lock().unwrap() = "InProgress".into();
+    assert_eq!(ask(&t).await, Fetch::Playing);
+    *t.client.phase.lock().unwrap() = "Lobby".into();
+
+    t.client.set(Some("download"));
+    assert_eq!(ask(&t).await, Fetch::Busy(0));
+    t.now = now_ms();
+    t.pass(MINUTE).await;
+    assert_eq!(t.client.downloads(), 1);
+    std::fs::write(t.client.file(ID), rofl()).unwrap();
+    t.client.set(Some("watch"));
+    t.pass(MINUTE).await;
+    assert_eq!(ask(&t).await, Fetch::Done);
+    assert!(
+        t.store.replay(5).unwrap().is_none(),
+        "only the one asked for"
+    );
+}
+
+#[tokio::test]
+async fn a_replay_that_is_gone_is_said_to_be_gone_within_a_minute() {
+    let mut t = Rig::new("gone");
+    *t.client.history.lock().unwrap() = vec![(ID, "16.20.1.1")];
+    t.client.set(Some("missingOrExpired"));
+    let ask = |t: &Rig, again| {
+        let service = t.service.clone();
+        async move { service.fetch(ID, Some(CREATED), again).await.unwrap() }
+    };
+    assert_eq!(ask(&t, false).await, Fetch::Busy(0));
+    t.now = now_ms();
+    t.pass(MINUTE).await;
+    assert_eq!(ask(&t, false).await, Fetch::Gone);
+    assert_eq!(t.client.downloads(), 0);
+    // another try starts over
+    assert_eq!(ask(&t, true).await, Fetch::Busy(0));
+}
+
+#[tokio::test]
+async fn a_game_of_another_server_is_not_looked_for_on_this_one() {
+    let t = Rig::new("server");
+    t.store.add_replay(ID, "EUN1", 420, None, 0).unwrap();
+    let fetch = t.service.fetch(ID, None, false).await.unwrap();
+    assert_eq!(fetch, Fetch::OtherServer(Some("EUN1".into())));
+    // the same number, but this server's game of it was at another time
+    *t.client.history.lock().unwrap() = vec![(5, "16.24.846.9498")];
+    let fetch = t
+        .service
+        .fetch(5, Some(CREATED + DAY), false)
+        .await
+        .unwrap();
+    assert_eq!(fetch, Fetch::OtherServer(None));
 }

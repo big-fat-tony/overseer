@@ -29,9 +29,24 @@ export function viewerState() {
     return invoke("viewer_state");
 }
 
-/** Chooses where decoded games (or the viewer's models) are; null: back to the usual. */
-export function viewerSetFolder(models, folder) {
-    return invoke("viewer_set_folder", { models, folder });
+/** Makes a game ready for the 3D viewer: how far it is, or what is in the way (`state`). */
+export function viewerPrepare(gameId, again = false) {
+    return invoke("viewer_prepare", { gameId, again });
+}
+
+/** Chooses a folder or the decoder. `what`: games, models or decoder; null: what is found by itself. */
+export function viewerChoose(what, path) {
+    return invoke("viewer_choose", { what, path });
+}
+
+/** Whether new replays are decoded by themselves. */
+export function viewerDecodeNew(on) {
+    return invoke("viewer_decode_new", { on });
+}
+
+/** Remembers which game a recording shows. */
+export function viewerLinkVideo(path, gameId) {
+    return invoke("viewer_link_video", { path, gameId });
 }
 
 export function listChampions() {

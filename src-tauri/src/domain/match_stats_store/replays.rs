@@ -122,6 +122,17 @@ impl MatchStatsStore {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Replays that are here: game id and file, newest game first.
+    pub fn done_replays(&self) -> Result<Vec<(i64, String)>> {
+        let conn = self.conn.lock_or_recover();
+        let mut stmt = conn.prepare(
+            "SELECT game_id, path FROM replays WHERE status = ?1 AND path IS NOT NULL
+             ORDER BY game_id DESC",
+        )?;
+        let rows = stmt.query_map([DONE], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Makes every pending replay of `platform` due now, with its waits starting over.
     pub fn retry_replays_now(&self, platform: &str, now: i64) -> Result<()> {
         self.conn.lock_or_recover().execute(

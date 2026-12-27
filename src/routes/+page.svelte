@@ -11,6 +11,7 @@
     import { clock } from "$lib/stats/format.js"
     import { NAV } from "$lib/nav.js"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
+    import ReviewButton from "$lib/components/review/ReviewButton.svelte"
     import DodgeCard from "$lib/components/dodge/DodgeCard.svelte"
     import { dodgeTimerStatus } from "$lib/commands.js"
     import { dodgeStatus } from "$lib/dodge/penalty.js"
@@ -143,6 +144,7 @@
                                     <Play size={16} strokeWidth={1.75} aria-hidden="true" />Watch
                                 </button>
                             {/if}
+                            <ReviewButton gameId={last.gameId} kind="" size={16} />
                             <a class="btn btn-ghost" href="/features/MatchStats" on:click={openMistakes}>
                                 <Crosshair size={16} strokeWidth={1.75} aria-hidden="true" />Review mistakes
                             </a>
@@ -208,11 +210,14 @@
                                 <span class="row-title">{MISTAKES[m.kind].label}</span>
                                 <span class="row-meta">{m.text}</span>
                             </div>
-                            {#if lastVideo}
-                                <button class="btn btn-sm row-action" on:click={() => watch(last, m.tMs)}>
-                                    <Play size={14} aria-hidden="true" />Watch
-                                </button>
-                            {:else}<span></span>{/if}
+                            <span class="cluster">
+                                <ReviewButton gameId={last.gameId} t={m.tMs / 1000 - 10} kind="btn-sm row-action" />
+                                {#if lastVideo}
+                                    <button class="btn btn-sm row-action" on:click={() => watch(last, m.tMs)}>
+                                        <Play size={14} aria-hidden="true" />Watch
+                                    </button>
+                                {/if}
+                            </span>
                         </li>
                     {/each}
                 </ul>
@@ -236,9 +241,12 @@
                                 </span>
                                 <span class="row-meta">{ago(playedAt(r))}</span>
                             </div>
-                            <button class="btn btn-sm row-action" on:click={() => (playing = { path: r.path, start: 0, title: r.title || r.name, chapters: r.info?.chapters ?? [] })}>
-                                <Play size={14} aria-hidden="true" />Play
-                            </button>
+                            <span class="cluster">
+                                <ReviewButton gameId={r.info?.gameId} video={r.path} kind="btn-sm row-action" />
+                                <button class="btn btn-sm row-action" on:click={() => (playing = { path: r.path, start: 0, title: r.title || r.name, chapters: r.info?.chapters ?? [] })}>
+                                    <Play size={14} aria-hidden="true" />Play
+                                </button>
+                            </span>
                         </li>
                     {/each}
                 </ul>

@@ -1,6 +1,7 @@
 <script>
     // Mistakes found in the timelines: how often each happens, whether it's going down, and
     // the moments in recent games, each a link to the video when the game was recorded.
+    import ReviewButton from "$lib/components/review/ReviewButton.svelte"
     import { Crosshair, Play, TrendingUp, TrendingDown, MoveRight } from "@lucide/svelte"
     import LineChart from "./LineChart.svelte"
     import { MISTAKES, mistakeReport, csAt } from "$lib/stats/mistakes.js"
@@ -142,6 +143,7 @@
                             </div>
                         {/if}
                     </div>
+                    <ReviewButton gameId={game.gameId} kind="btn-sm row-action" />
                     <span class="row-meta count">{mistakes.length || "no"} moment{mistakes.length === 1 ? "" : "s"}</span>
                 </li>
             {/each}
@@ -180,6 +182,7 @@
         box-shadow: inset 0 -2px 0 var(--accent);
     }
     .game {
+        grid-template-columns: auto 1fr auto auto;
         align-items: start;
     }
     .result {

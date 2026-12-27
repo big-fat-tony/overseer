@@ -5,6 +5,7 @@
     import { youtubeRecordings, youtubePlay, revealInExplorer, youtubeRebuildDetails } from "$lib/commands.js"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
     import PageHead from "$lib/components/PageHead.svelte"
+    import ReviewButton from "$lib/components/review/ReviewButton.svelte"
     import {
         Clapperboard, Search, X, Play, ExternalLink, FolderOpen, CircleX, CircleDot, Clock, ListRestart, CircleCheck, LoaderCircle,
     } from "@lucide/svelte"
@@ -228,6 +229,7 @@
                             </div>
                         </div>
                         <div class="actions">
+                            <ReviewButton gameId={info.gameId} video={r.path} kind="btn-sm row-action" />
                             {#if !r.exists && r.url}
                                 <button class="btn btn-sm row-action" on:click={() => (playing = r)}
                                         title="The file is gone: watch the uploaded video here, with chapters"><Play size={14} aria-hidden="true" />Play</button>

@@ -4,33 +4,65 @@
 //! A pack made from League's files holds Riot's work. It is read here and nowhere else: overseer
 //! neither ships nor sends one, and no path or file name of it goes to the log. Without a pack
 //! the viewer draws its own models.
+//!
+//! A game that can't be watched yet is made ready here (`viewer_prepare`): its replay is
+//! downloaded and decoded, or the answer says what stands in the way. The program that decodes
+//! is not part of overseer (`decode.rs`).
+//!
+//! Folders and program are chosen on the Review page, or else found in `overseer-replays/viewer`
+//! at the root of a drive or in the user's folder: the games in it, the models in `cache`, the
+//! program in `tool`.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde::Serialize;
 use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Manager, State, UriSchemeContext, UriSchemeResponder, Wry};
 use tauri_plugin_store::Store;
 
+use crate::application::features::replays::decode::{Decode, DecodeHost, Decoder};
+use crate::application::features::replays::service::{
+    complete_replay_version, Fetch, ReplayService,
+};
+use crate::application::features::wad_swap::service::game_running;
+use crate::domain::match_stats_store::MatchStatsStore;
+
 pub const SCHEME: &str = "viewer";
 const GAMES: &str = "replayViewer.games";
 const MODELS: &str = "replayViewer.models";
+const TOOL: &str = "replayViewer.decoder";
+/// Whether new replays are decoded by themselves.
+const AUTO: &str = "replayViewer.decodeNew";
+/// The user's word for which game a recording shows: path to game id.
+pub const VIDEOS: &str = "replayViewer.videos";
 /// Every pack has this list of what is in it.
 const PACK_LIST: &str = "index.ova";
 
+/// Where the viewer's files are found without being told.
+const HOME: &str = "overseer-replays/viewer";
+
+#[derive(Clone)]
 pub struct ViewerFiles {
     settings: Arc<Store<Wry>>,
-    /// Where decoded games are looked for until another folder is chosen.
+    /// Where decoded games go when there is no other folder.
     usual: PathBuf,
+    found: Arc<OnceLock<Option<PathBuf>>>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewerState {
     folder: String,
+    folder_chosen: bool,
+    /// None: overseer's own models.
     models: Option<String>,
+    models_chosen: bool,
+    /// The program that decodes, when there is one.
+    decoder: Option<String>,
+    decoder_chosen: bool,
+    decode_new: bool,
     /// The chosen folder holds a pack.
     models_ready: bool,
     games: Vec<DecodedGame>,
@@ -45,7 +77,24 @@ pub struct DecodedGame {
 
 impl ViewerFiles {
     pub fn new(settings: Arc<Store<Wry>>, usual: PathBuf) -> Self {
-        ViewerFiles { settings, usual }
+        ViewerFiles {
+            settings,
+            usual,
+            found: Arc::default(),
+        }
+    }
+
+    /// The viewer's place on this computer. Looked for once: drives take their time.
+    fn home(&self) -> Option<&PathBuf> {
+        let look = || {
+            let disks = sysinfo::Disks::new_with_refreshed_list();
+            let drives = disks.list().iter().filter(|d| !d.is_removable());
+            (drives.map(|d| d.mount_point().to_path_buf()))
+                .chain(dirs::home_dir())
+                .map(|root| root.join(HOME))
+                .find(|home| home.is_dir())
+        };
+        self.found.get_or_init(look).as_ref()
     }
 
     fn chosen(&self, key: &str) -> Option<PathBuf> {
@@ -55,13 +104,51 @@ impl ViewerFiles {
     }
 
     fn games(&self) -> PathBuf {
-        self.chosen(GAMES).unwrap_or_else(|| self.usual.clone())
+        self.chosen(GAMES)
+            .or_else(|| self.home().cloned())
+            .unwrap_or_else(|| self.usual.clone())
+    }
+
+    /// None: overseer's own, because the user chose them or nothing else is here.
+    fn models(&self) -> Option<PathBuf> {
+        let own = (self.settings.get(MODELS)).is_some_and(|v| v.as_str() == Some(""));
+        if own {
+            return None;
+        }
+        self.chosen(MODELS).or_else(|| {
+            let found = self.home()?.join("cache");
+            found.join(PACK_LIST).is_file().then_some(found)
+        })
+    }
+
+    fn tool(&self) -> Option<PathBuf> {
+        let name = format!("tool/ovr{}", std::env::consts::EXE_SUFFIX);
+        self.chosen(TOOL)
+            .or_else(|| Some(self.home()?.join(name)))
+            .filter(|t| t.is_file())
+    }
+
+    fn decode_new(&self) -> bool {
+        let v = self.settings.get(AUTO);
+        v.and_then(|v| v.as_bool()).unwrap_or(true)
+    }
+
+    /// A whole replay of this game in a folder of replays beside the decoded games, or in one
+    /// inside of that.
+    fn in_library(&self, id: i64) -> Option<PathBuf> {
+        let games = self.games();
+        let library = games.parent()?;
+        let folders = std::fs::read_dir(library).ok()?.flatten();
+        folders
+            .map(|f| f.path())
+            .filter(|f| f.is_dir() && *f != games)
+            .find_map(|f| replay_in(&f, id))
     }
 
     fn file(&self, asked: &str) -> Option<PathBuf> {
         match wanted(asked)? {
             Wanted::Game(id) => Some(self.games().join(format!("{id}.ovr"))),
-            Wanted::Model(name) => Some(self.chosen(MODELS)?.join(name)),
+            Wanted::Model(name) => Some(self.models()?.join(name)),
         }
     }
 }
@@ -146,9 +233,14 @@ pub fn serve(
 pub async fn viewer_state(app: AppHandle) -> Result<ViewerState, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let files = app.state::<ViewerFiles>();
-        let (folder, models) = (files.games(), files.chosen(MODELS));
+        let (folder, models) = (files.games(), files.models());
         ViewerState {
             games: decoded(&folder),
+            folder_chosen: files.chosen(GAMES).is_some(),
+            models_chosen: files.settings.get(MODELS).is_some(),
+            decoder: files.tool().map(|t| t.display().to_string()),
+            decoder_chosen: files.chosen(TOOL).is_some(),
+            decode_new: files.decode_new(),
             folder: folder.display().to_string(),
             models_ready: models.as_ref().is_some_and(|m| m.join(PACK_LIST).is_file()),
             models: models.map(|m| m.display().to_string()),
@@ -158,21 +250,211 @@ pub async fn viewer_state(app: AppHandle) -> Result<ViewerState, String> {
     .map_err(|e| e.to_string())
 }
 
-/// Chooses the folder of the decoded games or of the models; none: back to the usual.
+/// Chooses the folder of the decoded games (`games`) or of the models (`models`), or the program
+/// that decodes (`decoder`). None: back to what is found; an empty one for the models: overseer's
+/// own.
 #[tauri::command]
-pub fn viewer_set_folder(
+pub fn viewer_choose(
     files: State<ViewerFiles>,
-    models: bool,
-    folder: Option<String>,
+    decoder: State<Arc<Decoder>>,
+    what: &str,
+    path: Option<String>,
 ) -> Result<(), String> {
-    let key = if models { MODELS } else { GAMES };
-    match folder.filter(|f| !f.trim().is_empty()) {
-        Some(f) => files.settings.set(key, f),
+    let key = match what {
+        "games" => GAMES,
+        "models" => MODELS,
+        "decoder" => TOOL,
+        _ => return Err(format!("nothing to choose: {what}")),
+    };
+    match path {
+        Some(p) => files.settings.set(key, p),
         None => {
             files.settings.delete(key);
         }
     }
+    decoder.look();
     files.settings.save().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn viewer_decode_new(
+    files: State<ViewerFiles>,
+    decoder: State<Arc<Decoder>>,
+    on: bool,
+) -> Result<(), String> {
+    files.settings.set(AUTO, on);
+    decoder.look();
+    files.settings.save().map_err(|e| e.to_string())
+}
+
+/// The user says which game a recording shows; none: not any more.
+#[tauri::command]
+pub fn viewer_link_video(
+    files: State<ViewerFiles>,
+    path: String,
+    game_id: Option<i64>,
+) -> Result<(), String> {
+    let mut all = files.settings.get(VIDEOS).unwrap_or_default();
+    if !all.is_object() {
+        all = serde_json::json!({});
+    }
+    if let Some(all) = all.as_object_mut() {
+        match game_id {
+            Some(id) => all.insert(path, id.into()),
+            None => all.remove(&path),
+        };
+    }
+    files.settings.set(VIDEOS, all);
+    files.settings.save().map_err(|e| e.to_string())
+}
+
+/// The complete replay of a game in this folder, whatever the server in its name.
+fn replay_in(folder: &Path, id: i64) -> Option<PathBuf> {
+    let (a, b) = (format!("-{id}.rofl"), format!("_{id}.rofl"));
+    let files = std::fs::read_dir(folder).ok()?.flatten();
+    files
+        .filter(|f| {
+            let name = f.file_name();
+            name.to_str()
+                .is_some_and(|n| n.ends_with(&a) || n.ends_with(&b))
+        })
+        .map(|f| f.path())
+        .find(|f| complete_replay_version(f).is_some())
+}
+
+/// How far a game is on its way into the viewer, or why it isn't.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Prepared {
+    Ready,
+    Downloading {
+        /// 0 to 1
+        part: f32,
+    },
+    /// Downloads are held up; `limited`: by Riot, or else the client can't save files.
+    Held {
+        until: i64,
+        limited: bool,
+    },
+    /// Others are decoded before it.
+    InLine,
+    Decoding {
+        part: f32,
+        what: String,
+    },
+    /// Nothing is downloaded or decoded while a game is played.
+    Playing,
+    NoClient,
+    OtherServer {
+        server: Option<String>,
+    },
+    /// There is no replay to be had any more.
+    Gone,
+    /// The replay is here, but not the program that decodes it.
+    NoDecoder,
+    Failed {
+        why: String,
+    },
+}
+
+/// Makes a game ready for the viewer. The page asks again and again until it is, and each time
+/// gets how far it is. `again`: also what failed before.
+#[tauri::command]
+pub async fn viewer_prepare(
+    app: AppHandle,
+    game_id: i64,
+    again: Option<bool>,
+) -> Result<Prepared, String> {
+    let again = again.unwrap_or(false);
+    let files = app.state::<ViewerFiles>().inner().clone();
+    let decoder = app.state::<Arc<Decoder>>().inner().clone();
+    let replays = app.state::<Arc<ReplayService>>().inner().clone();
+    let store = app.state::<Arc<MatchStatsStore>>().inner().clone();
+    let here = {
+        let (decoder, store) = (decoder.clone(), store.clone());
+        tauri::async_runtime::spawn_blocking(move || here(&files, &decoder, &store, game_id, again))
+            .await
+            .map_err(|e| e.to_string())?
+    };
+    if let Some(p) = here {
+        return Ok(p);
+    }
+    let played_at = store.played_at(game_id).ok().flatten();
+    let fetch = replays.fetch(game_id, played_at, again).await;
+    Ok(match fetch.map_err(|e| format!("{e:#}"))? {
+        Fetch::NoClient => Prepared::NoClient,
+        Fetch::OtherServer(server) => Prepared::OtherServer { server },
+        Fetch::Playing => Prepared::Playing,
+        Fetch::Gone => Prepared::Gone,
+        Fetch::Held { until, limited } => Prepared::Held { until, limited },
+        Fetch::Busy(n) => Prepared::Downloading {
+            part: n as f32 / 100.,
+        },
+        // decoded from the next time on
+        Fetch::Done => Prepared::InLine,
+    })
+}
+
+/// What can be said without the League client; None: the replay is still to be downloaded.
+fn here(
+    files: &ViewerFiles,
+    decoder: &Decoder,
+    store: &MatchStatsStore,
+    id: i64,
+    again: bool,
+) -> Option<Prepared> {
+    if decoder.file(id).is_file() {
+        return Some(Prepared::Ready);
+    }
+    match decoder.state(id) {
+        Some(Decode::Running { part, what }) => return Some(Prepared::Decoding { part, what }),
+        Some(Decode::Waiting { for_game: true }) => return Some(Prepared::Playing),
+        Some(Decode::Waiting { .. }) => return Some(Prepared::InLine),
+        Some(Decode::Failed(why)) if !again => return Some(Prepared::Failed { why }),
+        _ => {}
+    }
+    let known = store.replay(id).ok().flatten().and_then(|r| r.path);
+    let replay = known
+        .map(PathBuf::from)
+        .filter(|p| complete_replay_version(p).is_some())
+        .or_else(|| files.in_library(id))?;
+    if files.tool().is_none() {
+        return Some(Prepared::NoDecoder);
+    }
+    decoder.ask(id, replay);
+    Some(Prepared::InLine)
+}
+
+/// Gives the decoder its program, its folder and the new replays.
+pub struct AppDecodeHost {
+    pub files: ViewerFiles,
+    pub store: Arc<MatchStatsStore>,
+}
+
+impl DecodeHost for AppDecodeHost {
+    fn tool(&self) -> Option<PathBuf> {
+        self.files.tool()
+    }
+    fn games(&self) -> PathBuf {
+        self.files.games()
+    }
+    fn new_replays(&self) -> Vec<(i64, PathBuf)> {
+        if !self.files.decode_new() {
+            return vec![];
+        }
+        let done = self.store.done_replays().unwrap_or_default();
+        done.into_iter()
+            .map(|(id, path)| (id, PathBuf::from(path)))
+            .filter(|(_, path)| path.is_file())
+            .collect()
+    }
+    fn playing(&self) -> bool {
+        game_running()
+    }
 }
 
 #[cfg(test)]
@@ -204,6 +486,37 @@ mod tests {
         ] {
             assert_eq!(wanted(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_replay_is_known_by_its_game_id() {
+        let dir = std::env::temp_dir().join(format!("overseer-rofl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut whole = b"RIOT\x02\0\0\0\0\0\0\0\0\0\x0e16.24.846.9498".to_vec();
+        whole.resize(100, 0);
+        whole.extend(b"{}");
+        whole.extend(2u32.to_le_bytes());
+        std::fs::write(dir.join("EUW1-123.rofl"), &whole).unwrap();
+        std::fs::write(dir.join("EUW1-9123.rofl"), &whole).unwrap();
+        std::fs::write(dir.join("EUN1-45.rofl"), b"RIOT cut off").unwrap();
+        assert_eq!(replay_in(&dir, 123), Some(dir.join("EUW1-123.rofl")));
+        assert_eq!(replay_in(&dir, 23), None);
+        assert_eq!(replay_in(&dir, 45), None, "not whole");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_page_gets_the_state_by_name() {
+        let json = |p| serde_json::to_value(p).unwrap();
+        assert_eq!(json(Prepared::NoDecoder)["state"], "noDecoder");
+        let held = json(Prepared::Held {
+            until: 5,
+            limited: true,
+        });
+        assert_eq!(
+            (&held["state"], &held["until"]),
+            (&"held".into(), &5.into())
+        );
     }
 
     #[test]

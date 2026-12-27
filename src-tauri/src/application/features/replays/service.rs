@@ -38,6 +38,8 @@ use crate::domain::ports::{LcuApiPort, LeagueEventSubscriber};
 use crate::domain::sync_ext::LockExt;
 
 mod folder;
+mod wanted;
+pub use wanted::Fetch;
 
 const SECOND: i64 = 1000;
 const MINUTE: i64 = 60 * SECOND;
@@ -74,6 +76,8 @@ const PER_HOUR: usize = 8;
 const LOOK_AGAIN: i64 = 10 * MINUTE;
 /// A replay the server still doesn't have after this long won't come.
 const MISSING_FOR: i64 = DAY;
+/// How often the server is asked for the replay of an old game the user wants to see.
+const OLD_GAME_TRIES: i64 = 3;
 /// Whatever the reason, stop trying after this long: the patch is over by then.
 const GIVE_UP_AFTER: i64 = 14 * DAY;
 /// How often match history is looked through for games that were missed.
@@ -164,6 +168,8 @@ pub struct ReplayService {
     session: Mutex<Session>,
     /// The game id and phase last seen, as the same session is reported many times.
     seen: Mutex<(i64, String)>,
+    /// Replays the user waits for, and whether the game was long ago.
+    wanted: Mutex<std::collections::HashMap<i64, bool>>,
     wake: Notify,
 }
 
@@ -223,6 +229,7 @@ impl ReplayService {
             host,
             session: Mutex::new(Session::default()),
             seen: Mutex::new((0, String::new())),
+            wanted: Mutex::default(),
             wake: Notify::new(),
         })
     }
@@ -303,7 +310,8 @@ impl ReplayService {
     /// One round: notice the client coming or going, catch up on missed games, and move one
     /// replay a step further. Returns whether there is more to do soon.
     pub async fn tick(&self, now: i64) -> Result<bool> {
-        if !self.host.wanted() {
+        let (all, some) = (self.host.wanted(), self.waited_for());
+        if !all && !some {
             return Ok(false);
         }
         let platform = match self.api.get("/lol-gameflow/v1/gameflow-phase").await {
@@ -333,7 +341,7 @@ impl ReplayService {
             });
             self.store.retry_replays_now(&platform, now)?;
         }
-        if catch_up {
+        if catch_up && all {
             if let Err(e) = self.use_own_folder().await {
                 log::warn!("replays: could not set the client's replays folder: {e:#}");
             }
@@ -345,7 +353,12 @@ impl ReplayService {
 
         // One download at a time: while the client is busy with one, the others wait.
         let busy = self.check_current(now).await?;
-        let pending = self.store.pending_replays(&platform)?;
+        let mut pending = self.store.pending_replays(&platform)?;
+        if !all {
+            pending.retain(|r| self.is_wanted(r.game_id).is_some());
+        }
+        // the one somebody waits for first
+        pending.sort_by_key(|r| self.is_wanted(r.game_id).is_none());
         let next = match busy {
             Some(id) => pending.iter().find(|r| r.game_id == id),
             None => pending.iter().find(|r| r.next_try_at <= now),
@@ -541,8 +554,10 @@ impl ReplayService {
 
         let age = now - first_try;
         let state = state.as_deref();
+        let long_gone = self.is_wanted(id) == Some(true) && r.tries >= OLD_GAME_TRIES;
         if matches!(state, Some("incompatible" | "unsupported"))
-            || (matches!(state, Some("missingOrExpired" | "lost")) && age >= MISSING_FOR)
+            || (matches!(state, Some("missingOrExpired" | "lost"))
+                && (age >= MISSING_FOR || long_gone))
             || age >= GIVE_UP_AFTER
         {
             log::info!(
@@ -608,6 +623,10 @@ impl ReplayService {
                 .await;
                 if state.is_none() {
                     r.next_try_at = now + POLL.max(wait_after(r.tries) / 3);
+                }
+                if self.is_wanted(id) == Some(true) {
+                    // it is there or it isn't: nothing is still being made of an old game
+                    r.next_try_at = now + POLL;
                 }
             }
             // `watch` without a file, or a state this doesn't know

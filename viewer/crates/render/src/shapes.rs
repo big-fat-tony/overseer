@@ -97,7 +97,7 @@ mod tests {
     #[test]
     fn a_disc_lies_on_the_slope() {
         let v = made(Shape::Disc { at: [100., 100.], radius: 80., inner: 0., turn: 0., angle: std::f32::consts::PI });
-        assert!(v.len() % 3 == 0 && v.iter().all(|c| (c.at[1] - LIFT - c.at[2] / 2.).abs() < 0.01));
+        assert!(v.len().is_multiple_of(3) && v.iter().all(|c| (c.at[1] - LIFT - c.at[2] / 2.).abs() < 0.01));
         assert!(v.iter().all(|c| ((c.at[0] - 100.).hypot(c.at[2] - 100.) / 80. - c.edge[0]).abs() < 0.01));
     }
     #[test]

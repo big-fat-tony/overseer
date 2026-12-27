@@ -93,6 +93,7 @@ impl Picture {
 
 /// Listeners that go away with this.
 #[derive(Default)]
+#[allow(clippy::type_complexity)]
 pub struct Listeners(Vec<(EventTarget, &'static str, Closure<dyn FnMut(Event)>)>);
 impl Listeners {
     pub fn on<E: JsCast>(&mut self, to: &EventTarget, name: &'static str, mut f: impl FnMut(E) + 'static) {

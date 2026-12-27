@@ -24,6 +24,12 @@ the map come from where champions walked in decoded games (`own/examples/trodden
 **A pack** is a folder of `.ova` files chosen on the Review page. Overseer only reads it. Packs made from League's files hold Riot's work: they
 stay on the computer they were made on. What a pack lacks is drawn with our own models.
 
+## What it shows
+
+Gold, damage, kills, levels, timers and buffs are drawn from what the replay says, never from price lists or rules of the game. What a file does
+not hold is left out. Healing is not among it. Tooltips take names and texts of items and abilities from Data Dragon, for the patch of the game;
+without internet they lack them. `G` and `D` switch the gold and damage numbers between the followed champion, everybody and nobody.
+
 ## Private files
 
 `.ova`, `.ovr` and `.rofl` files never belong in this repository. `cargo run -p ovr-clean -- repo` looks through every commit, and

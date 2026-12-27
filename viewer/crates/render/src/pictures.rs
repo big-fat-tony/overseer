@@ -113,7 +113,7 @@ fn with_levels(mut t: Texture) -> Texture {
 pub fn put(device: &wgpu::Device, queue: &wgpu::Queue, t: Texture, owner: usize, picture: usize) -> (Picture, Option<Job>) {
     use wgpu::TextureFormat::*;
     let most = device.limits().max_texture_dimension_2d;
-    let blocks = device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC) && t.width % 4 == 0 && t.height % 4 == 0;
+    let blocks = device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC) && t.width.is_multiple_of(4) && t.height.is_multiple_of(4);
     let mut t: Cow<Texture> = if blocks || t.pixels == Pixels::Rgba8 { Cow::Owned(t) } else { Cow::Owned(plain(&t)) };
     if t.pixels == Pixels::Rgba8 && t.levels <= 1 {
         t = Cow::Owned(with_levels(t.into_owned()));

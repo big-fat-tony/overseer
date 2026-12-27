@@ -303,6 +303,7 @@ impl Painter {
         c.fill_text(s, p[0], p[1])
     }
     /// A bar of health; hatched with a question mark if it is not known.
+    #[allow(clippy::too_many_arguments)]
     fn bar(&self, p: [f64; 2], w: f64, h: f64, now: Option<i32>, full: Option<i32>, shield: i32, colour: &str) -> Result<(), JsValue> {
         let c = &self.c;
         let (x, y) = (p[0] - w / 2., p[1]);

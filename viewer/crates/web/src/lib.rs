@@ -751,6 +751,7 @@ impl Viewer {
     }
     fn run(&self) -> Result<(), JsValue> {
         let (app, tell, frame, handle) = (Rc::downgrade(&self.app), self.tell.clone(), Rc::downgrade(&self.frame), self.handle.clone());
+        #[allow(clippy::type_complexity)]
         let next = move |frame: &Weak<RefCell<Option<Closure<dyn FnMut(f64)>>>>| {
             if let Some(f) = frame.upgrade() {
                 if let Some(c) = &*f.borrow() {

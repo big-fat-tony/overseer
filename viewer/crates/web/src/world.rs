@@ -278,6 +278,7 @@ impl World {
         let seen = self.cover.soft(&self.cover.seen(&watchers));
         self.renderer.set_vision(Some(&seen));
     }
+    #[allow(clippy::too_many_arguments)]
     fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64)) -> Result<(), JsValue> {
         let c = painter.ctx();
         c.set_transform(ratio, 0., 0., ratio, 0., 0.)?;

@@ -32,7 +32,10 @@ jobs:
       contents: write
 
     steps:
+      # all of the history, for the check of private files
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Work out the version
         id: version
@@ -92,15 +95,28 @@ jobs:
           rustup toolchain install
           rustc -vV
 
+      # The 3D replay viewer has its own toolchain (viewer/rust-toolchain.toml): stable with WebAssembly.
+      - name: Install the viewer's toolchain
+        working-directory: viewer
+        run: |
+          rustup toolchain install
+          rustc -vV
+
       # One cache for both channels. Only pushes to main save it: a stable run (also on main)
       # restores it, so only the overseer crate itself is compiled again.
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: |
+            src-tauri
+            viewer
           shared-key: release
           save-if: ${{ github.event_name == 'push' }}
 
       - run: pnpm install --frozen-lockfile
+
+      # Models made from League's files, and replays, stay on the computers they were made on.
+      - name: No private files in the repository
+        run: cargo run --release --manifest-path viewer/Cargo.toml -p ovr-clean -- repo
 
       - name: Build Tauri app
         run: pnpm tauri build
@@ -108,6 +124,9 @@ jobs:
           OVERSEER_ENABLE_UPDATER: "1"
           TAURI_SIGNING_PRIVATE_KEY: "${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}"
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}"
+
+      - name: No private files in the app
+        run: cargo run --release --manifest-path viewer/Cargo.toml -p ovr-clean -- release build src-tauri/target/libobs src-tauri/target/release/overseer.exe
 
       - name: Collect release files
         id: files

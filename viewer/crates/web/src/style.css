@@ -52,7 +52,9 @@
 .ovr-about dt { font-weight: 600; } .ovr-about dd, .ovr-about p { color: var(--o-muted); } .ovr-about p + p { margin-top: 8px; }
 
 /* the followed champion, as at the bottom of the game */
-.ovr-hud { position: absolute; bottom: 10px; left: 8px; right: 220px; width: max-content; margin: 0 auto; display: none; align-items: flex-end; gap: 10px; padding: 8px 12px; background: rgba(10, 13, 17, .88); border: 1px solid #4b412b; border-radius: 6px; pointer-events: none; }
+/* (--mini: how wide the small map is; the bar of the followed champion ends before it) */
+.ovr-hud, .ovr-mini { --mini: clamp(150px, 26vh, 260px); }
+.ovr-hud { position: absolute; bottom: 10px; left: 8px; right: calc(var(--mini) + 20px); width: max-content; margin: 0 auto; display: none; align-items: flex-end; gap: 10px; padding: 8px 12px; background: rgba(10, 13, 17, .88); border: 1px solid #4b412b; border-radius: 6px; pointer-events: none; }
 .ovr-hud.on { display: flex; }
 .ovr-hud-face { position: relative; width: 74px; height: 74px; border-radius: 50%; border: 2px solid var(--o-gold); background: var(--o-3) center / 112% no-repeat; }
 .ovr-hud-face b { position: absolute; right: -4px; bottom: -4px; width: 24px; height: 24px; border-radius: 50%; background: var(--o-bg); border: 1px solid var(--o-gold); display: grid; place-items: center; font-size: 12px; }
@@ -88,7 +90,7 @@
 .ovr-hud-items { display: grid; grid-template-columns: repeat(4, 31px); gap: 3px; }
 .ovr-hud-items i { width: 31px; height: 31px; background: var(--o-3) center / cover no-repeat; border: 1px solid #3d3523; }
 .ovr-hud-stats { font-size: 12px; line-height: 1.35; text-align: right; min-width: 58px; } .ovr-hud-stats b { display: block; font: 700 18px/1.1 var(--o-display); }
-.ovr-mini { position: absolute; right: 10px; bottom: 10px; width: clamp(150px, 26vh, 260px); aspect-ratio: 1; border: 2px solid #4b412b; background: var(--o-bg); cursor: pointer; }
+.ovr-mini { position: absolute; right: 10px; bottom: 10px; width: var(--mini); aspect-ratio: 1; border: 2px solid #4b412b; background: var(--o-bg); cursor: pointer; }
 .ovr-mini canvas { width: 100%; height: 100%; display: block; touch-action: none; }
 
 .ovr-menu { position: absolute; right: 10px; bottom: 10px; z-index: 3; display: none; width: min(500px, calc(100% - 20px)); max-height: calc(100% - 20px); overflow: auto; padding: 4px 6px 8px; background: var(--o-1); border: 1px solid var(--o-line-2); border-radius: 4px; pointer-events: auto; } .ovr-menu.on { display: block; }
@@ -121,7 +123,7 @@
 .ovr-coach { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ovr-none { padding: 16px; color: var(--o-muted); }
 .ovr-card { flex: none; margin: 8px; padding: 10px 12px; background: var(--o-2); border-left: 3px solid var(--o-gold); border-radius: 4px; }
-.ovr-card.good { border-left-color: var(--o-good); } .ovr-card.bad { border-left-color: var(--o-bad); } .ovr-card.unsure { border-left-color: var(--o-warn); }
+.ovr-did.good, .ovr-did.bad, .ovr-did.unsure { padding-left: 6px; border-left: 2px solid var(--o-good); } .ovr-did.bad { border-left-color: var(--o-bad); } .ovr-did.unsure { border-left-color: var(--o-warn); }
 .ovr-now { font-size: 15px; font-weight: 600; margin-top: 2px !important; } .ovr-why, .ovr-next, .ovr-did { color: var(--o-muted); } .ovr-card p:empty { display: none; }
 .ovr-card.off, .ovr-whose { display: none; }
 .ovr-whose.on { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px; padding: 8px 12px; background: var(--o-2); border-left: 3px solid var(--o-line-2); border-radius: 4px; }
@@ -165,12 +167,15 @@
 }
 @media (max-height: 420px) and (max-width: 900px) { .ovr { grid-template-rows: minmax(0, 1fr) 0 auto; } .ovr-side { display: none; } }
 /* a small picture: what stands elsewhere too, or is only nice to have, makes room for the game */
-@container ovr-stage (max-width: 900px) { .ovr-hud { scale: .8; transform-origin: 0 100%; } }
+/* (a kill told beside the score would cover it) */
+@container ovr-stage (max-width: 1240px) { .ovr-feed { top: 76px; } }
+@container ovr-stage (max-width: 950px) { .ovr-hud, .ovr-mini { --mini: clamp(150px, 26vh, 200px); } }
+@container ovr-stage (max-width: 890px) { .ovr-hud { scale: .8; transform-origin: 0 100%; right: auto; } }
 @container ovr-stage (max-width: 760px) or (max-height: 330px) {
   .ovr-team small, .ovr-camps.on:not(:empty), .ovr-hud-items, .ovr-hud-stats { display: none; }
   .ovr-top { padding: 2px 10px 3px; gap: 10px; } .ovr-team b { font-size: 18px; } .ovr-time { font-size: 15px; min-width: 48px; }
   .ovr-hud { scale: .62; left: 6px; bottom: 6px; right: auto; }
-  .ovr-mini { width: clamp(84px, 42cqh, 130px); right: 6px; bottom: 6px; border-width: 1px; }
+  .ovr-mini { --mini: clamp(84px, 42cqh, 130px); right: 6px; bottom: 6px; border-width: 1px; }
   .ovr-feed { top: 30px; right: 6px; } .ovr-told { max-width: 60cqw; padding: 2px 6px; font-size: 11px; line-height: 1.2; } .ovr-told i { width: 20px; height: 20px; }
 }
 @container ovr-stage (max-width: 420px) or (max-height: 200px) { .ovr-hud-face, .ovr-hud-mid .ovr-key.small { display: none; } .ovr-hud { padding: 6px 8px; } }

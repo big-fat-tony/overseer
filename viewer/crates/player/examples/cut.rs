@@ -81,7 +81,11 @@ fn cut(s: &Section, t: Ms) -> Option<Vec<u8>> {
             h.spans.iter_mut().filter(|s| s.t1 > t).for_each(|s| (s.t1, s.mark) = (t + SEGMENT_MS, Mark::None));
             f = with_helpers(f, &h);
         }
-        Section::Fights(x) => f = with_fights(f, &x),
+        Section::Fights(mut x) => {
+            x.list.retain(|c| c.t <= t);
+            x.list.iter_mut().filter(|c| c.t1 > t).for_each(|c| c.t1 = t + SEGMENT_MS);
+            f = with_fights(f, &x);
+        }
         Section::Bounces(mut b) => {
             b.shots.retain(|s| s.t <= t);
             b.shots.iter_mut().filter(|s| s.then.as_ref().is_some_and(|x| x.hit > t)).for_each(|s| (s.then, s.damage) = (None, None));
@@ -93,6 +97,21 @@ fn cut(s: &Section, t: Ms) -> Option<Vec<u8>> {
             r.from.iter_mut().chain(&mut r.body).for_each(|x| steps(x, t));
             r.marked.retain(|m| m.t <= t);
             f = with_ranges(f, &r);
+        }
+        Section::Rest(mut x) => {
+            x.cards.retain(|c| c.1.t <= t);
+            x.cards.iter_mut().filter(|c| c.1.t1 > t).for_each(|c| c.1.t1 = t + SEGMENT_MS);
+            x.strips.retain(|s| s.1.t <= t);
+            x.strips.iter_mut().filter(|s| s.1.t1 > t).for_each(|s| (s.1.t1, s.1.mark) = (t + SEGMENT_MS, Mark::None));
+            f = with_rest(f, &x);
+        }
+        Section::Told(mut x) => {
+            for o in &mut x.free {
+                spans(&mut o.open, t, |x| (x.t, &mut x.t1));
+                o.went.retain(|w| w.t <= t);
+            }
+            x.ultimates.retain(|u| u.t <= t);
+            f = with_told(f, &x);
         }
         _ => return None,
     }
@@ -152,12 +171,15 @@ fn said(r: &Replay, me: u8, t: Ms) -> Vec<(&'static str, String)> {
         ("wave", format!("{:?}", r.wave(me, at))),
         ("hook", format!("{:?}", r.hooks(me, at))),
         ("strip", format!("{:?}", r.stretches_until(me, t))),
+        ("lane", format!("{:?}", r.lane(me, t))),
         ("lost", format!("{:?}", r.all_lost(me, t))),
         ("keys", format!("{:?}", ovr_player::more::foes(me).map(|p| r.keys(p, t)).collect::<Vec<_>>())),
         ("camps", format!("{:?}", r.camp_counts(me, t))),
         ("circles", format!("{:?}", (r.own_circle(&all, me, t), r.more_circles(&all, me, t), r.circles(&all, me, t, false), r.circles(&all, me, t, true)))),
         ("turrets", format!("{:?}", r.turret_circles(&all, me, t))),
         ("duel", format!("{:?}", r.duel(&all, me, t))),
+        ("fight", format!("{:?}", r.steady_fight(Some(me), t).ok().flatten().map(|f| Fight { t1: 0, ..f.clone() }))),
+        ("ultimate", format!("{:?}", r.ultimate(me, t))),
     ]
 }
 fn main() {
@@ -180,7 +202,10 @@ fn main() {
         // a bounce is seldom on offer: look for some
         let hers: Vec<u8> = whole.bounces().iter().flat_map(|b| &b.of).map(|o| o.0).collect();
         let offered = (900..9000).map(|i| i * PLACE_MS).filter(|t| hers.iter().any(|h| whole.bounce(*h, f64::from(*t)).is_some()));
-        for t in even.chain(offered.step_by(7).take(MOMENTS as usize)) {
+        // and a free hit lasts for less than half a second
+        let free: Vec<Ms> = whole.said().iter().flat_map(|t| &t.free).flat_map(|o| &o.open).map(|o| (o.t + o.t1) / 2).collect();
+        let free = free.iter().step_by((free.len() / MOMENTS as usize).max(1)).copied();
+        for t in even.chain(offered.step_by(7).take(MOMENTS as usize)).chain(free) {
             let then = open(&until(&all, t));
             for me in 0..PLAYERS as u8 {
                 for ((what, a), (_, b)) in said(&whole, me, t).into_iter().zip(said(&then, me, t)) {

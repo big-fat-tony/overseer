@@ -8,6 +8,11 @@ export function replayUrl(/** @type {number | null | undefined} */ gameId, /** @
     return `/review/${gameId || 0}/replay${q.size ? `?${q}` : ""}`
 }
 
+/** The other way round: what such an address asks for. `key` is another one for every other game, moment or recording. */
+export function replayAsked(/** @type {URL} */ url, /** @type {string} */ gameId) {
+    return { gameId: Number(gameId) || 0, start: Number(url.searchParams.get("t")) || 0, videoPath: url.searchParams.get("video"), key: url.pathname + url.search }
+}
+
 /** What the viewer is made with: the models and the map's ground only when they are there. */
 export function viewerOptions(/** @type {{ modelsReady: boolean, mapReady: boolean }} */ files, /** @type {(path: string) => string} */ at) {
     return { assets: files.modelsReady ? at("models") : undefined, map: files.mapReady ? at("map11.ovmap") : undefined, keys: "page" }

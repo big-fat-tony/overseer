@@ -13,9 +13,9 @@ use wasm_bindgen::JsValue;
 use web_sys::CanvasRenderingContext2d as Ctx;
 
 pub const LIST: &[Helper] = &[
-    Helper { id: "hook", group: "Fights", name: "Hook line", tip: "From an enemy whose hook is ready and reaches you. Red: it would hit you. Green dashes: a minion or a teammate is in the way", on: false },
+    Helper { id: "hook", group: "Fights", name: "Hook line", tip: "From an enemy whose hook is ready and reaches you. Red: it would hit you. Green dashes: a minion, a jungle monster or a teammate is in the way", on: false },
     Helper { id: "keys", group: "Fights", name: "Key enemy spells", tip: "Under the enemies: their spells that stun or hold. Red: up. Grey: down, with the seconds left, if your team saw it used", on: false },
-    Helper { id: "strip", group: "Fights", name: "Go in or back off", tip: "The lane phase as a strip: above when your side was clearly stronger, below when it was weaker. Green: you did it, red: the opposite, gold: neither", on: false },
+    Helper { id: "strip", group: "Fights", name: "Go in or back off", tip: "The lane phase as a strip, for anybody with a lane: above when your side was clearly stronger, below when it was weaker. Green: you did it, red: the opposite, gold: neither", on: false },
     Helper { id: "jungler", group: "Map", name: "Their jungler", tip: "Where your team saw their jungler last. The ring is as far as they can have walked since; it goes after 10 seconds. A recall takes them out of it", on: false },
     Helper { id: "lost", group: "Map", name: "Enemies out of sight", tip: "On the small map: where the other enemies were seen last, and how many seconds ago", on: false },
     Helper { id: "camps", group: "Map", name: "Camps taken", tip: "How many jungle camps each jungler took. For theirs: at your team's last look at them", on: false },
@@ -150,7 +150,7 @@ fn colour(m: Mark) -> &'static str {
 /// In the corner: the lane phase from left to right as far as it has come, and what is true now in words below it.
 fn strip(n: &Now, p: &Paper, me: u8, page: [f64; 2], k: f64) -> Result<(), JsValue> {
     let c = p.ctx;
-    let (all, (from, to)) = (n.replay.stretches_until(me, n.ms()), n.replay.lane());
+    let (all, (from, to)) = (n.replay.stretches_until(me, n.ms()), n.replay.lane(me, n.ms()));
     if n.ms() > to || n.replay.stretches(me).is_empty() {
         return Ok(());
     }
@@ -242,7 +242,8 @@ pub fn map(n: &Now, c: &Ctx, camera: &Camera) -> Result<(), JsValue> {
         c.set_global_alpha(1. - 0.6 * ago / MARK_MS);
         ring(c, at, 4., RED_WORDS, if hunter { 2. } else { 1.2 })?;
         let short: String = name(n, l.player).chars().take(if hunter { 12 } else { 3 }).collect();
-        let says = format!("{short} {:.0}", ago / 1000.);
+        // (full seconds, as in the corner)
+        let says = format!("{short} {:.0}", (ago / 1000.).floor());
         let (size, up) = ([width(c, &says, SMALL) + 2., SMALL], if at[1] > 16. { -10. } else { 11. });
         let room = move |p: [f64; 2]| [p[0] - size[0] / 2., p[1] - size[1] / 2., p[0] + size[0] / 2., p[1] + size[1] / 2.];
         mark(Kind::Small("wish"), || room([at[0], at[1] + up]));

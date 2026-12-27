@@ -103,6 +103,7 @@ pub struct Replay {
     shown: Option<Shown>,
     helpers: Option<Helpers>,
     fights: Option<Fights>,
+    pub(crate) rest: crate::fight::Others,
     followed: crate::followed::All,
     told: Option<Told>,
     pub(crate) ranges: Option<crate::ranges::Rows>,
@@ -134,6 +135,7 @@ impl Replay {
                 Section::Helpers(h) => self.helpers = Some(h),
                 Section::Fights(f) => self.fights = Some(f),
                 Section::Followed(f) => self.followed.put(f),
+                Section::Rest(x) => self.rest = x.into(),
                 Section::Told(x) => self.told = Some(x),
                 Section::Ranges(r) => self.ranges = Some(r.into()),
                 Section::Soldiers(s) => self.soldiers = Some(s),
@@ -178,7 +180,7 @@ impl Replay {
     pub fn helpers(&self) -> Option<&Helpers> {
         self.helpers.as_ref()
     }
-    /// Who wins the fights; None: the file has none, or they have not arrived.
+    /// Who wins the fights, for the file's own player; None: the file has none, or they have not arrived.
     pub fn fights(&self) -> Option<&Fights> {
         self.fights.as_ref()
     }

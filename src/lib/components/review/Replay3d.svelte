@@ -1,0 +1,266 @@
+<script>
+    // A game played again in 3D from its decoded replay, with what the coach said about it.
+    // A game that isn't decoded yet is made ready first, or the page says what is in the way.
+    // The viewer (viewer/, WebAssembly) loads only when this page opens.
+    import { onMount, onDestroy } from "svelte"
+    import { convertFileSrc } from "@tauri-apps/api/core"
+    import { open } from "@tauri-apps/plugin-dialog"
+    import { viewerState, viewerPrepare, viewerChoose, viewerLinkVideo, listMatchStats, listChampions, youtubeRecordings } from "$lib/commands.js"
+    import { viewerOptions, wordsFor } from "$lib/review/prepare.js"
+    import { recordingFor, videoTime } from "$lib/videos/match.js"
+    import { playedAt } from "$lib/videos/filter.js"
+    import VideoPlayer from "$lib/components/VideoPlayer.svelte"
+    import { ArrowLeft, Rotate3d, TriangleAlert, Clapperboard, RotateCw, FileCog, Hourglass, Link } from "@lucide/svelte"
+
+    /** 0: the recording's game is not known. */
+    export let gameId = 0
+    /** Seconds into the game. */
+    export let start = 0
+    /** The recording it was opened from. @type {string | null} */
+    export let videoPath = null
+
+    /** @type {HTMLElement} */
+    let host
+    /** @type {any} */
+    let viewer = null
+    let gone = false
+    /** Why there is nothing to see. */
+    let trouble = ""
+    /** What is being done until the game is ready. @type {any} */
+    let step = null
+    let ready = false
+    let timer = 0
+
+    /** @type {any[]} */
+    let games = []
+    /** @type {any[]} */
+    let recordings = []
+    let champions = new Map()
+    /** @type {any} */
+    let playing = null
+
+    // convertFileSrc also encodes the slashes, so it only gives the address of the scheme
+    const at = (/** @type {string} */ path) => convertFileSrc("", "viewer").replace(/\/$/, "") + "/" + path
+
+    /** Settled once the lists are in: which champion is the user's, and the recording. @type {Promise<void>} */
+    let lists
+    onMount(() => {
+        lists = loadLists()
+        if (gameId) prepare()
+    })
+    async function loadLists() {
+        const [g, c, v] = await Promise.allSettled([listMatchStats(), listChampions(), youtubeRecordings()])
+        if (g.status === "fulfilled") games = g.value
+        if (c.status === "fulfilled") champions = new Map(c.value.map((/** @type {any[]} */ x) => [x[1], x[0]]))
+        if (v.status === "fulfilled") recordings = v.value
+    }
+
+    /** Asks for the game until it is ready. */
+    async function prepare(again = false) {
+        clearTimeout(timer)
+        try {
+            step = await viewerPrepare(gameId, again)
+        } catch (e) {
+            step = { state: "failed", why: String(e) }
+        }
+        if (gone) return
+        if (step.state === "ready") return show()
+        // (what has failed stays so until the user wants another try)
+        if (!["gone", "failed"].includes(step.state)) timer = setTimeout(prepare, words?.busy ? 700 : 3000)
+    }
+    $: words = step && step.state !== "ready" ? wordsFor(step) : null
+
+    async function show() {
+        ready = true
+        try {
+            const files = await viewerState()
+            // built by `pnpm viewer` into static/, not a module of this app
+            const code = "/viewer/ovr_web.js"
+            const made = await import(/* @vite-ignore */ code)
+            await made.default()
+            if (gone) return
+            viewer = new made.Viewer(host, viewerOptions(files, at))
+            await viewer.load(at(`games/${gameId}`))
+            if (gone) return
+            if (start > 0) viewer.seek(start)
+            await lists
+            if (gone) return
+            const me = own()
+            if (me >= 0) viewer.follow(me)
+        } catch (e) {
+            // (a page that was left while it loaded has nothing to say)
+            if (!gone) trouble = viewer ? "This game could not be opened. Decode it again with this version of the viewer." : "The 3D viewer is not part of this build."
+        }
+    }
+
+    const norm = (/** @type {any} */ s) => String(s ?? "").replace(/[^a-z]/gi, "").toLowerCase()
+    /** The player to follow: the user's own champion; -1 when overseer doesn't know this game. */
+    function own() {
+        const name = champions.get(game?.me.championId) ?? video?.info?.champion
+        return name ? viewer.players().findIndex((/** @type {string} */ p) => norm(p) === norm(name)) : -1
+    }
+
+    $: game = games.find((g) => g.gameId === gameId) ?? null
+    $: champ = (/** @type {number} */ id) => champions.get(id) ?? `#${id}`
+    $: nameOf = (/** @type {any} */ g) => `${champ(g.me.championId)}${g.opponent ? ` vs ${champ(g.opponent.championId)}` : ""}`
+    const when = (/** @type {number} */ ms) => new Date(ms).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+    $: video =
+        recordings.find((r) => (videoPath ? r.path === videoPath : gameId && r.info?.gameId === gameId) && (r.exists || r.url) && !r.recording) ??
+        (game ? recordingFor(game, recordings, champions.get(game.me.championId)) : null)
+
+    /** The recording, from the moment the viewer is at. */
+    function watchVideo() {
+        const seconds = viewer ? viewer.time : start
+        viewer?.pause()
+        playing = {
+            path: video.path,
+            start: seconds > 0 ? videoTime(video, seconds * 1000, 0) : 0,
+            title: video.title || video.name,
+            chapters: video.info?.chapters ?? [],
+            info: video.info,
+        }
+    }
+
+    async function chooseDecoder() {
+        const file = await open({ title: "Program that decodes replays" })
+        if (typeof file !== "string") return
+        await viewerChoose("decoder", file)
+        prepare(true)
+    }
+
+    // a recording of nobody knows which game: the nearest ones to choose from
+    $: near = gameId || !video ? [] : [...games].sort((a, b) => Math.abs(a.playedAt - playedAt(video)) - Math.abs(b.playedAt - playedAt(video))).slice(0, 40)
+    async function link(/** @type {any} */ g) {
+        try {
+            await viewerLinkVideo(videoPath, g.gameId)
+        } catch (e) {
+            // it opens all the same
+        }
+        gameId = g.gameId
+        prepare()
+    }
+
+    onDestroy(() => {
+        gone = true
+        clearTimeout(timer)
+        viewer?.destroy()
+        viewer = null
+    })
+</script>
+
+<div class="replay">
+    <div class="head">
+        <button class="btn btn-sm btn-ghost" on:click={() => history.back()}><ArrowLeft size={14} aria-hidden="true" />Back</button>
+        <span class="name truncate">
+            {#if game}{nameOf(game)} <span class="muted">{when(game.playedAt)}</span>{:else if video}{video.title || video.name}{/if}
+        </span>
+        {#if video}
+            <button class="btn btn-sm" on:click={watchVideo} title="Open the recording at this moment"><Clapperboard size={14} aria-hidden="true" />Watch the video</button>
+        {/if}
+    </div>
+    {#if !gameId}
+        <div class="page pick">
+            <div class="empty inline">
+                <div class="empty-icon"><Link size={16} aria-hidden="true" /></div>
+                <p>Overseer can't tell which game this video shows. Choose it once, and it is remembered.</p>
+            </div>
+            <ul class="rows">
+                {#each near as g (g.gameId)}
+                    <li class="list-row" class:win={g.win} class:loss={!g.win}>
+                        <span class="row-lead"><Rotate3d size={16} aria-hidden="true" /></span>
+                        <div class="row-main">
+                            <span class="row-title">{nameOf(g)}</span>
+                            <span class="row-meta">{when(g.playedAt)} · {g.me.kills}/{g.me.deaths}/{g.me.assists}</span>
+                        </div>
+                        <button class="btn btn-sm row-action" on:click={() => link(g)}>It's this one</button>
+                    </li>
+                {/each}
+            </ul>
+        </div>
+    {:else if trouble}
+        <div class="empty">
+            <div class="empty-icon"><TriangleAlert size={24} aria-hidden="true" /></div>
+            <h2>Nothing to show</h2>
+            <p>{trouble}</p>
+        </div>
+    {:else if words}
+        <div class="empty" role="status">
+            <div class="empty-icon"><svelte:component this={words.busy ? Rotate3d : words.wait ? Hourglass : TriangleAlert} size={24} aria-hidden="true" /></div>
+            <h2>{words.title}</h2>
+            <p>{words.text}</p>
+            {#if words.busy}
+                <div class="done" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round((words.part ?? 0) * 100)} aria-label={words.title}>
+                    <div style="width: {Math.max(2, (words.part ?? 0) * 100)}%"></div>
+                </div>
+            {/if}
+            <div class="cluster">
+                {#if words.setup}<button class="btn btn-primary" on:click={chooseDecoder}><FileCog size={16} aria-hidden="true" />Choose the decoder</button>{/if}
+                {#if words.again}<button class="btn" on:click={() => prepare(true)}><RotateCw size={16} aria-hidden="true" />Try again</button>{/if}
+                {#if video}<button class="btn" on:click={watchVideo}><Clapperboard size={16} aria-hidden="true" />Watch the video instead</button>{/if}
+            </div>
+        </div>
+    {/if}
+    <div class="host" class:hidden={!ready || !!trouble} bind:this={host}></div>
+</div>
+
+{#if playing}
+    <VideoPlayer info={playing.info} path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
+                 on:close={() => (playing = null)} />
+{/if}
+
+<style>
+    /* the whole page, without its margins */
+    .replay {
+        height: calc(100% + var(--page-pad-y) + var(--sp-12));
+        margin: calc(-1 * var(--page-pad-y)) calc(-1 * var(--page-pad-x)) calc(-1 * var(--sp-12));
+        display: flex;
+        flex-direction: column;
+    }
+    .head {
+        display: flex;
+        align-items: center;
+        gap: var(--sp-3);
+        padding: var(--sp-1) var(--sp-3);
+        border-bottom: 1px solid var(--border);
+    }
+    .name {
+        flex: 1;
+        min-width: 0;
+        font-weight: 600;
+    }
+    .name .muted {
+        font-weight: 400;
+        font-size: var(--fs-sm);
+        margin-left: var(--sp-2);
+    }
+    .host {
+        flex: 1;
+        min-height: 0;
+    }
+    .hidden {
+        display: none;
+    }
+    .replay > .empty {
+        margin: auto;
+    }
+    .pick {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        width: 100%;
+        padding: var(--sp-6);
+        box-sizing: border-box;
+    }
+    .done {
+        width: min(360px, 80vw);
+        height: 6px;
+        border-radius: 3px;
+        overflow: hidden;
+        background: var(--surface-3);
+    }
+    .done div {
+        height: 100%;
+        background: var(--accent);
+        transition: width 0.4s;
+    }
+</style>

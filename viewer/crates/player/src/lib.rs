@@ -11,6 +11,7 @@ pub mod farm;
 pub mod fight;
 mod followed;
 pub mod more;
+mod notes;
 mod now;
 pub mod places;
 pub mod ranges;

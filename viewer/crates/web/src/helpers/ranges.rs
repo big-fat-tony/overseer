@@ -74,7 +74,7 @@ fn name(n: &Now, me: u8, who: Who) -> String {
         return "you".into();
     }
     if (who as usize) < PLAYERS {
-        return n.replay.meta().and_then(|m| m.players.get(who as usize)).map_or("a champion".into(), |p| p.champion.clone());
+        return n.replay.meta().and_then(|m| m.players.get(who as usize)).map_or("a champion".into(), |p| p.name.clone());
     }
     let kind = n.replay.units(n.t).find(|u| u.unit.id == who).map(|u| u.unit.kind);
     match kind {
@@ -111,7 +111,6 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     if let Some(d) = n.on.on("free").then(|| n.replay.duel(&all, me, t)).flatten() {
         let (s, colour) = match d.hit {
             None => return Ok(()),
-            Some(Hit::Soon(ms)) => (format!("Free hit in {:.1}", ms as f64 / 1000.), "#ffd933"),
             Some(Hit::Open) => ("Free hit: shoot, then back".into(), "#ffd933"),
             Some(Hit::Just) => ("That was a free hit".into(), "#9aa4b0"),
             Some(Hit::Over(Mark::Good)) => ("Free hit taken".into(), "#33c98a"),

@@ -422,7 +422,7 @@ impl Painter {
                     self.words(&nice(n), [p[0], p[1] + r + 9.], 10., "#9ba3ae")?;
                 }
             }
-        } else if !letter.is_empty() || s > 0.1 && (hurt || s > 0.2) {
+        } else if u.hp != Some(0) && (!letter.is_empty() || s > 0.1 && (hurt || s > 0.2)) {
             let w = if letter.is_empty() { (130. * s).clamp(12., 44.) } else { (300. * s).clamp(26., 90.) };
             self.bar([p[0], p[1] - r - 6.], w, 2.5, u.hp, u.hp_max, 0, colour)?;
         }

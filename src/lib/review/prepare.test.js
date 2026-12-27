@@ -1,11 +1,25 @@
 import { describe, expect, it } from "vitest"
-import { replayUrl, viewerOptions, wordsFor } from "./prepare.js"
+import { replayAsked, replayUrl, viewerOptions, wordsFor } from "./prepare.js"
 
 describe("replayUrl", () => {
     it("always leads somewhere", () => {
         expect(replayUrl(5)).toBe("/review/5/replay")
         expect(replayUrl(null, { video: "A:\\v\\x y.mp4" })).toBe("/review/0/replay?video=A%3A%5Cv%5Cx+y.mp4")
         expect(replayUrl(5, { t: 61.4 })).toBe("/review/5/replay?t=61")
+    })
+})
+
+describe("replayAsked", () => {
+    const asked = (/** @type {string} */ address, /** @type {string} */ id) => replayAsked(new URL(address, "tauri://localhost"), id)
+    it("reads what replayUrl wrote", () => {
+        expect(asked(replayUrl(5, { t: 61.4 }), "5")).toMatchObject({ gameId: 5, start: 61, videoPath: null })
+        expect(asked(replayUrl(null, { video: "A:\\v\\x y.mp4" }), "0")).toMatchObject({ gameId: 0, start: 0, videoPath: "A:\\v\\x y.mp4" })
+        expect(asked("/review/x/replay?t=y", "x")).toMatchObject({ gameId: 0, start: 0 })
+    })
+    it("knows another replay by its key", () => {
+        const keys = [asked(replayUrl(5), "5"), asked(replayUrl(6), "6"), asked(replayUrl(5, { t: 60 }), "5")].map((x) => x.key)
+        expect(new Set(keys).size).toBe(3)
+        expect(asked(replayUrl(5), "5").key).toBe(keys[0])
     })
 })
 

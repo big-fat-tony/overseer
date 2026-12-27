@@ -3,7 +3,7 @@ use super::{Helper, Now, Paper};
 use crate::over::line;
 use ovr_player::calm::Place;
 use ovr_player::format::{Ms, Tone};
-use ovr_player::wave::Wave;
+use ovr_player::wave::{Memo, Wave};
 use std::cell::RefCell;
 use wasm_bindgen::JsValue;
 
@@ -25,12 +25,13 @@ type Of = (String, Ms, u8, Ms);
 thread_local! {
     /// It changes once a second only.
     static SAID: RefCell<Option<(Of, Option<Wave>)>> = const { RefCell::new(None) };
+    static MEMO: RefCell<Memo> = RefCell::default();
 }
 fn said(n: &Now, me: u8) -> Option<Wave> {
     let of: Of = (n.replay.meta()?.game.clone(), n.replay.loaded(), me, n.ms() / 1000);
     SAID.with_borrow_mut(|s| {
         if s.as_ref().is_none_or(|x| x.0 != of) {
-            *s = Some((of, n.replay.wave(me, n.t)));
+            *s = Some((of, MEMO.with_borrow_mut(|m| n.replay.wave_again(m, me, n.t))));
         }
         s.as_ref().and_then(|x| x.1)
     })

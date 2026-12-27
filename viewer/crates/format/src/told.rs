@@ -6,7 +6,7 @@ use std::{string::String, vec::Vec};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Told {
-    /// Free hits of all ten. Whom `Helpers::free` is for is shown that.
+    /// Free hits of all ten. (`Helpers::free` is the review of one lane afterwards, and is not for the moment.)
     pub free: Vec<Offers>,
     /// Ashe's and Miss Fortune's ultimates, by time.
     pub ultimates: Vec<Ultimate>,

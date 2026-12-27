@@ -265,7 +265,8 @@ impl World {
         }
         desk.draw(painter.ctx(), &mut self.places, t)?;
         self.ms = [decided - began, now() - decided];
-        Ok(more)
+        // (what was taken over last may still wait for the graphics card: while the game stands still nobody else asks for another picture)
+        Ok(more || self.renderer.stats().waiting > 0)
     }
     /// Whoever the files say nothing about gets numbers of our own.
     fn time_units(&mut self, r: &Replay, t: f64) {
@@ -386,7 +387,8 @@ impl World {
                         over::ring(c, p.map(|v| v as f64 / ratio), 15. * k, team_colour(u.unit.team), 2. * k)?;
                     }
                 }
-                if let Some(at) = place(u.unit.id, height * k) {
+                // (what just died has no bar, as in the game)
+                if let Some(at) = place(u.unit.id, height * k).filter(|_| u.hp != Some(0)) {
                     unit_bars.insert(u.unit.id, [at[0].round() - width * k / 2., at[1].round(), width * k, (height * k).max(2.)]);
                     list.push(Over { at, colour: team_colour(u.unit.team), hp: u.hp.zip(u.hp_max), before: before(r, u.unit.id, t), bar: Bar::Unit { width, height } });
                 }

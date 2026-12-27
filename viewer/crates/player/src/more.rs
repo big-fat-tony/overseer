@@ -156,11 +156,10 @@ mod tests {
         assert!(r.stretches(3).is_empty(), "about somebody else");
         // what comes later is not told, nor how it ends
         let until = |t: Ms| r.stretches_until(0, t).iter().map(|s| (s.t, s.t1, s.mark)).collect::<Vec<_>>();
-        let first = r.stretches(0)[0];
-        let whole = (5000, first.t1, first.mark);
         assert_eq!(until(7999), [], "it may be over at once");
-        assert_eq!(until(8000)[0], if first.t1 > 8000 { (5000, 8001, Mark::None) } else { whole });
-        assert_eq!(until(first.t1.max(8000))[0], whole);
-        assert_eq!(r.lane(), (90_000, 91_000));
+        assert_eq!(until(8000), [(5000, 7000, Mark::None)], "what came of it is still counted");
+        let first = r.stretches(0)[0];
+        assert_eq!(until(9000), [(5000, first.t1, first.mark)]);
+        assert_eq!(r.lane(0, 95_000), (90_000, 14 * 60_000), "when it will end is not known");
     }
 }

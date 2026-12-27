@@ -43,6 +43,9 @@ const FOLLOW_WIDTH: f64 = 3800.;
 const WORDS_MS: f64 = 100.;
 /// A frame's jump in game time that counts as a seek and not as playing: no events are told for it.
 const LEAP_MS: f64 = 10_000.;
+/// After the last change the same picture is drawn this many times more: in the web view of macOS the canvas gives a picture drawn only once
+/// one drawing late, so that a paused jump would leave the place before it standing under the new words.
+const AGAIN: u8 = 2;
 
 /// A jump no longer than this is a step.
 const STEP_MS: f64 = 1000.;
@@ -61,6 +64,8 @@ struct App {
     mini_camera: Camera,
     panel: Panel,
     dirty: Rc<Cell<bool>>,
+    /// How many pictures of the same moment are still to be drawn.
+    again: u8,
     /// (the words are behind, last written at)
     words: (bool, f64),
     /// What lies fixed over the picture, as of the last words.
@@ -160,6 +165,12 @@ impl App {
                 self.seek(self.clock.t() + ms)
             }
             Ask::Seek(t) => self.seek(t),
+            Ask::Note(i) => {
+                if let Some(t) = self.replay.coach().moments.get(i).map(|m| m.t as f64) {
+                    self.panel.picked = Some(i);
+                    self.seek(t)
+                }
+            }
             Ask::Jump(on) => {
                 if let Some(t) = self.panel.neighbour(&self.replay, self.clock.t(), on) {
                     self.seek(t)
@@ -296,7 +307,8 @@ impl App {
                     let (at, kind, words) = panel::event_for_page(&self.replay, e);
                     self.out.push(("event", object(&[("time", at.into()), ("kind", kind.into()), ("text", words.into())])));
                 }
-                for m in self.replay.coach().moments.iter().filter(|m| (m.t as f64) > self.told && m.t as f64 <= t) {
+                // (once its story is over, as in the list: the name says how it went)
+                for m in self.replay.coach().moments.iter().filter(|m| (m.t1 as f64) > self.told && m.t1 as f64 <= t) {
                     self.out.push(("event", object(&[("time", (m.t as f64 / 1000.).into()), ("kind", "coach".into()), ("text", m.name.as_str().into()), ("tool", m.tool.as_str().into())])));
                 }
             }
@@ -314,6 +326,10 @@ impl App {
             // (something arrived that the words may need: pictures, Data Dragon)
             self.words.0 |= !self.clock.playing() && now - self.words.1 >= WORDS_MS;
             self.panel.tick(&self.clock, loaded);
+            self.paint();
+            self.again = AGAIN;
+        } else if self.again > 0 {
+            self.again -= 1;
             self.paint();
         }
     }
@@ -542,6 +558,7 @@ impl Viewer {
             mini_camera: Camera::default(),
             panel,
             dirty,
+            again: 0,
             words: (true, 0.),
             fixed: vec![],
             frame: now(),

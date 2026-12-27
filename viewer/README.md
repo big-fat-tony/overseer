@@ -47,8 +47,8 @@ without internet they lack them. `G` and `D` switch the gold and damage numbers 
 
 Under the target button (`H`) are the helpers, each with a switch of its own: attack ranges and free hits, last hits, skill shots that come at you,
 their jungler, enemies out of sight, camps taken, key spells, hooks in reach, and when to go in or back off. Those that need more than the replay
-says are worked out by the program that decodes it, for the champion given with `--me`; without them the rest still works. Where a helper has
-nothing for the followed player, it says so and why.
+says are worked out by the program that decodes it, most of them for all ten players, the coach's notes for the champion given with `--me`; without
+them the rest still works. Where a helper has nothing for the followed player, it says so and why.
 
 ## Private files
 

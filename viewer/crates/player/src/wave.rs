@@ -7,6 +7,7 @@ use crate::more::{foes, team_of};
 use crate::replay::on_legs;
 use crate::Replay;
 use ovr_format::*;
+use std::collections::HashMap;
 
 /// Where the two long lanes turn.
 const TOP_CORNER: P = [1700., 12_900.];
@@ -117,6 +118,17 @@ pub struct Second {
     /// A champion of ours, of theirs, is at the fight.
     by: [bool; 2],
 }
+
+/// The seconds worked out so far, for one side of one game. A second costs a look at every minion near it, and each line looks back on up to 90 of them.
+#[derive(Default)]
+pub struct Memo {
+    /// Game, how much of it is loaded, whether blue's.
+    of: Option<(String, Ms, bool)>,
+    /// By place in LANES and second.
+    seconds: HashMap<(usize, u32), Second>,
+}
+/// Seconds of the other lanes worked out ahead each time, so that a change of lane costs no more than going on.
+const AHEAD: usize = 4;
 
 fn far(a: P, b: P) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
@@ -390,9 +402,14 @@ impl Replay {
     }
     /// The seconds from one to another and what is true of each; `all` as in `second`.
     pub fn told(&self, ways: &Ways, me: u8, lane: Lane, from: u32, to: u32, all: bool) -> (Vec<Second>, Vec<Option<Line>>) {
-        let w = ways.get(lane);
         let v: Vec<Second> = (from..=to).map(|s| self.second(me, lane, ways, s, all)).collect();
-        let states = settle(&v, w.len);
+        let lines = self.lines(ways, me, lane, from, &v);
+        (v, lines)
+    }
+    /// What is true of each of these seconds, the first of them `from`.
+    fn lines(&self, ways: &Ways, me: u8, lane: Lane, from: u32, v: &[Second]) -> Vec<Option<Line>> {
+        let w = ways.get(lane);
+        let states = settle(v, w.len);
         let dead =
             |h: u8, t: Ms| self.tables().and_then(|x| x.players.get(h as usize)).is_some_and(|p| p.dead.iter().any(|d| d.0 <= t && d.1.is_none_or(|b| t < b)));
         let laner = foes(me).start
@@ -415,19 +432,21 @@ impl Replay {
                 words(State::Unknown, x, 0, w.len, false)
             }
         });
-        let lines = lines.collect();
-        (v, lines)
+        lines.collect()
     }
     /// What to say of a lane for `me`, wherever they are; `all` as in `second`. None: nothing to say, or the lane phase is over.
     pub fn wave_in(&self, ways: &Ways, me: u8, lane: Lane, t: f64, all: bool) -> Option<Wave> {
-        let s = (t.max(0.) / 1000.) as u32;
+        let seconds = self.looks_back(lane, (t.max(0.) / 1000.) as u32)?;
+        let v: Vec<Second> = seconds.clone().map(|s| self.second(me, lane, ways, s, all)).collect();
+        self.wave_of(ways, me, lane, *seconds.start(), &v)
+    }
+    /// The seconds a line is made from; always from the same one on, so that a jump shows what playing shows.
+    fn looks_back(&self, lane: Lane, s: u32) -> Option<std::ops::RangeInclusive<u32>> {
         let (from, to) = self.laning(lane);
-        if s < from || s >= to {
-            return None;
-        }
-        // (always from the same second on, so that a jump shows what playing shows)
-        let (v, lines) = self.told(ways, me, lane, (s / 30 * 30).saturating_sub(60), s, all);
-        let line = calm(&lines)?;
+        (from <= s && s < to).then_some((s / 30 * 30).saturating_sub(60)..=s)
+    }
+    fn wave_of(&self, ways: &Ways, me: u8, lane: Lane, from: u32, v: &[Second]) -> Option<Wave> {
+        let line = calm(&self.lines(ways, me, lane, from, v))?;
         let sign = match line.goes {
             Goes::ToThem => 1.,
             Goes::ToUs => -1.,
@@ -450,6 +469,29 @@ impl Replay {
         let ways = self.ways()?;
         // (by whole seconds, as everything here)
         self.wave_in(&ways, me, self.stands_in(&ways, me, (t / 1000.).floor() * 1000.)?, t, false)
+    }
+    /// The same answer as `wave`, for somebody who asks again and again.
+    pub fn wave_again(&self, memo: &mut Memo, me: u8, t: f64) -> Option<Wave> {
+        let of = (self.meta()?.game.clone(), self.loaded(), me < 5);
+        if memo.of.as_ref() != Some(&of) {
+            *memo = Memo { of: Some(of), ..Default::default() };
+        }
+        let ways = self.ways()?;
+        let s = (t.max(0.) / 1000.) as u32;
+        let stands = self.stands_in(&ways, me, (t / 1000.).floor() * 1000.);
+        let now = stands.and_then(|lane| {
+            let seconds = self.looks_back(lane, s)?;
+            let i = LANES.iter().position(|l| *l == lane)?;
+            let v: Vec<Second> = seconds.clone().map(|s| *memo.seconds.entry((i, s)).or_insert_with(|| self.second(me, lane, &ways, s, false))).collect();
+            self.wave_of(&ways, me, lane, *seconds.start(), &v)
+        });
+        let others = LANES.iter().enumerate().filter(|(_, l)| Some(**l) != stands).filter_map(|(i, l)| Some((i, *l, self.looks_back(*l, s)?)));
+        let missing: Vec<_> =
+            others.flat_map(|(i, l, r)| r.map(move |s| (i, l, s))).filter(|(i, _, s)| !memo.seconds.contains_key(&(*i, *s))).take(AHEAD).collect();
+        for (i, lane, s) in missing {
+            memo.seconds.insert((i, s), self.second(me, lane, &ways, s, false));
+        }
+        now
     }
 }
 
@@ -551,6 +593,16 @@ mod tests {
         assert_eq!(says(&r, 7), Some(("Slow push to you", Some([1., 0.]))), "the same way on the map");
         assert_eq!(r.wave(2, 110_500.).map(|w| w.line.name), Some("Slow push"), "he stands in it");
         assert_eq!(r.wave(3, 110_500.), None, "nobody knows where that one is");
+    }
+    #[test]
+    fn asked_again_and_again_it_says_the_same() {
+        let r = game(&[(true, 4900, true), (true, 4900, true), (true, 4800, true), (false, 5100, true)], false, Some(4000), None);
+        let mut memo = Memo::default();
+        // on, a jump back, the other side, somebody who stands nowhere
+        for (me, s) in (85..119).map(|s| (2, s)).chain([(2, 95), (7, 110), (2, 111), (3, 111)]) {
+            assert_eq!(r.wave_again(&mut memo, me, s as f64 * 1000.), r.wave(me, s as f64 * 1000.), "{me} at {s}");
+        }
+        assert!(r.wave_again(&mut memo, 2, 110_000.).is_some());
     }
     #[test]
     fn what_nobody_sees_is_not_known() {

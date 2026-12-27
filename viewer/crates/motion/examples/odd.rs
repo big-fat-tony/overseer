@@ -27,6 +27,8 @@ fn write_again(all: &[Section]) -> Vec<u8> {
             Section::Bounces(x) => with_bounces(f, x),
             Section::Ranges(x) => with_ranges(f, x),
             Section::Soldiers(x) => with_soldiers(f, x),
+            Section::Told(x) => with_told(f, x),
+            Section::Rest(x) => with_rest(f, x),
             _ => f,
         };
     }
@@ -64,7 +66,7 @@ fn ask(file: &[u8], timings: &Timings, every: usize) -> String {
             one("wave", &|| {
                 let _ = r.wave(me, at);
             });
-            one("fight", &|| drop(r.fight(Some(me), ms).map(|f| f.map(|f| (ovr_player::fight::reason(f, ms), ovr_player::fight::times(f))))));
+            one("fight", &|| drop(r.fight(Some(me), ms).map(|f| f.map(|f| (ovr_player::fight::reason(f, ms), ovr_player::fight::times(f, Some(me), &|p| p.to_string()))))));
             one("bounce", &|| {
                 let _ = (r.bounce(me, at), r.bounced(me, at), r.bounce_word(me, at));
             });

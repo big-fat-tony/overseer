@@ -38,14 +38,8 @@ impl Replay {
     fn name(&self, p: u8) -> &str {
         self.meta().and_then(|m| m.players.get(usize::from(p))).map_or("this player", |p| &p.name)
     }
-    fn is_ours(&self, me: u8) -> bool {
-        self.helpers().is_some_and(|h| h.me == Some(me))
-    }
     /// Why the free hits have nothing for `me` at any time.
     pub fn no_free_hits(&self, me: u8) -> Option<String> {
-        if self.is_ours(me) && self.helpers().is_some_and(|h| !h.free.is_empty()) {
-            return None;
-        }
         match self.free_of(me) {
             Some(o) if o.why_not.is_empty() => None,
             Some(o) => Some(format!("Free hits: none for {}, {}", self.name(me), o.why_not)),
@@ -66,14 +60,14 @@ impl Replay {
         let of = self.meta()?.pov?;
         follow.filter(|p| *p != of).map(|_| (of, self.name(of).into()))
     }
-    /// The same for the strip of when to go in: it follows the bottom lane, seen by its marksman.
+    /// The same for the strip of when to go in: it is about a lane.
     pub fn no_strip(&self, me: u8) -> Option<String> {
         if !self.stretches(me).is_empty() {
             return None;
         }
         let ours = self.helpers().and_then(|h| h.me);
         Some(match ours {
-            _ if me % 5 != 3 => format!("Go in or back off: only for marksmen in lane, not {}", self.name(me)),
+            _ if me % 5 == 1 => format!("Go in or back off: only for those with a lane, not {}", self.name(me)),
             Some(p) if p != me => format!("Go in or back off: only worked out for {}", self.name(p)),
             _ => "Go in or back off: nothing worked out for this lane".into(),
         })
@@ -137,18 +131,21 @@ mod tests {
         assert!(r.ultimate(1, 5000).is_none());
     }
     #[test]
-    fn the_files_own_player_keeps_his() {
+    fn the_review_afterwards_is_not_for_the_moment() {
         let free = vec![Free { t: 3000, t1: 3300, on: 5, mark: Mark::Good }];
-        let r = game(Some(told()), Some(Helpers { me: Some(0), free, ..Default::default() }));
-        assert_eq!(r.duel(&r.champions(2100.), 0, 2100).unwrap().hit, Some(Hit::Soon(900)));
-        assert_eq!(r.no_free_hits(0), None);
+        let at = |told, t: Ms| {
+            let r = game(told, Some(Helpers { me: Some(0), free: free.clone(), ..Default::default() }));
+            r.duel(&r.champions(f64::from(t)), 0, t).map(|d| d.hit)
+        };
+        assert_eq!((at(Some(told()), 2300), at(Some(told()), 3150)), (Some(Some(Hit::Open)), Some(None)));
+        assert_eq!(at(None, 3100), None, "an older file");
     }
     #[test]
     fn says_what_there_is_not() {
         let r = game(Some(told()), None);
         assert_eq!((r.no_free_hits(0), r.no_free_hits(1)), (None, Some("Free hits: none for P1, a reason".into())));
         assert_eq!((r.no_ultimates(0), r.no_ultimates(1)), (None, Some("Ultimates: only for Ashe and Miss Fortune, not P1".into())));
-        assert!(r.no_strip(1).unwrap().contains("only for marksmen"));
+        assert!(r.no_strip(1).unwrap().contains("only for those with a lane"));
         let old = game(None, None);
         assert!(old.no_free_hits(0).is_some() && old.no_ultimates(0).is_some() && old.duel(&old.champions(2100.), 0, 2100).is_none());
     }

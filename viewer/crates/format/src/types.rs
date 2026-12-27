@@ -335,6 +335,7 @@ pub struct Coach { pub moments: Vec<Moment>, pub plan: Vec<Advice>, pub draws: V
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Moment {
     pub t: Ms,
+    /// When the last thing its words tell of has happened.
     pub t1: Ms,
     /// "Plan followed"
     pub name: String,
@@ -345,7 +346,7 @@ pub struct Moment {
     /// The coach's tool that says so: "review", "dodge", "ideas"...
     pub tool: String,
 }
-/// What to do now, for a while.
+/// What to do now, for a while. `did` and `mark`: what came of the advice before it, never of this one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Advice { pub t: Ms, pub t1: Ms, pub now: String, pub why: String, pub next: Option<(Ms, String)>, pub mark: Mark, pub did: Option<String> }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

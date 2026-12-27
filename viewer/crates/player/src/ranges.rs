@@ -12,9 +12,6 @@ const NEAR: f64 = 600.;
 const FADE: f64 = 200.;
 /// Somebody comes in over so many units, so that a step on the edge doesn't make it blink.
 const EDGE: f64 = 16.;
-/// Milliseconds a free hit is told before it opens, and how long its end stands.
-const BEFORE: Ms = 1000;
-const AFTER: Ms = 1500;
 /// Milliseconds a turret takes from one target to the next, with a little to spare.
 const CHANGE: Ms = 700;
 /// A body nobody said anything about.
@@ -63,10 +60,8 @@ pub struct TurretCircle {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
-    /// Opens in so many milliseconds.
-    Soon(Ms),
     Open,
-    /// It was a moment ago. Only where nothing is said before it is known.
+    /// It was a moment ago, and how it went is not known yet.
     Just,
     /// How it went.
     Over(Mark),
@@ -203,11 +198,7 @@ impl Replay {
     }
     /// `me` and the one the free hits are on. None if they are far apart, dead or not seen, or there are no hits for this player.
     pub fn duel(&self, all: &[ChampionNow], me: u8, t: Ms) -> Option<Duel> {
-        let own = self.helpers().filter(|h| h.me == Some(me)).map(|h| &h.free[..]).filter(|f| !f.is_empty());
-        let (on, hit) = match own {
-            Some(free) => (free[free.partition_point(|f| f.t <= t).saturating_sub(1)].on, hit(free, t)),
-            None => self.offered(all, me, t)?,
-        };
+        let (on, hit) = self.offered(all, me, t)?;
         let who = |p: u8| all.iter().find(|c| c.player == p && !c.dead && seen(me, c));
         let (m, o) = (who(me)?, who(on)?);
         let (mine, theirs) = (self.reach(me, Some(on), t)?, self.reach(on, Some(me), t)?);
@@ -215,14 +206,6 @@ impl Replay {
         (shown > 0.).then_some(Duel { on, at: o.at, mine, theirs, shown, hit })
     }
 }
-/// What to say about the free hits at `t`: the open one, else how the last one went, for a moment, else the next, else the last one a little longer.
-fn hit(v: &[Free], t: Ms) -> Option<Hit> {
-    let open = v.iter().any(|f| f.t <= t && t < f.t1).then_some(Hit::Open);
-    let over = |long: Ms| v.iter().rev().find(|f| f.t1 <= t && t < f.t1 + long).map(|f| Hit::Over(f.mark));
-    let soon = || v.iter().find(|f| t < f.t && f.t <= t + BEFORE).map(|f| Hit::Soon(f.t - t));
-    open.or_else(|| over(AFTER / 2)).or_else(soon).or_else(|| over(AFTER))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,17 +372,5 @@ mod tests {
         // for red the blue one, and they stand in it
         let v = r.turret_circles(&all, 5, 3500);
         assert_eq!(v.iter().map(|x| (x.circle.who, x.circle.inside)).collect::<Vec<_>>(), [(52, 1.)]);
-    }
-    #[test]
-    fn free_hits() {
-        let r = game(true);
-        let at = |t: Ms| r.duel(&r.champions(t as f64), 0, t).and_then(|d| d.hit);
-        let want =
-            [None, Some(Hit::Soon(500)), Some(Hit::Open), Some(Hit::Over(Mark::Good)), Some(Hit::Soon(100)), Some(Hit::Open), Some(Hit::Over(Mark::Bad)), None];
-        assert_eq!([999, 1500, 2399, 3149, 3200, 3300, 4999, 5000].map(at), want);
-        let d = r.duel(&r.champions(2000.), 0, 2000).unwrap();
-        assert_eq!((d.on, d.mine, d.theirs), (5, 700., 550.));
-        assert!(r.duel(&r.champions(2000.), 1, 2000).is_none(), "another player's");
-        assert!(r.duel(&r.champions(21_000.), 0, 21_000).is_none(), "not seen");
     }
 }

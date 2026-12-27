@@ -25,9 +25,10 @@ const FIGHTS: u8 = 9;
 const RANGES: u8 = 11;
 const SOLDIERS: u8 = 12;
 const TOLD: u8 = 13;
+const REST: u8 = 14;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Section { Meta(Meta), Tables(Tables), Segment(Segment), Coach(Coach), Shown(Shown), Helpers(Helpers), Followed(Followed), Bounces(Bounces), Fights(Fights), Ranges(Ranges), Soldiers(Soldiers), Told(Told) }
+pub enum Section { Meta(Meta), Tables(Tables), Segment(Segment), Coach(Coach), Shown(Shown), Helpers(Helpers), Followed(Followed), Bounces(Bounces), Fights(Fights), Ranges(Ranges), Soldiers(Soldiers), Told(Told), Rest(Rest) }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error { NotAReplay, Version(u16), Broken(String) }
@@ -101,6 +102,12 @@ pub fn with_told(mut file: Vec<u8>, t: &Told) -> Vec<u8> {
     file
 }
 
+/// `file` with the fights of all others at its end.
+pub fn with_rest(mut file: Vec<u8>, r: &Rest) -> Vec<u8> {
+    section(&mut file, REST, r);
+    file
+}
+
 /// `file` with what Azir's soldiers reach at its end.
 pub fn with_soldiers(mut file: Vec<u8>, s: &Soldiers) -> Vec<u8> {
     section(&mut file, SOLDIERS, s);
@@ -158,6 +165,7 @@ impl Reader {
                 FOLLOWED => Some(Section::Followed(open(kind, d, plain)?)),
                 RANGES => Some(Section::Ranges(open(kind, d, plain)?)),
                 TOLD => Some(Section::Told(open(kind, d, plain)?)),
+                REST => Some(Section::Rest(open(kind, d, plain)?)),
                 SOLDIERS => Some(Section::Soldiers(open(kind, d, plain)?)),
                 FIGHTS => Some(Section::Fights(open(kind, d, plain)?)),
                 BOUNCES => Some(Section::Bounces(open(kind, d, plain)?)),
@@ -333,7 +341,14 @@ mod tests {
         let (mut r, mut got) = (Reader::default(), vec![]);
         r.push(&with_fights(old.clone(), &f));
         all(&mut r, &mut got);
-        assert_eq!(got.pop(), Some(Section::Fights(f)));
+        assert_eq!(got.pop(), Some(Section::Fights(f.clone())));
+        let span = Span { t: 1, t1: 2, kind: "go in".into(), mark: Mark::Good, words: "a".into(), detail: "b".into() };
+        let v = Rest { of: vec![7], cards: vec![(7, f.list[0].clone())], strips: vec![(7, span)] };
+        let mut r = Reader::default();
+        r.push(&with_rest(old.clone(), &v));
+        let mut fresh = vec![];
+        all(&mut r, &mut fresh);
+        assert_eq!(fresh.pop(), Some(Section::Rest(v)));
         let (mut r, mut before) = (Reader::default(), vec![]);
         r.push(&old);
         all(&mut r, &mut before);

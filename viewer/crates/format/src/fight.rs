@@ -1,6 +1,6 @@
 //! Who wins the fight if it began now: worked out beforehand for every moment a fight is near, for one player. A section of its own: files made
 //! before there was one lack it.
-use crate::Ms;
+use crate::{Ms, Span};
 use serde::{Deserialize, Serialize};
 use std::{string::String, vec::Vec};
 
@@ -12,6 +12,17 @@ pub struct Fights {
     pub why_not: String,
     /// By time; none where nobody is near enough to fight.
     pub list: Vec<Fight>,
+}
+pub const APART: &str = "Nobody in your reach";
+/// The same for everybody `Fights` is not for, each from what their own team knew. A section of its own.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Rest {
+    /// Who has any.
+    pub of: Vec<u8>,
+    /// Whose, by time.
+    pub cards: Vec<(u8, Fight)>,
+    /// Whose: "go in" and "back off" as in `Helpers::spans`, by time; none for junglers.
+    pub strips: Vec<(u8, Span)>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Says {
@@ -33,7 +44,7 @@ pub struct Fight {
     pub die: u16,
     /// Who that is, if it comes to it.
     pub falls: [Option<u8>; 2],
-    /// What decides it most; empty: nothing by itself.
+    /// What decides it most; empty: nothing by itself. `APART`: `me` would have to walk far to hit any of them, so there is no fight yet.
     pub why: String,
     /// When the ability in `why` is back.
     pub back: Option<Ms>,

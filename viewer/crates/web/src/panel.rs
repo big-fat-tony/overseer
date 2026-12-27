@@ -18,6 +18,8 @@ pub enum Ask {
     Toggle,
     By(f64),
     Seek(f64),
+    /// To the start of a note of the list.
+    Note(usize),
     Jump(bool),
     Speed(f64),
     Follow(u8),
@@ -64,6 +66,7 @@ impl Ask {
             "toggle" => Ask::Toggle,
             "by" => Ask::By(rest.parse().ok()?),
             "seek" => Ask::Seek(rest.parse().ok()?),
+            "note" => Ask::Note(rest.parse().ok()?),
             "jump" => Ask::Jump(rest == "on"),
             "speed" => Ask::Speed(rest.parse().ok()?),
             "follow" => Ask::Follow(rest.parse().ok()?),
@@ -154,6 +157,8 @@ pub struct Panel {
     /// The kind of moments shown; empty: all but the noisy ones.
     tool: String,
     current: Option<usize>,
+    /// The note the reader pressed.
+    pub picked: Option<usize>,
     pub over_list: bool,
     /// Width and height of the list when it was last looked at.
     list_size: [i32; 2],
@@ -343,7 +348,7 @@ impl Panel {
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
             next: Words::new(document().create_element("p").expect("p").unchecked_into()),
             did: Words::new(document().create_element("p").expect("p").unchecked_into()),
-            card: None, whose: None, list: None, listed: vec![], tools: vec![], tool: String::new(), current: None, over_list: false, list_size: [0; 2],
+            card: None, whose: None, list: None, listed: vec![], tools: vec![], tool: String::new(), current: None, picked: None, over_list: false, list_size: [0; 2],
         }
     }
 
@@ -355,6 +360,7 @@ impl Panel {
         (self.card, self.whose, self.list, self.current) = (None, None, None, None);
         self.rows.clear();
         self.listed.clear();
+        self.picked = None;
         self.tools.clear();
         self.tool.clear();
         self.say.set("");
@@ -494,7 +500,7 @@ impl Panel {
         for (i, m) in c.moments.iter().enumerate() {
             let b = add(&list, "button", &format!("ovr-moment {}", mark_class(m.mark)));
             let _ = b.set_attribute("type", "button");
-            ask(&b, &format!("seek {}", m.t));
+            ask(&b, &format!("note {i}"));
             tip(&b, &format!("moment {i}"));
             text(&b, "span", "ovr-when", &clock(m.t as f64, false));
             let words = add(&b, "span", "");
@@ -669,12 +675,12 @@ impl Panel {
             self.now.set(a.map_or("No advice for this moment.", |a| &a.now));
             self.why.set(a.map_or("", |a| &a.why));
             self.next.set(&a.and_then(|a| a.next.as_ref()).map_or(String::new(), |n| format!("{} {}", clock(n.0 as f64, false), n.1)));
-            self.did.set(&a.and_then(|a| a.did.as_ref()).map_or(String::new(), |d| format!("Did: {d}")));
+            self.did.set(&a.and_then(|a| a.did.as_ref()).map_or(String::new(), |d| format!("Before: {d}")));
             for (m, c) in [(Mark::Good, "good"), (Mark::Bad, "bad"), (Mark::Unsure, "unsure")] {
-                class(card, c, a.is_some_and(|a| a.mark == m));
+                class(self.did.element(), c, a.is_some_and(|a| a.mark == m));
             }
         }
-        self.light_up(t);
+        self.light_up(r, t);
         self.tell_events(r, m, t, icons);
         self.tell_deals(r, m, [since, t], follow, icons, book);
         self.camps.set(&coming(r, t));
@@ -748,9 +754,10 @@ impl Panel {
         }
         self.deals_told.0 = others;
     }
-    /// The moment it is at, or the last one before it.
-    fn light_up(&mut self, t: Ms) {
-        let on = self.listed.iter().enumerate().take_while(|(_, l)| l.t <= t).filter(|(_, l)| Self::in_list(&self.tool, &l.tool)).last().map(|x| x.0);
+    /// The last note that is over: one that still runs would say how it ends.
+    fn light_up(&mut self, r: &Replay, t: Ms) {
+        let on = r.note_at(t, self.picked, |m| Self::in_list(&self.tool, &m.tool)).filter(|&i| i < self.listed.len());
+        self.picked = self.picked.filter(|_| on == self.picked);
         // (another size puts the lines elsewhere, and a list that was not shown forgets where it stood)
         let size = self.list.as_ref().map_or([0; 2], |l| [l.client_width(), l.client_height()]);
         let was = std::mem::replace(&mut self.list_size, size);

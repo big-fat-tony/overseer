@@ -23,6 +23,7 @@ use crate::application::lobby_reveal_commands::*;
 use crate::application::log_commands::*;
 use crate::application::match_stats_commands::*;
 use crate::application::recorder_commands::*;
+use crate::application::replay_commands::*;
 use crate::application::review_commands::*;
 use crate::application::support_pillar_commands::*;
 use crate::application::tauri_commands::*;
@@ -152,17 +153,16 @@ fn setup_services(
     );
 
     // Every own game's replay, by itself; the switch is the one on the Game Recorder page.
-    let settings = store.clone();
     let replays = ReplayService::new(
         lcu_api.clone(),
         match_stats.store().clone(),
-        Box::new(move || {
-            settings
-                .get("feature.Recorder.downloadReplay")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true)
+        Box::new(AppReplayHost {
+            app: app.handle().clone(),
+            settings: store.clone(),
+            folder: app.path().app_data_dir()?.join("replays"),
         }),
     );
+    app.manage(replays.clone());
     league_pub.subscribe(Arc::new(ReplaySubscriber(replays.clone())));
     tauri::async_runtime::spawn(replays.run());
 
@@ -305,6 +305,8 @@ pub fn run() {
             recorder_status,
             recorder_default_folder,
             reveal_in_explorer,
+            replay_trouble,
+            replay_retry,
             open_log_folder,
             log_feed_open,
             log_feed_close,

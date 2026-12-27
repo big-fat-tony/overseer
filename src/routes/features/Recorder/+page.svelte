@@ -2,9 +2,10 @@
     import { onMount, onDestroy } from "svelte"
     import { open } from "@tauri-apps/plugin-dialog"
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
-    import { recorderStatus, recorderDefaultFolder, revealInExplorer } from "$lib/commands.js"
+    import { recorderStatus, recorderDefaultFolder, replayRetry, revealInExplorer } from "$lib/commands.js"
+    import { trouble } from "$lib/stores/replays.js"
     import PageHead from "$lib/components/PageHead.svelte"
-    import { CircleDot, FolderOpen, Pencil, Clapperboard } from "@lucide/svelte"
+    import { CircleDot, FolderOpen, Pencil, Clapperboard, TriangleAlert, RotateCw } from "@lucide/svelte"
 
     const qualities = [
         { id: "low", label: "Low", hint: "small files" },
@@ -47,6 +48,9 @@
     })
 
     onDestroy(() => clearInterval(timer))
+
+    /** @param {number} ms */
+    const retryTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
 
     async function chooseFolder() {
         const picked = await open({ directory: true, defaultPath: folder })
@@ -147,7 +151,23 @@
                            on:change={(e) => saveSetting("downloadReplay", e.currentTarget.checked)} />
                     <span>Download the replay after each game</span>
                 </label>
-                <span class="field-help">Saves the replay (.rofl) of every game you play in the League client's replays folder, a minute or two after the game. Recorded games also get a copy beside the video.</span>
+                <span class="field-help">Saves the replay (.rofl) of every game you play a minute or two after the game, in Overseer's own folder. The League client uses that folder too; you can change it in the client under Settings, Replays. Recorded games also get a copy beside the video.</span>
+                {#if downloadReplay && $trouble}
+                    <div class="notice warn" role="status">
+                        <TriangleAlert size={16} aria-hidden="true" />
+                        <div class="trouble">
+                            {#if $trouble.kind === "blocked"}
+                                <span>League could not save your last replay in {$trouble.folder}. Windows may be blocking it.</span>
+                            {:else}
+                                <span>Riot is limiting replay downloads right now.</span>
+                            {/if}
+                            <span>Next try at {retryTime($trouble.retryAt)}.</span>
+                            {#if $trouble.kind === "blocked"}
+                                <button class="btn btn-sm" on:click={replayRetry}><RotateCw size={14} aria-hidden="true" />Try again</button>
+                            {/if}
+                        </div>
+                    </div>
+                {/if}
             </div>
         </section>
     {:else}
@@ -166,6 +186,13 @@
     .field-row {
         flex-wrap: nowrap;
         align-items: center;
+    }
+    .trouble {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: var(--sp-2);
+        overflow-wrap: anywhere;
     }
     .path {
         flex: 1;

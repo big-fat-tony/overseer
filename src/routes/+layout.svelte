@@ -5,6 +5,7 @@
     import { version } from '$lib/stores/version.js'
     import { NAV, isActive } from '$lib/nav.js'
     import { book, initReviewListener } from '$lib/stores/review.js'
+    import { initReplayTrouble } from '$lib/stores/replays.js'
     import { initChampSelectNav } from '$lib/stores/champSelectNav.js'
     import '../app.css'
     import '../theme.css'
@@ -12,6 +13,7 @@
     import UpdateNotification from '$lib/components/UpdateNotification.svelte'
     import UpdateProgress from '$lib/components/UpdateProgress.svelte'
     import QueueHeldToast from '$lib/components/QueueHeldToast.svelte'
+    import ReplayBlockedToast from '$lib/components/ReplayBlockedToast.svelte'
     import TitleBar from '$lib/components/TitleBar.svelte'
     import {
         House, Clapperboard, ChartColumn, CircleCheckBig, Timer, Swords, Hexagon, Backpack,
@@ -58,6 +60,7 @@
         setInterval(() => update.check(), 5 * 60 * 1000)
         version.load()
         initReviewListener()
+        initReplayTrouble()
         initChampSelectNav()
     }
 
@@ -102,6 +105,7 @@
         <UpdateNotification />
         <UpdateProgress />
         <QueueHeldToast />
+        <ReplayBlockedToast />
         {#if nested}
             <div class="crumbs"><Breadcrumbs /></div>
         {/if}

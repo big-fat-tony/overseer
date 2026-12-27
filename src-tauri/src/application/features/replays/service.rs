@@ -6,29 +6,38 @@
 //! overseer or the client loses nothing. The files stay in the client's replays folder and are
 //! never deleted.
 //!
+//! That folder is overseer's own (`folder.rs`): the client's default is in Documents, where
+//! Windows' Controlled folder access can stop the client from saving. A download that comes to
+//! nothing holds up all the others, as each request counts towards Riot's limit whether or not
+//! the file could be saved.
+//!
 //! The replay is usually ready a minute or two after the game. The client's own states say how
 //! far it is (`/lol-replays/v1/metadata/{gameId}`):
 //! - `checking`, `found`, `downloading`: busy, look again soon. A download the client could not
 //!   write to disk stays `downloading` at 0 % for good, so that state is only believed for a while;
 //! - `download`, `retryDownload`, `error`: ask for the download (again);
+//! - `maxLimitReached`: Riot refused it (HTTP 429, too many downloads); ask again much later;
 //! - `watch`: the file is there;
 //! - `missingOrExpired`, `lost`: not on the server (yet);
 //! - `incompatible`, `unsupported`: this game's replay can't be had.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
+use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::Notify;
 
 use crate::application::features::recorder::replay::claim_request;
 use crate::domain::events::{EventType, LeagueEvent};
-use crate::domain::match_stats_store::replays::{Replay, DONE, UNAVAILABLE};
+use crate::domain::match_stats_store::replays::{Replay, DONE, PENDING, UNAVAILABLE};
 use crate::domain::match_stats_store::MatchStatsStore;
 use crate::domain::ports::{LcuApiPort, LeagueEventSubscriber};
 use crate::domain::sync_ext::LockExt;
+
+mod folder;
 
 const SECOND: i64 = 1000;
 const MINUTE: i64 = 60 * SECOND;
@@ -50,6 +59,19 @@ const WAITS: [i64; 8] = [
 ];
 /// A download that hasn't finished after this long is stuck and asked for again.
 const STUCK_AFTER: i64 = 3 * MINUTE;
+/// One that is moving gets this long.
+const SLOW_AFTER: i64 = 30 * MINUTE;
+/// How long nothing at all is asked for after a download failed; the last one repeats.
+const HOLDS: [i64; 4] = [15 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR];
+/// The shortest hold after Riot refused a download.
+const LIMIT_HOLD: i64 = HOUR;
+/// A refusal shows in the client's state within seconds; before this it may be an old one.
+const REFUSED_AFTER: i64 = 30 * SECOND;
+/// Downloads asked for in an hour. Riot refuses more than about ten; this leaves some for the
+/// user's own.
+const PER_HOUR: usize = 8;
+/// While downloads are held up, how often each replay is still looked at.
+const LOOK_AGAIN: i64 = 10 * MINUTE;
 /// A replay the server still doesn't have after this long won't come.
 const MISSING_FOR: i64 = DAY;
 /// Whatever the reason, stop trying after this long: the patch is over by then.
@@ -64,18 +86,81 @@ const SETTLED_AFTER: Duration = Duration::from_secs(60);
 /// Nothing is downloaded in these phases: the game has the connection to itself.
 const PLAYING: [&str; 3] = ["GameStart", "InProgress", "Reconnect"];
 
+/// Why replays aren't being saved, for the user.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayTrouble {
+    /// `blocked`: the client could not save the file. `limited`: Riot refused the download.
+    pub kind: TroubleKind,
+    pub folder: String,
+    /// When the next download is tried, Unix milliseconds.
+    pub retry_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TroubleKind {
+    Blocked,
+    Limited,
+}
+
+/// What the service needs from the app around it.
+pub trait ReplayHost: Send + Sync {
+    /// The "Download the replay after each game" setting.
+    fn wanted(&self) -> bool;
+    /// Overseer's own replays folder.
+    fn folder(&self) -> PathBuf;
+    /// The client's replays folder before overseer set its own; None while it hasn't.
+    fn previous_folder(&self) -> Option<String>;
+    fn remember_previous_folder(&self, folder: &str);
+    /// The trouble changed; None when it is over.
+    fn trouble(&self, trouble: Option<&ReplayTrouble>);
+}
+
 #[derive(Default)]
 struct Session {
     /// The shard of the signed-in account; None while the client is closed.
     platform: Option<String>,
     caught_up_at: i64,
+    /// The client's replays folder at the last look.
+    folder: Option<String>,
+    /// The one download being waited for: game id and when it was asked for.
+    current: Option<(i64, i64)>,
+    /// When downloads were asked for in the last hour.
+    asked: Vec<i64>,
+    /// Failed downloads in a row.
+    failures: usize,
+    /// Nothing is asked for until then.
+    hold_until: i64,
+    trouble: Option<ReplayTrouble>,
+}
+
+impl Session {
+    /// When the next download may be asked for, if not now.
+    fn held_until(&mut self, now: i64) -> Option<i64> {
+        self.asked.retain(|t| now - t < HOUR);
+        if now < self.hold_until {
+            return Some(self.hold_until);
+        }
+        (self.asked.len() >= PER_HOUR).then(|| self.asked[0] + HOUR)
+    }
+
+    fn clear_hold(&mut self) {
+        self.failures = 0;
+        self.hold_until = 0;
+        self.trouble = None;
+    }
+
+    /// Riot's limit isn't lifted by restarting the client or choosing another folder.
+    fn limited(&self) -> bool {
+        (self.trouble.as_ref()).is_some_and(|t| t.kind == TroubleKind::Limited)
+    }
 }
 
 pub struct ReplayService {
     api: Arc<dyn LcuApiPort>,
     store: Arc<MatchStatsStore>,
-    /// The "Download the replay after each game" setting.
-    wanted: Box<dyn Fn() -> bool + Send + Sync>,
+    host: Box<dyn ReplayHost>,
     session: Mutex<Session>,
     /// The game id and phase last seen, as the same session is reported many times.
     seen: Mutex<(i64, String)>,
@@ -130,12 +215,12 @@ impl ReplayService {
     pub fn new(
         api: Arc<dyn LcuApiPort>,
         store: Arc<MatchStatsStore>,
-        wanted: Box<dyn Fn() -> bool + Send + Sync>,
+        host: Box<dyn ReplayHost>,
     ) -> Arc<Self> {
         Arc::new(Self {
             api,
             store,
-            wanted,
+            host,
             session: Mutex::new(Session::default()),
             seen: Mutex::new((0, String::new())),
             wake: Notify::new(),
@@ -193,7 +278,7 @@ impl ReplayService {
     }
 
     async fn note_game(&self, game_id: i64, queue_id: i64, now: i64) -> Result<()> {
-        if !(self.wanted)() {
+        if !self.host.wanted() {
             return Ok(());
         }
         let platform = self.platform().await?;
@@ -218,7 +303,7 @@ impl ReplayService {
     /// One round: notice the client coming or going, catch up on missed games, and move one
     /// replay a step further. Returns whether there is more to do soon.
     pub async fn tick(&self, now: i64) -> Result<bool> {
-        if !(self.wanted)() {
+        if !self.host.wanted() {
             return Ok(false);
         }
         let platform = match self.api.get("/lol-gameflow/v1/gameflow-phase").await {
@@ -240,9 +325,18 @@ impl ReplayService {
         };
         if new_session {
             // a restarted client has forgotten downloads that were stuck
+            self.change_trouble(|s| {
+                s.current = None;
+                if !s.limited() {
+                    s.clear_hold();
+                }
+            });
             self.store.retry_replays_now(&platform, now)?;
         }
         if catch_up {
+            if let Err(e) = self.use_own_folder().await {
+                log::warn!("replays: could not set the client's replays folder: {e:#}");
+            }
             match self.catch_up(now).await {
                 Ok(()) => self.session.lock_or_recover().caught_up_at = now,
                 Err(e) => log::warn!("replays: could not look for missed games: {e:#}"),
@@ -250,12 +344,12 @@ impl ReplayService {
         }
 
         // One download at a time: while the client is busy with one, the others wait.
+        let busy = self.check_current(now).await?;
         let pending = self.store.pending_replays(&platform)?;
-        let busy = pending.iter().find(|r| {
-            r.requested_at.is_some_and(|t| now - t < STUCK_AFTER)
-                && r.client_state.as_deref() != Some("maxLimitReached")
-        });
-        let next = busy.or_else(|| pending.iter().find(|r| r.next_try_at <= now));
+        let next = match busy {
+            Some(id) => pending.iter().find(|r| r.game_id == id),
+            None => pending.iter().find(|r| r.next_try_at <= now),
+        };
         let Some(replay) = next else {
             return Ok(false);
         };
@@ -264,6 +358,91 @@ impl ReplayService {
             self.store.save_replay(&after)?;
         }
         Ok(true)
+    }
+
+    /// The game whose download is still going on, if any. One that is over ends the trouble
+    /// when it worked, and holds up all the others when it didn't.
+    async fn check_current(&self, now: i64) -> Result<Option<i64>> {
+        let Some((id, asked)) = self.session.lock_or_recover().current else {
+            return Ok(None);
+        };
+        let row = self.store.replay(id)?;
+        let Some(row) = row.filter(|r| r.status == PENDING) else {
+            self.session.lock_or_recover().current = None;
+            return Ok(None);
+        };
+        let meta = self.replay_metadata(id).await;
+        let state = meta.as_ref().and_then(|m| m.get("state")?.as_str());
+        let progress = (meta.as_ref())
+            .and_then(|m| m.get("downloadProgress")?.as_i64())
+            .unwrap_or(0);
+        let age = now - asked;
+        let kind = if state == Some("maxLimitReached") && age >= REFUSED_AFTER {
+            Some(TroubleKind::Limited)
+        } else {
+            let moving = row.size.is_some()
+                || state == Some("watch")
+                || (state == Some("downloading") && progress > 0);
+            if age < if moving { SLOW_AFTER } else { STUCK_AFTER } {
+                return Ok(Some(id));
+            }
+            // the client stays at `downloading`, 0 %, when it can't write the file
+            (state == Some("downloading") && !moving).then_some(TroubleKind::Blocked)
+        };
+        self.change_trouble(|s| {
+            s.current = None;
+            let mut hold = HOLDS[s.failures.min(HOLDS.len() - 1)];
+            if kind == Some(TroubleKind::Limited) {
+                hold = hold.max(LIMIT_HOLD);
+            }
+            s.failures += 1;
+            s.hold_until = now + hold;
+            s.trouble = kind.map(|kind| ReplayTrouble {
+                kind,
+                folder: s.folder.clone().unwrap_or_default(),
+                retry_at: s.hold_until,
+            });
+            log::warn!(
+                "replays: the download of game {id} got nowhere (client says {}); \
+                 trying again in {} min",
+                state.unwrap_or("nothing"),
+                hold / MINUTE
+            );
+        });
+        Ok(None)
+    }
+
+    /// Changes the session and tells the user when that changes the trouble.
+    fn change_trouble(&self, change: impl FnOnce(&mut Session)) {
+        let (before, after) = {
+            let mut s = self.session.lock_or_recover();
+            let before = s.trouble.clone();
+            change(&mut s);
+            (before, s.trouble.clone())
+        };
+        if before != after {
+            self.host.trouble(after.as_ref());
+        }
+    }
+
+    pub fn trouble(&self) -> Option<ReplayTrouble> {
+        self.session.lock_or_recover().trouble.clone()
+    }
+
+    /// The user says the trouble is solved: try again now.
+    pub fn retry_now(&self) -> Result<()> {
+        let platform = self.session.lock_or_recover().platform.clone();
+        self.change_trouble(Session::clear_hold);
+        if let Some(platform) = platform {
+            self.store.retry_replays_now(&platform, now_ms())?;
+        }
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    async fn replay_metadata(&self, id: i64) -> Option<Value> {
+        let path = format!("/lol-replays/v1/metadata/{id}");
+        self.api.get(&path).await.ok()
     }
 
     /// Notes the newest games of the current patch in match history that aren't known yet.
@@ -309,17 +488,12 @@ impl ReplayService {
     async fn step(&self, mut r: Replay, now: i64) -> Result<Replay> {
         let id = r.game_id;
         let first_try = *r.first_try_at.get_or_insert(now);
-        let folder = self.api.get("/lol-replays/v1/rofls/path").await?;
-        let folder = folder
-            .as_str()
-            .ok_or_else(|| anyhow!("the client's replays folder is not a path: {folder}"))?;
-        let path = Path::new(folder).join(format!("{}-{id}.rofl", r.platform));
+        let folder = self.client_folder().await?;
+        self.saw_folder(&folder);
+        let name = format!("{}-{id}.rofl", r.platform);
+        let path = Path::new(&folder).join(&name);
 
-        let state = self
-            .api
-            .get(&format!("/lol-replays/v1/metadata/{id}"))
-            .await
-            .ok()
+        let state = (self.replay_metadata(id).await)
             .and_then(|m| m.get("state").and_then(Value::as_str).map(str::to_string));
         r.client_state = state.clone();
 
@@ -343,12 +517,26 @@ impl ReplayService {
                 r.path = Some(path.to_string_lossy().into_owned());
                 r.status = DONE.into();
                 log::info!("replays: game {id} is at {}", path.display());
+                self.change_trouble(|s| {
+                    if s.current.is_some_and(|(current, _)| current == id) {
+                        s.current = None;
+                    }
+                    s.clear_hold();
+                });
                 return Ok(r);
             }
             if grown {
                 r.next_try_at = now + POLL;
                 return Ok(r);
             }
+        }
+
+        // downloaded before the client's folder was changed
+        if let Some((path, version)) = self.in_earlier_folder(&folder, &name).await {
+            r.patch = patch_of(&version).or(r.patch);
+            r.path = Some(path.to_string_lossy().into_owned());
+            r.status = DONE.into();
+            return Ok(r);
         }
 
         let age = now - first_try;
@@ -366,32 +554,38 @@ impl ReplayService {
         }
 
         match state {
-            Some("download" | "retryDownload" | "error" | "downloading" | "checking" | "found") => {
+            Some(
+                "download" | "retryDownload" | "error" | "downloading" | "checking" | "found"
+                | "maxLimitReached",
+            ) => {
+                if self.is_current(id) {
+                    r.next_try_at = now + POLL;
+                    return Ok(r);
+                }
                 if let Some(asked) = r.requested_at {
-                    if now - asked < STUCK_AFTER {
-                        r.next_try_at = now + POLL;
-                        return Ok(r);
-                    }
                     let again = asked + STUCK_AFTER + wait_after(r.tries);
                     if now < again {
-                        if now - asked < STUCK_AFTER + MINUTE {
-                            log::warn!(
-                                "replays: the download of game {id} got nowhere (client says {}); \
-                                 can League write to {folder}?",
-                                state.unwrap_or_default()
-                            );
-                        }
                         // it may only be slow: keep an eye on the file
                         r.next_try_at = again.min(now + MINUTE);
                         return Ok(r);
                     }
-                } else {
+                }
+                if let Some(until) = self.session.lock_or_recover().held_until(now) {
+                    r.next_try_at = until.min(now + LOOK_AGAIN);
+                    return Ok(r);
+                }
+                if r.requested_at.is_none() {
                     // the waits so far were for the server to have it
                     r.tries = 0;
                 }
                 r.tries += 1;
                 r.requested_at = Some(now);
                 r.next_try_at = now + POLL;
+                {
+                    let mut s = self.session.lock_or_recover();
+                    s.current = Some((id, now));
+                    s.asked.push(now);
+                }
                 // the recorder may just have asked for the same one
                 if claim_request(id, "replays") {
                     self.post(
@@ -416,13 +610,17 @@ impl ReplayService {
                     r.next_try_at = now + POLL.max(wait_after(r.tries) / 3);
                 }
             }
-            // `watch` without a file, `maxLimitReached`, or a state this doesn't know
+            // `watch` without a file, or a state this doesn't know
             Some(_) => {
                 r.tries += 1;
                 r.next_try_at = now + wait_after(r.tries);
             }
         }
         Ok(r)
+    }
+
+    fn is_current(&self, id: i64) -> bool {
+        (self.session.lock_or_recover().current).is_some_and(|(current, _)| current == id)
     }
 
     /// A request that fails is made again at the next try.

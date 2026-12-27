@@ -60,6 +60,15 @@ export function recorderStatus() {
     return invoke("recorder_status");
 }
 
+/** Why replays aren't being saved ({ kind, folder, retryAt }), or null. */
+export function replayTrouble() {
+    return invoke("replay_trouble");
+}
+
+export function replayRetry() {
+    return invoke("replay_retry");
+}
+
 export function recorderDefaultFolder() {
     return invoke("recorder_default_folder");
 }

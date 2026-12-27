@@ -1,5 +1,4 @@
 use super::*;
-use crate::domain::match_stats_store::replays::PENDING;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -7,7 +6,10 @@ const ID: i64 = 8_087_953_312;
 
 /// A League client whose answers the test sets.
 struct FakeClient {
+    /// The client's default folder.
     folder: PathBuf,
+    /// The folder in the client's settings, when one is set.
+    chosen: Mutex<Option<String>>,
     open: AtomicBool,
     phase: Mutex<String>,
     state: Mutex<Option<&'static str>>,
@@ -24,7 +26,15 @@ impl FakeClient {
         posts.iter().filter(|p| p.contains("/download")).count()
     }
     fn file(&self, id: i64) -> PathBuf {
-        self.folder.join(format!("EUW1-{id}.rofl"))
+        PathBuf::from(self.path()).join(format!("EUW1-{id}.rofl"))
+    }
+    fn path(&self) -> String {
+        let chosen = self.chosen.lock().unwrap().clone();
+        chosen.unwrap_or_else(|| self.folder.to_string_lossy().into_owned())
+    }
+    fn choose(&self, folder: &Path) {
+        std::fs::create_dir_all(folder).unwrap();
+        *self.chosen.lock().unwrap() = Some(folder.to_string_lossy().into_owned());
     }
 }
 
@@ -38,7 +48,11 @@ impl LcuApiPort for FakeClient {
             "/lol-gameflow/v1/gameflow-phase" => json!(*self.phase.lock().unwrap()),
             "/lol-chat/v1/me" => json!({ "platformId": "EUW1" }),
             "/lol-replays/v1/configuration" => json!({ "gameVersion": "16.24.846.9498" }),
-            "/lol-replays/v1/rofls/path" => json!(self.folder.to_string_lossy()),
+            "/lol-replays/v1/rofls/path" => json!(self.path()),
+            "/lol-replays/v1/rofls/path/default" => json!(self.folder.to_string_lossy()),
+            "/lol-settings/v2/local/lol-replays" => {
+                json!({ "data": { "dontShowEogUsageTip": true }, "schemaVersion": 1 })
+            }
             p if p.starts_with("/lol-match-history/") => {
                 let games: Vec<Value> = (self.history.lock().unwrap().iter())
                     .map(|(id, v)| {
@@ -61,15 +75,54 @@ impl LcuApiPort for FakeClient {
     async fn put(&self, _: &str, _: Option<&Value>) -> Result<Option<Value>> {
         unreachable!()
     }
-    async fn patch(&self, _: &str, _: Option<&Value>) -> Result<Option<Value>> {
-        unreachable!()
+    async fn patch(&self, path: &str, body: Option<&Value>) -> Result<Option<Value>> {
+        assert_eq!(path, "/lol-settings/v2/local/lol-replays");
+        let folder = body.unwrap()["data"]["replays-folder-path"].as_str();
+        *self.chosen.lock().unwrap() = Some(folder.unwrap().to_string());
+        Ok(None)
     }
     async fn delete(&self, _: &str) -> Result<Option<Value>> {
         unreachable!("replays are never deleted")
     }
 }
 
+/// What the app around the service remembers and shows.
+struct FakeHost {
+    wanted: bool,
+    own: PathBuf,
+    previous: Mutex<Option<String>>,
+    troubles: Mutex<Vec<Option<TroubleKind>>>,
+}
+
+impl ReplayHost for Arc<FakeHost> {
+    fn wanted(&self) -> bool {
+        self.wanted
+    }
+    fn folder(&self) -> PathBuf {
+        self.own.clone()
+    }
+    fn previous_folder(&self) -> Option<String> {
+        self.previous.lock().unwrap().clone()
+    }
+    fn remember_previous_folder(&self, folder: &str) {
+        *self.previous.lock().unwrap() = Some(folder.to_string());
+    }
+    fn trouble(&self, trouble: Option<&ReplayTrouble>) {
+        self.troubles.lock().unwrap().push(trouble.map(|t| t.kind));
+    }
+}
+
+fn host(own: PathBuf, wanted: bool) -> Arc<FakeHost> {
+    Arc::new(FakeHost {
+        wanted,
+        own,
+        previous: Mutex::new(None),
+        troubles: Mutex::new(Vec::new()),
+    })
+}
+
 struct Rig {
+    host: Arc<FakeHost>,
     client: Arc<FakeClient>,
     store: Arc<MatchStatsStore>,
     service: Arc<ReplayService>,
@@ -88,8 +141,10 @@ impl Rig {
             std::env::temp_dir().join(format!("overseer-replays-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
+        let host = host(folder.join("own"), true);
         let client = Arc::new(FakeClient {
             folder,
+            chosen: Mutex::new(None),
             open: AtomicBool::new(true),
             phase: Mutex::new("Lobby".into()),
             state: Mutex::new(None),
@@ -97,8 +152,9 @@ impl Rig {
             posts: Mutex::new(Vec::new()),
         });
         let store = Arc::new(MatchStatsStore::in_memory().unwrap());
-        let service = ReplayService::new(client.clone(), store.clone(), Box::new(|| true));
+        let service = ReplayService::new(client.clone(), store.clone(), Box::new(host.clone()));
         Self {
+            host,
             client,
             store,
             service,
@@ -108,8 +164,11 @@ impl Rig {
 
     /// Overseer restarted: a new service on the same database.
     fn restart(&mut self) {
-        self.service =
-            ReplayService::new(self.client.clone(), self.store.clone(), Box::new(|| true));
+        self.service = ReplayService::new(
+            self.client.clone(),
+            self.store.clone(),
+            Box::new(self.host.clone()),
+        );
     }
 
     /// Lets `ms` go by with a round every ten seconds.
@@ -189,19 +248,130 @@ async fn a_slow_download_is_noticed_within_a_minute() {
     assert_eq!(t.row(ID).status, DONE);
 }
 
+/// What happened on 2026-12-26: Windows kept the client from saving anything, and asking for
+/// game after game used up Riot's limit.
 #[tokio::test]
-async fn a_stuck_download_is_asked_for_again_with_growing_gaps() {
-    let mut t = Rig::new("stuck");
+async fn a_blocked_folder_holds_up_every_download_and_is_told_once() {
+    let mut t = Rig::new("blocked");
+    for id in 1..=14 {
+        t.service.note_game(id, 420, t.now).await.unwrap();
+    }
+    t.client.set(Some("downloading"));
+    t.pass(3 * MINUTE).await;
+    assert_eq!(t.client.downloads(), 1);
+    assert!(t.service.trouble().is_none());
+    t.pass(MINUTE).await;
+    assert_eq!(t.service.trouble().unwrap().kind, TroubleKind::Blocked);
+    // after 15, 30, 60 and then every 120 minutes, whatever the number of games
+    t.pass(HOUR).await;
+    assert_eq!(t.client.downloads(), 3);
+    t.pass(24 * HOUR).await;
+    let day = t.client.downloads();
+    assert!((13..=17).contains(&day), "{day}");
+
+    // the user lets the client through: this download works, and the rest follow
+    t.client.set(Some("download"));
+    t.service.change_trouble(Session::clear_hold);
+    t.store.retry_replays_now("EUW1", t.now).unwrap();
+    t.pass(20 * SECOND).await;
+    assert_eq!(t.client.downloads(), day + 1);
+    std::fs::write(t.client.file(14), rofl()).unwrap();
+    t.pass(MINUTE).await;
+    assert_eq!(t.row(14).status, DONE);
+    assert_eq!(t.client.downloads(), day + 2);
+    assert_eq!(t.host.troubles.lock().unwrap().last(), Some(&None));
+}
+
+#[tokio::test]
+async fn riots_limit_holds_up_every_download_for_an_hour_then_is_tried_again() {
+    let mut t = Rig::new("limit");
+    t.service.note_game(1, 420, t.now).await.unwrap();
+    t.service.note_game(2, 420, t.now).await.unwrap();
+    t.client.set(Some("maxLimitReached"));
+    t.pass(HOUR).await;
+    assert_eq!(t.client.downloads(), 1);
+    assert_eq!(t.service.trouble().unwrap().kind, TroubleKind::Limited);
+    // a restarted client doesn't lift it
+    t.client.open.store(false, Ordering::SeqCst);
+    t.pass(10 * SECOND).await;
+    t.client.open.store(true, Ordering::SeqCst);
+    t.pass(20 * SECOND).await;
+    assert_eq!(t.client.downloads(), 1);
+    // the state stays as it is until the download is asked for again
+    t.pass(15 * MINUTE).await;
+    assert_eq!(t.client.downloads(), 2);
+}
+
+#[tokio::test]
+async fn at_most_eight_downloads_are_asked_for_in_an_hour() {
+    let mut t = Rig::new("cap");
+    for id in 1..=12 {
+        t.service.note_game(id, 420, t.now).await.unwrap();
+    }
+    t.client.set(Some("download"));
+    let start = t.now;
+    while t.now - start < 50 * MINUTE {
+        t.pass(POLL).await;
+        for id in 1..=12 {
+            if t.row(id).requested_at.is_some() {
+                std::fs::write(t.client.file(id), rofl()).unwrap();
+            }
+        }
+    }
+    assert_eq!(t.client.downloads(), 8);
+    assert!(t.service.trouble().is_none());
+}
+
+#[tokio::test]
+async fn the_client_is_given_overseers_folder_once() {
+    let mut t = Rig::new("folder");
+    let default = t.client.path();
+    // downloaded before, but not known to overseer
+    std::fs::write(t.client.file(5), rofl()).unwrap();
+    let old = t.client.file(5);
+    t.service.note_game(5, 420, t.now).await.unwrap();
+    t.client.set(Some("download"));
+    t.pass(20 * SECOND).await;
+    let own = t.host.own.to_string_lossy().replace('\\', "/");
+    assert_eq!(t.client.path(), own);
+    assert!(t.host.own.is_dir());
+    assert_eq!(t.host.previous_folder(), Some(default));
+    // the old file stays where it is, and is known there
+    assert_eq!(t.row(5).status, DONE);
+    assert_eq!(t.row(5).path.map(PathBuf::from), Some(old.clone()));
+    assert!(old.is_file());
+    assert_eq!(t.client.downloads(), 0);
+
+    // the user picks another folder, or the old one: it stays
+    for folder in [t.client.folder.join("mine"), t.client.folder.clone()] {
+        t.client.choose(&folder);
+        t.restart();
+        t.pass(2 * HOUR).await;
+        assert_eq!(t.client.path(), folder.to_string_lossy());
+    }
+}
+
+#[tokio::test]
+async fn a_folder_the_user_chose_before_is_left_alone() {
+    let mut t = Rig::new("chosen");
+    let mine = t.client.folder.join("mine");
+    t.client.choose(&mine);
+    t.pass(HOUR).await;
+    assert_eq!(t.client.path(), mine.to_string_lossy());
+    assert_eq!(t.host.previous_folder(), None);
+}
+
+#[tokio::test]
+async fn another_folder_ends_the_wait() {
+    let mut t = Rig::new("moved");
     t.service.note_game(ID, 420, t.now).await.unwrap();
     t.client.set(Some("downloading"));
-    t.pass(HOUR).await;
-    // at 0, 3.5, 7.5, 12.5, 20.5, 33.5 and 56.5 minutes
-    let first_hour = t.client.downloads();
-    assert_eq!(first_hour, 7);
-    t.pass(6 * HOUR).await;
-    let later = t.client.downloads() - first_hour;
-    assert!((5..=8).contains(&later), "{later}");
-    assert_eq!(t.row(ID).status, PENDING);
+    t.pass(5 * HOUR).await;
+    assert!(t.service.trouble().is_some());
+    let before = t.client.downloads();
+    t.client.choose(&t.client.folder.join("mine"));
+    t.pass(20 * MINUTE).await;
+    assert!(t.client.downloads() > before);
 }
 
 #[tokio::test]
@@ -239,7 +409,7 @@ async fn missed_games_of_this_patch_are_caught_up_on_newest_first() {
     // one of them is on disk already
     std::fs::write(t.client.file(200), rofl()).unwrap();
     t.client.set(Some("download"));
-    t.pass(20 * SECOND).await;
+    t.pass(10 * SECOND).await;
     assert_eq!(t.row(200).status, DONE);
     assert_eq!(t.client.downloads(), 0);
     assert!(t.store.replay(199).unwrap().is_none(), "older patch");
@@ -269,7 +439,11 @@ async fn unsupported_is_final_and_missing_is_after_a_day() {
 #[tokio::test]
 async fn nothing_happens_when_turned_off() {
     let t = Rig::new("off");
-    let off = ReplayService::new(t.client.clone(), t.store.clone(), Box::new(|| false));
+    let off = ReplayService::new(
+        t.client.clone(),
+        t.store.clone(),
+        Box::new(host(t.client.folder.join("own"), false)),
+    );
     *t.client.history.lock().unwrap() = vec![(ID, "16.24.846.9498")];
     off.note_game(ID, 420, t.now).await.unwrap();
     assert!(!off.tick(t.now).await.unwrap());
@@ -296,7 +470,11 @@ fn live() -> (Arc<MatchStatsStore>, Arc<ReplayService>) {
     use crate::adapters::outbound::lcu_api::LcuApiAdapter;
     let api = LcuApiAdapter::new(Arc::new(LeagueLockfileProvider::new(None))).unwrap();
     let store = Arc::new(MatchStatsStore::in_memory().unwrap());
-    let service = ReplayService::new(Arc::new(api), store.clone(), Box::new(|| true));
+    let service = ReplayService::new(
+        Arc::new(api),
+        store.clone(),
+        Box::new(host(std::env::temp_dir(), true)),
+    );
     (store, service)
 }
 
@@ -324,6 +502,7 @@ async fn live_download() {
     *service.session.lock().unwrap() = Session {
         platform: Some(service.platform().await.unwrap()),
         caught_up_at: now_ms(),
+        ..Session::default()
     };
     for _ in 0..18 {
         service.tick(now_ms()).await.unwrap();

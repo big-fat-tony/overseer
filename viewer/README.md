@@ -29,9 +29,10 @@ stay on the computer they were made on. What a pack lacks is drawn with our own 
 Every game has a Review button. What is missing is made ready when it is pressed: the replay is downloaded through the League client, then decoded.
 The program that decodes is **not part of overseer**. Overseer calls one that is on the computer already as
 
-    TOOL replay FILE.rofl --out FOLDER --progress
+    TOOL replay FILE.rofl --out FOLDER --progress --me CHAMPION
 
-which has to write `FOLDER/<game id>.ovr`, and may print `progress <0 to 1> <what it does>`. New replays are decoded by themselves, at low
+which has to write `FOLDER/<game id>.ovr`, and may print `progress <0 to 1> <what it does>`. `--me` is the
+number of the champion the user played (Data Dragon's "key"), and left out when overseer does not know it. New replays are decoded by themselves, at low
 priority; while a game is running nothing is decoded.
 
 Decoded games, models and program are chosen on the Review page. Not chosen, they are looked for in `overseer-replays/viewer` at the root of a

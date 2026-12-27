@@ -1,9 +1,9 @@
 //! From a replay file to a game the 3D viewer can play, by a program of its own that is on this
 //! computer or isn't: overseer ships none. It is called as
 //!
-//! `TOOL replay FILE --out FOLDER --progress`
+//! `TOOL replay FILE --out FOLDER --progress [--me CHAMPION]`
 //!
-//! and writes `FOLDER/<game id>.ovr`. Lines `progress <0 to 1> <what it does>` say how far it
+//! (the number of the champion the user played, for what is only worked out for one player) and writes `FOLDER/<game id>.ovr`. Lines `progress <0 to 1> <what it does>` say how far it
 //! is; when it fails, the last line it wrote as an error says why.
 //!
 //! One game at a time, at low priority, and never while a game is being played: a decode that is
@@ -34,6 +34,8 @@ pub trait DecodeHost: Send + Sync {
     fn games(&self) -> PathBuf;
     /// Replays to decode without being asked: game id and file, newest first.
     fn new_replays(&self) -> Vec<(i64, PathBuf)>;
+    /// The champion the user played, by its number.
+    fn champion(&self, game_id: i64) -> Option<i64>;
     fn playing(&self) -> bool;
 }
 
@@ -188,7 +190,11 @@ impl Decoder {
             .arg(file)
             .arg("--out")
             .arg(self.host.games())
-            .arg("--progress")
+            .arg("--progress");
+        if let Some(champion) = self.host.champion(id) {
+            command.arg("--me").arg(champion.to_string());
+        }
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -314,6 +320,9 @@ mod tests {
         }
         fn new_replays(&self) -> Vec<(i64, PathBuf)> {
             self.new.clone()
+        }
+        fn champion(&self, _: i64) -> Option<i64> {
+            None
         }
         fn playing(&self) -> bool {
             self.playing.load(Ordering::SeqCst)

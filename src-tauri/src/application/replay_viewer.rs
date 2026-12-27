@@ -452,6 +452,9 @@ impl DecodeHost for AppDecodeHost {
             .filter(|(_, path)| path.is_file())
             .collect()
     }
+    fn champion(&self, game_id: i64) -> Option<i64> {
+        self.store.champion(game_id).ok().flatten()
+    }
     fn playing(&self) -> bool {
         game_running()
     }

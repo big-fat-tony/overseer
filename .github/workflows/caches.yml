@@ -50,9 +50,15 @@ jobs:
           workspaces: src-tauri
           shared-key: release
           cache-directories: ~/AppData/Local/ort.pyke.io
+          # overseer-live, which seldom changes; the app itself is thrown out below
+          cache-workspace-crates: true
       - if: steps.cache.outputs.cache-hit != 'true'
         shell: bash
-        run: mkdir -p build && touch build/index.html && cd src-tauri && cargo build --release --lib --features tauri/custom-protocol
+        run: |
+          mkdir -p build && touch build/index.html
+          cd src-tauri
+          cargo build --release --lib --features tauri/custom-protocol --config by-content.toml
+          cargo clean --release -p overseer
         env:
           OVERSEER_ENABLE_UPDATER: "1"
 

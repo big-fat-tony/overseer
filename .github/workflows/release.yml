@@ -253,8 +253,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+      # (only saves time: without it, ort is compiled again)
+      - name: Leave ort as it came from the cache
+        continue-on-error: true
+        shell: bash
+        run: bash .github/ort-in-place.sh src-tauri/target/release{,/examples,/deps}
+
       - name: Build Tauri app
-        run: pnpm tauri build
+        shell: bash
+        # A nightly takes our own small crates from the cache if their content is the same; a stable release compiles all of ours.
+        run: |
+          if [ "${{ needs.news.outputs.channel }}" = nightly ]; then
+            pnpm tauri build -- --config by-content.toml
+          else
+            (cd src-tauri && cargo clean --release -p overseer -p overseer-live -p overseer-news -p ovr-format)
+            pnpm tauri build
+          fi
         env:
           OVERSEER_ENABLE_UPDATER: "1"
           TAURI_SIGNING_PRIVATE_KEY: "${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}"

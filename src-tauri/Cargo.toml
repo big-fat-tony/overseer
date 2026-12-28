@@ -71,6 +71,8 @@ whisper-rs = "0.16.0"
 # Live review overlay (application/features/live): the vision models as ONNX on the GPU (CUDA,
 # CPU fallback); the FFT is the camera-pan estimate (OpenCV's phaseCorrelate)
 overseer-live = { path = "crates/live" }
+# What is new in each version, from the updater's manifest and from the file built in
+overseer-news = { path = "../changes/tool" }
 # Skins: League's WAD archives (zstd, XXH3/XXH64)
 zstd = "0.13"
 # 3D viewer: the head of a decoded game (patch, champions)

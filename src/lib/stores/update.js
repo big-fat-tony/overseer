@@ -25,6 +25,8 @@ class UpdateState {
     constructor() {
         this.service = new UpdateService()
         this.info = writable(null)
+        // the last look for an update did not get an answer (no network, say)
+        this.failed = writable(false)
         this.installing = writable(false)
         this.progress = writable(0)
         // "stable" or "nightly": which builds the updater offers
@@ -43,8 +45,14 @@ class UpdateState {
     }
 
     async check() {
-        const info = await this.service.check()
-        this.info.set(info)
+        try {
+            this.info.set(await this.service.check())
+            this.failed.set(false)
+        } catch (e) {
+            // an update found before stays on offer
+            console.warn('could not look for updates:', e)
+            this.failed.set(true)
+        }
     }
 
     async install() {

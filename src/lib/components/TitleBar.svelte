@@ -22,7 +22,7 @@
         {:else if IS_MAC}
             <!-- the native title bar says Overseer already: the version takes the brand's place -->
             <span class="mac-meta" data-tauri-drag-region>
-                {#if version}<span class="ver" data-tauri-drag-region>v{version}</span>{/if}
+                {#if version}<a class="ver" href="/news" title="What's new in this version">v{version}</a>{/if}
                 {#if channel}
                     <select class="channel" title="Which builds to update to. Nightly: a build of every change, for testing."
                             aria-label="Update channel" value={channel} on:change={(e) => dispatch('channel', e.currentTarget.value)}>
@@ -44,7 +44,7 @@
         {#if title}<span data-tauri-drag-region>{title}</span>{/if}
     </div>
     <div class="meta" data-tauri-drag-region>
-        {#if version && !IS_MAC}<span class="ver" data-tauri-drag-region>v{version}</span>{/if}
+        {#if version && !IS_MAC}<a class="ver" href="/news" title="What's new in this version">v{version}</a>{/if}
         {#if channel && !IS_MAC}
             <select class="channel" title="Which builds to update to. Nightly: a build of every change, for testing."
                     aria-label="Update channel" value={channel} on:change={(e) => dispatch('channel', e.currentTarget.value)}>
@@ -104,6 +104,15 @@
         font-family: var(--font-mono);
         font-size: var(--fs-micro);
         color: var(--text-faint);
+    }
+    .ver:hover {
+        color: var(--text);
+        text-decoration: underline;
+    }
+    .ver:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+        border-radius: var(--radius-sm);
     }
     .channel {
         height: 24px;

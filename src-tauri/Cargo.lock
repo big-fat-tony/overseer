@@ -3114,6 +3114,7 @@ dependencies = [
  "libobs-recorder",
  "log",
  "overseer-live",
+ "overseer-news",
  "ovr-format",
  "rand 0.8.5",
  "regex",
@@ -3155,6 +3156,17 @@ dependencies = [
  "serde",
  "serde_json",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "overseer-news"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "semver",
+ "serde",
+ "serde_json",
+ "toml 0.9.8",
 ]
 
 [[package]]

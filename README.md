@@ -97,9 +97,26 @@ cd src-tauri && cargo test
 - `.github/workflows/ci.yml`: lint and tests on every pull request, and for every nightly.
 - `.github/workflows/release.yml`: builds and publishes nightlies and releases (below).
 
+### What's new
+
+Every change a player notices gets one small file in `changes/next`, named after it, in the same commit:
+
+```toml
+kind = "new"            # new, better or fixed
+text = "What is different, in one or two lines for a player."
+where = "Where in the app"
+test = "What to try."
+known = "What is still wrong."   # only if there is something
+```
+
+Plain words, no names of players and no match numbers. `changes/tool` collects them when a nightly is made: new is every file that is
+not in the commit of the tag `nightly`, and that tag's message holds the versions before. So nobody has to move or delete files
+after a nightly (old ones may go at any time), a nightly that failed or was stopped leaves its entries to the next, and **a push
+without a new file is tested but makes no nightly**. The last 20 versions are built into the app and written into `latest.json`.
+
 ### Releasing
 
-- **Nightly**: automatic. Every push to `main` (except Markdown-only changes) builds
+- **Nightly**: automatic. Every push to `main` that brings something new (above; Markdown alone never counts) builds
   `<next patch>-nightly.<run>`, replaces the files of the `nightly` pre-release and its
   `latest.json`, which apps on the Nightly channel update from. The lint and tests run beside the
   build, and nothing is published unless they pass. A newer push cancels a nightly still building.

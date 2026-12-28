@@ -43,6 +43,7 @@ export const NAV = [
         title: "More",
         items: [
             { href: "/features", label: "All features", icon: "LayoutGrid" },
+            { href: "/news", label: "What's new", icon: "Sparkles" },
             { href: "/features/LeagueLog", label: "Client log", icon: "ScrollText", feature: "LeagueLog" },
             { href: "/features/IngameLog", label: "In-game log", icon: "SquareTerminal", feature: "IngameLog" },
         ],

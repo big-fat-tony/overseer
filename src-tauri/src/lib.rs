@@ -23,6 +23,7 @@ use crate::application::live_overlay_commands::{
 use crate::application::lobby_reveal_commands::*;
 use crate::application::log_commands::*;
 use crate::application::match_stats_commands::*;
+use crate::application::news_commands::*;
 use crate::application::recorder_commands::*;
 use crate::application::replay_commands::*;
 use crate::application::replay_viewer::{
@@ -136,6 +137,9 @@ fn setup_services(
     ingame_pub.clone().start();
 
     migrate_settings_store(app.handle());
+    let in_use = tauri_plugin_store::resolve_store_path(app.handle(), SETTINGS_STORE)
+        .is_ok_and(|p| p.exists());
+    app.manage(InUse(in_use));
     let store = app.store(SETTINGS_STORE)?;
     let rpm = Arc::new(RunePageManager::new(store.clone()));
     let ibm = Arc::new(ItemBuildManager::new(store.clone()));
@@ -318,6 +322,8 @@ pub fn run() {
             check_update,
             install_update,
             get_current_version,
+            get_news,
+            news_seen,
             get_update_channel,
             set_update_channel,
             recorder_status,

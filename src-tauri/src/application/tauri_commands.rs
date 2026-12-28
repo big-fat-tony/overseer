@@ -117,6 +117,9 @@ pub enum UpdateEvent {
 pub struct UpdateInfo {
     pub current: String,
     pub latest: String,
+    /// What is new in every version after the installed one. The manifest is not signed: text only,
+    /// cut to size by `overseer_news::read`.
+    pub news: Vec<overseer_news::Release>,
 }
 
 /// Self-updating is only for official release builds (CI sets OVERSEER_ENABLE_UPDATER=1).
@@ -130,6 +133,13 @@ const STABLE_ENDPOINT: &str =
 const NIGHTLY_ENDPOINT: &str =
     "https://github.com/big-fat-tony/overseer/releases/download/nightly/latest.json";
 const CHANNEL_KEY: &str = "app.updateChannel";
+
+/// For trying the updater in a debug build: the address of a manifest to use instead.
+fn try_manifest() -> Option<String> {
+    std::env::var("OVERSEER_TRY_MANIFEST")
+        .ok()
+        .filter(|_| cfg!(debug_assertions))
+}
 
 /// A nightly build ("0.2.2-nightly.14") stays on nightly until told otherwise.
 pub fn default_channel(version: &str) -> &'static str {
@@ -158,6 +168,7 @@ fn updater_for(app: &AppHandle) -> Result<Updater, String> {
     } else {
         STABLE_ENDPOINT
     };
+    let endpoint = try_manifest().unwrap_or_else(|| endpoint.into());
     let leave_nightly = channel == "stable";
     app.updater_builder()
         .endpoints(vec![endpoint.parse().map_err(|e| format!("{e}"))?])
@@ -193,7 +204,7 @@ pub async fn check_update(
     app: AppHandle,
     dev: State<'_, DevFlag>,
 ) -> Result<Option<UpdateInfo>, String> {
-    if dev.is_dev || !UPDATER_ENABLED {
+    if (dev.is_dev || !UPDATER_ENABLED) && try_manifest().is_none() {
         return Ok(None);
     }
 
@@ -202,6 +213,11 @@ pub async fn check_update(
     let result = updater.check().await.map_err(|e| e.to_string())?;
 
     Ok(result.map(|u| UpdateInfo {
+        news: overseer_news::between(
+            &overseer_news::read(&u.raw_json["news"]),
+            &current,
+            &u.version,
+        ),
         current,
         latest: u.version,
     }))

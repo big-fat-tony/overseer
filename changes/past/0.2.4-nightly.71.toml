@@ -1,0 +1,46 @@
+version = "0.2.4-nightly.71"
+date = "2026-12-28"
+
+[[entries]]
+kind = "new"
+text = "The camera moves by itself, so that what matters around the player you follow is in view. Move the camera yourself and it stops; C or \"Smart camera\" turns it back on."
+where = "3D replay"
+test = "Follow a player and leave the mouse alone, also in fights."
+known = "Works only with new game files; they come with the next update of the game files."
+
+[[entries]]
+kind = "new"
+text = "\"Only advice for my rank\" shows only advice that fits your rank. It is off at first."
+where = "3D replay, helpers' menu"
+test = "Turn it on and see whether the advice left is right for you."
+known = "For Iron to Silver little is left outside bot lane."
+
+[[entries]]
+kind = "better"
+text = "\"What to do now\" gives reasons that fit the moment and the right keys for spells, and says nothing while you are dead. Marksmen hear more after the lane, and Baron is mentioned."
+where = "3D replay, What to do now"
+test = "Needs the new game files on your PC. Follow a marksman through a whole game and read the advice."
+
+[[entries]]
+kind = "better"
+text = "The notes agree with \"What to do now\", and with each other."
+where = "3D replay, notes"
+test = "Needs the new game files on your PC. Compare a note with the advice shown at the same moment."
+
+[[entries]]
+kind = "better"
+text = "Cooldowns the game has shown appear as \"~12\" instead of a question mark, also in older games."
+where = "3D replay"
+test = "Look at the enemies' spells after they have used them."
+
+[[entries]]
+kind = "better"
+text = "When somebody comes back to life, the camera looks at the base once and no longer jumps back and forth."
+where = "3D replay"
+test = "Follow a player through a death."
+
+[[entries]]
+kind = "fixed"
+text = "The areas of Zed W, Ornn E, Yunara Q and Nautilus W are drawn as they hit."
+where = "3D replay"
+test = "Needs the new game files on your PC. Watch one of these spells in a fight."

@@ -3,6 +3,7 @@
     import { features } from '$lib/stores/features.js'
     import { update } from '$lib/stores/update.js'
     import { version } from '$lib/stores/version.js'
+    import { loadNews } from '$lib/stores/news.js'
     import { NAV, isActive } from '$lib/nav.js'
     import { book, initReviewListener } from '$lib/stores/review.js'
     import { initReplayTrouble } from '$lib/stores/replays.js'
@@ -18,7 +19,7 @@
     import {
         House, Clapperboard, ChartColumn, CircleCheckBig, Timer, Swords, Hexagon, Backpack,
         ScanEye, CircleDot, Upload, LayoutGrid, ScrollText, SquareTerminal, Circle, NotebookPen,
-        Users, UserSearch, Shirt,
+        Users, UserSearch, Shirt, Sparkles,
     } from '@lucide/svelte'
     import '@fontsource/barlow/latin-400.css'
     import '@fontsource/barlow/latin-500.css'
@@ -33,7 +34,7 @@
     const NAV_ICONS = {
         House, Clapperboard, ChartColumn, CircleCheckBig, Timer, Swords, Hexagon, Backpack,
         ScanEye, CircleDot, Upload, LayoutGrid, ScrollText, SquareTerminal, NotebookPen, Users,
-        UserSearch, Shirt,
+        UserSearch, Shirt, Sparkles,
     }
 
     let v = null
@@ -59,6 +60,7 @@
         // a nightly can land any time: look again every few minutes
         setInterval(() => update.check(), 5 * 60 * 1000)
         version.load()
+        loadNews()
         initReviewListener()
         initReplayTrouble()
         initChampSelectNav()

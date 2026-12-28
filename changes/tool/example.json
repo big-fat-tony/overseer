@@ -1,0 +1,33 @@
+[
+  {
+    "version": "0.2.4-nightly.10",
+    "date": "2026-12-28",
+    "entries": [
+      {
+        "kind": "new",
+        "text": "The camera moves by itself",
+        "where": "3D replay",
+        "test": "Follow a player and leave the mouse alone",
+        "known": "It is slow after a jump"
+      },
+      {
+        "kind": "fixed",
+        "text": "Signs like <b> & \"these\" stay as they are",
+        "where": "Videos",
+        "test": "Open a video"
+      }
+    ]
+  },
+  {
+    "version": "0.2.4-nightly.9",
+    "date": "2026-12-27",
+    "entries": [
+      {
+        "kind": "better",
+        "text": "The list opens at once",
+        "where": "Videos",
+        "test": "Open the page Videos"
+      }
+    ]
+  }
+]

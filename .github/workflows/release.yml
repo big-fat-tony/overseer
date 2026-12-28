@@ -5,6 +5,8 @@ name: Release
 #   rolling "nightly" pre-release; apps on the Nightly update channel pick it up.
 #   Only after the tests (ci.yml, called here) passed for the same commit. They run beside the
 #   build, which publishes nothing; the job "nightly" needs both.
+#   What is new comes from changes/ (README, "What's new"). A push that brings nothing new is tested,
+#   but not built and not published.
 # - stable: "Run workflow" (or `gh workflow run release.yml`), optionally with a version;
 #   default is the next patch after the latest stable release. Publishes release v<version>
 #   (GitHub creates the tag) and points the stable updater at it.
@@ -36,21 +38,22 @@ jobs:
     if: github.event_name == 'push'
     uses: ./.github/workflows/ci.yml
 
-  build:
-    name: build
+  news:
+    name: what is new
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    # (as `build` below: were this one not stopped too, an older push could start its build after a newer one's)
     concurrency:
-      group: release-build-${{ github.event_name }}
+      group: release-news-${{ github.event_name }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
-    environment: build release
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      channel: ${{ steps.version.outputs.channel }}
       tag: ${{ steps.version.outputs.tag }}
-      sums: ${{ steps.files.outputs.sums }}
+      new: ${{ steps.news.outputs.new }}
 
     steps:
-      # all of the history, for the check of private files
+      # with the tag `nightly`: what is out already
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -83,6 +86,55 @@ jobs:
           # `gh release view` above fails when the release is new; that's not this step failing
           exit 0
 
+      # (the texts of the entries only ever go from file to file, never through a shell's command line)
+      - name: Collect what is new
+        id: news
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          STABLE: ${{ steps.version.outputs.channel == 'stable' && '--stable' || '' }}
+        run: |
+          new=$(cargo run -q --release --locked --manifest-path changes/tool/Cargo.toml -- "$VERSION" "$(date -u +%F)" news ${STABLE:+"$STABLE"})
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          if [ -z "$STABLE" ] && [ "$new" = 0 ]; then
+            echo "::notice::No nightly: changes/next has nothing that is not out already."
+          fi
+          cat news/release.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: news
+          path: news/
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    name: build
+    needs: news
+    if: github.event_name == 'workflow_dispatch' || needs.news.outputs.new != '0'
+    concurrency:
+      group: release-build-${{ github.event_name }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
+    environment: build release
+    runs-on: windows-latest
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
+
+    steps:
+      # all of the history, for the check of private files
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Built into the app, so that the installer's signature covers it.
+      - uses: actions/download-artifact@v4
+        with:
+          name: news
+          path: news
+
+      - name: What is new, for the app
+        shell: bash
+        run: cp news/news.json src-tauri/news.json
+
       - uses: pnpm/action-setup@v4
         with:
           version: 9
@@ -100,11 +152,11 @@ jobs:
           $toml = Get-Content Cargo.toml -Raw
           $re = [regex]::new('(?m)^version\s*=\s*"[^"]*"')
           if (-not $re.IsMatch($toml)) { throw "No package version found in Cargo.toml" }
-          $toml = $re.Replace($toml, 'version = "${{ steps.version.outputs.version }}"', 1)
+          $toml = $re.Replace($toml, 'version = "${{ needs.news.outputs.version }}"', 1)
           Set-Content Cargo.toml $toml -NoNewline -Encoding utf8NoBOM
 
       - name: Set package.json version
-        run: pnpm version ${{ steps.version.outputs.version }} --no-git-tag-version
+        run: pnpm version ${{ needs.news.outputs.version }} --no-git-tag-version
 
       # Installs the pinned nightly (plus components) declared in src-tauri/rust-toolchain.toml.
       - name: Install Rust toolchain
@@ -147,11 +199,10 @@ jobs:
         run: cargo run --release --manifest-path viewer/Cargo.toml -p ovr-clean -- release build src-tauri/target/release/libobs src-tauri/target/release/overseer.exe
 
       - name: Collect release files
-        id: files
         shell: pwsh
         working-directory: ./src-tauri/target/release/
         run: |
-          $ver = "${{ steps.version.outputs.version }}"
+          $ver = "${{ needs.news.outputs.version }}"
           $out = New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE/publish"
 
           $setup = Get-ChildItem -File bundle/nsis/*-setup.exe | Select-Object -First 1
@@ -164,14 +215,28 @@ jobs:
           7z a -tzip -mm=Deflate "$out/Overseer_${ver}_x64_en-US.zip" Overseer.exe libobs
 
           # The updater's manifest: the installer and its signature.
-          $url = "https://github.com/${{ github.repository }}/releases/download/${{ steps.version.outputs.tag }}/$($setup.Name)"
+          $url = "https://github.com/${{ github.repository }}/releases/download/${{ needs.news.outputs.tag }}/$($setup.Name)"
           @{
             version   = $ver
-            notes     = "${{ steps.version.outputs.channel }} build of ${{ github.sha }}"
+            notes     = "${{ needs.news.outputs.channel }} build of ${{ github.sha }}"
             pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
             platforms = @{ "windows-x86_64" = @{ signature = (Get-Content "$($setup.FullName).sig" -Raw); url = $url } }
           } | ConvertTo-Json -Depth 10 | Set-Content "$out/latest.json" -Encoding utf8NoBOM
 
+      # `notes` stays a text; apps that do not know `news` pass over it.
+      - name: What is new, for the updater
+        if: needs.news.outputs.channel == 'nightly'
+        shell: bash
+        run: |
+          jq --rawfile notes news/notes.txt --slurpfile news news/news.json '. + {notes: $notes, news: $news[0]}' publish/latest.json > news/latest.json
+          mv news/latest.json publish/latest.json
+
+      - name: Sums
+        id: sums
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.news.outputs.version }}"
+          $out = "$env:GITHUB_WORKSPACE/publish"
           # sha256sum-compatible list of the files above. Verify with: sha256sum -c <this file>
           $assets = Get-ChildItem -File $out
           $assets | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } |
@@ -189,11 +254,11 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  # `if` names no status function (always, !cancelled ...): it is skipped unless both jobs it needs succeeded.
+  # `if` names no status function (always, !cancelled ...): it is skipped unless all jobs it needs succeeded.
   nightly:
     name: publish nightly
-    needs: [tests, build]
-    if: github.event_name == 'push' && needs.tests.result == 'success' && needs.build.result == 'success'
+    needs: [tests, news, build]
+    if: github.event_name == 'push' && needs.tests.result == 'success' && needs.news.result == 'success' && needs.build.result == 'success'
     concurrency:
       group: publish-nightly
       cancel-in-progress: false
@@ -202,7 +267,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: nightly
-      VERSION: ${{ needs.build.outputs.version }}
+      VERSION: ${{ needs.news.outputs.version }}
     permissions:
       contents: write
 
@@ -224,20 +289,28 @@ jobs:
           echo "$SUMS  $list" | sha256sum -c -
           tr -d '\r' < "$list" | sha256sum -c -
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: news
+          path: news
+
       # The rolling "nightly" release keeps its id. It holds a whole installer and the latest.json for it at every
       # moment: first the new files come, and only then the old ones go (release.sh says how).
       - name: Upload the new files
         run: bash .github/release.sh upload publish
 
+      # The tag says what is out: its commit has the entries that are, its message all versions told of so far.
       - name: Move the nightly tag
-        env:
-          NOTES: |
-            Nightly build **${{ needs.build.outputs.version }}** of ${{ github.sha }}.
-            Built from every push to main that passes the tests; not for general use. Apps on the Nightly update channel install it automatically.
         run: |
-          git tag -f nightly ${{ github.sha }}
+          {
+            echo "Nightly build **$VERSION** of ${{ github.sha }}."
+            echo
+            cat news/release.md
+            echo "Built from every push to main that brings something new and passes the tests; not for general use. Apps on the Nightly update channel install it automatically."
+          } > news/body.md
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com tag -f -a --cleanup=verbatim -F news/news.json nightly ${{ github.sha }}
           git push -f origin refs/tags/nightly
-          gh release edit nightly --target ${{ github.sha }} --title Nightly --prerelease --notes "$NOTES"
+          gh release edit nightly --target ${{ github.sha }} --title Nightly --prerelease --notes-file news/body.md
 
       - name: Remove the files of the version before
         run: bash .github/release.sh tidy publish
@@ -247,7 +320,7 @@ jobs:
 
   stable:
     name: publish stable release
-    needs: build
+    needs: [news, build]
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 5
@@ -278,14 +351,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.build.outputs.tag }}
+          TAG: ${{ needs.news.outputs.tag }}
         run: |
           if gh release view "$TAG" --json tagName; then echo "Release $TAG already exists"; exit 1; fi
 
       - name: Publish stable release
         uses: ncipollo/release-action@v1
         with:
-          tag: ${{ needs.build.outputs.tag }}
+          tag: ${{ needs.news.outputs.tag }}
           commit: ${{ github.sha }}
           prerelease: false
           makeLatest: true
@@ -299,8 +372,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.build.outputs.tag }}
-          VERSION: ${{ needs.build.outputs.version }}
+          TAG: ${{ needs.news.outputs.tag }}
+          VERSION: ${{ needs.news.outputs.version }}
         run: bash .github/release.sh check publish
 
       # Installed apps up to 0.2.x read the stable manifest from this gist.

@@ -1,0 +1,4 @@
+kind = "new"
+text = "Overseer tells you what is new: before you install an update, once after it, and on its own page with older versions."
+where = "What's new, under More"
+test = "Click the version number at the top, and look at the notes when the next update is offered."

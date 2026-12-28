@@ -1,0 +1,65 @@
+version = "0.2.4-nightly.72"
+date = "2026-12-28"
+
+[[entries]]
+kind = "new"
+text = "\"What to do now\" keeps giving advice after minute 13 for top, jungle, mid and support too, for a third to more than half of the time. Before, it was almost silent for them."
+where = "3D replay, What to do now"
+test = "Needs the new game files on your PC. Follow a player of each role after minute 13. Does the advice fit what is going on?"
+known = "How many players are close can be a second old. Junglers mostly hear \"Take your next camp\". Warnings for marksmen often come late."
+
+[[entries]]
+kind = "new"
+text = "Elise, Gnar and Shyvana are shown in their other form when they change."
+where = "3D replay"
+test = "Needs the new game files on your PC. Open a game with one of them and watch them change form."
+
+[[entries]]
+kind = "better"
+text = "The 3D replay needs less memory."
+where = "3D replay"
+test = "Watch a long game to the end and open a few others after it. Does it stay smooth?"
+
+[[entries]]
+kind = "better"
+text = "About 25 spells are drawn closer to where they really hit, among them Lucian W, Skarner W, Aurora Q and Anivia Q."
+where = "3D replay"
+test = "Needs the new game files on your PC. Watch these spells in a fight: does the area match who gets hit?"
+known = "Gragas E, Camille E and Galio E are still off."
+
+[[entries]]
+kind = "better"
+text = "A warning replaces any other advice at once, and advice to go forward disappears the moment it is no longer right."
+where = "3D replay, What to do now"
+test = "Needs the new game files on your PC. Follow a player into a fight that turns bad. How fast does the advice change?"
+
+[[entries]]
+kind = "fixed"
+text = "\"Decode it again\" works again for older games."
+where = "Review, 3D replays"
+test = "Press \"Decode it again\" on an old game and open it afterwards."
+
+[[entries]]
+kind = "fixed"
+text = "Gold for a kill you cannot see now stands over the player who gets it."
+where = "3D replay"
+test = "Choose one team's view and watch a kill where the victim is out of sight."
+
+[[entries]]
+kind = "fixed"
+text = "Under half health you are no longer told to go in, follow up, trade or push."
+where = "3D replay, What to do now"
+test = "Needs the new game files on your PC. Follow somebody who is low on health and watch the advice."
+
+[[entries]]
+kind = "fixed"
+text = "Older games: creep scores are right in many more of them, and patch 16.20 shows Baron's timer."
+where = "3D replay"
+test = "Needs the new game files on your PC. Open an older game and compare the creep scores at the end with the match history."
+known = "In a few older games the creep score is still off."
+
+[[entries]]
+kind = "fixed"
+text = "Names on the small map no longer give away camp timers your team cannot know."
+where = "3D replay, small map"
+test = "Choose one team's view and look at the camps on the enemy's side."

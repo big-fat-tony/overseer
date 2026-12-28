@@ -42,6 +42,13 @@ jobs:
         working-directory: viewer
         run: cargo test
 
+      - name: What is new (changes/)
+        run: |
+          cargo fmt --manifest-path changes/tool/Cargo.toml --check
+          cargo clippy --locked --manifest-path changes/tool/Cargo.toml --all-targets -- -D warnings
+          cargo test --locked --manifest-path changes/tool/Cargo.toml
+          cargo run --locked --manifest-path changes/tool/Cargo.toml -- 9999.0.0-nightly.1 2000-01-01 "$RUNNER_TEMP/news"
+
   ci:
     name: Lint and test
     runs-on: windows-latest

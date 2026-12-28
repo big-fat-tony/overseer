@@ -10,7 +10,7 @@
 # an app that asks just then finds no update until it asks again.
 set -euo pipefail
 what=$1 dir=$2 R=$GITHUB_REPOSITORY
-limit=${UPLOAD_LIMIT:-60} # seconds for one try; all files together take about 25
+limit=${UPLOAD_LIMIT:-60} # seconds for one try; the largest file takes about 15
 
 api() { timeout -k 5 30 gh api "$@"; }
 release_id() { api "repos/$R/releases/tags/$TAG" --jq .id; }
@@ -35,7 +35,7 @@ put() {
 }
 
 upload() {
-  local cur f new try
+  local cur f new try one failed='' running=()
   # A run that is repeated must not put an older nightly over a newer one, nor other files under a version that is out.
   look; cur=$(ids latest.json)
   if [ -n "$cur" ]; then
@@ -43,9 +43,13 @@ upload() {
     if [ "${cur##*.}" -gt "${VERSION##*.}" ]; then echo "::error::$cur is out already, newer than $VERSION"; return 1; fi
     if [ "$cur" = "$VERSION" ] && ! is_there latest.json "$dir/latest.json"; then echo "::error::$VERSION is out already, with other files"; return 1; fi
   fi
+  # side by side, each with notes of its own; every one has to be there before latest.json names them
   for f in "$dir"/*; do
-    [ "${f##*/}" = latest.json ] || put "$f" "${f##*/}"
+    [ "${f##*/}" = latest.json ] && continue
+    mkdir "$tmp/${f##*/}.d"; (tmp="$tmp/${f##*/}.d"; put "$f" "${f##*/}") & running+=($!)
   done
+  for one in "${running[@]}"; do wait "$one" || failed=1; done
+  [ -z "$failed" ] || return 1
   look; if is_there latest.json "$dir/latest.json"; then return; fi
   put "$dir/latest.json" latest-new.json
   new=$(ids latest-new.json)

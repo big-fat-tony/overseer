@@ -263,10 +263,12 @@ jobs:
         shell: bash
         # A nightly takes our own small crates from the cache if their content is the same. A stable release compiles all of ours, or fails.
         run: |
-          ours=(overseer overseer-live overseer-news ovr-format)
           if [ "${{ needs.news.outputs.channel }}" = nightly ]; then
             pnpm tauri build -- --config by-content.toml
           else
+            # every crate that comes from this repository and not from outside
+            mapfile -t ours < <(cd src-tauri && cargo metadata --format-version 1 | jq -r '.packages[] | select(.source == null).name' | tr -d '\r')
+            [ ${#ours[@]} -gt 3 ]
             for c in "${ours[@]}"; do (cd src-tauri && cargo clean --release -p "$c"); done
             pnpm tauri build -- --config by-content.toml -v 2>&1 | tee build.log
             bash .github/compiled.sh build.log "${ours[@]}"

@@ -86,6 +86,12 @@ jobs:
           # `gh release view` above fails when the release is new; that's not this step failing
           exit 0
 
+      # The build waits for this job: its tool is compiled only when it changed.
+      - uses: actions/cache@v4
+        with:
+          path: changes/tool/target
+          key: news-tool-${{ runner.os }}-${{ hashFiles('changes/tool/src/**', 'changes/tool/Cargo.*') }}
+
       # (the texts of the entries only ever go from file to file, never through a shell's command line)
       - name: Collect what is new
         id: news
@@ -107,6 +113,65 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Everything the window shows: the same files on every system, so they are made on the quickest machine, beside the build.
+  page:
+    name: page
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    concurrency:
+      group: release-page-${{ github.event_name }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      # all of the history, for the check of private files
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      # (saved by caches.yml)
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: viewer
+          shared-key: page
+          save-if: false
+
+      # Models made from League's files, and replays, stay on the computers they were made on.
+      - name: No private files in the repository
+        run: cargo run --profile tools --manifest-path viewer/Cargo.toml -p ovr-clean -- repo
+
+      - run: pnpm install --frozen-lockfile
+
+      # The page does not look into the 3D viewer, it only loads it: side by side.
+      - name: Build the page and the 3D viewer
+        run: |
+          pnpm viewer & viewer=$!
+          pnpm build
+          wait $viewer
+          rm -rf build/viewer && cp -R static/viewer build/viewer
+
+      # Before it is handed over: anybody signed in to GitHub can download it.
+      - name: No private files in the page
+        run: cargo run --profile tools --manifest-path viewer/Cargo.toml -p ovr-clean -- release build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: page
+          path: build/
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # It waits for `page` in the middle, by wait-for.sh, not at its start.
   build:
     name: build
     needs: news
@@ -115,15 +180,15 @@ jobs:
       group: release-build-${{ github.event_name }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
     environment: build release
+    permissions:
+      contents: read
+      actions: read
     runs-on: windows-latest
     outputs:
       sums: ${{ steps.sums.outputs.sums }}
 
     steps:
-      # all of the history, for the check of private files
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       # Built into the app, so that the installer's signature covers it.
       - uses: actions/download-artifact@v4
@@ -165,28 +230,28 @@ jobs:
           rustup toolchain install
           rustc -vV
 
-      # The 3D replay viewer has its own toolchain (viewer/rust-toolchain.toml): stable with WebAssembly.
-      - name: Install the viewer's toolchain
-        working-directory: viewer
-        run: |
-          rustup toolchain install
-          rustc -vV
-
-      # One cache for both channels. Only pushes to main save it: a stable run (also on main)
-      # restores it, so only the overseer crate itself is compiled again.
+      # One cache for both channels. It is saved by caches.yml: publishing waits for the end of this job.
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            src-tauri
-            viewer
+          workspaces: src-tauri
           shared-key: release
-          save-if: ${{ github.event_name == 'push' }}
+          cache-directories: ~/AppData/Local/ort.pyke.io
+          save-if: false
 
       - run: pnpm install --frozen-lockfile
 
-      # Models made from League's files, and replays, stay on the computers they were made on.
-      - name: No private files in the repository
-        run: cargo run --release --manifest-path viewer/Cargo.toml -p ovr-clean -- repo
+      # The page comes from the job `page`.
+      - name: Build no page here
+        shell: bash
+        run: |
+          jq '.build.beforeBuildCommand = ""' src-tauri/tauri.conf.json > conf.json
+          mv conf.json src-tauri/tauri.conf.json
+
+      - name: Wait for the page
+        shell: bash
+        run: bash .github/wait-for.sh page page build
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Build Tauri app
         run: pnpm tauri build
@@ -196,7 +261,12 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}"
 
       - name: No private files in the app
-        run: cargo run --release --manifest-path viewer/Cargo.toml -p ovr-clean -- release build src-tauri/target/release/libobs src-tauri/target/release/overseer.exe
+        # (from src-tauri: the app's toolchain is there already, the viewer's is not)
+        working-directory: src-tauri
+        run: cargo run --profile tools --manifest-path ../viewer/Cargo.toml -p ovr-clean -- release ../build target/release/libobs target/release/overseer.exe
+
+      - name: The whole page is in the app
+        run: node .github/page-inside.mjs build src-tauri/target/release/overseer.exe
 
       - name: Collect release files
         shell: pwsh

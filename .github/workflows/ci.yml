@@ -49,9 +49,10 @@ jobs:
           cargo test --locked --manifest-path changes/tool/Cargo.toml
           cargo run --locked --manifest-path changes/tool/Cargo.toml -- 9999.0.0-nightly.1 2000-01-01 "$RUNNER_TEMP/news"
 
-  ci:
-    name: Lint and test
-    runs-on: windows-latest
+  # Side by side: a nightly waits for the slowest job here. What does not depend on Windows runs on Linux, which is quicker.
+  page:
+    name: Page
+    runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
@@ -76,9 +77,20 @@ jobs:
       - name: Frontend tests
         run: pnpm run --if-present test
 
-      # tauri::generate_context! embeds frontendDist (../build), so it must exist before cargo runs.
       - name: Build frontend
         run: pnpm build
+
+      # `Test` below runs no others.
+      - name: Every test of the app is in a library
+        run: bash .github/left-out.sh
+
+  # The caches of the next two are made by caches.yml, with the same names, environment and commands.
+  clippy:
+    name: Lint
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
 
       # Installs the channel and components pinned in src-tauri/rust-toolchain.toml
       # (nightly, needed for Cargo bindeps). No hard-coded channel here.
@@ -86,23 +98,57 @@ jobs:
         working-directory: src-tauri
         run: |
           rustup toolchain install
-          rustup component add rustfmt clippy
           rustc --version
           cargo --version
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: clippy
+          cache-directories: ~/AppData/Local/ort.pyke.io
+          save-if: false
 
       - name: cargo fmt
         working-directory: src-tauri
         # (not --all: that goes into the 3D viewer too, which has a toolchain and a style of its own)
         run: cargo fmt -p overseer -p overseer-live --check
 
+      # the app builds the page in (../build): an empty one does here.
+      - name: An empty page
+        shell: bash
+        run: mkdir -p build && touch build/index.html
+
       - name: cargo clippy
         working-directory: src-tauri
         run: cargo clippy --all-targets -- -D warnings
 
+  app:
+    name: Test
+    runs-on: windows-latest
+    env:
+      # Nobody debugs here: less to compile, to link and to fetch.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        working-directory: src-tauri
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: tests
+          cache-directories: ~/AppData/Local/ort.pyke.io
+          save-if: false
+
+      - name: An empty page
+        shell: bash
+        run: mkdir -p build && touch build/index.html
+
+      # Only the libraries: no other target has tests (left-out.sh), `Lint` compiles those too, and the installer's build links the app.
       - name: cargo test
         working-directory: src-tauri
-        run: cargo test
+        # The live crate is optimised for the PC's sake (Cargo.toml); compiling it so takes four times as long, and its tests do not need it.
+        run: cargo test --workspace --lib --config profile.dev.package.overseer-live.opt-level=0

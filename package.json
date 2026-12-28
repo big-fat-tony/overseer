@@ -7,7 +7,7 @@
     "dev": "vite dev",
     "dev:app": "(npm run viewer || echo The 3D viewer was not built) && node scripts/dev.mjs",
     "build": "vite build",
-    "viewer": "cd viewer && cargo run --release -p ovr-build -- ../static/viewer",
+    "viewer": "cd viewer && cargo run --profile tools -p ovr-build -- ../static/viewer",
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check --tsconfig ./jsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./jsconfig.json --watch",

@@ -591,12 +591,22 @@ impl Panel {
         e.set_text_content(None);
         if let Some(x) = &now {
             let part = |line: &HtmlElement, (words, ahead): &Part| drop(text(line, "b", ahead.map_or("", |a| if a { "ahead" } else { "behind" }), words));
-            tip(e, "say Level and creep score as your team last saw them. The gold is the real one from the replay: in the game nobody sees the enemies' gold");
+            let gold = x.gold_words();
+            // (a low window shows one line without how long ago, and without the gold of two against two)
+            let age = Some(x.age()).filter(|a| !a.is_empty()).map_or(String::new(), |a| format!(" ({a})"));
+            let mut say = format!("say Level and creep score as your team last saw them{age}. ");
+            if !gold.is_empty() {
+                let all: Vec<_> = gold.iter().map(|p| p.0.as_str()).collect();
+                say += &format!("{}: the real gold from the replay, in the game nobody sees the enemies' gold", all.join(", "));
+            }
+            tip(e, &say);
             let line = add(e, "p", "");
             named(&line, "span", "", &format!("Against {}", m.players.get(usize::from(x.foe)).map_or("", |p| &p.name)), m);
             x.level_and_cs().iter().for_each(|p| part(&line, p));
+            if let Some((words, ahead)) = gold.first() {
+                text(&line, "b", ahead.map_or("low", |a| if a { "low ahead" } else { "low behind" }), words);
+            }
             text(&line, "small", "", &x.age());
-            let gold = x.gold_words();
             if !gold.is_empty() {
                 let line = add(e, "p", "");
                 gold.iter().for_each(|p| part(&line, p));
@@ -747,6 +757,7 @@ impl Panel {
             g.here = here;
             if let Ok(Some(b)) = g.goes.element().closest(".ovr-goal") {
                 class(&b, "still", !here);
+                let _ = b.set_attribute("aria-disabled", if here { "false" } else { "true" });
             }
         }
         if here && was.goal == self.goal.as_ref().map(|g| g.set.goal) {

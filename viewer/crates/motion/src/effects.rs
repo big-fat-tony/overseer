@@ -21,6 +21,8 @@ const AFTER: Ms = 1500;
 const AGAIN: Ms = 700;
 /// So long before the blow of an attack lands its swing is seen.
 const SWING: f64 = 120.;
+/// After the name of a thing: its look to the other team.
+pub const FOE: &str = "/foe";
 /// Casts are looked for this far back, twice: what the replay can be asked for at once.
 const BACK: Ms = 3000;
 /// Damage to a minion or a monster this close to the moment a spell hits, in milliseconds, comes from the spell; the shots of it reach further.
@@ -163,7 +165,9 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
         let key = |x: &Swing| x.hit.or(x.start).unwrap_or(0);
         let from = all.partition_point(|x| key(x) + AFTER <= ms);
         for one in all[from..].iter().take_while(|x| key(x) < ms + 2500).filter(|x| x.hit.is_some()) {
-            let Some(x) = unit::swing((r, o.view), &k, std::slice::from_ref(one), key(one) as f64, stands).filter(|x| x.landed && x.went <= t) else { continue };
+            let Some(x) = unit::swing((r, o.view), &k, std::slice::from_ref(one), key(one) as f64, stands).filter(|x| x.landed && x.went <= t) else {
+                continue;
+            };
             let end = x.hit as f64;
             let now = t.min(end);
             if end <= x.went {
@@ -250,14 +254,68 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         _ => true,
     });
     for h in 0..PLAYERS as u8 {
+        if let Some(e) = (l.file)(SHARED) {
+            casts(r, t, o, (h, SHARED, e), strong(h.into(), None), s);
+            if o.view.is_none_or(|v| v == side(h)) || there(h.into()) {
+                given(r, t, o, (h, SHARED, e), &|to| strong(h.into(), Some(to)), &there, s);
+            }
+        }
         let Some((file, e)) = files(r, h).and_then(|f| first(l, &f)) else { continue };
         casts(r, t, o, (h, &file, e), strong(h.into(), None), s);
+        bodies(r, t, o, (h, &file, e), l.me.map(side).or(o.view).unwrap_or(Team::Blue), strong(h.into(), None), s);
         if o.view.is_none_or(|v| v == side(h)) || there(h.into()) {
             hits(r, t, o, (h, &file, e), &|to| strong(h.into(), Some(to)), &there, s);
             struck(r, t, o, (h, &file, e), &|to| strong(h.into(), Some(to)), &there, s);
             grounds(r, t, o, (h, &file, e), strong(h.into(), None), s);
         }
     }
+}
+/// What is seen around the things of a champion as long as they are there, as an axe that lies on the ground. `ally`: to which team it looks
+/// like one of theirs; to the other it can have another look, by the name with [`FOE`].
+fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ally: Team, strength: f32, s: &mut Stage) {
+    let mut new = vec![];
+    for a in s.actors.iter().filter(|a| a.id >= PLAYERS as Who) {
+        let Some(u) = r.unit_body(a.id, t).map(|b| b.u).filter(|u| u.kind == UnitKind::Other && u.owner.map_or(u.team == side(h), |w| w == h)) else {
+            continue;
+        };
+        let Some(name) = u.name.as_ref().map(|n| n.to_lowercase()) else { continue };
+        let foe = e.of(name_hash(&format!("{name}{FOE}")), On::Marks);
+        let uses = if u.team == ally || foe.is_empty() { e.of(name_hash(&name), On::Marks) } else { foe };
+        let (sin, cos) = a.turn.sin_cos();
+        let floor = a.height.unwrap_or_else(|| (o.ground)(a.at[0], a.at[1]));
+        for x in uses {
+            let look = &e.effects[x.effect as usize];
+            let age = ((t - u.born as f64) / 1000.) as f32;
+            let over = u.gone.map(|g| ((t - g as f64) / 1000.) as f32).filter(|x| *x >= 0.);
+            if age >= look.lasts || over.is_some_and(|o| o >= look.fades) {
+                continue;
+            }
+            let at = [a.at[0], floor + x.at[1], a.at[1]];
+            let seed = seed(a.id, u.born.into(), x.effect);
+            new.push(Played {
+                file: file.into(),
+                effect: x.effect,
+                seed,
+                age,
+                over,
+                from: at,
+                at,
+                ahead: [sin, cos],
+                flies: false,
+                tied: at,
+                strength,
+                scale: 1.,
+            });
+        }
+    }
+    s.effects.extend(new);
+}
+/// Whether a champion leapt, or was somewhere else at once, between two times (of the same piece of the replay or the one before).
+fn jumps(r: &Replay, h: u8, from: f64, to: f64) -> bool {
+    [from, to].into_iter().filter_map(|t| Some((t.max(0.) as Ms / SEGMENT_MS * SEGMENT_MS, r.champion_body(h, t)?))).any(|(began, b)| {
+        let at = |m: Ms| (from..=to).contains(&f64::from(m));
+        b.c.dashes.iter().any(|d| at(d.0)) || b.c.jumps.iter().any(|j| at(began + Ms::from(*j) * PLACE_MS))
+    })
 }
 /// What is seen on who casts.
 fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: f32, s: &mut Stage) {
@@ -268,8 +326,15 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
     let of = r.meta().and_then(|m| o.timings.of(&m.players[h as usize].champion.to_lowercase()));
     // (what goes with him for a while is not over with the cast)
     let stays = |c: &Cast| of.and_then(|x| x.spell(&c.spell)).filter(|s| s.area.kind == Kind::Around && !c.stopped).and_then(|s| s.area.lasts).unwrap_or(0.);
-    for c in r.casts(t, 3000).filter(|c| c.by == h && c.slot < SLOT_OTHER) {
+    // (some are held for longer than the replay can be asked for at once)
+    let held = (0..4).rev().map(|k| t - (k * BACK) as f64).filter(|t| *t >= 0.).flat_map(|t| r.casts(t, BACK));
+    for c in held.filter(|c| c.by == h && c.slot < SLOT_OTHER) {
         let what = name_hash(&c.spell);
+        let stood = r.place_of(h.into(), c.t as f64).filter(|_| seen(r, o, h.into(), c.t as f64));
+        // (what is cast in a direction keeps it, however he turns after it)
+        let aimed = of.and_then(|x| x.spell(&c.spell)).is_some_and(|s| matches!(s.area.kind, Kind::Line | Kind::Cone));
+        let way = stood.zip(c.aim.filter(|_| aimed)).map(|(p, a)| [a[0] as f64 - p[0], a[1] as f64 - p[1]]).filter(|w| w[0].hypot(w[1]) > 1.);
+        let [sin, cos] = way.map_or([sin, cos], |w| w.map(|x| (x / w[0].hypot(w[1])) as f32));
         for u in e.of(what, On::Casts) {
             let began = c.t as f64 + if u.goes { c.windup as f64 } else { 0. };
             let age = ((t - began) / 1000.) as f32 - u.start;
@@ -282,8 +347,9 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
             }
             let at = |p: At| [p[0] as f32 + cos * u.at[0] + sin * u.at[2], floor + u.at[1], p[1] as f32 - sin * u.at[0] + cos * u.at[2]];
             let now = at(a.at.map(f64::from));
-            let from =
-                r.place_of(h.into(), c.t as f64).filter(|_| seen(r, o, h.into(), c.t as f64)).filter(|p| far(*p, a.at.map(f64::from)) < 600.).map_or(now, at);
+            // (who jumps away leaves it where it was; what is held goes with him)
+            let left = stood.filter(|_| x.lasts <= 60. && jumps(r, h, c.t.into(), t)).filter(|p| far(*p, a.at.map(f64::from)) >= 600.).map(at);
+            let from = left.or(stood.filter(|p| far(*p, a.at.map(f64::from)) < 600.).map(at)).unwrap_or(now);
             new.push(Played {
                 file: file.into(),
                 effect: u.effect,
@@ -291,19 +357,26 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                 age,
                 over,
                 from,
-                at: now,
+                at: left.unwrap_or(now),
                 ahead: [sin, cos],
                 flies: false,
-                tied: now,
+                tied: left.unwrap_or(now),
                 strength,
                 scale: 1.,
             });
         }
     }
     let name = r.meta().map_or(String::new(), |m| m.players[h as usize].champion.to_lowercase());
-    for w in r.champion_body(h, t).map_or(&[][..], |b| &b.c.attacks) {
-        // (one that was broken off before its blow is not seen)
-        let Some(blow) = w.fired.map(f64::from).filter(|f| t >= f - SWING && t < f + AFTER as f64) else { continue };
+    let attacks = r.champion_body(h, t).map_or(&[][..], |b| &b.c.attacks);
+    // (when a blow comes nobody knows before it does: like the last one that is known, or as the file says)
+    let known = |a: &Attack| a.fired.or(a.hit).map(f64::from).filter(|x| *x <= t);
+    let usual = of.and_then(|x| x.attacks.first()).map_or(0.3, |a| a.cast) as f64 * 1000.;
+    for (i, w) in attacks.iter().enumerate().filter(|(_, w)| w.t as f64 <= t) {
+        let takes = attacks[..i].iter().rev().find_map(|a| Some(known(a)? - a.t as f64)).unwrap_or(usual);
+        let blow = known(w).unwrap_or(f64::MAX).min(w.t as f64 + takes);
+        if t >= blow + AFTER as f64 || w.stopped.is_some_and(|x| x as f64 <= t.min(blow)) {
+            continue;
+        }
         let Some(what) = attack(o, &name, w.slot, w.spell).map(|n| name_hash(&n)) else { continue };
         for u in e.of(what, On::Casts) {
             let began = if u.goes { blow - SWING } else { (w.t as f64 + u.start as f64 * 1000.).min(blow) };
@@ -368,6 +441,31 @@ fn grounds(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
                 flies: false,
                 tied: at,
                 strength,
+                scale: 1.,
+            });
+        }
+    }
+}
+/// What is seen on whom a summoner spell is cast on: at once, whatever its record says of a windup.
+fn given(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: &dyn Fn(Who) -> f32, there: &dyn Fn(Who) -> bool, s: &mut Stage) {
+    for c in recent(r, h, t).filter(|c| c.slot >= 4) {
+        let Some(to) = c.target.filter(|w| there(*w) && seen(r, o, *w, c.t.into())) else { continue };
+        let (what, at, age) = (name_hash(&c.spell), c.t as f64, ((t - c.t as f64) / 1000.) as f32);
+        for u in e.of(what, On::Hits).iter().filter(|u| age < e.effects[u.effect as usize].lasts) {
+            let (Some(then), Some(now)) = (r.place_of(to, at), r.place_of(to, t)) else { continue };
+            let from = known_place(r, o, h.into(), at).unwrap_or(then);
+            s.effects.push(Played {
+                file: file.into(),
+                effect: u.effect,
+                seed: seed(h.into(), at, u.effect ^ to),
+                age,
+                over: None,
+                from: on(o, then, CHEST),
+                at: on(o, now, CHEST),
+                ahead: [(then[0] - from[0]) as f32, (then[1] - from[1]) as f32],
+                flies: false,
+                tied: on(o, from, CHEST),
+                strength: strength(to),
                 scale: 1.,
             });
         }

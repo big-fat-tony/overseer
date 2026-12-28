@@ -173,7 +173,12 @@ impl Replay {
     /// The last: the same in a few words.
     pub fn goes(&self, follow: Option<u8>, s: &Set, t: Ms) -> (Mark, String, String) {
         let end = self.meta().is_some_and(|m| t + END >= m.end);
-        let n = count(s.goal, self.coach(follow).moments.iter().filter(|m| end || m.t1 <= t));
+        let of = |t: Ms| count(s.goal, self.coach(follow).moments.iter().filter(|m| end || m.t1 <= t));
+        let n = of(t);
+        // (there is nothing to wait for, and no click)
+        if !end && of(Ms::MAX) == [0; 2] {
+            return (Mark::None, "Not in this game".into(), "not in this game".into());
+        }
         let (mark, words) = if end { verdict(s.goal, n) } else { so_far(s.goal, n) };
         (mark, words, brief(s.goal, n, end))
     }
@@ -257,6 +262,13 @@ mod tests {
         assert_eq!(at(50_000), (Mark::Good, "So far: went wrong once".into(), "went wrong once".into()));
         assert_eq!(at(570_000), (Mark::Bad, "This game: went wrong 2 times. Keep working on it.".into(), "went wrong 2 times".into()));
         assert_eq!(s.target(), "Goal: at most once this game. It went wrong in 3 of your last 3 games.");
+    }
+    #[test]
+    fn a_game_without_such_a_moment_says_so_from_the_start() {
+        let r = game(None);
+        let s = Set { goal: ULT, ..r.goal(None).unwrap() };
+        assert_eq!(r.goes(None, &s, 0), (Mark::None, "Not in this game".into(), "not in this game".into()));
+        assert_eq!(r.goes(None, &s, 599_000).2, "did not come up");
     }
     #[test]
     fn it_is_for_the_own_player_and_their_rank() {

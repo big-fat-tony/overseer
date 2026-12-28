@@ -1,7 +1,7 @@
 //! Do the effects show anything from later, or from the fog? Each moment is made again from the game cut off there, and, for each team, from the
 //! game with everybody whom that team does not see put somewhere else and doing nothing: the effects have to be the same.
 //! cargo run --release -p ovr-motion --example cut_effects -- CACHE GAME.ovr ...
-use ovr_motion::effects::{effects, files, Looks, SHARED};
+use ovr_motion::effects::{effects, files, shots, Looks, SHARED};
 use ovr_motion::{stage, Options};
 use ovr_player::format::*;
 use ovr_player::Replay;
@@ -28,11 +28,11 @@ fn read<T>(cache: &str, name: &str, from: fn(&[u8]) -> Result<T, String>) -> Opt
 /// Where nobody is.
 const AWAY: Point = [100, 14_000];
 /// Everybody whom `view` does not see at `t` does nothing, and is away from when it was seen last.
-fn hide(all: &[Section], t: Ms, view: Team) -> Vec<Section> {
+fn hide(whole: &Replay, all: &[Section], t: Ms, view: Team) -> Vec<Section> {
     let last = |seen: &[(Ms, Ms)]| if seen.iter().any(|s| s.0 <= t && t < s.1) { None } else { Some(seen.iter().filter(|s| s.1 <= t).map(|s| s.1).max()) };
     let mut all = all.to_vec();
     for s in all.iter_mut().filter_map(|s| if let Section::Segment(s) = s { Some(s) } else { None }).filter(|s| (s.t0..s.t0 + SEGMENT_MS).contains(&t)) {
-        for (h, c) in s.champions.iter_mut().enumerate().filter(|(h, _)| (*h < 5) != (view == Team::Blue)) {
+        for (h, c) in s.champions.iter_mut().enumerate().filter(|(h, _)| !whole.visible_to(Some(view), *h as u32, t.into())) {
             let Some(until) = last(&c.seen) else { continue };
             let mut places = c.places.rows();
             // (the last place is between two samples)
@@ -87,10 +87,12 @@ fn main() {
             looks.entry(f.clone()).or_insert_with(|| read(&cache, &format!("effect/{f}"), from_bytes));
         }
         let find = |n: &str| looks.get(n).and_then(|f| f.as_ref());
-        let at = |r: &Replay, t: Ms, view| -> Stage {
+        let at = |r: &Replay, t: Ms, view, looks: bool| -> Stage {
             let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] };
             let mut s = stage(r, t.into(), &o);
-            effects(r, t.into(), &o, &Looks { file: &find, me: Some(0), others: 0.5 }, &mut s);
+            if looks {
+                effects(r, t.into(), &o, &Looks { file: &find, me: Some(0), others: 0.5 }, &mut s);
+            }
             s
         };
         let bolts = |s: &Stage| s.shapes.iter().filter(|d| matches!(d.shape, Shape::Bolt { .. })).count();
@@ -98,11 +100,11 @@ fn main() {
             let t = (90_000 + (whole.end() - 90_000) / MOMENTS * i) / PLACE_MS * PLACE_MS;
             let cases = [
                 ("later", None, open(&cut::until(&all, t))),
-                ("fog, blue", Some(Team::Blue), open(&cut::until(&hide(&all, t, Team::Blue), whole.end()))),
-                ("fog, red", Some(Team::Red), open(&cut::until(&hide(&all, t, Team::Red), whole.end()))),
+                ("fog, blue", Some(Team::Blue), open(&cut::until(&hide(&whole, &all, t, Team::Blue), whole.end()))),
+                ("fog, red", Some(Team::Red), open(&cut::until(&hide(&whole, &all, t, Team::Red), whole.end()))),
             ];
             for (what, view, other) in &cases {
-                let (a, b) = (at(&whole, t, *view), at(other, t, *view));
+                let (a, b) = (at(&whole, t, *view, true), at(other, t, *view, true));
                 // (one effect can be at two hands at once)
                 let mut there: HashMap<_, Vec<&Played>> = HashMap::new();
                 b.effects.iter().for_each(|p| there.entry(key(p)).or_default().push(p));
@@ -114,6 +116,29 @@ fn main() {
                         _ => "hits and casts",
                     };
                     let how = there.get(&key(p)).map_or(Some("only in the whole game"), |all| all.iter().map(|q| differs(p, q)).min().flatten());
+                    // (whether the plain streak, with the looks off, tells the same of later)
+                    if how.is_some() && p.flies && p.over.is_none() {
+                        let streak = |r: &Replay| {
+                            at(r, t, *view, false)
+                                .shapes
+                                .iter()
+                                .any(|d| matches!(d.shape, Shape::Bolt { at, .. } if (at[0] - p.at[0]).hypot(at[2] - p.at[2]) < 30.))
+                        };
+                        let o = Options {
+                            timings: &timings,
+                            index: &index,
+                            model: &|_| None,
+                            things: &[],
+                            ground: &|_, _| 0.,
+                            view: *view,
+                            follow: None,
+                            bare: &[],
+                        };
+                        let all = shots(&whole, t.into(), &o, &|_| true);
+                        let sent = all.iter().find(|x| (x.at[0] - p.at[0]).hypot(x.at[2] - p.at[2]) < 1.);
+                        let name = sent.map_or("?".into(), |x| format!("{} ({})", x.spell, if x.hits.is_some() { "an attack" } else { "a spell" }));
+                        add("with the looks off", format!("{name}: {} streak in the whole game, {} in the other", streak(&whole), streak(other)));
+                    }
                     if let Some(how) = how.filter(|_| std::env::var("SAY").is_ok()) {
                         println!("{what} {t} {how}\n  {p:?}\n  {:?}", there.get(&key(p)));
                     }
@@ -125,6 +150,17 @@ fn main() {
                         println!("{what} {t} only in the other\n  {p:?}");
                     }
                     add("hits and casts", "only in the other".into());
+                }
+                if view.is_some() && bolts(&a) != bolts(&b) && std::env::var("SAY").is_ok() {
+                    let all = |s: &Stage| s.shapes.iter().filter(|d| matches!(d.shape, Shape::Bolt { .. })).map(|d| format!("{d:?}")).collect::<Vec<_>>();
+                    let (x, y) = (all(&a), all(&b));
+                    println!(
+                        "{what} {t} streaks\n  {:?}\n  {:?}",
+                        x.iter().filter(|s| !y.contains(s)).collect::<Vec<_>>(),
+                        y.iter().filter(|s| !x.contains(s)).collect::<Vec<_>>()
+                    );
+                    let ms = t as f64;
+                    whole.recent_shots(ms, 3000).into_iter().filter(|p| p.end.is_none_or(|e| e >= t)).for_each(|p| println!("  {p:?}"));
                 }
                 add("plain streaks", if bolts(&a) == bolts(&b) { "as many" } else { "not as many" }.into());
             }

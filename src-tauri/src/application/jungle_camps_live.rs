@@ -372,9 +372,9 @@ mod tests {
         h["jungle_setup"]["replay"] = json!({"jungle_cs": [[82.0, 4.0], [105.0, 8.0], [128.0, 12.0]],
             "lane_cs": [], "missed_tab": [{"t": 133.0, "text": "Ekko showed at 2:13: Tab would have shown 12 CS"}]});
         a.on_line(&h.to_string());
-        let obs: Vec<Value> = (0..20)
+        let obs: Vec<Value> = (0..10)
             .map(|i| {
-                let gt = 130.0 + i as f64 * 0.5;
+                let gt = 130.0 + i as f64;
                 json!({"t": gt + 76.5, "gt": gt, "j": [7000.0, 5000.0], "a": []})
             })
             .collect();

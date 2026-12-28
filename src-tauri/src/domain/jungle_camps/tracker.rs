@@ -1418,6 +1418,15 @@ mod tests {
         Tracker::new(Priors::for_patch("16.24"), Setup::new("Ekko", team))
     }
 
+    /// Two trackers side by side: each takes its while.
+    fn at_once<T: Send>(a: impl FnOnce() -> T + Send, b: impl FnOnce() -> T) -> (T, T) {
+        std::thread::scope(|s| {
+            let a = s.spawn(a);
+            let b = b();
+            (a.join().unwrap(), b)
+        })
+    }
+
     fn camp<'a>(e: &'a Estimate, id: &str) -> &'a CampEstimate {
         e.camps.iter().find(|c| c.id == id).unwrap()
     }
@@ -1562,7 +1571,7 @@ mod tests {
                 .map(|p| p.p)
                 .sum::<f64>()
         };
-        let (with, without) = (five_plus(true), five_plus(false));
+        let (with, without) = at_once(|| five_plus(true), || five_plus(false));
         assert!(
             with > without + 0.2,
             "P(5+ camps) {with:.2} with Tab vs {without:.2}"
@@ -1580,7 +1589,7 @@ mod tests {
                 .map(|p| p.label.parse::<f64>().unwrap() * p.p)
                 .sum::<f64>()
         };
-        let (with, without) = (cleared(true), cleared(false));
+        let (with, without) = at_once(|| cleared(true), || cleared(false));
         assert!(
             with < without - 0.3,
             "camps cleared {with:.2} with Tab vs {without:.2}"
@@ -1604,7 +1613,7 @@ mod tests {
             let e = tr.estimate(260.0);
             p_of(&e.places, "lane_bot")
         };
-        let (with, without) = (base(true), base(false));
+        let (with, without) = at_once(|| base(true), || base(false));
         assert!(
             with < without * 0.7 + 1e-9,
             "bot lane {with:.3} with allies watching vs {without:.3}"
@@ -1732,7 +1741,8 @@ mod tests {
             let e = tr.estimate(300.0);
             e.camps.iter().map(|c| c.p_up).collect::<Vec<_>>()
         };
-        assert_eq!(run(), run());
+        let (a, b) = at_once(run, run);
+        assert_eq!(a, b);
     }
 
     #[test]

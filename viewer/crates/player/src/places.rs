@@ -260,6 +260,16 @@ mod tests {
         assert_eq!(p.settle(500., &[wish], &[far], PAGE, 0.), new);
     }
     #[test]
+    fn played_and_jumped_to_it_may_be_on_other_sides() {
+        // a wide bar with room over it and under it, nearly as far: the one that was there stays over it, a new one goes under it
+        let (wish, bar) = (note(7, Rank::Number, 500., 300.), |y: f64| [[400., y, 600., y + 40.]]);
+        let mut p = Places::default();
+        p.settle(0., &[wish], &bar(281.), PAGE, 0.);
+        let y = [p.settle(200., &[wish], &bar(279.), PAGE, 0.), settle(&[wish], &bar(279.), 0.)].map(|x| x[0].unwrap()[1] - 300.);
+        assert_eq!(y, [-31., 31.], "each within reach, and the two further apart than one may go");
+        assert!(y.iter().all(|y| y.abs() <= wish.far) && y[1] - y[0] > wish.far);
+    }
+    #[test]
     fn a_pause_ends_a_glide() {
         let mut p = Places::default();
         let mut at = |t: f64, b: f64, paused: bool| {

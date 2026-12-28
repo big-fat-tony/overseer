@@ -2789,12 +2789,12 @@ mod edit_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Both on PATH. Not started: each start costs a good part of what the test may take.
     fn have_ffmpeg() -> bool {
+        let path = std::env::var_os("PATH").unwrap_or_default();
         ["ffmpeg", "ffprobe"].iter().all(|t| {
-            std::process::Command::new(t)
-                .arg("-version")
-                .output()
-                .is_ok_and(|o| o.status.success())
+            let file = format!("{t}{}", std::env::consts::EXE_SUFFIX);
+            std::env::split_paths(&path).any(|dir| dir.join(&file).is_file())
         })
     }
 
@@ -2810,8 +2810,8 @@ mod edit_tests {
         let video = dir.join("2026-12-14_20-31 Jinx.mp4");
         let made = std::process::Command::new("ffmpeg")
             .args(["-hide_banner", "-v", "error", "-y"])
-            .args(["-f", "lavfi", "-i", "testsrc=size=64x48:rate=30"])
-            .args(["-f", "lavfi", "-i", "sine=frequency=440"])
+            .args(["-f", "lavfi", "-i", "testsrc=size=64x48:rate=10"])
+            .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=8000"])
             .args([
                 "-t",
                 "8",
@@ -2824,9 +2824,9 @@ mod edit_tests {
             ])
             .args([
                 "-g",
-                "30",
+                "10",
                 "-keyint_min",
-                "30",
+                "10",
                 "-sc_threshold",
                 "0",
                 "-c:a",
@@ -2847,10 +2847,15 @@ mod edit_tests {
         )
         .unwrap();
         let modified = std::fs::metadata(&video).unwrap().modified().unwrap();
-        assert_eq!(edit_mark(&video), None);
 
+        // (what starts ffprobe and does not wait for the other runs at the same time)
         let chapters = vec![(0.0, "Start".to_string()), (5.0, "Kill".to_string())];
-        let copy = make_edited(&video, Some(3.0), chapters.clone(), None, false).unwrap();
+        let (mark, copy) = std::thread::scope(|s| {
+            let mark = s.spawn(|| edit_mark(&video));
+            let copy = make_edited(&video, Some(3.0), chapters.clone(), None, false);
+            (mark.join().unwrap(), copy.unwrap())
+        });
+        assert_eq!(mark, None);
         assert!((copy.cut - 3.0).abs() < 0.05, "{copy:?}");
         let placed = apply_in_place(&video, &copy).unwrap();
         assert!(placed.in_place && same_path(&placed.file, &video.display().to_string()));
@@ -2864,19 +2869,27 @@ mod edit_tests {
             modified
         );
 
-        let info = edit::probe(&video).unwrap();
+        // (again at the same time)
+        let (info, marks, again, twice) = std::thread::scope(|s| {
+            let info = s.spawn(|| edit::probe(&video));
+            let marks = s.spawn(|| probe::probe(&video));
+            let again = s.spawn(|| edit_mark(&video));
+            let twice = make_edited(&video, Some(3.0), chapters, None, false);
+            let (info, marks) = (info.join().unwrap(), marks.join().unwrap());
+            (info, marks, again.join().unwrap(), twice)
+        });
+        let info = info.unwrap();
         assert!((info.duration - 5.0).abs() < 0.5, "{}", info.duration);
         let mark = info.edited.expect("tagged");
         assert!((mark.cut - copy.cut).abs() < 1e-3);
-        let (_, ch) = probe::probe(&video).unwrap();
+        let (_, ch) = marks.unwrap();
         assert_eq!(ch.len(), 2);
         assert!((ch[1].start - (5.0 - copy.cut)).abs() < 0.01, "{ch:?}");
         let s = game_info::read(&video).unwrap();
         assert!(s.edited.is_some() && (s.duration_s - (8.0 - copy.cut)).abs() < 1e-6);
 
         // never twice
-        assert!(edit_mark(&video).is_some());
-        assert!(make_edited(&video, Some(3.0), chapters, None, false).is_err());
+        assert!(again.is_some() && twice.is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

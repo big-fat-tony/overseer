@@ -1,0 +1,5 @@
+kind = "new"
+text = "Overseer keeps the decoder on your PC up to date by itself. When a version needs a newer one, it is made in the background, and it waits while you play. The old one stays until the new one has decoded one of your games."
+where = "Review, under the list of 3D games"
+test = "Look at Review after this update. A line there says how far the new decoder is, or in plain words why it could not be made. No line means that it is up to date."
+known = "This is its first time on a real PC. It needs access to the decoder's code, and Rust; without them the line says so."

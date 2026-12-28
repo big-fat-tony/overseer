@@ -1,0 +1,7 @@
+[
+    null,
+    { "state": "working", "part": 0.25, "what": "Building the new decoder, 1 of 9", "waiting": false },
+    { "state": "working", "part": 0.25, "what": "Building the new decoder, 1 of 9", "waiting": true },
+    { "state": "failed", "why": "Rust is missing on this PC, so the new decoder can't be built" },
+    { "state": "other" }
+]

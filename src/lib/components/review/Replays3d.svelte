@@ -1,11 +1,12 @@
 <script>
     // The Review page's decoded games: open one in 3D, and where the files are.
-    import { onMount } from "svelte"
+    import { onDestroy, onMount } from "svelte"
     import { open } from "@tauri-apps/plugin-dialog"
     import OthersReplays from "$lib/components/review/OthersReplays.svelte"
     import { byOwner } from "$lib/review/library.js"
-    import { viewerState, viewerChoose, viewerDecodeNew } from "$lib/commands.js"
-    import { Rotate3d, FolderOpen, Box, RotateCcw, ChevronRight, FileCog } from "@lucide/svelte"
+    import { decoderLine } from "$lib/review/decoderUpdate.js"
+    import { viewerState, viewerChoose, viewerDecodeNew, viewerDecoderUpdate, viewerUpdateDecoder } from "$lib/commands.js"
+    import { Rotate3d, FolderOpen, Box, RotateCcw, ChevronRight, FileCog, RotateCw, Info, TriangleAlert } from "@lucide/svelte"
 
     /** A game's name for people. @type {(id: number) => string} */
     export let name
@@ -26,6 +27,32 @@
         }
     }
     onMount(load)
+
+    // The decoder's update. While there is something to say, it is asked for again and again.
+    const AGAIN = 2000
+    /** @type {import("$lib/review/decoderUpdate.js").DecoderUpdate} */
+    let update = null
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let timer
+    let gone = false
+    async function ask() {
+        clearTimeout(timer)
+        update = await viewerDecoderUpdate().catch(() => null)
+        clearTimeout(timer)
+        if (update && !gone) timer = setTimeout(ask, AGAIN)
+    }
+    onMount(ask)
+    onDestroy(() => {
+        gone = true
+        clearTimeout(timer)
+    })
+    async function updateDecoder() {
+        await viewerUpdateDecoder()
+        update = { state: "working", part: 0, what: "Starting", waiting: false }
+        clearTimeout(timer)
+        timer = setTimeout(ask, AGAIN)
+    }
+    $: line = decoderLine(update)
 
     const TITLES = { games: "Folder with decoded games", models: "Folder with models", decoder: "Program that decodes replays" }
     async function choose(/** @type {"games" | "models" | "decoder"} */ what) {
@@ -108,6 +135,13 @@
         {:else}
             <p class="muted small">The program that decodes replays isn't on this computer. Without it, only games that are decoded already can be watched.</p>
         {/if}
+        {#if line}
+            <div class="notice" class:warn={update?.state === "failed"} role="status">
+                {#if line.busy}<RotateCw size={16} class="spin" aria-hidden="true" />{:else if update?.state === "failed"}<TriangleAlert size={16} aria-hidden="true" />{:else}<Info size={16} aria-hidden="true" />{/if}
+                <span class="grow">{line.text}</span>
+                {#if line.button}<button class="btn btn-sm" on:click={updateDecoder}><RotateCw size={14} aria-hidden="true" />{line.button}</button>{/if}
+            </div>
+        {/if}
         {#if files.models && !files.modelsReady}
             <p class="muted small">There are no models in that folder, so Overseer's own are used.</p>
         {/if}
@@ -120,6 +154,9 @@
         align-items: center;
         gap: var(--sp-2);
         cursor: pointer;
+    }
+    .grow {
+        flex: 1;
     }
     .parts {
         align-self: flex-start;

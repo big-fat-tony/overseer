@@ -109,7 +109,7 @@
 .ovr-side { grid-area: 1 / 2; min-height: 0; display: flex; flex-direction: column; background: var(--o-1); border-left: 1px solid var(--o-line); }
 .ovr-board { flex: none; padding: 4px 8px 8px; border-bottom: 1px solid var(--o-line); }
 .ovr-lane { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--o-line); font-size: 13px; } .ovr-lane:empty { display: none; }
-.ovr-lane p { display: flex; gap: 10px; align-items: baseline; white-space: nowrap; } .ovr-lane b { font-weight: 600; } .ovr-lane .ahead { color: var(--o-good); } .ovr-lane .behind { color: var(--o-bad); } .ovr-lane small { margin-left: auto; color: var(--o-muted); font-size: 12px; }
+.ovr-lane p { display: flex; gap: 10px; align-items: baseline; white-space: nowrap; } .ovr-lane b { font-weight: 600; } .ovr-lane b.low { display: none; } .ovr-lane .ahead { color: var(--o-good); } .ovr-lane .behind { color: var(--o-bad); } .ovr-lane small { margin-left: auto; color: var(--o-muted); font-size: 12px; }
 .ovr-side-name { padding: 6px 4px 2px; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .ovr-of.blue { color: var(--o-blue); } .ovr-of.red { color: var(--o-red); }
 .ovr-side-name.blue { color: var(--o-blue); } .ovr-side-name.red { color: var(--o-red); }
@@ -211,7 +211,7 @@
 /* (the list of notes keeps room for more than one) */
 @media (max-height: 860px) and (min-width: 901px) { .ovr button.ovr-row { grid-template: 22px / 22px minmax(0, 1fr) 62px 34px 44px; padding: 0 6px 0 4px; } .ovr-face { width: 22px; height: 22px; } .ovr-side-name { padding: 3px 4px 1px; } }
 /* (the scoreboard has these numbers too; the list of notes needs the room more) */
-@media (max-height: 900px) { .ovr-lane { padding: 3px 12px; } .ovr-lane p + p { display: none; } } @media (max-height: 760px) { .ovr-lane { display: none; } }
+@media (max-height: 900px) { .ovr-lane { padding: 3px 12px; } .ovr-lane p + p, .ovr-lane small { display: none; } .ovr-lane b.low { display: inline; } .ovr-lane span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .ovr-lane b { flex: none; } } @media (max-height: 760px) { .ovr-lane { display: none; } }
 /* a picture that does not come: the champion's first letters, or an empty frame */
 .ovr .lost { position: relative; box-shadow: inset 0 0 0 1px #59636f; }
 .ovr .lost[data-short]::before { content: attr(data-short); position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; font-weight: 600; line-height: 1; font-style: normal; color: var(--o-text); }

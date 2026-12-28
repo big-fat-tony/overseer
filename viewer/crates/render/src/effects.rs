@@ -96,8 +96,11 @@ impl Sparks {
             waiting: 0,
         }
     }
+    /// One whose pictures are not all there is left out: its shots stay plain streaks, where it would show nothing.
     pub fn add(&mut self, name: &str, e: Effects) {
-        self.files.insert(name.into(), e);
+        if e.whole(|id| self.pictures.contains_key(&id)) {
+            self.files.insert(name.into(), e);
+        }
     }
     pub fn add_sheets(&mut self, s: Sheets) {
         self.pictures.extend(s.all.into_iter().map(|s| (s.id, s.picture)));

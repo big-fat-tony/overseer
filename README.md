@@ -132,5 +132,8 @@ without a new file is tested but makes no nightly**. The last 20 versions are bu
   It builds, creates the GitHub release `v<version>` (and its tag) with generated notes, and
   points the stable updater (the gist every installed version reads) at it. No manual tagging.
 
+`src-tauri/decoder.json` names the decoder a version is made with: two commits, each by its whole name, and a number for what its
+games have in them. Overseer updates the decoder on the PC to that one by itself, so the commits have to be out before the push.
+
 Both reuse one Rust cache that nightly builds save, so a release compiles little more than the
 `overseer` crate itself.

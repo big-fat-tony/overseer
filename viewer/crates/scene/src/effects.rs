@@ -10,7 +10,7 @@ use crate::{Stored, Texture};
 use serde::{Deserialize, Serialize};
 
 /// The list of the effects of a pack, with its version in the name; packs made before there were any have none.
-pub const EFFECTS: &str = "effects-2";
+pub const EFFECTS: &str = "effects-3";
 /// Every picture is a square of so many pixels.
 pub const SIDE: u32 = 128;
 
@@ -33,10 +33,10 @@ pub struct Effects {
     pub uses: Vec<Use>,
 }
 impl Stored for EffectList {
-    const VERSION: u32 = 2;
+    const VERSION: u32 = 3;
 }
 impl Stored for Effects {
-    const VERSION: u32 = 2;
+    const VERSION: u32 = 3;
 }
 /// Pictures that the same files of effects need: each is in the pack only once.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -98,6 +98,10 @@ impl Effects {
         let from = self.uses.partition_point(|u| (u.what, u.on) < (what, on));
         let n = self.uses[from..].partition_point(|u| (u.what, u.on) == (what, on));
         &self.uses[from..from + n]
+    }
+    /// Are all its pictures `there`? Files of a pack can be lost, or be of another one.
+    pub fn whole(&self, there: impl Fn(u64) -> bool) -> bool {
+        self.pictures.iter().all(|id| there(*id))
     }
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -240,6 +244,7 @@ pub struct Emitter {
     pub uv_goes: Value,
     pub second: Option<(u16, Second)>,
     pub second_scale: Value,
+    pub second_turn: Value,
     pub second_clamp: bool,
     pub second_from: Value,
     pub second_goes: Value,
@@ -332,5 +337,10 @@ mod tests {
         let e = Effects { uses: vec![one(1, On::Flies, 0), one(1, On::Casts, 1), one(1, On::Casts, 2), one(5, On::Hits, 3)], ..Default::default() };
         let n = |what, on| e.of(what, on).iter().map(|u| u.effect).collect::<Vec<_>>();
         assert_eq!((n(1, On::Casts), n(1, On::Hits), n(5, On::Hits), n(9, On::Flies)), (vec![1, 2], vec![], vec![3], vec![]));
+    }
+    #[test]
+    fn a_picture_that_is_missing_is_told() {
+        let e = Effects { pictures: vec![3, 8], ..Default::default() };
+        assert_eq!((e.whole(|id| id != 5), e.whole(|id| id != 8), Effects::default().whole(|_| false)), (true, false, true));
     }
 }

@@ -71,9 +71,16 @@ fn segment(s: &mut Segment, t: Ms) {
         u.seen.iter_mut().for_each(|v| spans(v, t, |x| (x.0, &mut x.1)));
     }
     s.projectiles.retain(|p| p.t <= t);
-    s.projectiles.iter_mut().for_each(|p| later(&mut p.end, t));
+    for p in &mut s.projectiles {
+        // (that it still flies is known: the end is only put off)
+        p.end = p.end.map(|e| if e > t { t + SEGMENT_MS } else { e });
+    }
     s.casts.retain(|c| c.t <= t);
-    s.casts.iter_mut().for_each(|c| later(&mut c.until, t));
+    for c in &mut s.casts {
+        // (what is broken off later is not broken off yet)
+        c.stopped &= c.until.is_none_or(|u| u <= t);
+        later(&mut c.until, t);
+    }
     s.pings.retain(|p| p.t <= t);
 }
 /// A note is there once its story is over.

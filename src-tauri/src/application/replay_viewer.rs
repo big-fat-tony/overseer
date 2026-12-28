@@ -26,6 +26,9 @@ use tauri::{AppHandle, Manager, State, UriSchemeContext, UriSchemeResponder, Wry
 use tauri_plugin_store::Store;
 
 use crate::application::features::replays::decode::{opens, Decode, DecodeHost, Decoder};
+use crate::application::features::replays::decoder_update::{
+    DecoderUpdate, DecoderUpdater, Tried, UpdateHost,
+};
 use crate::application::features::replays::service::{
     complete_replay_version, Fetch, ReplayService,
 };
@@ -38,6 +41,8 @@ const MODELS: &str = "replayViewer.models";
 const TOOL: &str = "replayViewer.decoder";
 /// Whether new replays are decoded by themselves.
 const AUTO: &str = "replayViewer.decodeNew";
+/// How the last update of the decoder ended.
+const TRIED: &str = "replayViewer.decoderUpdate";
 /// The user's word for which game a recording shows: path to game id.
 pub const VIDEOS: &str = "replayViewer.videos";
 /// Every pack has this list of what is in it.
@@ -517,6 +522,21 @@ pub fn viewer_decode_new(
     files.settings.save().map_err(|e| e.to_string())
 }
 
+/// How the update of the decoder is going. None: it is the right one.
+#[tauri::command]
+pub async fn viewer_decoder_update(app: AppHandle) -> Result<Option<DecoderUpdate>, String> {
+    let updater = app.state::<Arc<DecoderUpdater>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || updater.state())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The user wants it updated, or tried again.
+#[tauri::command]
+pub fn viewer_update_decoder(updater: State<Arc<DecoderUpdater>>) {
+    updater.start(true);
+}
+
 /// The user says which game a recording shows; none: not any more.
 #[tauri::command]
 pub fn viewer_link_video(
@@ -707,6 +727,24 @@ impl DecodeHost for AppDecodeHost {
     }
     fn champion(&self, game_id: i64) -> Option<i64> {
         self.store.champion(game_id).ok().flatten()
+    }
+    fn playing(&self) -> bool {
+        game_running()
+    }
+}
+
+impl UpdateHost for ViewerFiles {
+    fn tool(&self) -> Option<PathBuf> {
+        ViewerFiles::tool(self)
+    }
+    fn tried(&self) -> Option<Tried> {
+        serde_json::from_value(self.settings.get(TRIED)?).ok()
+    }
+    fn set_tried(&self, tried: Tried) {
+        self.settings.set(TRIED, serde_json::json!(tried));
+        if let Err(e) = self.settings.save() {
+            log::warn!("replays: the end of the decoder's update can't be saved: {e}");
+        }
     }
     fn playing(&self) -> bool {
         game_running()

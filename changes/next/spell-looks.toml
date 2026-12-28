@@ -1,0 +1,5 @@
+kind = "new"
+text = "27 abilities of 16 champions look as in the game, among them Ezreal's Q, W and R, Lee Sin's Q and E, and Ashe's Q, W and R. All others keep their plain streaks and rings."
+where = "3D replay"
+test = "Watch a team fight with Ezreal, Ashe or Lee Sin. Do you see at once which spell it was? Does a look hide a champion or a health bar? Does it still run smoothly?"
+known = "Your PC fetches the looks by itself after this update, so they may appear some minutes later. Skins show the look of the base skin. To switch it off: Spell effects, under Picture."

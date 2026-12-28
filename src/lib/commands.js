@@ -54,6 +54,16 @@ export function viewerDecodeNew(on) {
     return invoke("viewer_decode_new", { on });
 }
 
+/** How the update of the decoder is going; null: it is the right one. */
+export function viewerDecoderUpdate() {
+    return invoke("viewer_decoder_update");
+}
+
+/** Updates the decoder, or tries again. */
+export function viewerUpdateDecoder() {
+    return invoke("viewer_update_decoder");
+}
+
 /** Remembers which game a recording shows. */
 export function viewerLinkVideo(path, gameId) {
     return invoke("viewer_link_video", { path, gameId });

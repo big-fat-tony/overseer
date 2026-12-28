@@ -74,6 +74,7 @@ struct Paint {
     from: Vec2,
     /// Which part of the picture, and how many there are across and down.
     cell: Option<[Vec2; 2]>,
+    turn2: Vec2,
     scale2: Vec2,
     from2: Vec2,
     colour: [u8; 4],
@@ -89,7 +90,7 @@ impl Paint {
             let edge = all / SIDE as f32 * 0.5;
             a = (cell + a.clamp(edge, 1. - edge)) / all;
         }
-        let b = (uv - middle) * self.scale2 + middle + self.from2;
+        let b = self.turn2.rotate(uv - middle) * self.scale2 + middle + self.from2;
         Corner { at: at.into(), uv: a.into(), second: b.into(), colour: self.colour, what: self.what, more: self.more }
     }
 }
@@ -254,7 +255,7 @@ impl With<'_> {
     fn paint(&self, s: &Sprite) -> Paint {
         let e = self.e;
         let v = |v: &Value, n: u32, usual: f32| Vec2::from(v.at(0., [usual; 2], |i| chance(s.seed, n + i as u32)));
-        let turn = e.uv_turn.at(0., [0.], |_| chance(s.seed, 72))[0].to_radians();
+        let turned = |v: &Value, n: u32| Vec2::from_angle(v.at(0., [0.], |_| chance(s.seed, n))[0].to_radians());
         let cell = e.frames.map(|f| {
             let count = f.count.max(1) as u32;
             let first = if f.any { (chance(s.seed, 66) * count as f32) as u32 } else { 0 };
@@ -264,10 +265,11 @@ impl With<'_> {
             [Vec2::new((n % across) as f32, (n / across % down) as f32), Vec2::new(across as f32, down as f32)]
         });
         Paint {
-            turn: Vec2::from_angle(turn),
+            turn: turned(&e.uv_turn, 72),
             scale: v(&e.uv_scale, 73, 1.),
             from: v(&e.uv_from, 62, 0.) + v(&e.uv_goes, 64, 0.) * s.age,
             cell,
+            turn2: turned(&e.second_turn, 77),
             scale2: v(&e.second_scale, 75, 1.),
             from2: v(&e.second_from, 67, 0.) + v(&e.second_goes, 69, 0.) * s.age,
             colour: s.colour.map(|c| (c.clamp(0., 1.) * 255.) as u8),
@@ -526,6 +528,12 @@ mod tests {
         assert!((far - 50.).abs() < 1e-3 && way(Vec3::X, Vec3::X * 2., Vec3::ZERO, 3.).x == 12.);
         assert!((0..500).map(|n| chance(3, n)).all(|c| (0. ..1.).contains(&c)));
         assert_eq!(drawn(dots(), &played(0.63, None)), drawn(dots(), &played(0.63, None)));
+    }
+    #[test]
+    fn the_second_picture_has_a_turn_of_its_own() {
+        // where the first goes across, the second goes up
+        let v = drawn(Emitter { second_turn: Value::still(&[90.]), ..dots() }, &played(1., None));
+        assert!(v.iter().all(|c| (c.second[0] - (1. - c.uv[1])).abs() < 1e-5 && (c.second[1] - c.uv[0]).abs() < 1e-5));
     }
     #[test]
     fn a_rate_that_changes() {

@@ -1,0 +1,4 @@
+kind = "better"
+text = "The lane matchup shows the gold in a low window too, in one line. The rest is in its tooltip, also the gold of two against two."
+where = "3D replay, below the scoreboard"
+test = "Open Overseer at its usual size and follow a laner. Do you see CS and gold in one line? Rest the mouse on it: is the rest there?"

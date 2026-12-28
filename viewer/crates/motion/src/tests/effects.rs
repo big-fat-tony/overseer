@@ -1,5 +1,5 @@
 use super::*;
-use crate::effects::{effects, Looks};
+use crate::effects::{effects, Looks, SHARED};
 use ovr_scene::effects::{Effect, Effects, On, Use};
 
 fn looks() -> Effects {
@@ -155,6 +155,9 @@ fn no_ring_for_whom_the_team_does_not_see_and_his_place_is_that_of_the_last_look
 }
 /// Champion 0 casts "S" at 1.0 s, 200 ms wound up, at a red minion that stands; blue loses sight of it at 1.5 s.
 fn at_a_minion(area: Area, aim: Option<Point>, target: Option<Who>, dealt: Vec<Dealt>) -> (Replay, Timings) {
+    changed(area, aim, target, dealt, |_| {})
+}
+fn changed(area: Area, aim: Option<Point>, target: Option<Who>, dealt: Vec<Dealt>, change: impl Fn(&mut Segment)) -> (Replay, Timings) {
     let champion = |i: usize| Champion {
         places: Places::new(&vec![if i == 5 { [9000, 9000] } else { [0, 0] }; N + 1]),
         dealt: if i == 0 { dealt.clone() } else { vec![] },
@@ -187,7 +190,8 @@ fn at_a_minion(area: Area, aim: Option<Point>, target: Option<Who>, dealt: Vec<D
         seen: [vec![(100, 1500), (4000, 9000)], vec![]],
     };
     let cast = Cast { by: 0, slot: 0, t: 1000, aim, target, stopped: false, spell: "S".into(), windup: 200, total: 400, until: None };
-    let part = Segment { champions: (0..10).map(champion).collect(), units: vec![minion], casts: vec![cast], ..Default::default() };
+    let mut part = Segment { champions: (0..10).map(champion).collect(), units: vec![minion], casts: vec![cast], ..Default::default() };
+    change(&mut part);
     let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
     let mut r = Replay::default();
     r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 10], ..Default::default() }, None, None, &[part])).unwrap();
@@ -245,7 +249,8 @@ fn an_area_shows_as_it_lands() {
     let at = |on, t| ages(&r, &k, &on_spell(on), None, t);
     assert_eq!((at(On::Lands, 1600.), at(On::Lands, 1800.)), (vec![], vec![([0., 0., 600.], 0.1)]));
     // the same if he leaps after it
-    let leaps = Area { kind: Kind::Circle, radius: vec![200.], range: vec![900.], delay: Some(0.5), course: Course::Comes, half: vec![100.], ..Default::default() };
+    let leaps =
+        Area { kind: Kind::Circle, radius: vec![200.], range: vec![900.], delay: Some(0.5), course: Course::Comes, half: vec![100.], ..Default::default() };
     let (q, l) = at_a_minion(leaps, Some([0, 600]), None, vec![]);
     assert_eq!(ages(&q, &l, &on_spell(On::Lands), None, 1800.), [([0., 0., 600.], 0.1)]);
     // what marks it is there before
@@ -261,4 +266,136 @@ fn a_cast_is_whole_until_it_is_broken_off() {
     // when is not known
     assert_eq!(at(cast(true, None)), [true, true]);
     assert_eq!(at(cast(false, Some(1200))), [false, false]);
+}
+#[test]
+fn a_shot_does_not_tell_how_far_one_is_who_is_out_of_sight() {
+    // hit at 3.0 s, out of blue's sight since 1.5 s; the shot has no start of its own
+    let went = |far, view| {
+        let away = Leg { t: 1600, speed: 0, path: vec![[0, far]], dash: true };
+        let (r, timings) = changed(Area::default(), None, None, vec![], |s| s.units[0].legs.push(away.clone()));
+        let index = Index::default();
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] };
+        let shoots =
+            Timing { attacks: vec![Strike { spell: "a".into(), clip: "Attack1".into(), cast: 0.3, total: 1.2, missile: Some(1000.) }], ..Default::default() };
+        let k = crate::clips::Clips { t: Some(&shoots), ..Default::default() };
+        let one = ovr_player::Swing { start: None, fired: None, slot: None, target: 0x4000_1000, hit: Some(3000) };
+        crate::unit::swing((&r, o.view), &k, &[one], 3000., |_| [0., 0.]).unwrap().went
+    };
+    assert_eq!([went(300, None), went(600, None)], [2700., 2400.]);
+    // (as if it were where it was seen last)
+    assert_eq!([went(300, Some(Team::Blue)), went(600, Some(Team::Blue))], [2600., 2600.]);
+}
+#[test]
+fn a_swing_shows_until_it_is_broken_off() {
+    let at = |stopped, t| {
+        let (r, k) = changed(Area::default(), None, None, vec![], |s| (s.champions[0].attacks[1].fired, s.champions[0].attacks[1].stopped) = (None, stopped));
+        ages(&r, &k, &on_spell(On::Casts), None, t).len()
+    };
+    assert_eq!([at(Some(7250), 7200.), at(Some(7250), 7260.), at(None, 7200.), at(None, 7260.)], [1, 0, 1, 1]);
+}
+#[test]
+fn a_swing_does_not_tell_when_its_blow_comes() {
+    // the one before took 300 ms; this one is struck by hand, sooner or later
+    let at = |hit, t| {
+        let (r, k) = changed(Area::default(), None, None, vec![], |s| (s.champions[0].attacks[1].fired, s.champions[0].attacks[1].hit) = (None, Some(hit)));
+        ages(&r, &k, &on_spell(On::Casts), None, t).first().map(|x| x.1)
+    };
+    assert_eq!([at(7400, 7200.), at(7250, 7200.), at(7250, 7250.)], [Some(0.02), Some(0.02), Some(0.12)]);
+}
+#[test]
+fn a_thing_has_another_look_to_the_other_team() {
+    let (r, k) = changed(Area::default(), None, None, vec![], |s| {
+        let axe = Unit {
+            id: 0x4000_2000,
+            kind: UnitKind::Other,
+            team: Team::Blue,
+            name: Some("Thing".into()),
+            owner: Some(0),
+            born: 1000,
+            gone: Some(9000),
+            ..s.units[0].clone()
+        };
+        s.units.push(Unit { seen: [vec![], vec![(1000, 9000)]], ..axe });
+    });
+    let mut e = looks();
+    let marks = |what: &str, effect| Use { what: name_hash(what), on: On::Marks, effect, start: 0., goes: false, at: [0.; 3] };
+    e.uses = vec![marks("thing", 0), marks("thing/foe", 1)];
+    e.uses.sort_by_key(|u| (u.what, u.on));
+    let n = |e: &Effects, view, t| ages(&r, &k, e, Some(view), t).len();
+    // (the other team's is over after 0.4 s)
+    assert_eq!([n(&e, Team::Blue, 1200.), n(&e, Team::Red, 1200.), n(&e, Team::Blue, 2000.), n(&e, Team::Red, 2000.)], [1, 1, 1, 0]);
+    // without another look they see the same
+    e.uses.retain(|u| u.what == name_hash("thing"));
+    assert_eq!(n(&e, Team::Red, 2000.), 1);
+}
+/// The first one, blue, throws something at 1.2 s and falls at 1.4 s: it flies on for red if they saw it, and else they know nothing of it.
+#[test]
+fn what_the_fallen_threw_flies_on_for_who_saw_them_fall() {
+    let bolts = |seen: Vec<(Ms, Ms)>| {
+        let stands = |seen| Champion { places: Places::new(&vec![[0, 0]; N + 1]), seen, ..Default::default() };
+        let m = Projectile { by: 0, slot: 0, t: 1200, from: [0, 0], to: [0, 2000], speed: 500, end: Some(5200), spell: "S".into() };
+        let part =
+            Segment { champions: std::iter::once(stands(seen)).chain((1..10).map(|_| stands(vec![]))).collect(), projectiles: vec![m], ..Default::default() };
+        let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
+        let mut players = vec![PlayerTable::default(); 10];
+        players[0].dead = vec![(1400, Some(20_000))];
+        let mut r = Replay::default();
+        r.push(&write(&meta, &Tables { players, ..Default::default() }, None, None, &[part])).unwrap();
+        r.finish().unwrap();
+        let (timings, index) = (Timings::default(), Index::default());
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: Some(Team::Red), follow: None, bare: &[] };
+        stage(&r, 3000., &o).shapes.iter().filter(|d| matches!(d.shape, Shape::Bolt { .. })).count()
+    };
+    assert_eq!([bolts(vec![(1000, 1600)]), bolts(vec![])], [1, 0]);
+}
+/// The first one casts north at 1.0 s, whatever way the body looks: a line keeps the way of its aim, what is around him goes with the body.
+#[test]
+fn what_is_cast_in_a_direction_keeps_it() {
+    let ahead = |kind, aim| {
+        let area = Area { kind, range: vec![900.], ..Default::default() };
+        let (r, timings) = at_a_minion(area, Some(aim), None, vec![]);
+        let (index, e) = (Index::default(), on_spell(On::Casts));
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+        let mut s = stage(&r, 1300., &o);
+        // (he has turned since)
+        s.actors.iter_mut().for_each(|a| a.turn = std::f32::consts::PI);
+        effects(&r, 1300., &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| p.ahead.map(|x| x.round() as i32)).collect::<Vec<_>>()
+    };
+    assert_eq!([ahead(Kind::Line, [0, 600]), ahead(Kind::Cone, [600, 0]), ahead(Kind::Around, [0, 600])], [[[0, 1]], [[1, 0]], [[0, -1]]]);
+}
+/// Cast on a minion at 1.0 s with 0.2 s of windup: a summoner spell shows on it at once, for who sees it.
+#[test]
+fn a_summoner_spell_shows_on_its_target_at_once() {
+    let there = |slot, view| {
+        let (r, timings) = changed(Area::default(), None, Some(0x4000_1000), vec![], |s| (s.casts[0].slot, s.units[0].seen[0]) = (slot, vec![(100, 1500)]));
+        let (index, e) = (Index::default(), on_spell(On::Hits));
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] };
+        let mut s = stage(&r, 1100., &o);
+        effects(&r, 1100., &o, &Looks { file: &|n| (n == SHARED).then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| (p.at, (p.age * 100.).round())).collect::<Vec<_>>()
+    };
+    let on = vec![([0., 100., 400.], 10.)];
+    // (red does not see who casts it)
+    assert_eq!([there(4, None), there(4, Some(Team::Blue)), there(4, Some(Team::Red)), there(0, None)], [on.clone(), on, vec![], vec![]]);
+}
+/// Begun at 1.0 s and held until 9.0 s.
+#[test]
+fn a_look_stays_as_long_as_its_spell_is_held() {
+    let (r, k) = changed(Area::default(), None, None, vec![], |s| s.casts[0].until = Some(9000));
+    let mut e = on_spell(On::Casts);
+    e.uses.iter_mut().for_each(|u| (u.effect, u.goes) = (0, false));
+    assert_eq!([2000., 8500., 9800.].map(|t| ages(&r, &k, &e, None, t).len()), [1, 1, 0]);
+}
+/// The first one casts at 1.0 s and is 900 further on at 1.2 s: by a jump the look stays where it was, on foot it goes along.
+#[test]
+fn who_jumps_away_leaves_the_look_behind() {
+    let at = |jumps: Vec<u16>| {
+        let (r, k) = changed(Area::default(), None, None, vec![], |s| {
+            s.champions[0].places = Places::new(&(0..=N).map(|i| [0, if i < 12 { 0 } else { 900 }]).collect::<Vec<_>>());
+            s.champions[0].jumps = jumps.clone();
+        });
+        ages(&r, &k, &on_spell(On::Casts), None, 1300.).iter().map(|x| x.0[2]).collect::<Vec<_>>()
+    };
+    assert_eq!([at(vec![12]), at(vec![])], [[0.], [900.]]);
 }

@@ -12,6 +12,7 @@ use crate::application::features::lobby_reveal::service::LobbyRevealService;
 use crate::application::features::match_stats::service::MatchStatsService;
 use crate::application::features::recorder::status::RecorderStatus;
 use crate::application::features::replays::decode::Decoder;
+use crate::application::features::replays::decoder_update::DecoderUpdater;
 use crate::application::features::replays::service::{ReplayService, ReplaySubscriber};
 use crate::application::features::review::service::ReviewService;
 use crate::application::features::wad_swap::service::WadSwapService;
@@ -28,8 +29,9 @@ use crate::application::news_commands::*;
 use crate::application::recorder_commands::*;
 use crate::application::replay_commands::*;
 use crate::application::replay_viewer::{
-    self, viewer_before, viewer_choose, viewer_decode_new, viewer_heads, viewer_link_video,
-    viewer_prepare, viewer_state, AppDecodeHost, ViewerFiles,
+    self, viewer_before, viewer_choose, viewer_decode_new, viewer_decoder_update, viewer_heads,
+    viewer_link_video, viewer_prepare, viewer_state, viewer_update_decoder, AppDecodeHost,
+    ViewerFiles,
 };
 use crate::application::review_commands::*;
 use crate::application::support_pillar_commands::*;
@@ -192,6 +194,9 @@ fn setup_services(
     let viewer_files =
         ViewerFiles::new(store.clone(), app.path().app_data_dir()?.join("replays-3d"));
     app.manage(viewer_files.clone());
+    let decoder_updater = DecoderUpdater::new(Box::new(viewer_files.clone()));
+    app.manage(decoder_updater.clone());
+    decoder_updater.start(false);
     app.manage(match_stats.store().clone());
     let decoder = Decoder::new(Box::new(AppDecodeHost {
         files: viewer_files,
@@ -350,6 +355,8 @@ pub fn run() {
             viewer_before,
             viewer_choose,
             viewer_decode_new,
+            viewer_decoder_update,
+            viewer_update_decoder,
             viewer_link_video,
             viewer_prepare,
             open_log_folder,

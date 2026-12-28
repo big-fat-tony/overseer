@@ -25,6 +25,10 @@ opt-level = 3
 [profile.dev.package.ndarray]
 opt-level = 3
 
+# SQLite: unoptimized, it is most of the time that the tests with a database take.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 1
+
 [lib]
 name = "overseer_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]

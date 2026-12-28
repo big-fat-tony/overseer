@@ -20,8 +20,9 @@ use std::time::Duration;
 
 use ovr_format::{Reader, Section};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 use tokio::sync::Notify;
+use tokio::task::JoinHandle;
 
 use crate::domain::sync_ext::LockExt;
 
@@ -268,26 +269,13 @@ impl Decoder {
             Ok(c) => c,
             Err(e) => return End::Failed(format!("the decoder does not start: {e}")),
         };
-        let (Some(out), Some(mut err)) = (child.stdout.take(), child.stderr.take()) else {
-            return End::Failed("the decoder does not start".into());
-        };
         let me = self.clone();
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(out).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if let Some((part, what)) = progress(&line) {
-                    if let Some(now) = &mut me.jobs.lock_or_recover().now {
-                        if now.0 == id {
-                            (now.1, now.2) = (part, what);
-                        }
-                    }
+        let said = listen(&mut child, move |part, what| {
+            if let Some(now) = &mut me.jobs.lock_or_recover().now {
+                if now.0 == id {
+                    (now.1, now.2) = (part, what);
                 }
             }
-        });
-        let said = tokio::spawn(async move {
-            let mut said = vec![];
-            let _ = err.read_to_end(&mut said).await;
-            String::from_utf8_lossy(&said).into_owned()
         });
         let status = loop {
             tokio::select! {
@@ -305,17 +293,45 @@ impl Decoder {
         let said = said.await.unwrap_or_default();
         match status {
             Ok(s) if s.success() && made.is_file() => End::Done,
-            Ok(_) => {
-                let last = said.lines().rev().find(|l| !l.trim().is_empty());
-                End::Failed(last.unwrap_or("it did not say why").trim().to_string())
-            }
+            Ok(_) => End::Failed(last_line(&said)),
             Err(e) => End::Failed(e.to_string()),
         }
     }
 }
 
+/// Hears how far a program is, and gives all that it wrote as errors when it is over.
+pub(super) fn listen(
+    child: &mut Child,
+    mut heard: impl FnMut(f32, String) + Send + 'static,
+) -> JoinHandle<String> {
+    if let Some(out) = child.stdout.take() {
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(out).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Some((part, what)) = progress(&line) {
+                    heard(part, what);
+                }
+            }
+        });
+    }
+    let err = child.stderr.take();
+    tokio::spawn(async move {
+        let mut said = vec![];
+        if let Some(mut err) = err {
+            let _ = err.read_to_end(&mut said).await;
+        }
+        String::from_utf8_lossy(&said).into_owned()
+    })
+}
+
+/// Why it failed: the last line that says something.
+pub(super) fn last_line(said: &str) -> String {
+    let last = said.lines().rev().find(|l| !l.trim().is_empty());
+    last.unwrap_or("it did not say why").trim().to_string()
+}
+
 /// No window, and behind everything else on the computer; its own programs inherit that.
-fn quiet(command: &mut Command, asked: bool) {
+pub(super) fn quiet(command: &mut Command, asked: bool) {
     #[cfg(windows)]
     {
         const NO_WINDOW: u32 = 0x0800_0000;
@@ -331,7 +347,7 @@ fn quiet(command: &mut Command, asked: bool) {
 }
 
 /// Stops it with the programs it has started.
-async fn stop(child: &mut tokio::process::Child) {
+async fn stop(child: &mut Child) {
     if let Some(id) = child.id() {
         #[cfg(windows)]
         let mut kill = {

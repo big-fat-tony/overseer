@@ -101,6 +101,9 @@ jobs:
         run: |
           new=$(cargo run -q --release --locked --manifest-path changes/tool/Cargo.toml -- "$VERSION" "$(date -u +%F)" news ${STABLE:+"$STABLE"})
           echo "new=$new" >> "$GITHUB_OUTPUT"
+          # for the job `build`, which has begun already and has no other way to these
+          printf '%s\n' "version=$VERSION" "channel=${{ steps.version.outputs.channel }}" "tag=${{ steps.version.outputs.tag }}" \
+            "go=$([ -z "$STABLE" ] && [ "$new" = 0 ] && echo no || echo yes)" > news/about.txt
           if [ -z "$STABLE" ] && [ "$new" = 0 ]; then
             echo "::notice::No nightly: changes/next has nothing that is not out already."
           fi
@@ -174,8 +177,8 @@ jobs:
   # It waits for `page` in the middle, by wait-for.sh, not at its start.
   build:
     name: build
-    needs: news
-    if: github.event_name == 'workflow_dispatch' || needs.news.outputs.new != '0'
+    # It begins at once, and waits for the jobs `news` and `page` when it needs what they make. With nothing new it ends there, without a build.
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     concurrency:
       group: release-build-${{ github.event_name }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
@@ -189,33 +192,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-
-      # Built into the app, so that the installer's signature covers it.
-      - uses: actions/download-artifact@v4
-        with:
-          name: news
-          path: news
-
-      - name: What is new, for the app
-        shell: bash
-        run: cp news/news.json src-tauri/news.json
-
-      - name: Set Cargo.toml version
-        shell: pwsh
-        working-directory: src-tauri
-        run: |
-          # Replace only the first `version = "..."` line, i.e. the one in [package].
-          $toml = Get-Content Cargo.toml -Raw
-          $re = [regex]::new('(?m)^version\s*=\s*"[^"]*"')
-          if (-not $re.IsMatch($toml)) { throw "No package version found in Cargo.toml" }
-          $toml = $re.Replace($toml, 'version = "${{ needs.news.outputs.version }}"', 1)
-          Set-Content Cargo.toml $toml -NoNewline -Encoding utf8NoBOM
-
-      - name: Set package.json version
-        shell: bash
-        run: |
-          jq '.version = "${{ needs.news.outputs.version }}"' package.json > package.new
-          mv package.new package.json
 
       # Installs the pinned nightly (plus components) declared in src-tauri/rust-toolchain.toml.
       - name: Install Rust toolchain
@@ -258,7 +234,42 @@ jobs:
         working-directory: src-tauri
         run: cargo fetch --target x86_64-pc-windows-msvc
 
+      # Its files are built into the app, so that the installer's signature covers them.
+      - name: Wait for what is new
+        id: news
+        shell: bash
+        run: |
+          bash .github/wait-for.sh "what is new" news news
+          tr -d '\r' < news/about.txt | tee -a "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: What is new, for the app
+        if: steps.news.outputs.go == 'yes'
+        shell: bash
+        run: cp news/news.json src-tauri/news.json
+
+      - name: Set Cargo.toml version
+        if: steps.news.outputs.go == 'yes'
+        shell: pwsh
+        working-directory: src-tauri
+        run: |
+          # Replace only the first `version = "..."` line, i.e. the one in [package].
+          $toml = Get-Content Cargo.toml -Raw
+          $re = [regex]::new('(?m)^version\s*=\s*"[^"]*"')
+          if (-not $re.IsMatch($toml)) { throw "No package version found in Cargo.toml" }
+          $toml = $re.Replace($toml, 'version = "${{ steps.news.outputs.version }}"', 1)
+          Set-Content Cargo.toml $toml -NoNewline -Encoding utf8NoBOM
+
+      - name: Set package.json version
+        if: steps.news.outputs.go == 'yes'
+        shell: bash
+        run: |
+          jq '.version = "${{ steps.news.outputs.version }}"' package.json > package.new
+          mv package.new package.json
+
       - name: Wait for the page
+        if: steps.news.outputs.go == 'yes'
         shell: bash
         run: bash .github/wait-for.sh page page build
         env:
@@ -266,17 +277,19 @@ jobs:
 
       # (only saves time: without it, ort is compiled again)
       - name: Leave ort as it came from the cache
+        if: steps.news.outputs.go == 'yes'
         continue-on-error: true
         shell: bash
         run: bash .github/ort-in-place.sh src-tauri/target/release{,/examples,/deps}
 
       - name: Build Tauri app
+        if: steps.news.outputs.go == 'yes'
         shell: bash
         # A nightly takes our own small crates from the cache if their content is the same, and compiles the app itself in a quicker way
         # (nightly.toml). Its installer is packed less tightly (nightly.json): a third larger, but made in a third of the time.
         # A stable release compiles all of ours, or fails.
         run: |
-          if [ "${{ needs.news.outputs.channel }}" = nightly ]; then
+          if [ "${{ steps.news.outputs.channel }}" = nightly ]; then
             node tool/node_modules/@tauri-apps/cli/tauri.js build --config src-tauri/nightly.json -- --config by-content.toml --config nightly.toml
           else
             # every crate that comes from this repository and not from outside
@@ -292,18 +305,21 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}"
 
       - name: No private files in the app
+        if: steps.news.outputs.go == 'yes'
         # (from src-tauri: the app's toolchain is there already, the viewer's is not)
         working-directory: src-tauri
         run: cargo run --profile tools --manifest-path ../viewer/Cargo.toml -p ovr-clean -- release ../build target/release/libobs target/release/overseer.exe
 
       - name: The whole page is in the app
+        if: steps.news.outputs.go == 'yes'
         run: node .github/page-inside.mjs build src-tauri/target/release/overseer.exe
 
       - name: Collect release files
+        if: steps.news.outputs.go == 'yes'
         shell: pwsh
         working-directory: ./src-tauri/target/release/
         run: |
-          $ver = "${{ needs.news.outputs.version }}"
+          $ver = "${{ steps.news.outputs.version }}"
           $out = New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE/publish"
 
           $setup = Get-ChildItem -File bundle/nsis/*-setup.exe | Select-Object -First 1
@@ -316,27 +332,28 @@ jobs:
           7z a -tzip -mm=Deflate "$out/Overseer_${ver}_x64_en-US.zip" Overseer.exe libobs
 
           # The updater's manifest: the installer and its signature.
-          $url = "https://github.com/${{ github.repository }}/releases/download/${{ needs.news.outputs.tag }}/$($setup.Name)"
+          $url = "https://github.com/${{ github.repository }}/releases/download/${{ steps.news.outputs.tag }}/$($setup.Name)"
           @{
             version   = $ver
-            notes     = "${{ needs.news.outputs.channel }} build of ${{ github.sha }}"
+            notes     = "${{ steps.news.outputs.channel }} build of ${{ github.sha }}"
             pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
             platforms = @{ "windows-x86_64" = @{ signature = (Get-Content "$($setup.FullName).sig" -Raw); url = $url } }
           } | ConvertTo-Json -Depth 10 | Set-Content "$out/latest.json" -Encoding utf8NoBOM
 
       # `notes` stays a text; apps that do not know `news` pass over it.
       - name: What is new, for the updater
-        if: needs.news.outputs.channel == 'nightly'
+        if: steps.news.outputs.go == 'yes' && steps.news.outputs.channel == 'nightly'
         shell: bash
         run: |
           jq --rawfile notes news/notes.txt --slurpfile news news/news.json '. + {notes: $notes, news: $news[0]}' publish/latest.json > news/latest.json
           mv news/latest.json publish/latest.json
 
       - name: Sums
+        if: steps.news.outputs.go == 'yes'
         id: sums
         shell: pwsh
         run: |
-          $ver = "${{ needs.news.outputs.version }}"
+          $ver = "${{ steps.news.outputs.version }}"
           $out = "$env:GITHUB_WORKSPACE/publish"
           # sha256sum-compatible list of the files above. Verify with: sha256sum -c <this file>
           $assets = Get-ChildItem -File $out
@@ -347,6 +364,7 @@ jobs:
 
       # Only after both checks of private files: anybody signed in to GitHub can download it.
       - name: Hand over to publishing
+        if: steps.news.outputs.go == 'yes'
         uses: actions/upload-artifact@v4
         with:
           name: publish
@@ -359,7 +377,7 @@ jobs:
   nightly:
     name: publish nightly
     needs: [tests, news, build]
-    if: github.event_name == 'push' && needs.tests.result == 'success' && needs.news.result == 'success' && needs.build.result == 'success'
+    if: github.event_name == 'push' && needs.tests.result == 'success' && needs.news.result == 'success' && needs.news.outputs.new != '0' && needs.build.result == 'success'
     concurrency:
       group: publish-nightly
       cancel-in-progress: false

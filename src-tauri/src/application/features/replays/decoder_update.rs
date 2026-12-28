@@ -54,6 +54,10 @@ impl Version {
         let file = std::fs::read(program.with_file_name(HERE)).ok()?;
         serde_json::from_slice(&file).ok()
     }
+    /// The number of the decoder that is here.
+    pub(super) fn data(tool: &Path) -> Option<u32> {
+        Some(Self::beside(tool)?.data)
+    }
     fn args(&self) -> [String; 7] {
         [
             "auto".into(),
@@ -133,6 +137,10 @@ impl DecoderUpdater {
         let wanted = self.wanted.clone()?;
         (program.is_file() && Version::beside(&program).as_ref() != Some(&wanted))
             .then_some((program, wanted))
+    }
+
+    pub fn working(&self) -> bool {
+        self.now.lock_or_recover().is_some()
     }
 
     pub fn state(&self) -> Option<DecoderUpdate> {

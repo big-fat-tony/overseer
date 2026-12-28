@@ -7,12 +7,14 @@ use crate::helpers::{mouse, Menu};
 use crate::hud::{item_picture, Hud};
 use crate::icons;
 use crate::paint::{player_team, Sight};
+use crate::parts::Parts;
 use ovr_player::format::*;
 use ovr_player::goal::{Set, GOALS};
 use ovr_player::kinds::{self, noisy, Chosen};
 use ovr_player::matchup::{Matchup, Part};
 use ovr_player::room::Room;
 use ovr_player::start::{Start, STEPS};
+use ovr_player::whatif::Click;
 use ovr_player::{deals, fresh, Clock, Deal, Replay, SPEEDS};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, HtmlElement, HtmlSelectElement};
@@ -40,6 +42,11 @@ pub enum Ask {
     /// The menu of helpers, and one of its switches.
     Helpers,
     Helper(String),
+    /// What the card of the fight is made of, open or closed.
+    Parts,
+    /// The fight with one thing changed, and as it was.
+    Flip(Click),
+    AsItWas,
     /// Back to the one followed, or the next way to follow.
     Camera,
     /// One's own, for the switch that leaves out what is for higher ones; None: the one the page knows.
@@ -120,6 +127,9 @@ impl Ask {
             "damage" => Ask::Damage,
             "camera" => Ask::Camera,
             "helpers" => Ask::Helpers,
+            "parts" => Ask::Parts,
+            "flip" => Ask::Flip(Click::parse(rest)?),
+            "asitwas" => Ask::AsItWas,
             "helper" => Ask::Helper(rest.into()),
             "rank" if rest == "page" => Ask::Rank(None),
             "rank" => Ask::Rank(Some(rest.parse().ok()?)),
@@ -163,6 +173,7 @@ pub struct Panel {
     pub stage: HtmlElement,
     pub menu: Menu,
     pub mouse: mouse::Frame,
+    pub parts: Parts,
     pub side: HtmlElement,
     pub mini: HtmlElement,
     hud: Hud,
@@ -198,6 +209,8 @@ pub struct Panel {
     rows: Vec<Row>,
     now: Words,
     why: Words,
+    /// How many of them to count on.
+    count: Words,
     next: Words,
     did: Words,
     card: Option<HtmlElement>,
@@ -381,6 +394,7 @@ impl Panel {
         let mouse = mouse::Frame::new(&stage);
         let about = add(&stage, "div", "ovr-about");
         let menu = Menu::new(&stage);
+        let parts = Parts::new(&stage);
         let side = add(root, "div", "ovr-side");
 
         let bar = add(root, "div", "ovr-bar");
@@ -462,10 +476,11 @@ impl Panel {
         let all = button(icons::MAP, "Whole map (M)", "all");
         button(icons::INFO, "Keys, and what this replay does not know (I)", "about");
         Panel {
-            root: root.clone(), stage, menu, mouse, side, mini, hud, track, marks, done, head, there, time, total, kills: [kb, kr], towers: [tb, tr], play, playing: None, speeds, speed, sights, all, camera, back,
+            root: root.clone(), stage, menu, mouse, parts, side, mini, hud, track, marks, done, head, there, time, total, kills: [kb, kr], towers: [tb, tr], play, playing: None, speeds, speed, sights, all, camera, back,
             say, note, about, feed, deals: None, deals_told, camps, numbers, rows: vec![],
             now: Words::new(document().create_element("p").expect("p").unchecked_into()),
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
+            count: Words::new(document().create_element("p").expect("p").unchecked_into()),
             next: Words::new(document().create_element("p").expect("p").unchecked_into()),
             did: Words::new(document().create_element("p").expect("p").unchecked_into()),
             card: None, whose: None, words: None, word_marks: vec![], to: None, made: (None, None, None), lane: (None, None), asks: false, kept: None, list: None, listed: vec![], tools: vec![], chosen: Chosen::default(), steps: None, goal: None, start: None, current: None, picked: None, all_switch: None, all_notes: false, over_list: false, list_size: [0; 2],
@@ -499,7 +514,7 @@ impl Panel {
     }
     /// Where something fixed lies over the picture, in pixels of the picture: small map, what was told, the followed champion, open menus.
     pub fn rooms(&self) -> Vec<Room> {
-        const FIXED: &str = ".ovr-top, .ovr-camps, .ovr-told, .ovr-say, .ovr-note, .ovr-hud, .ovr-hud-channel.on, .ovr-hud-boons .on, .ovr-hud-deals > div, .ovr-back.on, .ovr-mini, .ovr-mouse, .ovr-menu, .ovr-about";
+        const FIXED: &str = ".ovr-top, .ovr-camps, .ovr-told, .ovr-say, .ovr-note, .ovr-hud, .ovr-hud-channel.on, .ovr-hud-boons .on, .ovr-hud-deals > div, .ovr-back.on, .ovr-mini, .ovr-mouse, .ovr-menu, .ovr-about, .ovr-parts";
         let Ok(list) = self.stage.query_selector_all(FIXED) else { return vec![] };
         let o = self.stage.get_bounding_client_rect();
         let all = (0..list.length()).filter_map(|i| Some(list.item(i)?.dyn_into::<Element>().ok()?.get_bounding_client_rect()));
@@ -686,6 +701,7 @@ impl Panel {
             let card = add(&e, "div", "ovr-card");
             text(&card, "h3", "", "What to do now");
             self.now = Words::new(add(&card, "p", "ovr-now"));
+            self.count = Words::new(add(&card, "p", "ovr-count"));
             self.why = Words::new(add(&card, "p", "ovr-why"));
             self.next = Words::new(add(&card, "p", "ovr-next"));
             self.did = Words::new(add(&card, "p", "ovr-did"));
@@ -868,6 +884,7 @@ impl Panel {
             ("Alt + arrows", "move the camera; so do dragging, the wheel, the edge of the picture and the small map"),
             ("V", "vision: all, blue, red"),
             ("H", "helpers: ranges, last hits, skill shots and more"),
+            ("B", "what the times on the card of the fight are made of; so does a click on the card"),
             ("G, D", "gold and damage numbers: of the followed champion, of all, off"),
             ("Home, End", "start, end"),
         ] {
@@ -986,6 +1003,13 @@ impl Panel {
             class(card, "off", r.silent(follow, t));
             let a = r.advice(follow, t);
             self.now.set_named(a.map_or("No advice for this moment.", |a| &a.now), m);
+            let count = r.assume_words(follow, t);
+            self.count.set_named(count.as_ref().map_or("", |c| &c.0), m);
+            class(self.count.element(), "more", count.as_ref().is_some_and(|c| c.1));
+            // (whole here too: a low window cuts it off)
+            if let Some((words, _)) = &count {
+                tip(self.count.element(), &format!("say {words}. Your side against those to count on: their two in the lane, and who is near or could be here within 8 seconds, as far as your team has seen"));
+            }
             self.why.set_named(a.map_or("", |a| &a.why), m);
             self.next.set_named(&a.and_then(|a| a.next.as_ref()).map_or(String::new(), |n| format!("{} {}", clock(n.0 as f64, false), n.1)), m);
             self.did.set_named(&a.and_then(|a| a.did.as_ref()).map_or(String::new(), |d| format!("Before: {d}")), m);

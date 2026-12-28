@@ -11,12 +11,16 @@
 //!
 //! One game at a time, at low priority, and never while a game is being played: a decode that is
 //! running when one starts is stopped and done again later.
+//!
+//! When there is nothing new, games that an older decoder made (`made.rs`) are made again, the
+//! newest first. Nobody waits for them: the old file can be watched until the new one is there,
+//! and stays if that one can't be made or has less in it.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ovr_format::{Reader, Section};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -24,6 +28,8 @@ use tokio::process::{Child, Command};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+use super::decoder_update::Version;
+use super::made::{nothing_lost, List, Older};
 use crate::domain::sync_ext::LockExt;
 
 /// How often it looks whether a game has started, or is over.
@@ -42,6 +48,8 @@ pub trait DecodeHost: Send + Sync {
     /// The champion the user played, by its number.
     fn champion(&self, game_id: i64) -> Option<i64>;
     fn playing(&self) -> bool;
+    /// The program itself is being updated: older games wait for the new one.
+    fn updating(&self) -> bool;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,6 +90,15 @@ fn progress(line: &str) -> Option<(f32, String)> {
 /// Whether the viewer reads this decoded game, or why not. Its beginning tells the format; `whole`:
 /// the rest is read too.
 pub fn opens(file: &Path, whole: bool) -> Result<(), String> {
+    read(file, whole, |_| ())
+}
+
+/// Reads a whole decoded game, one section after the other.
+pub(super) fn sections(file: &Path, each: impl FnMut(&Section)) -> Result<(), String> {
+    read(file, true, each)
+}
+
+fn read(file: &Path, whole: bool, mut each: impl FnMut(&Section)) -> Result<(), String> {
     use std::io::Read;
     let piece = if whole { 1 << 20 } else { 8 << 10 };
     let mut file = std::fs::File::open(file).map_err(|e| e.to_string())?;
@@ -94,6 +111,7 @@ pub fn opens(file: &Path, whole: bool) -> Result<(), String> {
         }
         reader.push(&bytes);
         while let Some(section) = reader.next().map_err(|e| e.to_string())? {
+            each(&section);
             meta |= matches!(section, Section::Meta(_));
             if meta && !whole {
                 return Ok(());
@@ -113,10 +131,43 @@ fn swap(new: &Path, old: &Path) -> Result<(), String> {
     std::fs::rename(new, old).map_err(|e| format!("the game can't be saved: {e}"))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Why {
+    Asked,
+    New,
+    /// An older decoder made it.
+    Older,
+}
+
+/// What there is to do.
+#[derive(Debug, PartialEq)]
+enum Next {
+    Game(i64, PathBuf, Why),
+    /// Look on soon.
+    Soon,
+    Nothing,
+}
+
+/// Takes away what was left of games that were stopped in the middle.
+fn clear(games: &Path) {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let ours =
+        |name: &str| (name.strip_prefix("new-")).is_some_and(|n| n.splitn(2, '-').all(number));
+    for f in std::fs::read_dir(games).into_iter().flatten().flatten() {
+        if f.file_name().to_str().is_some_and(ours) && f.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = std::fs::remove_dir_all(f.path());
+        }
+    }
+}
+
 enum End {
     Done,
     GameStarted,
+    /// The user asked for another one.
+    GivesWay,
     Failed(String),
+    /// It is made, but can't take its place now.
+    NotSaved(String),
 }
 
 impl Decoder {
@@ -166,15 +217,30 @@ impl Decoder {
         self.wake.notify_one();
     }
 
-    fn next(&self) -> Option<(i64, PathBuf, bool)> {
+    fn next(&self, tool: &Path) -> Next {
         if let Some((id, file)) = self.jobs.lock_or_recover().asked.front().cloned() {
-            return Some((id, file, true));
+            return Next::Game(id, file, Why::Asked);
         }
-        let new = self.host.new_replays();
-        let jobs = self.jobs.lock_or_recover();
-        new.into_iter()
-            .find(|(id, _)| !jobs.failed.contains_key(id) && !self.file(*id).is_file())
-            .map(|(id, file)| (id, file, false))
+        let mut replays = self.host.new_replays();
+        {
+            let jobs = self.jobs.lock_or_recover();
+            replays.retain(|(id, _)| !jobs.failed.contains_key(id));
+        }
+        let new = replays.iter().find(|(id, _)| !self.file(*id).is_file());
+        if let Some((id, file)) = new.cloned() {
+            return Next::Game(id, file, Why::New);
+        }
+        if self.host.updating() || self.host.playing() {
+            return Next::Nothing;
+        }
+        let Some(data) = Version::data(tool) else {
+            return Next::Nothing;
+        };
+        match List::read(&self.host.games()).older(replays, data) {
+            Older::Game(id, file) => Next::Game(id, file, Why::Older),
+            Older::Look => Next::Soon,
+            Older::None => Next::Nothing,
+        }
     }
 
     /// Runs for as long as overseer does.
@@ -182,19 +248,21 @@ impl Decoder {
         loop {
             let me = self.clone();
             let look = tokio::task::spawn_blocking(move || {
-                let next = me.host.tool().zip(me.next());
-                let playing = next.is_some() && me.host.playing();
-                (next, playing)
+                let tool = me.host.tool()?;
+                let next = me.next(&tool);
+                let playing = next != Next::Nothing && me.host.playing();
+                Some((tool, next, playing))
             });
-            let (next, playing) = look.await.unwrap_or((None, false));
+            let look = look.await.ok().flatten();
+            let playing = look.as_ref().is_some_and(|l| l.2);
             self.jobs.lock_or_recover().held = playing;
-            let wait = match next {
-                None => NEW,
-                Some(_) if playing => LOOK,
-                Some((tool, (id, file, asked))) => {
-                    self.one(&tool, id, &file, asked).await;
+            let wait = match look {
+                None | Some((_, Next::Nothing, _)) => NEW,
+                Some((tool, Next::Game(id, file, why), false)) => {
+                    self.one(&tool, id, &file, why).await;
                     continue;
                 }
+                Some(_) => LOOK,
             };
             tokio::select! {
                 () = tokio::time::sleep(wait) => {}
@@ -203,39 +271,63 @@ impl Decoder {
         }
     }
 
-    async fn one(self: &Arc<Self>, tool: &Path, id: i64, file: &Path, asked: bool) {
-        self.jobs.lock_or_recover().now = Some((id, 0., "Starting".into()));
-        let end = self.decode(tool, id, file, asked).await;
+    async fn one(self: &Arc<Self>, tool: &Path, id: i64, file: &Path, why: Why) {
+        let older = why == Why::Older;
+        // (of an older one nothing is told: it can be watched meanwhile)
+        if !older {
+            self.jobs.lock_or_recover().now = Some((id, 0., "Starting".into()));
+        }
+        // (the decoder may be another one by the time it is done)
+        let data = Version::data(tool);
+        let end = self.decode(tool, id, file, why).await;
+        let tried = matches!(end, End::Done) || older && matches!(end, End::Failed(_));
+        if let Some(data) = data.filter(|_| tried) {
+            List::read(&self.host.games()).set(id, data);
+        }
         let mut jobs = self.jobs.lock_or_recover();
         jobs.now = None;
-        if matches!(end, End::GameStarted) {
-            jobs.held = true;
-            log::info!("replays: decoding game {id} waits until the game being played is over");
-            return;
+        match end {
+            End::GameStarted => {
+                jobs.held = true;
+                log::info!("replays: decoding game {id} waits until the game being played is over");
+                return;
+            }
+            End::GivesWay => return,
+            End::Done => log::info!("replays: game {id} is decoded"),
+            End::Failed(e) | End::NotSaved(e) => {
+                log::warn!("replays: game {id} could not be decoded: {e}");
+                jobs.failed.insert(id, e);
+            }
         }
-        jobs.asked.retain(|a| a.0 != id);
-        if let End::Failed(why) = end {
-            log::warn!("replays: game {id} could not be decoded: {why}");
-            jobs.failed.insert(id, why);
-        } else {
-            log::info!("replays: game {id} is decoded");
+        // (one that was asked for while it was made again is not left out)
+        if !older {
+            jobs.asked.retain(|a| a.0 != id);
         }
     }
 
-    async fn decode(self: &Arc<Self>, tool: &Path, id: i64, file: &Path, asked: bool) -> End {
-        let beside = self.host.games().join(format!("new-{id}"));
-        // (one that was stopped in the middle may have left something)
-        let _ = std::fs::remove_dir_all(&beside);
+    async fn decode(self: &Arc<Self>, tool: &Path, id: i64, file: &Path, why: Why) -> End {
+        let games = self.host.games();
+        clear(&games);
+        // (a decoder from before overseer was closed may still write: never into the same folder)
+        let begun = SystemTime::now().duration_since(UNIX_EPOCH);
+        let begun = begun.map_or(0, |t| t.as_nanos());
+        let beside = games.join(format!("new-{id}-{begun}"));
         if let Err(e) = std::fs::create_dir_all(&beside) {
             return End::Failed(format!("the game can't be saved: {e}"));
         }
-        let mut end = self.decode_to(&beside, tool, id, file, asked).await;
+        let mut end = self.decode_to(&beside, tool, id, file, why).await;
         if matches!(end, End::Done) {
             let (new, old) = (beside.join(format!("{id}.ovr")), self.file(id));
-            let swapped = tokio::task::spawn_blocking(move || swap(&new, &old)).await;
-            if let Err(why) = swapped.unwrap_or_else(|e| Err(e.to_string())) {
-                end = End::Failed(why);
-            }
+            let swapped = tokio::task::spawn_blocking(move || {
+                if let Err(e) = opens(&new, true) {
+                    return End::Failed(format!("the decoder's file can't be opened: {e}"));
+                }
+                if why == Why::Older && !nothing_lost(&old, &new) {
+                    return End::Failed("the new one has less in it".into());
+                }
+                swap(&new, &old).map_or_else(End::NotSaved, |()| End::Done)
+            });
+            end = (swapped.await).unwrap_or_else(|e| End::NotSaved(e.to_string()));
         }
         let _ = std::fs::remove_dir_all(&beside);
         end
@@ -247,7 +339,7 @@ impl Decoder {
         tool: &Path,
         id: i64,
         file: &Path,
-        asked: bool,
+        why: Why,
     ) -> End {
         let made = out.join(format!("{id}.ovr"));
         let mut command = Command::new(tool);
@@ -264,7 +356,7 @@ impl Decoder {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        quiet(&mut command, asked);
+        quiet(&mut command, why == Why::Asked);
         let mut child = match command.spawn() {
             Ok(c) => c,
             Err(e) => return End::Failed(format!("the decoder does not start: {e}")),
@@ -281,10 +373,14 @@ impl Decoder {
             tokio::select! {
                 status = child.wait() => break status,
                 () = tokio::time::sleep(LOOK) => {
+                    if why == Why::Older && !self.jobs.lock_or_recover().asked.is_empty() {
+                        stop_and_clear(&mut child, id).await;
+                        return End::GivesWay;
+                    }
                     let me = self.clone();
                     let playing = tokio::task::spawn_blocking(move || me.host.playing());
                     if playing.await.unwrap_or(false) {
-                        stop(&mut child).await;
+                        stop_and_clear(&mut child, id).await;
                         return End::GameStarted;
                     }
                 }
@@ -331,7 +427,7 @@ pub(super) fn last_line(said: &str) -> String {
 }
 
 /// No window, and behind everything else on the computer; its own programs inherit that.
-pub(super) fn quiet(command: &mut Command, asked: bool) {
+pub(crate) fn quiet(command: &mut Command, asked: bool) {
     #[cfg(windows)]
     {
         const NO_WINDOW: u32 = 0x0800_0000;
@@ -346,8 +442,26 @@ pub(super) fn quiet(command: &mut Command, asked: bool) {
     }
 }
 
+/// Stops a decoder, and takes away its folder of temporary files, which it does itself only when it
+/// comes to its end. What can't be taken away now goes when the next one starts.
+async fn stop_and_clear(child: &mut Child, id: i64) {
+    let folder = |process| std::env::temp_dir().join(format!("ovr-{id}-{process}"));
+    let folder = child.id().map(folder);
+    stop(child).await;
+    let Some(folder) = folder else { return };
+    // (Windows may hold its files for a moment longer; a link is not followed)
+    for _ in 0..5 {
+        if !std::fs::symlink_metadata(&folder).is_ok_and(|f| f.is_dir())
+            || std::fs::remove_dir_all(&folder).is_ok()
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// Stops it with the programs it has started.
-async fn stop(child: &mut Child) {
+pub(crate) async fn stop(child: &mut Child) {
     if let Some(id) = child.id() {
         #[cfg(windows)]
         let mut kill = {
@@ -439,6 +553,9 @@ mod tests {
         fn playing(&self) -> bool {
             self.playing.load(Ordering::SeqCst)
         }
+        fn updating(&self) -> bool {
+            false
+        }
     }
 
     // (paused: the looks below are not counted against a slow machine)
@@ -453,10 +570,11 @@ mod tests {
             new: vec![(3, "3".into()), (2, "2".into())],
             playing: playing.clone(),
         }));
-        assert_eq!(d.next().unwrap(), (2, PathBuf::from("2"), false));
+        let tool = dir.join("not-there");
+        assert_eq!(d.next(&tool), Next::Game(2, "2".into(), Why::New));
         d.ask(1, "1".into());
         d.ask(1, "1".into());
-        assert_eq!(d.next().unwrap().0, 1);
+        assert_eq!(d.next(&tool), Next::Game(1, "1".into(), Why::Asked));
 
         // nothing starts while a game is played
         let work = tokio::spawn(d.clone().run());
@@ -479,8 +597,134 @@ mod tests {
         }
         assert!(matches!(d.state(1), Some(Decode::Failed(_))));
         assert!(matches!(d.state(2), Some(Decode::Failed(_))));
-        assert_eq!(d.next(), None);
+        assert_eq!(d.next(&tool), Next::Nothing);
         work.abort();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// One that an older decoder made: tried once by itself, and to be watched all the while.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_older_game_is_made_again_and_the_old_file_stays_until_then() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("overseer-older-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tool, file) = (dir.join("ovr"), dir.join("1.ovr"));
+        let program = |what: &str| {
+            std::fs::write(&tool, format!("#!/bin/sh\n{what}\n")).unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let data = |n: u32| {
+            let text = format!(r#"{{"viewer":"a","training":"b","data":{n}}}"#);
+            std::fs::write(dir.join("programs.json"), text).unwrap();
+        };
+        let old = game().0;
+        std::fs::write(&file, &old).unwrap();
+        let d = Decoder::new(Box::new(Fake {
+            folder: dir.clone(),
+            new: vec![(1, "1".into())],
+            playing: Arc::default(),
+        }));
+        let older = Next::Game(1, "1".into(), Why::Older);
+        // (a decoder that doesn't say what it is makes nothing again)
+        assert_eq!(d.next(&tool), Next::Nothing);
+        data(1);
+        assert_eq!(d.next(&tool), older);
+
+        program("echo 'no patch' >&2; exit 1");
+        d.one(&tool, 1, Path::new("1"), Why::Older).await;
+        assert_eq!(std::fs::read(&file).unwrap(), old);
+        d.jobs.lock().unwrap().failed.clear(); // as after a new start
+        assert_eq!(d.next(&tool), Next::Nothing, "not over and over");
+
+        data(2);
+        assert_eq!(d.next(&tool), older);
+        let new = ovr_format::with(old.clone(), &Section::Ranks(Default::default()));
+        std::fs::write(dir.join("made"), &new).unwrap();
+        program("cp \"${0%/*}/made\" \"$4/1.ovr\"");
+        d.one(&tool, 1, Path::new("1"), Why::Older).await;
+        assert_eq!(std::fs::read(&file).unwrap(), new);
+        assert_eq!((d.next(&tool), d.state(1)), (Next::Nothing, None));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Overseer ends without a word to the decoder, which may go on for a while.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn switched_off_in_the_middle_it_goes_on_with_the_same_game() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("overseer-off-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = |name: &str, what: &str| {
+            let tool = dir.join(name);
+            std::fs::write(&tool, format!("#!/bin/sh\n{what}\n")).unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+            tool
+        };
+        let text = r#"{"viewer":"a","training":"b","data":2}"#;
+        std::fs::write(dir.join("programs.json"), text).unwrap();
+        let (file, old) = (dir.join("2.ovr"), game().0);
+        let new = ovr_format::with(old.clone(), &Section::Ranks(Default::default()));
+        std::fs::write(dir.join("made"), &new).unwrap();
+        for id in [1, 2] {
+            std::fs::write(dir.join(format!("{id}.ovr")), &old).unwrap();
+        }
+        let start = || {
+            Decoder::new(Box::new(Fake {
+                folder: dir.clone(),
+                new: vec![(2, "2".into()), (1, "1".into())],
+                playing: Arc::default(),
+            }))
+        };
+
+        let slow = program(
+            "slow",
+            "touch \"$4/begun\"; sleep 0.05; echo half >\"$4/2.ovr\"",
+        );
+        let d = start();
+        let work = tokio::spawn(async move { d.one(&slow, 2, Path::new("2"), Why::Older).await });
+        let left = || {
+            let all = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.path());
+            all.filter(|f| f.is_dir()).collect::<Vec<_>>()
+        };
+        while !left().iter().any(|d| d.join("begun").is_file()) {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        work.abort();
+        let _ = work.await;
+        assert_eq!(std::fs::read(&file).unwrap(), old);
+
+        // the next start: the one from before still writes
+        let d = start();
+        let good = program("good", "cp \"${0%/*}/made\" \"$4/2.ovr\"; sleep 0.12");
+        assert_eq!(d.next(&good), Next::Game(2, "2".into(), Why::Older));
+        std::fs::create_dir_all(dir.join("new-folder of the user")).unwrap();
+        d.one(&good, 2, Path::new("2"), Why::Older).await;
+        assert_eq!(left(), [dir.join("new-folder of the user")]);
+        assert!(d.state(2).is_none() && std::fs::read(&file).unwrap() == new);
+        assert_eq!(d.next(&good), Next::Game(1, "1".into(), Why::Older));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stopped_decoder_leaves_no_folder() {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "mkdir -p \"$0/ovr-5-$$/store\"; sleep 9"])
+            .arg(std::env::temp_dir());
+        quiet(&mut command, false);
+        let mut child = command.spawn().unwrap();
+        let of = |id: i64| std::env::temp_dir().join(format!("ovr-{id}-{}", child.id().unwrap()));
+        let (its, other) = (of(5), of(6));
+        std::fs::create_dir_all(&other).unwrap();
+        while !its.join("store").is_dir() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        stop_and_clear(&mut child, 5).await;
+        assert!(!its.exists() && other.is_dir());
+        std::fs::remove_dir_all(&other).unwrap();
     }
 }

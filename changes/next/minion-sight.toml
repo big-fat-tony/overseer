@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Last hits and the \"Mid wave missed\" note no longer use enemy minions your team did not see."
+where = "3D replay, last hits and notes"
+test = "Walk away from a wave until it is in the fog. Do its last-hit marks go away with it?"
+known = "Older games get it only if their replay is still on this PC."

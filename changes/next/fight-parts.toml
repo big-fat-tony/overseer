@@ -1,0 +1,5 @@
+kind = "new"
+text = "Click the card that says who wins the fight, or press B, to see what its times are made of: every ability, how much of it gets through, who dies when, and what always hits. Click an ability to see the fight without it, or a player to take them out."
+where = "3D replay, on the fight card in the lower left"
+test = "Pause in a fight and press B. Do the abilities and the damage make sense? Point at a line for how it comes about, then click one: does the answer change the way you expect?"
+known = "Only for the player of the replay, and only in games made with this version or made again by it. Switch the card on first: Helpers, Who wins the fight. Now and then a miss, or counting only what always hits, makes the kill come sooner. That gets mended."

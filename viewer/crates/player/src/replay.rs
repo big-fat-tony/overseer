@@ -118,6 +118,9 @@ pub struct Replay {
     pub(crate) ranks: Ranks,
     /// The gold in hand, per player.
     purses: Vec<Rows>,
+    /// How many to count on, for the marksmen.
+    pub(crate) assumed: Assumed,
+    pub(crate) lasting: Lasting,
     /// With whose eyes the page looks.
     pub(crate) eyes: Option<Team>,
     /// No words at all.
@@ -133,6 +136,12 @@ pub struct Replay {
     shown: Option<Shown>,
     helpers: Option<Helpers>,
     fights: Option<Fights>,
+    /// What they are made of.
+    pub(crate) breakdown: Option<Breakdown>,
+    pub(crate) asks: bool,
+    /// It is paused: nothing flickers, so the card says what holds at this very moment.
+    pub(crate) still: bool,
+    pub(crate) changed: crate::whatif::Changed,
     pub(crate) rest: crate::fight::Others,
     followed: crate::followed::All,
     told: Option<Told>,
@@ -172,6 +181,9 @@ impl Replay {
             Section::Shown(s) => self.shown = Some(s),
             Section::Helpers(h) => self.helpers = Some(h),
             Section::Fights(f) => self.fights = Some(f),
+            Section::Breakdown(b) => self.breakdown = Some(b),
+            // (nothing for this program: only that a fight can be asked for again)
+            Section::Inputs(_) => self.asks = true,
             Section::Followed(f) => self.followed.put(f),
             Section::Rest(x) => self.rest = x.into(),
             Section::Spoken(mut x) => {
@@ -180,6 +192,8 @@ impl Replay {
             }
             Section::Ranks(x) => self.ranks = x,
             Section::Purses(x) => self.purses = x.of.iter().map(Steps::rows).collect(),
+            Section::Assumed(x) => self.assumed = x,
+            Section::Lasting(x) => self.lasting = x,
             Section::Told(x) => self.told = Some(x),
             Section::Ranges(r) => self.ranges = Some(r.into()),
             Section::Aims(a) => self.aims = a,

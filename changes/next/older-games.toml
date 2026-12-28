@@ -1,0 +1,5 @@
+kind = "new"
+text = "When a new decoder can put more into a game, your older games are made again by themselves: the newest first, one at a time, after new games and never while you play. You can watch the old one until the new one is there."
+where = "3D replay, your own games"
+test = "Open an older game that had no smart camera or no advice for ranks. Does it have them after Overseer was open for a while?"
+known = "Only games whose replay is still on this PC. It goes by \"Decode new replays by itself\" on the Review page: with that off, nothing is made again."

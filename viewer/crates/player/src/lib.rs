@@ -1,6 +1,7 @@
 //! What is true at any moment of a replay (`Replay`), and the clock and camera of a viewer. No browser in here: everything can be tested as it is.
 pub mod aim;
 pub mod against;
+mod assume;
 mod body;
 pub mod bounce;
 pub mod calm;
@@ -16,6 +17,7 @@ mod followed;
 pub mod goal;
 pub mod kinds;
 mod known;
+mod lasting;
 pub mod matchup;
 pub mod more;
 pub mod names;
@@ -23,6 +25,7 @@ mod notes;
 pub use notes::{times, told_early};
 mod now;
 pub mod pace;
+pub mod parts;
 pub mod places;
 pub mod ranges;
 pub mod rank;
@@ -35,6 +38,7 @@ pub mod told;
 #[cfg(test)]
 mod twins;
 pub mod wave;
+pub mod whatif;
 pub mod words;
 pub use body::{recalled, ChampionBody, Swing, UnitBody};
 pub use camera::Camera;
@@ -43,5 +47,6 @@ pub use clock::{Clock, SPEEDS};
 pub use deals::{deals, fresh, Deal, Ware};
 pub use eyes::Eye;
 pub use now::{BuildingNow, ChampionNow, Score, ShotNow, UnitNow};
+pub use lasting::Lasts;
 pub use ovr_format as format;
 pub use replay::Replay;

@@ -189,8 +189,10 @@ fn setup_services(
     let decoder = Decoder::new(Box::new(AppDecodeHost {
         files: viewer_files,
         store: match_stats.store().clone(),
+        updater: decoder_updater,
     }));
     app.manage(decoder.clone());
+    app.manage(application::viewer_whatif::Newest::default());
     tauri::async_runtime::spawn(decoder.run());
 
     let youtube = YouTubeService::new(
@@ -355,6 +357,7 @@ pub fn run() {
             viewer_heads,
             viewer_before,
             viewer_mouse,
+            application::viewer_whatif::viewer_what_if,
             viewer_choose,
             viewer_decode_new,
             viewer_decoder_update,

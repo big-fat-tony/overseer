@@ -12,6 +12,8 @@ const POINTS: usize = 40;
 const STEP: f32 = 110.;
 /// So much nearer to the eye than they are: what lies on the ground, and what flies.
 const NEARER: [u8; 2] = [60, 12];
+/// The last number of `Corner::more` counts for so many of the one before.
+const COARSE: f32 = 16.;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -23,7 +25,7 @@ pub struct Corner {
     /// Layers of the pictures; bits: 1 adds, 2 solid, 4 the second erodes, 8 there is no second, 16 the picture ends at its edge, 32 the second
     /// one does; nothing.
     pub what: [u8; 4],
-    /// Of 255: how much is gone, how soft its edge is, how much nearer; nothing.
+    /// Of 255: how much is gone, how soft its edge is; how much nearer to the eye it counts, in units and in steps of [`COARSE`].
     pub more: [u8; 4],
 }
 /// Triangles that share their corners.
@@ -282,15 +284,25 @@ impl With<'_> {
             ],
         }
     }
+    /// A corner under the ground counts as near as the ground that is seen there: else the ground would cut the picture off along a straight line.
+    fn raised(&self, mut c: Corner) -> Corner {
+        let at = Vec3::from(c.at);
+        let below = self.ground.at(at.x, at.z) - at.y;
+        if below > 0. {
+            let steep = -(at - self.view.from).normalize_or_zero().y;
+            c.more[3] = (below / steep.max(0.2) / COARSE).ceil().min(255.) as u8;
+        }
+        c
+    }
     fn quad(&self, s: &Sprite, middle: Vec3, right: Vec3, up: Vec3, out: &mut Heap) {
         let paint = self.paint(s);
-        let c = |x: f32, y: f32| paint.corner(middle + right * x + up * y, Vec2::new(x + 1., 1. - y) / 2.);
+        let c = |x: f32, y: f32| self.raised(paint.corner(middle + right * x + up * y, Vec2::new(x + 1., 1. - y) / 2.));
         out.quad([c(-1., 1.), c(1., 1.), c(-1., -1.), c(1., -1.)]);
     }
     /// One that lies in its axes: the right of its picture goes along y, the top along x.
     fn sheet(&self, s: &Sprite, right: Vec3, up: Vec3, out: &mut Heap) {
         let paint = self.paint(s);
-        let c = |x: f32, y: f32| paint.corner(s.at + right * x + up * y, lying(x, y));
+        let c = |x: f32, y: f32| self.raised(paint.corner(s.at + right * x + up * y, lying(x, y)));
         out.quad([c(-1., 1.), c(1., 1.), c(-1., -1.), c(1., -1.)]);
     }
     /// The same, following the ground.
@@ -505,6 +517,19 @@ mod tests {
         assert!(drawn(dots(), &p).is_empty());
         let v = drawn(Emitter { stays: 9., ..dots() }, &p);
         assert!(v.len() == 2 * 6 && v[0].colour[3] < 255);
+    }
+    #[test]
+    fn what_reaches_under_the_ground_is_not_cut_off() {
+        let e = Emitter { form: Form::Face, size: Value::still(&[400.; 3]), ..dots() };
+        let c = drawn(e, &played(0.05, None));
+        assert!(c.iter().any(|c| c.at[1] < -10.) && c.iter().any(|c| c.at[1] > 10.));
+        let from = View::new(&crate::eye::usual([0.; 3]), (100, 100)).from;
+        for c in c {
+            let (at, near) = (Vec3::from(c.at), c.more[2] as f32 + c.more[3] as f32 * COARSE);
+            // (as near as the ground, or in front of it; nothing above it is moved)
+            assert!((at + (from - at).normalize() * near).y >= 0.);
+            assert!(at.y < 0. || c.more[3] == 0);
+        }
     }
     #[test]
     fn a_ribbon_lies_along_the_way() {

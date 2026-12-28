@@ -207,10 +207,13 @@ fn on_spell(on: On) -> Effects {
     e
 }
 fn ages(r: &Replay, timings: &Timings, e: &Effects, view: Option<Team>, t: f64) -> Vec<([f32; 3], f32)> {
+    ages_of("test_0", r, timings, e, view, t)
+}
+fn ages_of(file: &str, r: &Replay, timings: &Timings, e: &Effects, view: Option<Team>, t: f64) -> Vec<([f32; 3], f32)> {
     let index = Index::default();
     let o = Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] };
     let mut s = stage(r, t, &o);
-    effects(r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(e), me: None, others: 1. }, &mut s);
+    effects(r, t, &o, &Looks { file: &|n| (n == file).then_some(e), me: None, others: 1. }, &mut s);
     s.effects.iter().map(|p| (p.at, (p.age * 100.).round() / 100.)).collect()
 }
 #[test]
@@ -284,6 +287,42 @@ fn a_shot_does_not_tell_how_far_one_is_who_is_out_of_sight() {
     assert_eq!([went(300, None), went(600, None)], [2700., 2400.]);
     // (as if it were where it was seen last)
     assert_eq!([went(300, Some(Team::Blue)), went(600, Some(Team::Blue))], [2600., 2600.]);
+}
+/// A shot that the replay does not have, at the minion: it leaves at 1.2 s and takes a second. The minion jumps aside at 1.6 s, unseen by blue.
+fn at_whom_it_is_cast(view: Option<Team>, t: f64, change: impl Fn(&mut Segment)) -> Vec<f32> {
+    let area = Area { kind: Kind::Target, flies: true, speed: Some(400.), ..Default::default() };
+    let away = Leg { t: 1600, speed: 0, path: vec![[400, 400]], dash: true };
+    let (r, k) = changed(area, None, Some(0x4000_1000), vec![], |s| {
+        s.units[0].legs.push(away.clone());
+        change(s);
+    });
+    ages(&r, &k, &on_spell(On::Flies), view, t).iter().map(|p| p.0[2].round()).collect()
+}
+#[test]
+fn a_shot_at_somebody_does_not_follow_into_the_fog() {
+    let at = |view, t| at_whom_it_is_cast(view, t, |_| ());
+    assert_eq!([at(None, 1190.), at(None, 1400.)], [vec![], vec![80.]]);
+    // half way to where blue saw it last, and gone when it would be there
+    assert_eq!([at(Some(Team::Blue), 1700.), at(Some(Team::Blue), 2210.)], [vec![200.], vec![]]);
+    assert_eq!(at(None, 1700.), [141.], "it goes after whom it sees");
+}
+#[test]
+fn a_shot_at_somebody_needs_its_caster_in_the_picture_and_is_there_once() {
+    assert!(at_whom_it_is_cast(Some(Team::Red), 1400., |_| ()).is_empty(), "red does not see who cast it");
+    let own = Projectile { by: 0, slot: 0, t: 1200, from: [0, 0], to: [0, 400], speed: 400, end: Some(2200), spell: "S".into() };
+    assert_eq!(at_whom_it_is_cast(None, 1400., |s| s.projectiles.push(own.clone())), [80.]);
+}
+#[test]
+fn a_summoner_spell_shows_where_they_stood_who_fell_to_it() {
+    let at = |view, seen: (Ms, Ms)| {
+        let (r, k) = changed(Area::default(), None, Some(0x4000_1000), vec![], |s| {
+            s.casts[0].slot = 4;
+            (s.units[0].gone, s.units[0].seen[0]) = (Some(1000), vec![seen]);
+        });
+        ages_of(SHARED, &r, &k, &on_spell(On::Hits), view, 1100.)
+    };
+    let there = vec![([0., 100., 400.], 0.1)];
+    assert_eq!([at(None, (100, 1000)), at(Some(Team::Blue), (100, 1000)), at(Some(Team::Blue), (100, 900))], [there.clone(), there, vec![]]);
 }
 #[test]
 fn a_swing_shows_until_it_is_broken_off() {
@@ -378,6 +417,27 @@ fn a_summoner_spell_shows_on_its_target_at_once() {
     let on = vec![([0., 100., 400.], 10.)];
     // (red does not see who casts it)
     assert_eq!([there(4, None), there(4, Some(Team::Blue)), there(4, Some(Team::Red)), there(0, None)], [on.clone(), on, vec![], vec![]]);
+}
+/// A teleport lands at 2.0 s, also if the replay has its end a little earlier: who flew until then lands with a look, for who sees it; who stood there broke it off.
+#[test]
+fn a_teleport_ends_with_a_look_where_it_lands() {
+    let there = |step: i16, end, teleport, view| {
+        let (r, timings) = changed(Area::default(), None, None, vec![], |s| {
+            s.casts.clear();
+            s.champions[0].places = Places::new(&(0..=N).map(|i| [0, step * i.min(20) as i16]).collect::<Vec<_>>());
+            (s.champions[0].recall, s.champions[0].seen) = (vec![(1000, end, false, teleport)], vec![(0, 1900)]);
+        });
+        let (index, mut e) = (Index::default(), on_spell(On::Lands));
+        e.uses.truncate(1);
+        e.uses[0].what = name_hash("teleport");
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] };
+        let mut s = stage(&r, 2100., &o);
+        effects(&r, 2100., &o, &Looks { file: &|n| (n == SHARED).then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| (p.at, (p.age * 100.).round())).collect::<Vec<_>>()
+    };
+    let on = vec![([0., 0., 3000.], 10.)];
+    assert_eq!([there(150, 2000, true, None), there(150, 2000, true, Some(Team::Blue)), there(150, 2000, true, Some(Team::Red))], [on.clone(), on.clone(), vec![]]);
+    assert_eq!([there(150, 1600, true, None), there(0, 2000, true, None), there(150, 2000, false, None)], [on, vec![], vec![]]);
 }
 /// Begun at 1.0 s and held until 9.0 s.
 #[test]

@@ -814,6 +814,7 @@ version = "0.1.0"
 dependencies = [
  "ovr-format",
  "rayon",
+ "serde",
  "serde_json",
 ]
 

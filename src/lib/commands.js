@@ -44,6 +44,11 @@ export async function viewerMouse(/** @type {number} */ gameId) {
     return new Uint8Array(await invoke("viewer_mouse", { gameId }));
 }
 
+/** A fight of a decoded game once more with what was clicked in it: the answer for the viewer's `setAnswer`. */
+export function viewerWhatIf(/** @type {number} */ gameId, /** @type {number} */ at, /** @type {string[]} */ clicks) {
+    return invoke("viewer_what_if", { gameId, at, clicks });
+}
+
 /** Makes a game ready for the 3D viewer: how far it is, or what is in the way (`state`). */
 export function viewerPrepare(gameId, again = false) {
     return invoke("viewer_prepare", { gameId, again });

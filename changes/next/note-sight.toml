@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Dodge notes now go by the distance at which an enemy came into sight, and Miss Fortune's bounce no longer counts on somebody in the fog."
+where = "3D replay, notes"
+test = "Look at a note about a skill shot that came out of the fog. Does the distance fit where you first saw them?"
+known = "Shots that start away from their champion, such as from Zed's shadow, can still give away a place your team did not see. That gets mended. Older games get this only if their replay is still on this PC."

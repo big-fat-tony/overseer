@@ -116,6 +116,18 @@ fn key(k: &str, r: &Replay, t: f64, team: Option<Team>, book: &Book, notes: &Not
             let (head, side) = with_key(rest);
             Some(Told::new(head, side))
         }
+        "blow" | "ontop" | "wall" | "hits" => {
+            let (at, side, i) = (next()? as Ms, next()?, next()?);
+            let name = |p: u8| r.meta().and_then(|m| m.players.get(usize::from(p))).map_or(String::new(), |p| p.name.clone());
+            let (head, side, lines) = match what {
+                "blow" => r.blow(at, side, i, next()?)?,
+                "ontop" => ("On top on average".into(), String::new(), r.on_top(at, side, i)?),
+                _ => r.wall(at, side, i, what == "wall").map(|(p, l)| (name(p), String::new(), l))?,
+            };
+            let mut out = Told::new(head, side);
+            out.lines = lines.into_iter().map(|l| (if l.contains('\t') { "row" } else { "muted" }, l)).collect();
+            Some(out)
+        }
         "who" => champion(next()? as u8, r, t, team, book),
         "item" => {
             let (p, slot) = (next()? as u8, next()?);

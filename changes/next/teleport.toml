@@ -1,0 +1,5 @@
+kind = "new"
+text = "Where a Teleport lands, the replay now shows the blue light on the ground."
+where = "3D replay"
+test = "Watch a Teleport to its end. Is the light where the champion lands, at the right moment?"
+known = "Only the landing, not the channel. An enemy's is only there if your team sees them land."

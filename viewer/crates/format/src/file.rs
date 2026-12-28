@@ -1,7 +1,10 @@
 //! The container: a head, then sections that can be read one by one while the rest is still on its way.
 use crate::aims::Aims;
+use crate::assumed::Assumed;
 use crate::bounce::Bounces;
+use crate::breakdown::{Breakdown, Inputs};
 use crate::fight::*;
+use crate::lasting::Lasting;
 use crate::purse::Purses;
 use crate::ranks::Ranks;
 use crate::spoken::Spoken;
@@ -34,6 +37,10 @@ const SPOKEN: u8 = 15;
 const RANKS: u8 = 16;
 const AIMS: u8 = 17;
 const PURSES: u8 = 18;
+const ASSUMED: u8 = 19;
+const LASTING: u8 = 20;
+const BREAKDOWN: u8 = 21;
+const INPUTS: u8 = 22;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Section {
@@ -54,6 +61,10 @@ pub enum Section {
     Ranks(Ranks),
     Aims(Aims),
     Purses(Purses),
+    Assumed(Assumed),
+    Lasting(Lasting),
+    Breakdown(Breakdown),
+    Inputs(Inputs),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -189,6 +200,10 @@ pub fn with(mut file: Vec<u8>, s: &Section) -> Vec<u8> {
         Section::Ranks(x) => section(f, RANKS, x),
         Section::Aims(x) => section(f, AIMS, x),
         Section::Purses(x) => section(f, PURSES, x),
+        Section::Assumed(x) => section(f, ASSUMED, x),
+        Section::Lasting(x) => section(f, LASTING, x),
+        Section::Breakdown(x) => section(f, BREAKDOWN, x),
+        Section::Inputs(x) => section(f, INPUTS, x),
     }
     file
 }
@@ -253,6 +268,48 @@ pub fn with_ranks(mut file: Vec<u8>, r: &Ranks) -> Vec<u8> {
 /// `file` with the gold in everybody's hand at its end.
 pub fn with_purses(mut file: Vec<u8>, p: &Purses) -> Vec<u8> {
     section(&mut file, PURSES, p);
+    file
+}
+
+/// `file` with what its fights were calculated with at its end.
+pub fn with_inputs(mut file: Vec<u8>, i: &Inputs) -> Vec<u8> {
+    section(&mut file, INPUTS, i);
+    file
+}
+/// Only that section of a whole file, without opening the others. None: there is none.
+pub fn inputs_of(file: &[u8]) -> Result<Option<Inputs>, Error> {
+    let mut left = file.get(HEAD..).filter(|_| file.starts_with(&MAGIC)).ok_or(Error::NotAReplay)?;
+    let version = u16::from_le_bytes([file[4], file[5]]);
+    if version != VERSION {
+        return Err(Error::Version(version));
+    }
+    while !left.is_empty() {
+        let cut = || Error::Broken("it ends within a section".into());
+        let (head, then) = left.split_at_checked(SECTION_HEAD).ok_or_else(cut)?;
+        let (d, then) = then.split_at_checked(u32_at(head, 2)).ok_or_else(cut)?;
+        if head[0] == INPUTS {
+            let plain = u32_at(head, 6);
+            return if plain > MOST { Err(Error::Broken(format!("section {INPUTS} says it is {plain} bytes long"))) } else { open(INPUTS, d, plain).map(Some) };
+        }
+        left = then;
+    }
+    Ok(None)
+}
+/// `file` with what its fights are made of at its end.
+pub fn with_breakdown(mut file: Vec<u8>, b: &Breakdown) -> Vec<u8> {
+    section(&mut file, BREAKDOWN, b);
+    file
+}
+
+/// `file` with how many to count on in the bottom lane at its end.
+pub fn with_assumed(mut file: Vec<u8>, a: &Assumed) -> Vec<u8> {
+    section(&mut file, ASSUMED, a);
+    file
+}
+
+/// `file` with the effects that last at its end.
+pub fn with_lasting(mut file: Vec<u8>, l: &Lasting) -> Vec<u8> {
+    section(&mut file, LASTING, l);
     file
 }
 
@@ -325,6 +382,10 @@ impl Reader {
                 AIMS => Some(Section::Aims(open(kind, d, plain)?)),
                 RANKS => Some(Section::Ranks(open(kind, d, plain)?)),
                 PURSES => Some(Section::Purses(open(kind, d, plain)?)),
+                ASSUMED => Some(Section::Assumed(open(kind, d, plain)?)),
+                LASTING => Some(Section::Lasting(open(kind, d, plain)?)),
+                BREAKDOWN => Some(Section::Breakdown(open(kind, d, plain)?)),
+                INPUTS => Some(Section::Inputs(open(kind, d, plain)?)),
                 SOLDIERS => Some(Section::Soldiers(open(kind, d, plain)?)),
                 FIGHTS => Some(Section::Fights(open(kind, d, plain)?)),
                 BOUNCES => Some(Section::Bounces(open(kind, d, plain)?)),
@@ -501,6 +562,10 @@ mod tests {
             Section::Segment(s[0].clone()),
             Section::Segment(last),
             Section::Purses(Purses::default()),
+            Section::Assumed(Assumed::default()),
+            Section::Lasting(Lasting::default()),
+            Section::Breakdown(Breakdown::default()),
+            Section::Inputs(Inputs::default()),
             Section::Aims(Aims::default()),
         ];
         for n in 1..=whole.len() {
@@ -538,6 +603,46 @@ mod tests {
         all(&mut r, &mut got);
         assert_eq!(got[got.len() - 3..], [Section::Helpers(h.clone()), Section::Followed(other(4)), Section::Followed(other(9))]);
     }
+    /// Sections 19 and 20 as they were first written: a later program has to read the files of today. Change nothing here, add a section instead.
+    #[test]
+    fn who_to_count_on_and_what_lasts_have_sections_of_their_own() {
+        let more = vec![crate::Extra { player: 6, here: false, seen: Some(300) }, crate::Extra { player: 7, here: true, seen: None }];
+        let a = Assumed { of: vec![(3, vec![crate::Assume { t: 5, t1: 9, us: 2, them: 4, more }])] };
+        let l = Lasting { names: vec!["burns".into()], on: vec![vec![], vec![crate::Effect { t: 5, t1: 200, name: 0, by: Some(7) }]] };
+        let (m, t, _, s) = game();
+        let plain = write(&m, &t, None, None, &s);
+        let (mut r, mut got) = (Reader::default(), vec![]);
+        r.push(&with_lasting(with_assumed(plain, &a), &l));
+        all(&mut r, &mut got);
+        assert_eq!(got[got.len() - 2..], [Section::Assumed(a.clone()), Section::Lasting(l.clone())]);
+        assert_eq!(postcard::to_allocvec(&a).unwrap(), ASSUMED_BYTES);
+        assert_eq!(postcard::to_allocvec(&l).unwrap(), LASTING_BYTES);
+    }
+    const ASSUMED_BYTES: [u8; 16] = [1, 3, 1, 5, 9, 2, 4, 2, 6, 0, 1, 172, 2, 7, 1, 0];
+    const LASTING_BYTES: [u8; 16] = [1, 5, b'b', b'u', b'r', b'n', b's', 2, 0, 1, 5, 200, 1, 0, 1, 7];
+    /// Sections 21 and 22 as they were first written: change nothing here either.
+    #[test]
+    fn what_a_fight_is_made_of_has_sections_of_its_own() {
+        let blow = crate::Blow { what: "Q".into(), kind: crate::Hurt::Magic, times: 150, damage: 240, raw: 160, sure: true, back: Some(300), says: None, how: 0, notes: vec![1] };
+        let one = crate::Part { player: 3, hp: 5, hp_max: 6, shield: 1, whole: 7, armor: 40, resist: -3, lost: 2, dies: Some(42), joins: None, guards: vec![1], notes: vec![], blows: vec![blow], more: Some((25, 8, 0)) };
+        let ours = crate::Side { sure: Some((61, 8)), cut: 35, people: vec![one] };
+        let b = Breakdown { words: vec!["a".into(), "b".into()], moments: vec![crate::Parts { t: 5, sides: [ours, crate::Side::default()] }] };
+        let i = Inputs { bytes: vec![1, 0, 0, 0, 255] };
+        let (m, t, _, s) = game();
+        let plain = write(&m, &t, None, None, &s);
+        let file = with_inputs(with_breakdown(plain.clone(), &b), &i);
+        let (mut r, mut got) = (Reader::default(), vec![]);
+        r.push(&file);
+        all(&mut r, &mut got);
+        assert_eq!(got[got.len() - 2..], [Section::Breakdown(b.clone()), Section::Inputs(i.clone())]);
+        assert_eq!((inputs_of(&file), inputs_of(&plain)), (Ok(Some(i.clone())), Ok(None)));
+        assert!(inputs_of(&file[..file.len() - 1]).is_err());
+        assert_eq!(postcard::to_allocvec(&b).unwrap(), BREAKDOWN_BYTES);
+        assert_eq!(postcard::to_allocvec(&i).unwrap(), [5, 1, 0, 0, 0, 255]);
+    }
+    const BREAKDOWN_BYTES: [u8; 51] = [
+        2, 1, 97, 1, 98, 1, 5, 1, 61, 8, 35, 1, 3, 5, 6, 1, 7, 80, 5, 2, 1, 42, 0, 1, 1, 0, 1, 1, 81, 1, 150, 1, 240, 1, 160, 1, 1, 1, 172, 2, 0, 0, 1, 1, 1, 25, 8, 0, 0, 0, 0,
+    ];
     #[test]
     fn ranges_have_a_section_of_their_own() {
         let (m, t, _, s) = game();

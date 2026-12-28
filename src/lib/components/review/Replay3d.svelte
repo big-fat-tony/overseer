@@ -5,7 +5,7 @@
     import { onMount, onDestroy } from "svelte"
     import { convertFileSrc } from "@tauri-apps/api/core"
     import { open } from "@tauri-apps/plugin-dialog"
-    import { viewerState, viewerBefore, viewerMouse, viewerPrepare, viewerChoose, viewerLinkVideo, listMatchStats, listChampions, youtubeRecordings, myTier } from "$lib/commands.js"
+    import { viewerState, viewerBefore, viewerMouse, viewerWhatIf, viewerPrepare, viewerChoose, viewerLinkVideo, listMatchStats, listChampions, youtubeRecordings, myTier } from "$lib/commands.js"
     import { askAgainIn, viewerOptions, wordsFor } from "$lib/review/prepare.js"
     import { lanes } from "$lib/review/library.js"
     import { recordingFor, videoTime } from "$lib/videos/match.js"
@@ -93,6 +93,8 @@
             await made.default()
             if (gone) return
             viewer = new made.Viewer(host, viewerOptions(files, at, rank))
+            // (a fight with something changed; an older viewer never asks)
+            viewer.on("whatif", whatIf)
             await viewer.load(at(`games/${gameId}`))
             if (gone) return
             if (start > 0) viewer.seek(start)
@@ -111,6 +113,14 @@
             badFile = !!viewer
             trouble = viewer ? "This game could not be opened. Its file may be damaged." : "The 3D viewer is not part of this build."
         }
+    }
+
+    function whatIf(/** @type {{ id: number, at: number, clicks: string[] }} */ q) {
+        const to = viewer
+        viewerWhatIf(gameId, q.at, q.clicks).then(
+            (a) => !gone && viewer === to && to.setAnswer(q.id, a, null),
+            (e) => !gone && viewer === to && to.setAnswer(q.id, null, String(e))
+        )
     }
 
     /** Another try with a game that did not open. A file that is whole stays as it is. */

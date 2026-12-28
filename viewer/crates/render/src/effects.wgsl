@@ -23,7 +23,7 @@ struct Out {
 ) -> Out {
     var o: Out;
     o.clip = g.view * vec4f(at, 1.0);
-    let near = g.view * vec4f(at - g.ahead.xyz * more.z * 255.0, 1.0);
+    let near = g.view * vec4f(at - g.ahead.xyz * (more.z + more.w * 16.0) * 255.0, 1.0);
     o.clip.z = near.z / near.w * o.clip.w;
     o.uv = uv;
     o.second = second;

@@ -20,6 +20,7 @@ mod load;
 mod paint;
 mod over;
 mod panel;
+mod parts;
 mod sparks;
 mod pictures;
 mod tip;
@@ -114,6 +115,8 @@ struct App {
     load: u32,
     closed: bool,
     icons: String,
+    /// The page answers "whatif".
+    answers: bool,
     book: book::Book,
     tip: Tip,
     /// Where the pointer is on the page, and over what; None: elsewhere, or holding the map.
@@ -321,6 +324,25 @@ impl App {
                 self.panel.menu.show(&self.switches, &self.replay);
                 self.panel.menu.toggle();
             }
+            Ask::Parts => {
+                let open = !self.panel.parts.is_open() && (self.replay.has_parts(self.whose()) || self.replay.lacks_parts(self.whose()));
+                self.panel.parts.show(open);
+                self.switches.opened(open);
+            }
+            // (it stands still: the next moment forgets what was clicked)
+            Ask::Flip(c) => {
+                self.clock.pause();
+                let q = self.replay.click(self.whose(), self.clock.t() as u32, c);
+                if let Some(q) = q {
+                    let clicks: js_sys::Array = q.clicks.iter().map(|c| JsValue::from(c.words())).collect();
+                    self.out.push(("whatif", object(&[("id", q.id.into()), ("at", q.t.into()), ("clicks", clicks.into())])));
+                }
+                self.touch();
+            }
+            Ask::AsItWas => {
+                self.replay.as_it_was();
+                self.touch();
+            }
             Ask::Rank(r) => {
                 self.switches.choose_rank(r);
                 self.switches.leave_out(&mut self.replay);
@@ -332,6 +354,11 @@ impl App {
                 self.panel.menu.show(&self.switches, &self.replay);
             }
         }
+    }
+    /// Whose helpers; None: nobody's, or not for these eyes.
+    fn whose(&self) -> Option<u8> {
+        let to = self.following();
+        self.replay.helped(to).filter(|_| self.replay.kept_from(to).is_none())
     }
     /// True if the key was for the viewer.
     fn key(&mut self, e: &KeyboardEvent) -> bool {
@@ -360,6 +387,7 @@ impl App {
             "g" | "G" => Ask::Gold,
             "d" | "D" => Ask::Damage,
             "h" | "H" => Ask::Helpers,
+            "b" | "B" => Ask::Parts,
             "c" | "C" => Ask::Camera,
             "Home" => Ask::Seek(0.),
             "End" => Ask::Seek(self.clock.end()),
@@ -369,6 +397,7 @@ impl App {
                 _ => Sight::All,
             }),
             "Escape" if self.panel.menu.close() => return true,
+            "Escape" if self.panel.parts.is_open() => Ask::Parts,
             "Escape" => {
                 self.panel.close_about();
                 return false;
@@ -394,6 +423,7 @@ impl App {
 
     /// More of the file has arrived.
     fn arrived(&mut self) {
+        self.replay.set_answers(self.answers);
         self.switches.leave_out(&mut self.replay);
         if !self.filled && self.replay.meta().is_some() && self.replay.loaded() > 0 {
             self.filled = true;
@@ -449,6 +479,7 @@ impl App {
             self.dirty.set(true);
         }
         let state = (self.clock.playing(), self.clock.speed(), self.following());
+        self.replay.set_still(!state.0);
         if self.told_state != Some(state) {
             self.told_state = Some(state);
             let follow = state.2.map_or(JsValue::NULL, |p| p.into());
@@ -477,6 +508,8 @@ impl App {
             self.words = (false, now);
             self.panel.all_notes = self.switches.on(helpers::ALL_NOTES.id);
             self.panel.update(&self.replay, t as u32, self.jumped as u32, self.following(), self.sight.team(), &self.icons, &self.book);
+            self.panel.parts.update(&self.replay, self.whose(), t as u32);
+            self.switches.opened(self.panel.parts.is_open());
             self.panel.choices(self.clock.speed(), self.sight, self.following(), self.hold(), self.goes_smart(), [self.gold, self.damage]);
             self.fixed = self.panel.rooms();
             self.look();
@@ -775,6 +808,7 @@ impl Viewer {
             load: 0,
             closed: false,
             icons,
+            answers: option(&options, "whatif").is_some_and(|v| v.is_truthy()),
             book: book::Book::default(),
             tip: Tip::new(&root),
             pointer: None,
@@ -874,6 +908,14 @@ impl Viewer {
         let saved = ovr_mouse::Saved::read(file);
         self.with(|a| a.set_mouse(saved));
     }
+    /// The answer to the question `id`: what `ovr whatif GAME --at AT --click CLICK ...` prints, or null and why there is none. Too late, it changes nothing.
+    #[wasm_bindgen(js_name = setAnswer)]
+    pub fn set_answer(&self, id: u32, answer: Option<String>, why: Option<String>) {
+        self.with(|a| {
+            a.replay.answer(id, answer.as_deref().ok_or(why.as_deref().unwrap_or("This could not be worked out")));
+            a.touch()
+        });
+    }
     /// "all", "blue", "red"
     #[wasm_bindgen(js_name = setVision)]
     pub fn set_vision(&self, of: &str) {
@@ -895,7 +937,8 @@ impl Viewer {
         self.with(|a| a.clock.playing()).unwrap_or(false)
     }
     /// "time" (seconds), "event" ({time, kind, text, tool}: kills, objectives, coach moments passed while playing),
-    /// "state" ({playing, speed, follow}), "ready", "error" (words).
+    /// "state" ({playing, speed, follow}), "ready", "error" (words), "whatif" ({id, at, clicks}: a fight with something changed, to be answered with
+    /// `setAnswer`; only with the option `whatif`).
     pub fn on(&self, name: String, f: js_sys::Function) {
         self.tell.borrow_mut().push((name, f));
     }
@@ -1323,7 +1366,9 @@ impl Viewer {
             let p = place(&e, &c);
             f(&mut |app| {
                 if app.drag.take().is_some_and(|d| d.3 < 1e9) && !app.turning {
-                    if let Some(h) = app.champion_at(p[0], p[1]) {
+                    if app.switches.on_card(p) {
+                        app.do_it(Ask::Parts);
+                    } else if let Some(h) = app.champion_at(p[0], p[1]) {
                         app.do_it(Ask::Follow(h));
                     }
                 }

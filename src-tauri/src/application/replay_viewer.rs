@@ -186,7 +186,7 @@ impl ViewerFiles {
         })
     }
 
-    fn tool(&self) -> Option<PathBuf> {
+    pub(crate) fn tool(&self) -> Option<PathBuf> {
         let name = format!("tool/ovr{}", std::env::consts::EXE_SUFFIX);
         self.chosen(TOOL)
             .or_else(|| Some(self.home()?.join(name)))
@@ -214,9 +214,14 @@ impl ViewerFiles {
             .find_map(|f| replay_in(&f, id))
     }
 
+    /// Where this decoded game is, if it is here.
+    pub(crate) fn game(&self, id: u64) -> PathBuf {
+        self.games().join(format!("{id}.ovr"))
+    }
+
     fn file(&self, asked: &str) -> Option<PathBuf> {
         match wanted(asked)? {
-            Wanted::Game(id) => Some(self.games().join(format!("{id}.ovr"))),
+            Wanted::Game(id) => Some(self.game(id)),
             Wanted::Model(name) => Some(self.models()?.join(name)),
             Wanted::Map => Some(self.games().join(MAP)),
         }
@@ -724,6 +729,7 @@ fn here(
 pub struct AppDecodeHost {
     pub files: ViewerFiles,
     pub store: Arc<MatchStatsStore>,
+    pub updater: Arc<DecoderUpdater>,
 }
 
 impl DecodeHost for AppDecodeHost {
@@ -745,6 +751,9 @@ impl DecodeHost for AppDecodeHost {
     }
     fn champion(&self, game_id: i64) -> Option<i64> {
         self.store.champion(game_id).ok().flatten()
+    }
+    fn updating(&self) -> bool {
+        self.updater.working()
     }
     fn playing(&self) -> bool {
         game_running()

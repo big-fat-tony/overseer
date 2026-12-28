@@ -17,7 +17,9 @@ pub use desk::{Desk, Ground};
 use ovr_player::calm::Rank;
 use ovr_player::format::{Helpers, Ms, Team, Who};
 use ovr_player::rank::Own;
+use ovr_player::room::Room;
 use ovr_player::Replay;
+use std::cell::Cell;
 use wasm_bindgen::JsValue;
 use web_sys::{CanvasRenderingContext2d as Ctx, Element, HtmlElement};
 
@@ -63,14 +65,28 @@ const KEPT: &str = "overseer.viewer.helpers";
 const KEPT_RANK: &str = "overseer.viewer.rank";
 
 /// Which are on, and the rank chosen by hand, both kept in the browser.
-pub struct Switches(ovr_player::switches::Switches, Own);
+pub struct Switches(ovr_player::switches::Switches, Own, Card);
+/// The card of the fight on the picture.
+#[derive(Default)]
+pub struct Card {
+    /// What it is made of stands in its place.
+    opened: bool,
+    /// Where it was drawn last, if a click opens it.
+    at: Cell<Option<Room>>,
+}
 impl Switches {
     fn storage() -> Option<web_sys::Storage> {
         window().local_storage().ok()?
     }
     pub fn load() -> Switches {
         let kept = |key| Switches::storage().and_then(|s| s.get_item(key).ok()?).unwrap_or_default();
-        Switches(ovr_player::switches::Switches::parse(&kept(KEPT)), Own::kept(&kept(KEPT_RANK)))
+        Switches(ovr_player::switches::Switches::parse(&kept(KEPT)), Own::kept(&kept(KEPT_RANK)), Card::default())
+    }
+    pub fn opened(&mut self, on: bool) {
+        self.2.opened = on;
+    }
+    pub fn on_card(&self, [x, y]: [f64; 2]) -> bool {
+        self.2.at.get().is_some_and(|r| (r[0]..r[2]).contains(&x) && (r[1]..r[3]).contains(&y))
     }
     /// Leaves out the words for higher ranks, if that is on.
     pub fn leave_out(&self, r: &mut Replay) {

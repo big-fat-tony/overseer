@@ -1,0 +1,5 @@
+kind = "new"
+text = "In the bottom lane you now see how many enemies to count on right now, like \"Assume 2v3: Vi last seen 8 s ago\". It names up to two who are there, or could come, on top of their two laners."
+where = "3D replay, What to do now"
+test = "Follow a marksman in the lane phase. Would you have counted on the same players?"
+known = "Only for whoever plays the bottom lane, only during the lane phase, and only from what their team has seen. Older games get it only if their replay is still on this PC."

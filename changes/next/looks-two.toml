@@ -1,0 +1,5 @@
+kind = "new"
+text = "More abilities look like in the game: Miss Fortune's Q with its bounce, most of Caitlyn's and all of Ahri's, and some of Lux, Jax, Sett, Riven, Pantheon, Akali, Yone, Seraphine and Katarina."
+where = "3D replay"
+test = "Open a game with Miss Fortune and watch a Q that bounces. Does the second bullet fly from the first target to the next?"
+known = "Abilities that do not look right yet keep their plain shapes, such as Seraphine's Q and Smite. If the files for the looks have not arrived, all of them do."

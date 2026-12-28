@@ -16,7 +16,7 @@ pub const LIST: &[Helper] = &[Helper {
     id: CARD,
     group: "Fights",
     name: "Who wins the fight",
-    tip: "If you went in now: who kills first, and why. Each player's health, the damage they do until somebody is dead, and what they have ready. Only what your team knows",
+    tip: "If you went in now: who kills first, and why. Each player's health, the damage they do until somebody is dead, and what they have ready. Only what your team knows. A click on it, or B: what the times are made of",
     on: false,
 }];
 
@@ -74,7 +74,8 @@ fn put_named(c: &Ctx, s: &str, m: Option<&Meta>, [x, y]: [f64; 2], size: f64, co
 }
 
 pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
-    if !n.on.on(CARD) {
+    n.on.2.at.set(None);
+    if !n.on.on(CARD) || n.on.2.opened {
         return Ok(());
     }
     let (c, k) = (p.ctx, (p.desk.page[1] / 1080.).clamp(1., 1.5));
@@ -147,6 +148,12 @@ fn card(n: &Now, p: &Paper, f: &Fight, k: f64) -> Result<(), JsValue> {
     let x = room[0] + PAD * k;
     plate(p, room);
     fill(c, GOLD, [room[0], room[1], 3., room[3] - room[1]]);
+    if n.replay.has_parts(n.me) || n.replay.lacks_parts(n.me) {
+        n.on.2.at.set(Some(room));
+        c.set_text_align("right");
+        put(c, "Details (B)", x + inner, room[1] + 14. * k, 10. * k, MUTED)?;
+        c.set_text_align("left");
+    }
 
     let mut y = room[1] + 14. * k;
     put(c, title(f), x, y, 14. * k, LIGHT)?;

@@ -120,6 +120,20 @@ fn cut(s: &Section, t: Ms) -> Option<Section> {
             x.list.iter_mut().filter(|c| c.t1 > t).for_each(|c| c.t1 = t + SEGMENT_MS);
             Section::Fights(x)
         }
+        Section::Breakdown(mut b) => {
+            b.moments.retain(|m| m.t <= t);
+            Section::Breakdown(b)
+        }
+        Section::Assumed(mut x) => {
+            x.of.iter_mut().for_each(|(_, v)| spans(v, t, |a| (a.t, &mut a.t1)));
+            Section::Assumed(x)
+        }
+        Section::Lasting(mut x) => {
+            x.on.iter_mut().for_each(|v| spans(v, t, |e| (e.t, &mut e.t1)));
+            Section::Lasting(x)
+        }
+        // (bytes for another program; fog_check of the coach holds them against those of a game cut off)
+        Section::Inputs(x) => Section::Inputs(x),
         Section::Bounces(mut b) => {
             b.shots.retain(|s| s.t <= t);
             b.shots.iter_mut().filter(|s| s.then.as_ref().is_some_and(|x| x.hit > t)).for_each(|s| (s.then, s.damage) = (None, None));
@@ -310,6 +324,8 @@ fn said(r: &mut Replay, views: &[Option<Path>], wave: String, me: u8, t: Ms) -> 
                 views.iter().skip(usize::from(me) + PLAYERS).step_by(PLAYERS).map(|v| Some(v.as_ref()?.at(at).map(|x| x.round()))).collect::<Vec<_>>()
             ),
         ),
+        ("count on", format!("{:?}", r.assume_words(you, t))),
+        ("what lasts", format!("{:?}", r.lasting(None, me, t))),
         ("ultimate", format!("{:?}", r.ultimate(me, t))),
     ]
 }

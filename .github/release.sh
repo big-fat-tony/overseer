@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The files of a release, for release.yml. DIR holds exactly the files to publish; TAG and VERSION say which release.
-#   release.sh upload DIR   the new files beside the old ones, then latest.json, which points apps to them
+#   release.sh upload DIR   the installer and its signature beside the old files, then latest.json, which points apps to them; the zip, which
+#                           no app loads, takes longer and may come after it. Last the checksums: they never name what is not there, or is another file
 #   release.sh tidy DIR     removes every other file (those of the version before)
 #   release.sh check DIR    the release holds these files, whole, and latest.json fits them
 #
@@ -10,6 +11,7 @@
 # an app that asks just then finds no update until it asks again.
 set -euo pipefail
 what=$1 dir=$2 R=$GITHUB_REPOSITORY
+sums=_SHA256SUMS.txt
 limit=${UPLOAD_LIMIT:-60} # seconds for one try; the largest file takes about 15
 
 api() { timeout -k 5 30 gh api "$@"; }
@@ -20,7 +22,8 @@ ids() { awk -F'\t' -v n="$1" '$5 == n { print $1 }' "$tmp/files"; }
 sum() { echo "sha256:$(sha256sum < "$1" | cut -d' ' -f1)"; }
 # is_there NAME FILE: when last looked it was in the release, whole and with the same content
 is_there() { awk -F'\t' -v n="$1" -v d="$(sum "$2")" '$5 == n && $2 == "uploaded" && $3 == d { ok = 1 } END { exit !ok }' "$tmp/files"; }
-remove() { while read -r one; do api -X DELETE "repos/$R/releases/assets/$one" < /dev/null; done; }
+# (one that fails ends it: the next in line may only go when those before it are gone)
+remove() { while read -r one; do api -X DELETE "repos/$R/releases/assets/$one" < /dev/null || return 1; done; }
 
 # put FILE NAME: uploads it, three tries at most
 put() {
@@ -35,7 +38,7 @@ put() {
 }
 
 upload() {
-  local cur f new try one failed='' running=()
+  local cur f one zip failed='' running=()
   # A run that is repeated must not put an older nightly over a newer one, nor other files under a version that is out.
   look; cur=$(ids latest.json)
   if [ -n "$cur" ]; then
@@ -43,18 +46,29 @@ upload() {
     if [ "${cur##*.}" -gt "${VERSION##*.}" ]; then echo "::error::$cur is out already, newer than $VERSION"; return 1; fi
     if [ "$cur" = "$VERSION" ] && ! is_there latest.json "$dir/latest.json"; then echo "::error::$VERSION is out already, with other files"; return 1; fi
   fi
-  # side by side, each with notes of its own; every one has to be there before latest.json names them
+  # side by side, each with notes of its own
   for f in "$dir"/*; do
-    [ "${f##*/}" = latest.json ] && continue
-    mkdir "$tmp/${f##*/}.d"; (tmp="$tmp/${f##*/}.d"; put "$f" "${f##*/}") & running+=($!)
+    case $f in *"$sums" | */latest.json) continue ;; esac
+    (tmp=$tmp/${f##*/}.d; mkdir "$tmp"; put "$f" "${f##*/}") &
+    case $f in *.zip) zip=$! ;; *) running+=($!) ;; esac
   done
+  # every one of these has to be there before latest.json names them
   for one in "${running[@]}"; do wait "$one" || failed=1; done
+  if [ -z "$failed" ]; then point || failed=1; fi
+  wait "$zip" || failed=1
   [ -z "$failed" ] || return 1
-  look; if is_there latest.json "$dir/latest.json"; then return; fi
-  put "$dir/latest.json" latest-new.json
-  new=$(ids latest-new.json)
+  for f in "$dir"/*"$sums"; do put "$f" "${f##*/}"; done
+}
+
+# latest.json takes the place of the old one. (Called where bash does not stop at a fault by itself.)
+point() {
+  local new try
+  look || return 1; if is_there latest.json "$dir/latest.json"; then return; fi
+  put "$dir/latest.json" latest-new.json || return 1
+  new=$(ids latest-new.json); [ -n "$new" ] || return 1
+  # (before it the checksums of the last version, which name the old one)
   for try in 1 2 3 4 5; do
-    ids latest.json | { grep -vx "$new" || true; } | remove && api -X PATCH "repos/$R/releases/assets/$new" -f name=latest.json --silent || true
+    { awk -F'\t' -v s="$sums" 'index($5, s) { print $1 }' "$tmp/files"; ids latest.json | { grep -vx "$new" || true; }; } | remove && api -X PATCH "repos/$R/releases/assets/$new" -f name=latest.json --silent || true
     if look && is_there latest.json "$dir/latest.json"; then echo "latest.json is $VERSION"; return; fi
     echo "::warning::latest.json: try $try did not get through"; sleep 1
   done

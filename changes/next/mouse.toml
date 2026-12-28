@@ -1,0 +1,5 @@
+kind = "new"
+text = "Overseer can save where your mouse is while you play, for the 3D replay. It is off until you turn it on, stays on this computer, and only looks while the game is in front."
+where = "Recorder, Settings"
+test = "Turn on \"Save where your mouse is while you play\", then play a game. Did you notice anything in the game? Afterwards, does the page say that something went wrong?"
+known = "The 3D replay does not show the mouse yet. Only games you play from now on have it."

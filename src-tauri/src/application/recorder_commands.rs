@@ -1,7 +1,9 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use tauri::State;
+use tauri::{State, Wry};
+use tauri_plugin_store::Store;
 
+use crate::application::features::cursor::service::MouseService;
 use crate::application::features::recorder::config::default_folder;
 use crate::application::features::recorder::status::{RecorderState, RecorderStatus};
 use crate::application::features::youtube::service::YouTubeService;
@@ -14,6 +16,20 @@ pub fn recorder_status(status: State<Arc<RecorderStatus>>) -> RecorderState {
 #[tauri::command]
 pub fn recorder_default_folder() -> String {
     default_folder().display().to_string()
+}
+
+/// The switch for saving where the mouse is. Off unless the user turned it on.
+pub fn recorder_mouse_wanted(settings: &Store<Wry>) -> bool {
+    settings
+        .get("feature.Recorder.mouse")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+/// Why the last game's mouse was not saved, or null.
+#[tauri::command]
+pub fn recorder_mouse_trouble(mouse: State<Arc<MouseService>>) -> Option<String> {
+    mouse.trouble()
 }
 
 /// What `reveal_in_explorer` may open.

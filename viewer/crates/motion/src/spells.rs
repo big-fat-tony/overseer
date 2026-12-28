@@ -707,7 +707,20 @@ fn burst(f: &Of, c: &Cast, t: f64) -> Option<f64> {
     again.map(|n| n.t as f64).reduce(f64::min)
 }
 
+/// Yasuo's Q pressed while his E runs is a spin and no thrust, and nothing here says how large: rather nothing than the lane and the shot of the thrust.
+/// (By name only until the timings have the spin's size: "data number 2" in HELPERS.md of the looks replaces it.)
+const SPUN: [&str; 3] = ["yasuoq1wrapper", "yasuoq2wrapper", "yasuoq3wrapper"];
+pub(crate) fn spun(f: &Of, c: &Cast) -> bool {
+    let on = |d: &(Ms, Ms, bool)| !d.2 && d.0 <= c.t && c.t < d.1;
+    // (one over the border of two segments may be only in the later one)
+    let leaps = || [c.t as f64, c.t as f64 + LEAPS].iter().any(|t| f.r.champion_body(f.by, *t).is_some_and(|b| b.c.dashes.iter().any(on)));
+    SPUN.iter().any(|n| c.spell.eq_ignore_ascii_case(n)) && leaps()
+}
+
 fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut Paint) {
+    if spun(f, c) {
+        return;
+    }
     let start = c.t as f64;
     if c.stopped && t >= c.until.map_or(start + c.windup as f64, f64::from) {
         return;

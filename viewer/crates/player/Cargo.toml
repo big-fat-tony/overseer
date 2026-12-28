@@ -10,3 +10,4 @@ ovr-format = { workspace = true }
 
 [dev-dependencies]
 rayon = "1"
+serde_json = { workspace = true }

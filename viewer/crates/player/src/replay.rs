@@ -124,6 +124,8 @@ pub struct Replay {
     pub(crate) silent: Coach,
     /// Only words for this rank.
     pub(crate) rank: Option<u8>,
+    /// What went right and wrong in the player's games before this one, oldest first.
+    pub(crate) before: Vec<crate::goal::Tally>,
     /// The user's, whether or not only its words are asked for.
     pub(crate) own_rank: Option<u8>,
     /// They were asked for, but the rank is not known.

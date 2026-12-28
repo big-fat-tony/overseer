@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
-use ovr_format::{Reader, Section, Team};
+use ovr_format::{Mark, Reader, Section, Team};
 use serde::{Deserialize, Serialize};
 use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Manager, State, UriSchemeContext, UriSchemeResponder, Wry};
@@ -61,12 +61,18 @@ pub struct ViewerFiles {
     found: Arc<OnceLock<Option<PathBuf>>>,
     /// What was read of each game's head, for as long as the file stays the same.
     heads: Arc<Heads>,
+    notes: Arc<Notes>,
 }
 
 /// How big a file is and when it was written.
 type Stamp = (u64, Option<SystemTime>);
 /// By game; None: that file says nothing.
 type Heads = Mutex<HashMap<u64, (Stamp, Option<Head>)>>;
+/// The same for the coach's notes.
+type Notes = Mutex<HashMap<u64, (Stamp, Option<Counts>)>>;
+/// How many good and bad notes of each name a game has. The viewer reads this form
+/// (`viewer/crates/player/contract/before.json`).
+type Counts = Vec<(String, usize, usize)>;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -133,6 +139,7 @@ impl ViewerFiles {
             usual,
             found: Arc::default(),
             heads: Arc::default(),
+            notes: Arc::default(),
         }
     }
 
@@ -300,8 +307,74 @@ fn read_heads(folder: &Path, games: &[u64], known: &Heads) -> Vec<Head> {
         .collect()
 }
 
-/// The head of a decoded game: only the beginning of the file is read.
+/// What went right and wrong in the user's own games before this one, oldest first; nothing for a
+/// game that isn't their own. Each file is read once.
+fn before(folder: &Path, game: u64, played: impl Fn(u64) -> bool, known: &Notes) -> Vec<Counts> {
+    let mut games = decoded(folder);
+    tell_whose(folder, &mut games, &played);
+    // (without a list of whose they are, overseer's own word counts)
+    games.retain(|g| match &g.whose {
+        Some(whose) => *whose == Whose::Own,
+        None => played(g.game_id),
+    });
+    if !games.iter().any(|g| g.game_id == game) {
+        return vec![];
+    }
+    let mut known = known.lock().unwrap_or_else(|e| e.into_inner());
+    (games.iter().rev())
+        .filter(|g| g.game_id < game)
+        .filter_map(|g| {
+            let stamp = (g.bytes, g.written);
+            if let Some((_, notes)) = known.get(&g.game_id).filter(|k| k.0 == stamp) {
+                return notes.clone();
+            }
+            let notes = notes(&folder.join(format!("{}.ovr", g.game_id)));
+            known.insert(g.game_id, (stamp, notes.clone()));
+            notes
+        })
+        .collect()
+}
+
+/// The coach's notes of a decoded game by name. None: there are none, or the game was over before
+/// there was anything to say.
+fn notes(path: &Path) -> Option<Counts> {
+    let coach = first(path, |s| match s {
+        Section::Coach(c) => Some(Some(c)),
+        // (the game itself: the notes stand before it)
+        Section::Segment(_) => Some(None),
+        _ => None,
+    })??;
+    if coach.plan.is_empty() {
+        return None;
+    }
+    let mut all = std::collections::BTreeMap::<String, [usize; 2]>::new();
+    for m in coach.moments {
+        match m.mark {
+            Mark::Good => all.entry(m.name).or_default()[0] += 1,
+            Mark::Bad => all.entry(m.name).or_default()[1] += 1,
+            _ => {}
+        }
+    }
+    let all = all.into_iter();
+    Some(all.map(|(name, [good, bad])| (name, good, bad)).collect())
+}
+
+/// The head of a decoded game.
 fn head(path: &Path, game_id: u64) -> Option<Head> {
+    first(path, |s| match s {
+        Section::Meta(m) => Some(Some(Head {
+            game_id,
+            patch: m.patch,
+            seconds: m.end / 1000,
+            champions: m.players.into_iter().map(|p| p.name).collect(),
+            blue_won: m.winner.map(|t| t == Team::Blue),
+        })),
+        _ => Some(None),
+    })?
+}
+
+/// The first thing `want` takes from a decoded game: only the beginning of the file is read.
+fn first<T>(path: &Path, want: impl Fn(Section) -> Option<T>) -> Option<T> {
     use std::io::Read;
     const PIECE: u64 = 8 << 10;
     const MOST: u64 = 1 << 20;
@@ -313,18 +386,10 @@ fn head(path: &Path, game_id: u64) -> Option<Head> {
             return None;
         }
         reader.push(&piece);
-        match reader.next().ok()? {
-            Some(Section::Meta(m)) => {
-                return Some(Head {
-                    game_id,
-                    patch: m.patch,
-                    seconds: m.end / 1000,
-                    champions: m.players.into_iter().map(|p| p.name).collect(),
-                    blue_won: m.winner.map(|t| t == Team::Blue),
-                })
+        while let Some(section) = reader.next().ok()? {
+            if let Some(found) = want(section) {
+                return Some(found);
             }
-            Some(_) => return None,
-            None => {}
         }
     }
     None
@@ -403,6 +468,21 @@ pub async fn viewer_heads(app: AppHandle, games: Vec<u64>) -> Result<Vec<Head>, 
 /// Chooses the folder of the decoded games (`games`) or of the models (`models`), or the program
 /// that decodes (`decoder`). None: back to what is found; an empty one for the models: overseer's
 /// own.
+/// The coach's notes in the user's own games before this one, counted: from them the viewer finds
+/// what to work on.
+#[tauri::command]
+pub async fn viewer_before(app: AppHandle, game_id: u64) -> Result<Vec<Counts>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let files = app.state::<ViewerFiles>();
+        let store = app.state::<Arc<MatchStatsStore>>();
+        let played =
+            |id: u64| i64::try_from(id).is_ok_and(|id| store.contains(id).unwrap_or(false));
+        before(&files.games(), game_id, played, &files.notes)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn viewer_choose(
     files: State<ViewerFiles>,
@@ -807,6 +887,73 @@ mod tests {
         assert_eq!(read_heads(&dir, &[7], &known), [], "not read again");
         std::fs::write(dir.join("7.ovr"), game(&["Ashe", "Braum", "Lux"])).unwrap();
         assert_eq!(read_heads(&dir, &[7], &known)[0].champions.len(), 3);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_notes_of_the_users_own_games_before_this_one() {
+        let dir = folder("before");
+        let coached = |notes: &[(&str, Mark)], plan: usize| {
+            let moment = |&(name, mark): &(&str, Mark)| ovr_format::Moment {
+                t: 1,
+                t1: 2,
+                name: name.into(),
+                detail: String::new(),
+                ask: None,
+                mark,
+                tool: String::new(),
+            };
+            let line = ovr_format::Advice {
+                t: 0,
+                t1: 1,
+                now: String::new(),
+                why: String::new(),
+                next: None,
+                mark: Mark::None,
+                did: None,
+            };
+            let coach = ovr_format::Coach {
+                moments: notes.iter().map(moment).collect(),
+                plan: vec![line; plan],
+                draws: vec![],
+            };
+            ovr_format::write(
+                &Default::default(),
+                &Default::default(),
+                Some(&coach),
+                None,
+                &[],
+            )
+        };
+        let caught = [
+            ("Caught out", Mark::Bad),
+            ("Caught, got away", Mark::Good),
+            ("Caught out", Mark::Unsure),
+            ("Caught out", Mark::Bad),
+        ];
+        let well = [("Plan followed", Mark::Good); 3];
+        for (id, file) in [
+            (1, coached(&caught, 1)),
+            (2, coached(&caught, 1)),
+            (3, coached(&caught, 0)),
+            (4, game(&["Ashe"])),
+            (5, coached(&well, 1)),
+            (6, coached(&well, 1)),
+            (7, coached(&well, 1)),
+        ] {
+            std::fs::write(dir.join(format!("{id}.ovr")), file).unwrap();
+        }
+        // 2 is somebody else's, 3 has no plan, 4 no notes, and 7 comes after it
+        let (played, known) = (|id| id != 2, Mutex::default());
+        let told = |game| serde_json::to_value(before(&dir, game, played, &known)).unwrap();
+        let form = include_str!("../../../viewer/crates/player/contract/before.json");
+        let form: serde_json::Value = serde_json::from_str(form).unwrap();
+        assert_eq!(told(6), form, "the form the viewer reads");
+        assert_eq!(told(2), serde_json::json!([]), "not the user's game");
+        assert_eq!(told(1), serde_json::json!([]), "their first one");
+        // the list beside the games has the last word
+        std::fs::write(dir.join(WHOSE), r#"{"1":{"whose":"other","rank":null}}"#).unwrap();
+        assert_eq!(told(6).as_array().unwrap().len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

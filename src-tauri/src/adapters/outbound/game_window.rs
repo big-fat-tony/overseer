@@ -17,7 +17,7 @@ mod imp {
     use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowA, GetClientRect};
 
-    fn find() -> Option<HWND> {
+    pub fn find() -> Option<HWND> {
         let title = format!("{WINDOW_TITLE}\0");
         let class = format!("{WINDOW_CLASS}\0");
         unsafe { FindWindowA(PCSTR(class.as_ptr()), PCSTR(title.as_ptr())) }.ok()
@@ -45,6 +45,9 @@ mod imp {
         None
     }
 }
+
+#[cfg(windows)]
+pub(super) use imp::find;
 
 /// Is the game window open (minimized counts)?
 pub fn exists() -> bool {

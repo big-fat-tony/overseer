@@ -4,7 +4,7 @@
 //!
 //! Not in it: leaps, spells whose key is held, what comes with an attack, and ground that goes on hurting once it lies there.
 use crate::far;
-use crate::spells::{grounds, has_shape, line_of, rank, At, Ground, Of, BACK, NEAR};
+use crate::spells::{grounds, has_shape, line_of, rank, spun, At, Ground, Of, BACK, NEAR};
 use ovr_player::format::{Cast, Ms, Projectile, PLACE_MS, PLAYERS, SLOT_OTHER};
 use ovr_player::{dodge, Replay};
 use ovr_scene::{Area, Course, Kind, Stops, Timings};
@@ -150,6 +150,9 @@ fn threats<'a>(r: &'a Replay, timings: &'a Timings, me: u8, my: At, t: f64) -> V
 }
 /// The ground a cast is about to hit.
 fn of_cast(f: &Of, c: &Cast, t: f64) -> Vec<What> {
+    if spun(f, c) {
+        return vec![];
+    }
     let start = c.t as f64;
     let Some(s) = f.spell(&c.spell) else { return vec![] };
     let a = &s.area;
@@ -339,6 +342,21 @@ mod tests {
     fn clock(gains: Option<(f32, f32)>, change: impl Fn(&mut Segment)) -> Option<f64> {
         let (r, timings) = game([0, 0], 300, false, gains, change);
         dodge::loose(r, None, 0, 1049., &|p| crate::straight(r, timings, p)).map(|x| x.1.round())
+    }
+    #[test]
+    fn no_step_out_of_a_thrust_that_is_a_spin() {
+        // (the spell of the game with a round area to stand in)
+        let q = |dash: Option<(Ms, Ms, bool)>| {
+            let (r, timings) = game([0, 0], 300, true, None, |s| {
+                s.casts[0].spell = "YasuoQ1Wrapper".into();
+                s.champions[5].dashes.extend(dash);
+            });
+            let mut timings = timings.clone();
+            timings.characters[0].spells[1].name = "yasuoq1wrapper".into();
+            step(r, Box::leak(Box::new(timings)), 0, 1049., &|_, _| true).is_some()
+        };
+        assert_eq!([q(None), q(Some((550, 900, true))), q(Some((100, 500, false)))], [true; 3], "standing, thrown, and after a dash");
+        assert!(!q(Some((550, 900, false))), "in the middle of a dash");
     }
     #[test]
     fn the_clock_of_a_shot_knows_nothing_of_how_it_ends() {

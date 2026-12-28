@@ -291,6 +291,11 @@ impl App {
                     }
                 }
             }
+            Ask::Goal => {
+                if let Some(t) = self.panel.first_of_goal() {
+                    self.go_to([t, self.panel.until(t).unwrap_or(t)])
+                }
+            }
             Ask::Speed(s) => self.clock.set_speed(s),
             Ask::Follow(p) if self.hold() == Hold::Free && self.following() == Some(p) => self.camera3.back(),
             Ask::Follow(p) => self.follow((self.following() != Some(p)).then_some(p)),
@@ -822,6 +827,24 @@ impl Viewer {
     /// A player 0-9, or null for the whole map.
     pub fn follow(&self, player: Option<u8>) {
         self.with(|a| a.follow(player));
+    }
+    /// What went right and wrong in the player's games before the one that is loaded, for what to work on: oldest first, for each game its notes as
+    /// [name, good, bad] (`crates/player/contract/before.json`). After `load` was called; another game forgets them.
+    #[wasm_bindgen(js_name = setBefore)]
+    pub fn set_before(&self, games: js_sys::Array) {
+        let note = |n: JsValue| {
+            let n = js_sys::Array::from(&n);
+            Some((n.get(0).as_string()?, [n.get(1).as_f64()? as usize, n.get(2).as_f64()? as usize]))
+        };
+        let games = games.iter().map(|g| {
+            let notes: Vec<(String, [usize; 2])> = js_sys::Array::from(&g).iter().filter_map(note).collect();
+            ovr_player::goal::tally(notes.iter().map(|(name, n)| (name.as_str(), *n)))
+        });
+        let games = games.collect();
+        self.with(|a| {
+            a.replay.set_before(games);
+            a.touch()
+        });
     }
     /// The user's rank as the League client names it ("GOLD"), for the switch "Only advice for my rank"; what is no rank changes nothing. One
     /// chosen by hand in the menu wins over it. The option `rank` does the same from the start.

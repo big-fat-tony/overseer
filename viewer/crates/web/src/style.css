@@ -108,6 +108,8 @@
 /* scoreboard and coach */
 .ovr-side { grid-area: 1 / 2; min-height: 0; display: flex; flex-direction: column; background: var(--o-1); border-left: 1px solid var(--o-line); }
 .ovr-board { flex: none; padding: 4px 8px 8px; border-bottom: 1px solid var(--o-line); }
+.ovr-lane { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--o-line); font-size: 13px; } .ovr-lane:empty { display: none; }
+.ovr-lane p { display: flex; gap: 10px; align-items: baseline; white-space: nowrap; } .ovr-lane b { font-weight: 600; } .ovr-lane .ahead { color: var(--o-good); } .ovr-lane .behind { color: var(--o-bad); } .ovr-lane small { margin-left: auto; color: var(--o-muted); font-size: 12px; }
 .ovr-side-name { padding: 6px 4px 2px; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .ovr-of.blue { color: var(--o-blue); } .ovr-of.red { color: var(--o-red); }
 .ovr-side-name.blue { color: var(--o-blue); } .ovr-side-name.red { color: var(--o-red); }
@@ -128,6 +130,10 @@
 .ovr-coach { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ovr-none { padding: 16px; color: var(--o-muted); }
 .ovr-card { flex: none; margin: 8px; padding: 10px 12px; background: var(--o-2); border-left: 3px solid var(--o-gold); border-radius: 4px; }
+.ovr button.ovr-goal { flex: none; display: block; margin: 8px 8px 0; padding: 8px 12px; background: var(--o-2); border-left: 3px solid var(--o-gold); border-radius: 4px; } .ovr button.ovr-goal:hover, .ovr button.ovr-goal[aria-pressed="true"] { background: var(--o-3); }
+/* (the advice between them may be switched off) */
+:is(.ovr-goal, .ovr-start) + .ovr-chips, :is(.ovr-goal, .ovr-start) + .ovr-card.off + .ovr-chips { padding-top: 8px; }
+.ovr button.ovr-goal.still { cursor: default; background: var(--o-2); } .ovr-goal h3 { color: var(--o-gold); } .ovr-goal > :not(h3) { display: block; } .ovr-goal i { display: none; } .ovr-goal b { font-size: 15px; font-weight: 600; } .ovr-goal small { color: var(--o-muted); font-size: 12px; } .ovr-goal :is(em, i) { font-style: normal; font-weight: 600; color: var(--o-muted); } .ovr-goal :is(em, i).good { color: var(--o-good); } .ovr-goal :is(em, i).bad { color: var(--o-bad); }
 .ovr button.ovr-start { flex: none; display: block; margin: 8px 8px 0; padding: 8px 12px; background: var(--o-2); border-left: 3px solid var(--o-line-2); border-radius: 4px; }
 .ovr button.ovr-start:hover { background: var(--o-3); } .ovr button.ovr-start.still { cursor: default; background: var(--o-2); } .ovr-start h3 { color: var(--o-gold); } .ovr-start span, .ovr-start small { display: block; } .ovr-start small { color: var(--o-muted); font-size: 12px; }
 .ovr-did.good, .ovr-did.bad, .ovr-did.unsure { padding-left: 6px; border-left: 2px solid var(--o-good); } .ovr-did.bad { border-left-color: var(--o-bad); } .ovr-did.unsure { border-left-color: var(--o-warn); }
@@ -178,7 +184,7 @@
   .ovr-board { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); padding: 4px 8px; } .ovr-side-name, .ovr-row > :not(.ovr-face) { display: none; }
   .ovr button.ovr-row { display: block; padding: 2px 0; border: 0; border-bottom: 2px solid var(--o-blue); border-radius: 0; } .ovr button.ovr-row:nth-of-type(n + 6) { border-bottom-color: var(--o-red); } .ovr button.ovr-row.on { border-bottom-color: var(--o-gold); }
   .ovr-face { display: block; width: 26px; height: 26px; margin: 0 auto; }
-  .ovr-card, .ovr-whose.on { margin: 4px 8px; padding: 4px 10px; } .ovr-card h3, .ovr-chips, .ovr-next, .ovr-did, .ovr button.ovr-start { display: none; }
+  .ovr-card, .ovr-whose.on { margin: 4px 8px; padding: 4px 10px; } .ovr-card h3, .ovr-chips, .ovr-next, .ovr-did, .ovr-lane, .ovr button.ovr-start, .ovr button.ovr-goal { display: none; }
   .ovr-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--o-line-2) transparent; } .ovr-tools > * { flex: none; }
 }
 @media (max-height: 420px) and (max-width: 900px) { .ovr { grid-template-rows: minmax(0, 1fr) 0 auto; } .ovr-side { display: none; } }
@@ -197,10 +203,15 @@
 @container ovr-stage (max-width: 420px) or (max-height: 200px) { .ovr-hud-face, .ovr-hud-mid .ovr-key.small { display: none; } .ovr-hud { padding: 6px 8px; } }
 /* on a low window the coach needs the room: items and cooldowns are at the bottom for the one followed */
 @media (max-height: 1000px) and (min-width: 901px) { .ovr-items, .ovr-spells { display: none; } .ovr button.ovr-row { grid-template: 26px / 26px minmax(0, 1fr) 62px 34px 44px; padding: 1px 6px 1px 4px; } .ovr-face { grid-row: 1; width: 26px; height: 26px; } }
-/* (and where to start is its name only, the rest is in its tip) */
-@media (max-height: 1100px) { .ovr button.ovr-start { padding: 6px 12px; } .ovr-start span, .ovr-start small { display: none; } }
+/* (and what to work on or where to start is one line, the rest is in its tip) */
+@media (max-height: 1100px) and (min-width: 901px) { .ovr-card { margin: 5px 8px; padding: 5px 12px; } .ovr button.ovr-start { padding: 6px 12px; } .ovr-start span, .ovr-start small { display: none; }
+  .ovr button.ovr-goal { display: flex; gap: 8px; align-items: baseline; padding: 6px 12px; } .ovr-goal > :is(h3, span, small, em) { display: none; } .ovr-goal i { display: block; flex: none; font-size: 13px; } .ovr-goal b { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
 /* (lower still: the tools in one row that moves sideways) */
 @media (max-height: 800px) { .ovr-card h3 { display: none; } .ovr-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--o-line-2) transparent; } .ovr .ovr-chips button { flex: none; } }
+/* (the list of notes keeps room for more than one) */
+@media (max-height: 860px) and (min-width: 901px) { .ovr button.ovr-row { grid-template: 22px / 22px minmax(0, 1fr) 62px 34px 44px; padding: 0 6px 0 4px; } .ovr-face { width: 22px; height: 22px; } .ovr-side-name { padding: 3px 4px 1px; } }
+/* (the scoreboard has these numbers too; the list of notes needs the room more) */
+@media (max-height: 900px) { .ovr-lane { padding: 3px 12px; } .ovr-lane p + p { display: none; } } @media (max-height: 760px) { .ovr-lane { display: none; } }
 /* a picture that does not come: the champion's first letters, or an empty frame */
 .ovr .lost { position: relative; box-shadow: inset 0 0 0 1px #59636f; }
 .ovr .lost[data-short]::before { content: attr(data-short); position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; font-weight: 600; line-height: 1; font-style: normal; color: var(--o-text); }

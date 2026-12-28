@@ -18,6 +18,8 @@ const FEW: usize = 3;
 pub struct Start {
     /// Its place in STEPS.
     pub step: usize,
+    /// No step went wrong often: this is only what is new at the rank.
+    pub newest: bool,
     /// Notes of the whole game on it.
     pub good: usize,
     pub bad: usize,
@@ -37,12 +39,13 @@ impl Replay {
             // ("Plan followed" and "Plan not followed": a rough rule, and so many that they drown the rest)
             let on = || all.iter().enumerate().filter(move |(i, m)| of.get(*i).is_some_and(|s| usize::from(*s) == step) && !m.name.starts_with("Plan "));
             let n = |mark: Mark| on().filter(|(_, m)| m.mark == mark).count();
-            Start { step, good: n(Mark::Good), bad: n(Mark::Bad), first: on().filter(|(_, m)| m.mark == Mark::Bad).min_by_key(|(_, m)| m.t).map(|(i, _)| i) }
+            let (good, bad) = (n(Mark::Good), n(Mark::Bad));
+            Start { step, newest: bad < FEW || bad < good, good, bad, first: on().filter(|(_, m)| m.mark == Mark::Bad).min_by_key(|(_, m)| m.t).map(|(i, _)| i) }
         };
         if all.is_empty() {
             return None;
         }
-        Some((0..rank).map(tally).find(|s| s.bad >= FEW && s.bad >= s.good).unwrap_or_else(|| tally(rank)))
+        Some((0..rank).map(tally).find(|s| !s.newest).unwrap_or_else(|| tally(rank)))
     }
 }
 
@@ -76,11 +79,12 @@ mod tests {
         assert_eq!(step(&[[CAUGHT; 3], [(1, "Plan followed", Mark::Good); 3], [(1, "Plan followed", Mark::Good); 3]].concat(), 4), 1);
         assert_eq!(step(&[&[CAUGHT; 3][..], &[WELL; 4]].concat(), 4), 4, "more went right");
         assert_eq!(step(&[CAUGHT; 3], 0), 0, "not yet at this rank");
+        assert_eq!([2, 3].map(|n| game(&vec![CAUGHT; n], Some(1)).start_here(None).unwrap().newest), [true, false], "the newest step can go wrong often too");
     }
     #[test]
     fn it_counts_the_whole_game_and_leads_to_the_first_that_went_wrong() {
         let s = game(&[(0, "Free hit missed", Mark::Bad), WELL, CAUGHT, CAUGHT, CAUGHT], Some(2)).start_here(Some(3));
-        assert_eq!(s, Some(Start { step: 1, good: 1, bad: 3, first: Some(2) }));
+        assert_eq!(s, Some(Start { step: 1, newest: false, good: 1, bad: 3, first: Some(2) }));
     }
     #[test]
     fn only_in_ones_own_game_and_with_a_rank() {

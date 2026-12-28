@@ -5,6 +5,7 @@ pub mod domain;
 use crate::application::dev_flag::DevFlag;
 use crate::application::dodge_commands::*;
 use crate::application::features::auto_pick_ban::pick_preview::PickPreview;
+use crate::application::features::cursor::service::{folder as mouse_folder, MouseService};
 use crate::application::features::dodge_timer::service::DodgeTimerService;
 use crate::application::features::hud::service::HudService;
 use crate::application::features::lobby_reveal::service::LobbyRevealService;
@@ -27,8 +28,8 @@ use crate::application::news_commands::*;
 use crate::application::recorder_commands::*;
 use crate::application::replay_commands::*;
 use crate::application::replay_viewer::{
-    self, viewer_choose, viewer_decode_new, viewer_heads, viewer_link_video, viewer_prepare,
-    viewer_state, AppDecodeHost, ViewerFiles,
+    self, viewer_before, viewer_choose, viewer_decode_new, viewer_heads, viewer_link_video,
+    viewer_prepare, viewer_state, AppDecodeHost, ViewerFiles,
 };
 use crate::application::review_commands::*;
 use crate::application::support_pillar_commands::*;
@@ -175,6 +176,18 @@ fn setup_services(
     app.manage(replays.clone());
     league_pub.subscribe(Arc::new(ReplaySubscriber(replays.clone())));
     tauri::async_runtime::spawn(replays.run());
+
+    // Off until its switch on the Game Recorder page is on; the Recorder itself may be off.
+    let mouse = MouseService::new(
+        Box::new({
+            let store = store.clone();
+            move || recorder_mouse_wanted(&store)
+        }),
+        mouse_folder(&app.path().app_data_dir()?),
+        lcu_api.clone(),
+    );
+    app.manage(mouse.clone());
+    tauri::async_runtime::spawn(mouse.run());
 
     let viewer_files =
         ViewerFiles::new(store.clone(), app.path().app_data_dir()?.join("replays-3d"));
@@ -328,11 +341,13 @@ pub fn run() {
             set_update_channel,
             recorder_status,
             recorder_default_folder,
+            recorder_mouse_trouble,
             reveal_in_explorer,
             replay_trouble,
             replay_retry,
             viewer_state,
             viewer_heads,
+            viewer_before,
             viewer_choose,
             viewer_decode_new,
             viewer_link_video,

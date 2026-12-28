@@ -1,5 +1,6 @@
 //! Going through the coach's notes of one kind, one after the other.
-use ovr_format::Ms;
+use crate::goal::part;
+use ovr_format::{Mark, Ms};
 
 /// "Back" goes this far before the moment that just began, or it would stay at it while the replay plays.
 const JUST: f64 = 1500.;
@@ -15,10 +16,17 @@ pub struct Chosen {
     pub tool: String,
     /// The note's name; empty: all of them.
     pub kind: String,
+    /// Those of a goal instead, whatever the tool.
+    pub goal: Option<usize>,
 }
 impl Chosen {
-    pub fn shows(&self, tool: &str, name: &str) -> bool {
-        (if self.tool.is_empty() { !noisy(tool) } else { tool == self.tool }) && (self.kind.is_empty() || name == self.kind)
+    pub fn shows(&self, tool: &str, name: &str, mark: Mark) -> bool {
+        let of = match self.goal {
+            Some(g) => part(g, name, mark).is_some(),
+            None if self.tool.is_empty() => !noisy(tool),
+            None => tool == self.tool,
+        };
+        of && (self.kind.is_empty() || name == self.kind)
     }
 }
 /// Every name once with how many there are, the most first; as many: the one that comes first.
@@ -53,13 +61,19 @@ mod tests {
 
     #[test]
     fn a_kind_is_within_its_tool() {
-        let c = |tool: &str, kind: &str| Chosen { tool: tool.into(), kind: kind.into() };
-        let at = |c: Chosen| [("dodge", "hit"), ("dodge", "missed"), ("trade", "hit"), ("qbounce", "hit")].map(|(t, n)| c.shows(t, n));
+        let c = |tool: &str, kind: &str| Chosen { tool: tool.into(), kind: kind.into(), goal: None };
+        let at = |c: Chosen| [("dodge", "hit"), ("dodge", "missed"), ("trade", "hit"), ("qbounce", "hit")].map(|(t, n)| c.shows(t, n, Mark::Good));
         assert_eq!(at(c("", "")), [true, true, true, false]);
         assert_eq!(at(c("dodge", "")), [true, true, false, false]);
         assert_eq!(at(c("dodge", "hit")), [true, false, false, false]);
         assert_eq!(at(c("", "hit")), [true, false, true, false]);
         assert_eq!(at(c("qbounce", "")), [false, false, false, true]);
+    }
+    #[test]
+    fn those_of_a_goal_come_from_every_tool() {
+        let c = Chosen { goal: Some(5), ..Default::default() };
+        let at = [("review", "Caught out", Mark::Bad), ("qbounce", "Caught, got away", Mark::Good), ("review", "Caught out", Mark::Unsure), ("review", "Plan followed", Mark::Good)];
+        assert_eq!(at.map(|(t, n, m)| c.shows(t, n, m)), [true, true, false, false]);
     }
     #[test]
     fn the_most_come_first() {

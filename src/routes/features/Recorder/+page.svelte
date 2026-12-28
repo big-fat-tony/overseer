@@ -2,7 +2,7 @@
     import { onMount, onDestroy } from "svelte"
     import { open } from "@tauri-apps/plugin-dialog"
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
-    import { recorderStatus, recorderDefaultFolder, replayRetry, revealInExplorer } from "$lib/commands.js"
+    import { recorderStatus, recorderDefaultFolder, recorderMouseTrouble, replayRetry, revealInExplorer } from "$lib/commands.js"
     import { trouble } from "$lib/stores/replays.js"
     import PageHead from "$lib/components/PageHead.svelte"
     import { CircleDot, FolderOpen, Pencil, Clapperboard, TriangleAlert, RotateCw } from "@lucide/svelte"
@@ -28,6 +28,8 @@
 
     let defaultFolder = ""
     let status = null
+    /** @type {string | null} */
+    let mouseTrouble = null
     let timer
 
     $: folder = $settings.folder || defaultFolder
@@ -35,10 +37,12 @@
     $: resolution = $settings.resolution ?? "1080p"
     $: fps = $settings.fps ?? 30
     $: rankedOnly = $settings.rankedOnly ?? false
+    $: mouse = $settings.mouse ?? false
     $: downloadReplay = $settings.downloadReplay ?? true
 
     async function refresh() {
         status = await recorderStatus()
+        mouseTrouble = await recorderMouseTrouble()
     }
 
     onMount(async () => {
@@ -166,6 +170,21 @@
                                 <button class="btn btn-sm" on:click={replayRetry}><RotateCw size={14} aria-hidden="true" />Try again</button>
                             {/if}
                         </div>
+                    </div>
+                {/if}
+            </div>
+
+            <div class="field">
+                <label class="check">
+                    <input type="checkbox" class="switch" role="switch" checked={mouse}
+                           on:change={(e) => saveSetting("mouse", e.currentTarget.checked)} />
+                    <span>Save where your mouse is while you play</span>
+                </label>
+                <span class="field-help">For your own replays, kept on this computer, only while the game is in front. Works with the Recorder off too.</span>
+                {#if mouseTrouble}
+                    <div class="notice warn" role="status">
+                        <TriangleAlert size={16} aria-hidden="true" />
+                        <span>The mouse of your last game was not saved to the end: {mouseTrouble}.</span>
                     </div>
                 {/if}
             </div>

@@ -319,6 +319,23 @@ fn a_leap_hits_along_its_way_and_where_it_lands() {
     });
 }
 #[test]
+fn a_thrust_in_the_middle_of_a_leap_is_not_drawn() {
+    let thrust = Area { kind: Kind::Line, range: vec![1000.], half: vec![90.], speed: Some(1200.), ..Default::default() };
+    // his leap goes from 1200 to 1800
+    let drawn = |spell: &str, t: Ms| {
+        let n = std::cell::Cell::new((false, false));
+        leaps_and_casts(vec![of_s(&spell.to_lowercase(), thrust.clone())], vec![north(spell, 0, t, 100)], vec![], |r, o| {
+            let all: Vec<_> = [50., 300.].iter().flat_map(|later| stage(r, t as f64 + later, o).shapes).map(|d| d.shape).collect();
+            let wide = |s: &Shape| matches!(s, Shape::Band { half, .. } if *half == 90.);
+            n.set((all.iter().any(wide), all.iter().any(|s| matches!(s, Shape::Bolt { .. }))));
+        });
+        n.get()
+    };
+    assert_eq!([1300, 1799].map(|t| drawn("YasuoQ3Wrapper", t)), [(false, false); 2]);
+    assert_eq!([1800, 3000].map(|t| drawn("YasuoQ3Wrapper", t)), [(true, true); 2], "as ever when he is down again");
+    assert_eq!(drawn("S", 1300), (true, true), "another spell");
+}
+#[test]
 fn what_a_charged_spell_lets_go_is_drawn() {
     let held = Area { kind: Kind::Around, radius: vec![200.], charged: true, ..Default::default() };
     let let_go = Area { kind: Kind::Around, radius: vec![400.], ..Default::default() };

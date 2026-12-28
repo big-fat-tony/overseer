@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "When Yasuo presses Q during his E, it is a spin. The replay no longer draws the straight Q for it."
+where = "3D replay"
+test = "Watch a Yasuo who uses Q while he dashes with E. Is there no straight area and no shot any more?"
+known = "The spin itself is not drawn yet."

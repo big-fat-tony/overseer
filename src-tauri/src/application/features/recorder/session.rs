@@ -36,17 +36,17 @@ impl StopSignal {
 use super::chapters::LEAD_SECS as CHAPTER_LEAD_SECS;
 
 /// The game in progress, from the League client.
-struct CurrentGame {
+pub(crate) struct CurrentGame {
     queue_id: i64,
     ranked: bool,
     queue_name: String,
     /// None when the client does not say.
-    game_id: Option<i64>,
+    pub(crate) game_id: Option<i64>,
 }
 
 /// The queue and id of the game in progress, from the League client. None when the client
 /// cannot be asked.
-async fn current_game(lcu: &dyn LcuApiPort) -> Option<CurrentGame> {
+pub(crate) async fn current_game(lcu: &dyn LcuApiPort) -> Option<CurrentGame> {
     let session = lcu.get("/lol-gameflow/v1/session").await.ok()?;
     let game_id = session
         .pointer("/gameData/gameId")

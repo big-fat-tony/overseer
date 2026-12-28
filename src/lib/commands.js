@@ -34,6 +34,11 @@ export function viewerHeads(games) {
     return invoke("viewer_heads", { games });
 }
 
+/** The coach's notes in the user's own games before this one: per game, oldest first, [name, good, bad]. */
+export function viewerBefore(gameId) {
+    return invoke("viewer_before", { gameId });
+}
+
 /** Makes a game ready for the 3D viewer: how far it is, or what is in the way (`state`). */
 export function viewerPrepare(gameId, again = false) {
     return invoke("viewer_prepare", { gameId, again });
@@ -88,6 +93,11 @@ export function listItems() {
 
 export function recorderStatus() {
     return invoke("recorder_status");
+}
+
+/** Why the last game's mouse was not saved, or null. */
+export function recorderMouseTrouble() {
+    return invoke("recorder_mouse_trouble");
 }
 
 /** Why replays aren't being saved ({ kind, folder, retryAt }), or null. */

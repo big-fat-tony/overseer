@@ -1,0 +1,5 @@
+kind = "new"
+text = "\"Work on this\": what went wrong in 3 of your last 5 games becomes the one thing to work on, until it goes well twice in a row. The replay shows how it goes in this game, and a click leads through its moments."
+where = "3D replay, beside the game"
+test = "Open one of your newer games. The card with the gold edge names one thing: do you know it from your games? Click it. Does it lead to such moments?"
+known = "It counts only games that are decoded on this computer. In a low window the card is one line, the rest is in its tooltip."

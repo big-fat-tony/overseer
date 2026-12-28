@@ -8,7 +8,9 @@ use crate::hud::{item_picture, Hud};
 use crate::icons;
 use crate::paint::{player_team, Sight};
 use ovr_player::format::*;
+use ovr_player::goal::{Set, GOALS};
 use ovr_player::kinds::{self, noisy, Chosen};
+use ovr_player::matchup::{Matchup, Part};
 use ovr_player::room::Room;
 use ovr_player::start::{Start, STEPS};
 use ovr_player::{deals, fresh, Clock, Deal, Replay, SPEEDS};
@@ -24,6 +26,8 @@ pub enum Ask {
     /// To the start of a note of the list.
     Note(usize),
     Jump(bool),
+    /// Only the moments of the goal, from the first that went wrong.
+    Goal,
     Speed(f64),
     Follow(u8),
     ShowAll,
@@ -101,6 +105,7 @@ impl Ask {
             "seek" => Ask::Seek(rest.parse().ok()?),
             "note" => Ask::Note(rest.parse().ok()?),
             "jump" => Ask::Jump(rest == "on"),
+            "goal" => Ask::Goal,
             "speed" => Ask::Speed(rest.parse().ok()?),
             "follow" => Ask::Follow(rest.parse().ok()?),
             "all" => Ask::ShowAll,
@@ -147,6 +152,7 @@ struct Listed {
     t1: Ms,
     tool: String,
     name: String,
+    mark: Mark,
     /// For the rank that is set; the others are never shown.
     heard: bool,
     /// Its words can be read.
@@ -202,6 +208,8 @@ pub struct Panel {
     to: Option<u8>,
     /// What the words were made for: `Replay::heard`.
     made: (Option<u8>, Option<u8>, Option<&'static str>),
+    /// (what it says, where): the followed player against the one of the same lane.
+    lane: (Option<Matchup>, Option<HtmlElement>),
     /// Where to start in one's own game.
     start: Option<Start>,
     /// It asks to follow a player.
@@ -214,6 +222,8 @@ pub struct Panel {
     /// The moments shown.
     chosen: Chosen,
     steps: Option<Steps>,
+    /// What to work on, and where it stands how it goes.
+    goal: Option<Aim>,
     current: Option<usize>,
     /// The note the reader pressed.
     pub picked: Option<usize>,
@@ -225,6 +235,15 @@ pub struct Panel {
     list_size: [i32; 2],
 }
 
+/// What to work on, and how it goes in this game.
+struct Aim {
+    set: Set,
+    goes: Words,
+    /// In a few words.
+    brief: Words,
+    /// This game has notes of it.
+    here: bool,
+}
 /// Below the tools: one kind of their notes, the way from one to the next, and how far one is.
 struct Steps {
     kind: HtmlSelectElement,
@@ -313,7 +332,7 @@ fn start_here(parent: &HtmlElement, s: &Start) {
     let _ = e.set_attribute("type", "button");
     text(&e, "h3", "", &format!("Start here: {name}"));
     text(&e, "span", "", what);
-    let from = if s.bad + s.good == 0 { "The newest step for your rank".into() } else { format!("From this whole game: {} bad, {} good", s.bad, s.good) };
+    let from = if s.newest { "Nothing went wrong often in this game: the newest step for your rank".into() } else { format!("From this whole game: {} bad, {} good", s.bad, s.good) };
     text(&e, "small", "", &from);
     // (a low window has room for the name only)
     let go = if let Some(i) = s.first {
@@ -447,7 +466,7 @@ impl Panel {
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
             next: Words::new(document().create_element("p").expect("p").unchecked_into()),
             did: Words::new(document().create_element("p").expect("p").unchecked_into()),
-            card: None, whose: None, words: None, word_marks: vec![], to: None, made: (None, None, None), start: None, asks: false, kept: None, list: None, listed: vec![], tools: vec![], chosen: Chosen::default(), steps: None, current: None, picked: None, all_switch: None, all_notes: false, over_list: false, list_size: [0; 2],
+            card: None, whose: None, words: None, word_marks: vec![], to: None, made: (None, None, None), lane: (None, None), asks: false, kept: None, list: None, listed: vec![], tools: vec![], chosen: Chosen::default(), steps: None, goal: None, start: None, current: None, picked: None, all_switch: None, all_notes: false, over_list: false, list_size: [0; 2],
         }
     }
 
@@ -458,6 +477,7 @@ impl Panel {
         }
         self.clear_words();
         self.rows.clear();
+        self.lane = (None, None);
         self.chosen = Chosen::default();
         self.say.set("");
         self.camps.set("");
@@ -473,6 +493,7 @@ impl Panel {
         self.listed.clear();
         self.tools.clear();
         self.steps = None;
+        self.goal = None;
     }
     /// Where something fixed lies over the picture, in pixels of the picture: small map, what was told, the followed champion, open menus.
     pub fn rooms(&self) -> Vec<Room> {
@@ -557,6 +578,32 @@ impl Panel {
             self.rows.push(Row { row, level, kda, cs, gold, dead, items, spells });
         }
         let _ = r;
+        self.lane = (None, Some(add(&self.side, "div", "ovr-lane")));
+    }
+    /// Level, creep score and gold against the one of the same lane.
+    fn tell_lane(&mut self, m: &Meta, now: Option<Matchup>) {
+        let (was, Some(e)) = &mut self.lane else { return };
+        // (how long ago changes only by whole seconds)
+        let same = |a: &Matchup, b: &Matchup| (a.foe, a.level_and_cs(), a.gold_words(), a.age()) == (b.foe, b.level_and_cs(), b.gold_words(), b.age());
+        if was.is_some() == now.is_some() && was.iter().zip(&now).all(|(a, b)| same(a, b)) {
+            return;
+        }
+        e.set_text_content(None);
+        if let Some(x) = &now {
+            let part = |line: &HtmlElement, (words, ahead): &Part| drop(text(line, "b", ahead.map_or("", |a| if a { "ahead" } else { "behind" }), words));
+            tip(e, "say Level and creep score as your team last saw them. The gold is the real one from the replay: in the game nobody sees the enemies' gold");
+            let line = add(e, "p", "");
+            named(&line, "span", "", &format!("Against {}", m.players.get(usize::from(x.foe)).map_or("", |p| &p.name)), m);
+            x.level_and_cs().iter().for_each(|p| part(&line, p));
+            text(&line, "small", "", &x.age());
+            let gold = x.gold_words();
+            if !gold.is_empty() {
+                let line = add(e, "p", "");
+                gold.iter().for_each(|p| part(&line, p));
+                text(&line, "small", "", "not known in the game");
+            }
+        }
+        *was = now;
     }
     /// The coach's words for whoever is followed, or whose there are.
     fn coach(&mut self, r: &Replay, follow: Option<u8>) {
@@ -609,7 +656,18 @@ impl Panel {
         if let Some(words) = r.all_because(follow).or(r.no_notes(follow)) {
             text(&e, "p", "ovr-none", words);
         }
-        if let Some(s) = &self.start {
+        if let Some(s) = r.goal(follow) {
+            let g = &GOALS[s.goal];
+            let b = add(&e, "button", "ovr-goal");
+            let _ = b.set_attribute("type", "button");
+            ask(&b, "goal");
+            text(&b, "h3", "", "Work on this");
+            text(&b, "b", "", g.name);
+            text(&b, "span", "", g.cue);
+            text(&b, "small", "", &s.target());
+            // (the last is for low windows)
+            self.goal = Some(Aim { set: s, goes: Words::new(add(&b, "em", "")), brief: Words::new(add(&b, "i", "")), here: false });
+        } else if let Some(s) = &self.start {
             start_here(&e, s);
         }
         if !c.plan.is_empty() && to_come.is_none() {
@@ -673,7 +731,7 @@ impl Panel {
             if !m.detail.is_empty() {
                 named(&words, "small", "", &m.detail, &about);
             }
-            listed.push((i, Listed { e: b, t: m.t, t1: m.t1, tool: m.tool.clone(), name: m.name.clone(), heard, open: false }));
+            listed.push((i, Listed { e: b, t: m.t, t1: m.t1, tool: m.tool.clone(), name: m.name.clone(), mark: m.mark, heard, open: false }));
         }
         // (by their number, wherever they stand)
         listed.sort_by_key(|x| x.0);
@@ -684,6 +742,16 @@ impl Panel {
         }
         // (what was chosen stays, if there is any for this player)
         let was = std::mem::take(&mut self.chosen);
+        let here = self.goal.as_ref().is_some_and(|g| self.first_note(&g.set).is_some());
+        if let Some(g) = &mut self.goal {
+            g.here = here;
+            if let Ok(Some(b)) = g.goes.element().closest(".ovr-goal") {
+                class(&b, "still", !here);
+            }
+        }
+        if here && was.goal == self.goal.as_ref().map(|g| g.set.goal) {
+            return self.show_goal();
+        }
         let tool = self.tools.iter().any(|t| t.0 == was.tool);
         self.set_tool(if tool { &was.tool } else { "" });
         if tool {
@@ -691,9 +759,31 @@ impl Panel {
         }
     }
     pub fn set_tool(&mut self, tool: &str) {
-        self.chosen = Chosen { tool: tool.into(), kind: String::new() };
+        self.choose(Chosen { tool: tool.into(), ..Default::default() });
+    }
+    /// Only the moments of the goal.
+    fn show_goal(&mut self) {
+        let goal = self.goal.as_ref().map(|g| g.set.goal);
+        self.choose(Chosen { goal, ..Default::default() });
+    }
+    fn first_note(&self, s: &Set) -> Option<Ms> {
+        s.first(self.listed.iter().filter(|l| l.heard).map(|l| (l.name.as_str(), l.mark, l.t)))
+    }
+    /// The same; where the first that went wrong begins. None: this game has none, and the list stays as it is.
+    pub fn first_of_goal(&mut self) -> Option<f64> {
+        let t = self.first_note(&self.goal.as_ref()?.set)?;
+        self.show_goal();
+        Some(t.into())
+    }
+    fn choose(&mut self, chosen: Chosen) {
+        self.chosen = chosen;
         for (id, b) in &self.tools {
-            class(b, "on", id == tool);
+            class(b, "on", self.chosen.goal.is_none() && *id == self.chosen.tool);
+        }
+        if let Some(g) = &self.goal {
+            if let Ok(Some(b)) = g.goes.element().closest(".ovr-goal") {
+                let _ = b.set_attribute("aria-pressed", if self.chosen.goal.is_some() { "true" } else { "false" });
+            }
         }
         if let Some(s) = &self.steps {
             s.kind.set_text_content(None);
@@ -721,14 +811,14 @@ impl Panel {
     }
     /// The notes in the list.
     fn shown(&self) -> impl Iterator<Item = &Listed> {
-        self.listed.iter().filter(|l| l.heard && self.chosen.shows(&l.tool, &l.name))
+        self.listed.iter().filter(|l| l.heard && self.chosen.shows(&l.tool, &l.name, l.mark))
     }
     fn starts(&self) -> Vec<Ms> {
         self.shown().map(|l| l.t).collect()
     }
     fn filter(&mut self) {
         for l in &self.listed {
-            class(&l.e, "off", !l.heard || !self.chosen.shows(&l.tool, &l.name));
+            class(&l.e, "off", !l.heard || !self.chosen.shows(&l.tool, &l.name, l.mark));
         }
         if let Some(i) = self.current.take() {
             class(&self.listed[i].e, "on", false);
@@ -870,7 +960,7 @@ impl Panel {
             self.towers[k].set(&format!("{gold}, {down} {}", if down == 1 { "tower" } else { "towers" }));
         }
         // (the words of the others come last in the file)
-        if r.heard(follow) != self.made || r.start_here(follow) != self.start || r.ask_whom(follow) != self.asks || r.kept_from(follow) != self.kept {
+        if r.heard(follow) != self.made || r.goal(follow) != self.goal.as_ref().map(|g| g.set) || r.start_here(follow) != self.start || r.ask_whom(follow) != self.asks || r.kept_from(follow) != self.kept {
             self.coach(r, follow);
         }
         if let Some(e) = &self.whose {
@@ -891,6 +981,7 @@ impl Panel {
             }
         }
         self.light_up(r, t, follow);
+        self.tell_lane(m, r.matchup(follow, t));
         self.tell_events(r, m, t, icons);
         self.tell_deals(r, m, [since, t], follow, team, icons, book);
         self.camps.set(&coming(r, t));
@@ -968,10 +1059,25 @@ impl Panel {
     }
     /// The last note that is over: one that still runs would say how it ends.
     fn light_up(&mut self, r: &Replay, t: Ms, follow: Option<u8>) {
-        let on = r.note_at(follow, t, self.picked, |m| self.chosen.shows(&m.tool, &m.name)).filter(|&i| i < self.listed.len());
+        let on = r.note_at(follow, t, self.picked, |m| self.chosen.shows(&m.tool, &m.name, m.mark)).filter(|&i| i < self.listed.len());
         self.picked = self.picked.filter(|_| on == self.picked);
         if let Some(b) = &self.all_switch {
             let _ = b.set_attribute("aria-checked", if self.all_notes { "true" } else { "false" });
+        }
+        if let Some(Aim { set: s, goes, brief, here }) = &self.goal {
+            let (mark, words, few) = r.goes(follow, s, t);
+            goes.set(&words);
+            brief.set(&few);
+            for w in [goes, brief] {
+                let _ = w.element().set_attribute("class", mark_class(mark));
+            }
+            // (a low window has room for the name and the count only)
+            if let Ok(Some(b)) = goes.element().closest(".ovr-goal") {
+                let end = if words.ends_with('.') { "" } else { "." };
+                let click = if *here { " Click: only its moments, from the first that went wrong" } else { "" };
+                let g = &GOALS[s.goal];
+                tip(&b, &format!("say Work on this: {}. {} {} {words}{end}{click}", g.name, g.cue, s.target()));
+            }
         }
         if let Some(s) = &self.steps {
             let all = self.starts();

@@ -9,6 +9,7 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
+serde_json = "1"
 ovr-format = { path = "crates/format" }
 ovr-player = { path = "crates/player" }
 ovr-map = { path = "crates/map" }

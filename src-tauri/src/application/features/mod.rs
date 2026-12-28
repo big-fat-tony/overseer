@@ -1,3 +1,4 @@
+pub(crate) mod cursor;
 pub(crate) mod dodge_timer;
 pub(crate) mod hud;
 pub(crate) mod ingame_log;

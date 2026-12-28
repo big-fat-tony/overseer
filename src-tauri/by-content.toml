@@ -1,6 +1,7 @@
 # `cargo build --config by-content.toml`: cargo tells by the content of the sources what has changed, not by their dates, which are all
 # new after a checkout. So what comes compiled from the cache is only compiled again if it did change. (Files that a build script
-# reads still go by their dates.) For nightlies: caches.yml and release.yml.
+# reads still go by their dates.) For caches.yml and release.yml. A
+# stable release still compiles all crates of ours: compiled.sh sees to it.
 [unstable]
 checksum-freshness = true
 

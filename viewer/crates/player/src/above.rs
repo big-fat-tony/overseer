@@ -1,0 +1,123 @@
+//! The spells over a champion's health bar: what is ready, and how long the others still take. As the review in the game has them, with the rule of the
+//! key spells for enemies: only what the player's side saw, and only what they can know to be learned.
+use crate::more::team_of;
+use crate::{ChampionNow, Replay};
+use ovr_format::Ms;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Above {
+    /// Q W E R D F.
+    pub slot: u8,
+    /// Until it is ready; 0: it is.
+    pub left: Ms,
+    /// How much of the whole wait that is, 0-1.
+    pub part: f64,
+}
+/// In a fight there is room for the ultimate and the summoner spells alone.
+const FEW: [u8; 3] = [3, 4, 5];
+const ALL: [u8; 6] = [0, 1, 2, 3, 4, 5];
+/// More than two against two, so close to each other.
+const MANY: usize = 5;
+const CLOSE: f64 = 1500.;
+/// A fight is one for so long after, so that nothing jumps when somebody steps in and out; asked at every `STEP`.
+const STAYS: Ms = 4000;
+const STEP: Ms = 500;
+
+/// Whether `h` stands in a fight, as the side of `me` sees it: whom it does not see is not told by it. (`calm::busy` is about `me`, who may be dead.)
+fn crowded(all: &[ChampionNow], me: u8, h: u8) -> bool {
+    let Some(at) = all.iter().find(|c| c.player == h).map(|c| c.at) else { return false };
+    let there = all.iter().filter(|c| !c.dead && (c.seen_by_enemy || team_of(c.player) == team_of(me)));
+    there.filter(|c| (c.at[0] - at[0]).hypot(c.at[1] - at[1]) < CLOSE).count() >= MANY
+}
+
+impl Replay {
+    /// Who stands in a fight, or did a moment ago. By the moment alone, so that a jump shows what playing shows.
+    pub fn in_fights(&self, me: u8, t: Ms) -> [bool; 10] {
+        let last = t - t % STEP;
+        let mut out = [false; 10];
+        for at in (0..=STAYS / STEP).filter_map(|i| last.checked_sub(i * STEP)) {
+            let all = self.champions(f64::from(at));
+            (0..10).for_each(|h| out[usize::from(h)] |= crowded(&all, me, h));
+        }
+        out
+    }
+    /// Over the bar of `h` as the side of `me` knows it. `fight`: see `in_fights`. What nobody has learned yet is not in it.
+    pub fn above(&self, me: u8, h: u8, t: Ms, fight: bool) -> Vec<Above> {
+        let foe = team_of(h) != team_of(me);
+        let ready = if foe { [None; 6] } else { self.score(h, t).ready_at };
+        let one = |slot: u8| {
+            let at = if foe { self.cast_seen(h, slot, t) } else { ready[usize::from(slot)] };
+            let learned = slot > 3 || if foe { self.key_left(h, slot, t).is_some() } else { at.is_some() || self.rank(h, slot, t) != Some(0) };
+            let left = at.map_or(0, |a| a.saturating_sub(t));
+            learned.then(|| Above { slot, left, part: self.part_left(h, slot, at, left) })
+        };
+        let slots = if fight { &FEW[..] } else { &ALL[..] };
+        slots.iter().filter_map(|s| one(*s)).collect()
+    }
+    /// `at`: when it is ready, which tells the cast.
+    fn part_left(&self, h: u8, slot: u8, at: Option<Ms>, left: Ms) -> f64 {
+        let Some(at) = at.filter(|_| left > 0) else { return 0. };
+        let cast = self.tables().and_then(|x| x.players.get(usize::from(h))?.cooldowns.iter().rev().find(|c| c.1 == slot && c.2 == at));
+        cast.map_or(1., |c| (f64::from(left) / f64::from(at.saturating_sub(c.0).max(1))).min(1.))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ovr_format::*;
+
+    /// Blue's 0 and 1, red's 5 at level 6, seen for the first 5 s. Everybody used Q at 4 s, the ultimate at 9 s and Flash at 4 s.
+    /// `n` of blue's stand together with red's, the others far off.
+    fn game(n: usize) -> Replay {
+        let casts = vec![(4000, 0, 14_000), (4000, 4, 304_000), (9000, 3, 89_000)];
+        let table = PlayerTable { level: Steps::new([(0, 6)]), cooldowns: casts, ..Default::default() };
+        let mut champions = vec![Champion { places: Places::new(&[[500, 500]; 301]), ..Default::default() }; 10];
+        champions[5].seen = vec![(0, 5000)];
+        champions[n..5].iter_mut().for_each(|c| c.places = Places::new(&[[9000, 9000]; 301]));
+        let meta = Meta { end: 30_000, players: vec![Player::default(); 10], ..Default::default() };
+        let ranks = vec![vec![(0, 0, 1), (0, 3, 1)]; 10];
+        let f = write(
+            &meta,
+            &Tables { players: vec![table; 10], ..Default::default() },
+            None,
+            Some(&Shown { ranks, ..Default::default() }),
+            &[Segment { champions, ..Default::default() }],
+        );
+        let mut r = Replay::default();
+        r.push(&f).unwrap();
+        r
+    }
+    fn says(r: &Replay, h: u8) -> Vec<(u8, Ms)> {
+        r.above(0, h, 10_000, false).iter().map(|a| (a.slot, a.left)).collect()
+    }
+    #[test]
+    fn a_friend_is_known_well() {
+        // (W and E are not learned)
+        assert_eq!(says(&game(5), 1), [(0, 4000), (3, 79_000), (4, 294_000), (5, 0)]);
+    }
+    #[test]
+    fn of_an_enemy_only_what_was_seen() {
+        let r = game(5);
+        let all = says(&r, 5);
+        assert_eq!(all, [(0, 4000), (1, 0), (2, 0), (3, 0), (4, 294_000), (5, 0)], "nobody saw the ultimate");
+        let board = r.score_for(Some(Team::Blue), 5, 10_000).ready_at;
+        assert!(all.iter().all(|a| a.1 == board[usize::from(a.0)].map_or(0, |x| x - 10_000)), "as the scoreboard");
+    }
+    #[test]
+    fn a_fight_has_room_for_few() {
+        assert_eq!(game(5).above(0, 5, 10_000, true).iter().map(|a| a.slot).collect::<Vec<_>>(), [3, 4, 5]);
+        assert!(game(5).in_fights(0, 10_000)[1]);
+        assert!(!game(2).in_fights(0, 20_000)[1], "red's five are there too, but out of sight: that must not show");
+    }
+    /// Red's 5 is seen until 5 s and makes it five with four of blue's.
+    #[test]
+    fn a_fight_stays_one_for_a_while() {
+        assert_eq!([4900, 8000, 9900].map(|t| game(4).in_fights(0, t)[0]), [true, true, false]);
+    }
+    #[test]
+    fn how_much_is_left() {
+        let part: Vec<_> = game(5).above(0, 1, 10_000, false).iter().map(|a| (a.part * 100.).round()).collect();
+        assert_eq!(part, [40., 99., 98., 0.]);
+    }
+}

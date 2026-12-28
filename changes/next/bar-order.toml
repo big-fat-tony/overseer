@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "What harms you now really comes first in the row above your bar, also while you have Red, Blue or Baron. In small windows you now see the line for your experience too."
+where = "3D replay, above and on the bar at the bottom, when you follow yourself"
+test = "Go to a fight while you have the Red buff. Does the row start with what the enemy did to you?"
+known = "In very small windows the line runs along the lower edge of the bar, because the picture and the level are not shown there."

@@ -117,7 +117,7 @@ pub struct Replay {
     pub(crate) spoken: Spoken,
     pub(crate) ranks: Ranks,
     /// The gold in hand, per player.
-    purses: Vec<Rows>,
+    pub(crate) purses: Vec<Rows>,
     /// How many to count on, for the marksmen.
     pub(crate) assumed: Assumed,
     pub(crate) lasting: Lasting,
@@ -135,7 +135,7 @@ pub struct Replay {
     pub(crate) own_rank: Option<u8>,
     /// They were asked for, but the rank is not known.
     pub(crate) rank_unknown: bool,
-    shown: Option<Shown>,
+    pub(crate) shown: Option<Shown>,
     helpers: Option<Helpers>,
     fights: Option<Fights>,
     /// What they are made of.

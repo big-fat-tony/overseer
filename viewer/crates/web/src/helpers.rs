@@ -1,5 +1,6 @@
 //! Helpers drawn over the game, as the replay watcher has them: ranges, last hits, skill shots and more. Each has its own switch in one menu, kept
 //! between games. What they show is worked out from the game (`ovr_player`), or was before (`format::Helpers`). One file for each kind.
+pub mod above;
 mod bounce;
 pub mod desk;
 mod dodge;
@@ -10,16 +11,22 @@ mod more;
 pub mod mouse;
 mod ranges;
 mod told;
+pub mod under;
 mod wave;
 
 use crate::dom::*;
 pub use desk::{Desk, Ground};
 use ovr_player::calm::Rank;
-use ovr_player::format::{Helpers, Ms, Team, Who};
+use ovr_player::laners::{of_another, Came};
+use ovr_player::plan::long_enough;
+use ovr_player::format::{Helpers, Ms, Team, Who, PLACE_MS};
 use ovr_player::rank::Own;
 use ovr_player::room::Room;
 use ovr_player::Replay;
+use under::Label;
 use std::cell::Cell;
+use std::collections::HashMap;
+use std::hash::Hash;
 use wasm_bindgen::JsValue;
 use web_sys::{CanvasRenderingContext2d as Ctx, Element, HtmlElement};
 
@@ -47,7 +54,7 @@ pub const SLOWLY: f64 = 0.5;
 const COACH: [Helper; 2] = [Helper { id: SLOW, group: "Coach", name: "Play moments slowly", tip: "A moment you go to in the coach's list plays at half speed. When it is over your own speed is back; a speed you choose meanwhile stays", on: false }, Helper { id: FOR_RANK, group: "Coach", name: "Only advice for my rank", tip: "One new thing a rank, on top of those before: the coach leaves out what comes later. Choose your rank below, or go by the one Overseer knows", on: false }];
 /// All of them in the order of the menu.
 fn all() -> impl Iterator<Item = &'static Helper> {
-    [ranges::LIST, farm::LIST, wave::LIST, dodge::LIST, fight::LIST, told::LIST, more::LIST, bounce::LIST, looks::LIST, mouse::LIST, &VIEW, &COACH].into_iter().flatten()
+    [ranges::LIST, farm::LIST, wave::LIST, dodge::LIST, fight::LIST, above::LIST, told::LIST, more::LIST, bounce::LIST, looks::LIST, mouse::LIST, &VIEW, under::LIST, &COACH].into_iter().flatten()
 }
 /// It stands over the coach's list, not in the menu.
 pub const ALL_NOTES: Helper = Helper {
@@ -146,28 +153,82 @@ pub struct Land<'a> {
     pub open: &'a dyn Fn([f64; 2], [f64; 2]) -> bool,
     pub lit: &'a dyn Fn(ovr_player::format::Team, f64, [f64; 2]) -> bool,
 }
-/// Worked out ten times a second, not for every picture.
+/// Worked out ten times a second, not for every picture: the last few.
 #[derive(Default)]
-pub struct Steps(Option<(StepKey, Option<Option<[f64; 2]>>)>);
-/// Whose, the sample, how much of the file was there, and of which patch the spells.
-type StepKey = (u8, Ms, Ms, String);
+pub struct Steps {
+    key: StepKey,
+    ways: HashMap<Ms, Option<Option<[f64; 2]>>>,
+    /// See `Replay::may_say`.
+    may: HashMap<(u8, Ms), bool>,
+    /// Does somebody's headline stand there?
+    shown: HashMap<(u8, Ms), bool>,
+    /// See `Replay::came`.
+    came: HashMap<(u8, Ms), Option<Came>>,
+}
+/// Whose, how much of the file was there, and of which patch the spells.
+type StepKey = (u8, Ms, String);
+/// So many are kept: what the words ask for is up to two seconds before and after, for four or five champions.
+const SAMPLES: usize = 512;
+fn kept<K: Eq + Hash, T: Clone>(all: &mut HashMap<K, T>, key: K, make: impl FnOnce() -> T) -> T {
+    if all.len() >= SAMPLES && !all.contains_key(&key) {
+        all.clear();
+    }
+    all.entry(key).or_insert_with(make).clone()
+}
 impl Steps {
-    pub fn at(
-        &mut self,
-        r: &Replay,
-        timings: &ovr_scene::Timings,
-        me: Option<u8>,
-        on: &Switches,
-        t: f64,
-        land: Land,
-    ) -> Option<([f64; 2], Option<[f64; 2]>)> {
-        let me = me.filter(|_| on.on(dodge::STEP))?;
-        let key = (me, t.max(0.) as Ms / ovr_player::format::PLACE_MS, r.loaded(), timings.patch.clone());
-        if self.0.as_ref().is_none_or(|x| x.0 != key) {
-            self.0 = Some((key, ovr_motion::way(r, timings, me, t, land.open, &|t, at| (land.lit)(ovr_player::more::team_of(me), t, at)).map(|s| s.map(|s| s.to))));
+    fn about(&mut self, r: &Replay, timings: &ovr_scene::Timings, me: u8) {
+        if (self.key.0, self.key.1, &self.key.2) != (me, r.loaded(), &timings.patch) {
+            *self = Steps { key: (me, r.loaded(), timings.patch.clone()), ..Default::default() };
         }
-        let to = self.0.as_ref()?.1?;
+    }
+    fn way(&mut self, r: &Replay, timings: &ovr_scene::Timings, me: u8, t: Ms, land: &Land) -> Option<Option<[f64; 2]>> {
+        kept(&mut self.ways, t, || ovr_motion::way(r, timings, me, t.into(), land.open, &|t, at| (land.lit)(ovr_player::more::team_of(me), t, at)).map(|s| s.map(|s| s.to)))
+    }
+    pub fn at(&mut self, r: &Replay, timings: &ovr_scene::Timings, me: Option<u8>, on: &Switches, t: f64, land: &Land) -> Option<([f64; 2], Option<[f64; 2]>)> {
+        let me = me.filter(|_| on.on(dodge::STEP))?;
+        self.about(r, timings, me);
+        let to = self.way(r, timings, me, t.max(0.) as Ms / PLACE_MS * PLACE_MS, land)?;
         Some((r.champions(t).iter().find(|c| c.player == me)?.at, to))
+    }
+    /// What stands under the champions, only by the moment. One's own has one line, whichever of the two switches is on, and none while a spell comes at them:
+    /// then where to step is the one thing to do. `me`: whose side knows it.
+    pub fn labels(&mut self, r: &Replay, timings: &ovr_scene::Timings, me: Option<u8>, on: &Switches, t: f64, land: &Land) -> Vec<Label> {
+        let (plan, lane, step) = (on.on(under::PLAN), on.on(under::LANERS), on.on(dodge::STEP));
+        let Some(me) = me.filter(|_| plan || lane) else { return vec![] };
+        self.about(r, timings, me);
+        let team = ovr_player::more::team_of(me);
+        let tenth = t.max(0.) as Ms / PLACE_MS;
+        let mut who: Vec<u8> = r.laners().filter(|p| lane && *p != me).collect();
+        who.sort_by_key(|p| ovr_player::more::team_of(*p) != team);
+        if plan || r.laners().any(|p| p == me) {
+            who.insert(0, me);
+        }
+        let mut out = vec![];
+        for p in who {
+            let mut free = |s: &mut Steps, t: Ms| {
+                let may = kept(&mut s.may, (p, t), || r.may_say(p, t) && r.may_tell(Some(team), p, t));
+                may && !(step && p == me && s.way(r, timings, me, t, land).is_some())
+            };
+            let Some(says) = r.headline(p, tenth * PLACE_MS, &mut |t| free(self, t)).filter(|s| p == me || Replay::wants(s)) else { continue };
+            let came = |s: &mut Steps, t: Ms| kept(&mut s.came, (p, t), || r.came(Some(team), p, t));
+            let how = came(self, tenth * PLACE_MS).filter(|_| lane).filter(|how| {
+                long_enough(tenth, &mut |i| {
+                    let t = i * PLACE_MS;
+                    came(self, t).as_ref() == Some(how) && self.stands(r, p, t, p == me, &mut free)
+                })
+            });
+            let (name, says) = if p == me { (String::new(), says.into()) } else { (r.name(p).into(), of_another(says)) };
+            out.push(Label { player: p, name, ours: ovr_player::more::team_of(p) == team, says, came: how });
+        }
+        out
+    }
+    /// Does a headline of `p` stand there at `t`?
+    fn stands(&mut self, r: &Replay, p: u8, t: Ms, own: bool, free: &mut dyn FnMut(&mut Steps, Ms) -> bool) -> bool {
+        if let Some(was) = self.shown.get(&(p, t)) {
+            return *was;
+        }
+        let is = r.headline(p, t, &mut |t| free(self, t)).is_some_and(|s| own || Replay::wants(s));
+        kept(&mut self.shown, (p, t), || is)
     }
 }
 impl Now<'_> {

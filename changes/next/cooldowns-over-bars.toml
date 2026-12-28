@@ -1,0 +1,5 @@
+kind = "new"
+text = "See everybody's cooldowns above their health bar: the four abilities and both summoner spells, ready or with the seconds left. In a fight of five or more, only the ultimate and the summoner spells show, so that it stays readable."
+where = "3D replay, Helpers, Fights, \"Cooldowns over health bars\" (off at first)"
+test = "Turn it on, follow a player and watch a lane and then a team fight. Can you read it, and does it cover anything you need?"
+known = "For enemies you only see what your side saw them use, so a spell can look ready when it is not. The player you follow has none above the head: theirs are in the bar at the bottom."

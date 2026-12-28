@@ -81,7 +81,7 @@ impl Game {
         a
     }
     /// `r`: the game as it is, for the parts that are as they were.
-    fn open(&self, r: &Replay, tables: &Tables, purses: &Purses, parts: &[Cow<Segment>], aims: &Aims) -> Replay {
+    fn open(&self, r: &Replay, tables: &Tables, purses: &Purses, parts: &[Cow<Segment>], aims: &Aims, more: &[Section]) -> Replay {
         let mut new = Replay::default();
         new.take(Section::Meta(self.meta.clone()));
         new.take(Section::Tables(tables.clone()));
@@ -93,7 +93,7 @@ impl Game {
             }
         }
         new.take(Section::Purses(purses.clone()));
-        self.more.iter().for_each(|s| new.take(s.clone()));
+        more.iter().for_each(|s| new.take(s.clone()));
         if !aims.of.is_empty() {
             new.take(Section::Aims(aims.clone()));
         }
@@ -263,6 +263,59 @@ fn starts(r: &Replay, timings: &Timings, team: Team, t: Ms, parts: &mut [Cow<Seg
     n
 }
 
+/// Whose an effect on somebody of `team` is, if they were out of sight as it began: not known. Gives on whom each of these is, and since when.
+fn givers(r: &Replay, team: Team, more: &mut [Section]) -> Vec<(u8, Ms)> {
+    let mut found = vec![];
+    let mut ask = |on: u8, from: Ms, by: &mut Option<Who>| {
+        if !foe(team, on.into()) && by.is_some_and(|w| !r.visible_to(Some(team), w, from.into())) {
+            *by = None;
+            found.push((on, from));
+        }
+    };
+    for s in more {
+        match s {
+            Section::Own(o) => o.on.iter_mut().for_each(|e| ask(o.player, e.t, &mut e.by)),
+            Section::Lasting(l) => (0..).zip(&mut l.on).for_each(|(h, v)| v.iter_mut().for_each(|e| ask(h, e.t, &mut e.by))),
+            _ => {}
+        }
+    }
+    found
+}
+/// At the beginning of each effect whose giver was out of sight: does the bar say whose it is? With that team's eyes, and with everything in sight.
+fn unnamed(g: &Game, r: &Replay, name: &str, all: &mut Sum) {
+    for team in [Team::Blue, Team::Red] {
+        let mut more = g.more.clone();
+        let found = givers(r, team, &mut more);
+        let whole: Vec<_> = g.parts.iter().map(Cow::Borrowed).collect();
+        let then = g.open(r, &g.tables, &g.purses, &whole, &g.aims, &more);
+        for (h, t) in found {
+            let says = |r: &Replay| [Some(team), None].map(|eyes| format!("{:?} {:?}", r.own(eyes, h, t), r.on_bar(eyes, h, t))).join("\n");
+            all.put("whose an effect is", "givers", &says(r), &says(&then), || format!("{team:?}, player {h} at {t} in {name}"));
+        }
+    }
+}
+/// The bar of a player of the other team says something else for all of the game.
+fn their_bar(team: Team, more: &mut [Section]) -> usize {
+    let mut n = 0;
+    for s in more {
+        if let Section::Own(o) = s {
+            if foe(team, o.player.into()) {
+                n += 1;
+                o.kinds.iter_mut().for_each(|k| (k.name, k.good) = (format!("{} of another", k.name), !k.good));
+                o.on.iter_mut().for_each(|e| e.said = vec![Said { t: e.t, until: Some(e.t1 + 7000), count: 9 }]);
+                o.xp = Steps::new(o.xp.rows().into_iter().map(|x| (x.0, x.1 + 77)));
+            }
+        }
+    }
+    n
+}
+/// Whose bar is in the file, and whose may be there: only that of the player it is about.
+fn whose(g: &Game) -> [String; 2] {
+    let there: Vec<u8> = g.more.iter().filter_map(|s| if let Section::Own(o) = s { Some(o.player) } else { None }).collect();
+    let may: Vec<u8> = g.meta.pov.into_iter().filter(|_| !there.is_empty()).collect();
+    [format!("{may:?}"), format!("{there:?}")]
+}
+
 /// What the page has of a moment with this team's eyes. "all: ...": the same without them, where the page asks for everything by intention.
 fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, String)> {
     let at = f64::from(t);
@@ -350,6 +403,7 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
         ("ultimate", each(&|me| format!("{:?}", r.ultimate(me, t)))),
         ("last hits", each(&|me| format!("{:?}", r.takes(me, at)))),
         ("where to step", each(&|me| format!("{:?}", ovr_motion::step(r, timings, me, at, &|_, _| true, &lit)))),
+        ("own bar", (0..PLAYERS as u8).map(|h| format!("{:?} {:?}", r.own(eyes, h, t), r.on_bar(eyes, h, t))).collect::<Vec<_>>().join("\n")),
         ("clock of a shot", each(&|me| format!("{:?}", ovr_player::dodge::loose(r, r.made(me), me, at, &straight, &lit).map(|x| x.1)))),
     ]
 }
@@ -429,18 +483,24 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
         let t = (60_000 + (end - 60_000) / moments as Ms * i) / PLACE_MS * PLACE_MS + 37;
         let parts = g.around(t);
         let until: Vec<Cow<Segment>> = g.parts.iter().filter(|p| p.t0 <= t).map(Cow::Borrowed).collect();
-        let mut whole = g.open(r, &g.tables, &g.purses, &parts, &g.aims);
+        let mut whole = g.open(r, &g.tables, &g.purses, &parts, &g.aims, &g.more);
         for team in [Team::Blue, Team::Red] {
             let others = g.other_aims(team);
             whole.look_with(Some(team));
             let truth = said(&whole, timings, team, t);
-            for kind in ["champions", "units", "camps", "cameras", "starts"] {
+            for kind in ["champions", "units", "camps", "cameras", "starts", "their bar"] {
                 let camera = kind == "cameras";
                 if camera && i % 4 != 0 {
                     continue;
                 }
                 let (mut tables, mut purses, mut other) = (g.tables.clone(), g.purses.clone(), if camera { until.clone() } else { parts.clone() });
-                let n = if camera || kind == "champions" { champions(team, t, &mut tables, &mut other) } else if kind == "starts" { starts(&whole, timings, team, t, &mut other) } else { units(team, t, kind == "camps", &mut other) };
+                let mut more = Cow::Borrowed(&g.more);
+                let n = match kind {
+                    "champions" | "cameras" => champions(team, t, &mut tables, &mut other),
+                    "starts" => starts(&whole, timings, team, t, &mut other),
+                    "their bar" => their_bar(team, more.to_mut()),
+                    _ => units(team, t, kind == "camps", &mut other),
+                };
                 if camera || kind == "champions" {
                     let theirs = purses.of.iter_mut().enumerate().filter(|(h, _)| foe(team, *h));
                     theirs.for_each(|(_, p)| *p = Steps::new(p.rows().into_iter().map(|r| (r.0, r.1 + 700))));
@@ -448,11 +508,11 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
                 if n == 0 {
                     continue;
                 }
-                let mut new = g.open(r, &tables, &purses, &other, &others);
+                let mut new = g.open(r, &tables, &purses, &other, &others, &more);
                 new.look_with(Some(team));
                 let views;
                 let (truth, new) = if camera {
-                    views = cameras(&g.open(r, &g.tables, &g.purses, &until, &g.aims), team, t);
+                    views = cameras(&g.open(r, &g.tables, &g.purses, &until, &g.aims, &g.more), team, t);
                     (&views, cameras(&new, team, t))
                 } else {
                     (&truth, said(&new, timings, team, t))
@@ -465,6 +525,9 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
         sum
     };
     let mut all = Sum::default();
+    let [may, there] = whose(&g);
+    all.put("whose bar is in the file", "file", &may, &there, || name.into());
+    unnamed(&g, r, name, &mut all);
     (0..moments as Ms).into_par_iter().map(moment).collect::<Vec<_>>().into_iter().for_each(|s| all.add(s));
     all
 }

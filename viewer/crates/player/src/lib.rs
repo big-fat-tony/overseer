@@ -1,5 +1,6 @@
 //! What is true at any moment of a replay (`Replay`), and the clock and camera of a viewer. No browser in here: everything can be tested as it is.
 pub mod aim;
+pub mod above;
 pub mod against;
 mod assume;
 pub mod bar;
@@ -19,6 +20,7 @@ pub mod goal;
 pub mod jumps;
 pub mod kinds;
 mod known;
+pub mod laners;
 mod lasting;
 pub mod matchup;
 pub mod more;
@@ -30,6 +32,7 @@ mod now;
 pub mod pace;
 pub mod parts;
 pub mod places;
+pub mod plan;
 pub mod ranges;
 pub mod rank;
 pub use rank::rank_of;
@@ -40,6 +43,7 @@ pub mod switches;
 pub mod told;
 #[cfg(test)]
 mod twins;
+pub mod under;
 pub mod wave;
 pub mod whatif;
 pub mod words;

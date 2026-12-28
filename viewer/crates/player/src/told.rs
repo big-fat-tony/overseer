@@ -43,7 +43,7 @@ impl Replay {
     pub fn ultimate(&self, me: u8, t: Ms) -> Option<&Ultimate> {
         self.said()?.ultimates.iter().rev().find(|u| u.by == me && u.t <= t && t < u.t + ULTIMATE)
     }
-    fn name(&self, p: u8) -> &str {
+    pub fn name(&self, p: u8) -> &str {
         self.meta().and_then(|m| m.players.get(usize::from(p))).map_or("this player", |p| &p.name)
     }
     /// Why the free hits have nothing for `me` at any time.

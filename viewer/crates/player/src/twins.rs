@@ -97,6 +97,7 @@ fn page(r: &Replay, t: Ms) -> Vec<(&'static str, String)> {
         ("panel", format!("{:?}", (0..10).map(|h| r.score_for(blue, h, t)).collect::<Vec<_>>())),
         ("lost", format!("{:?}", r.all_lost(me, t))),
         ("keys", format!("{:?}", foes(me).map(|p| r.keys(p, t)).collect::<Vec<_>>())),
+        ("above", format!("{:?}", foes(me).map(|p| r.above(me, p, t, r.in_fights(me, t)[usize::from(p)])).collect::<Vec<_>>())),
         ("camps", format!("{:?}", r.camp_counts(me, t))),
         ("small map", format!("{small:?} {:?}", r.gone_for(blue, t).collect::<Vec<_>>())),
         ("heads", format!("{:?} {:?}", r.levels(&all, at, 1500, there), (0..10).map(gold).collect::<Vec<_>>())),
@@ -198,7 +199,9 @@ mod later {
     }
     #[test]
     fn a_cast() {
-        later(20_500, "keys", |w| w.tables.players[5].cooldowns.push((20_100, 0, 29_000)));
+        for what in ["keys", "above"] {
+            later(20_500, what, |w| w.tables.players[5].cooldowns.push((20_100, 0, 29_000)));
+        }
     }
     #[test]
     fn level_items_minions_and_gold() {
@@ -277,7 +280,9 @@ mod unseen {
     }
     #[test]
     fn what_he_casts() {
-        unseen("keys", |w| w.tables.players[6].cooldowns.push((THEN, 0, 29_000)));
+        for what in ["keys", "above"] {
+            unseen(what, |w| w.tables.players[6].cooldowns.push((THEN, 0, 29_000)));
+        }
     }
     #[test]
     fn his_way_home() {

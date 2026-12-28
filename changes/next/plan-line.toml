@@ -1,0 +1,5 @@
+kind = "new"
+text = "See what to do now right under your champion, without looking over to the side panel. Health bars lie over it, other helpers make room, and it is gone in big fights."
+where = "3D replay, Helpers, Coach: What to do now, at your champion. Off until you switch it on"
+test = "Switch it on and watch a few minutes of your lane. Does it help, or is it in the way?"
+known = "Only the headline. Why, and what comes next, stay in the side panel. What would be there for less than a second is left out."

@@ -1,0 +1,5 @@
+kind = "better"
+text = "The five lanes side by side now show everybody's items and the gold they can spend, and in the bottom lane the gold of two against two."
+where = "3D replay, click the line \"Against ...\" below the scoreboard"
+test = "Open it before a fight. Do you see at once who has the better items? Switch to one team's eyes: enemies are then dark, as your team last saw them, with how long ago."
+known = "Level, kills and creep score are not repeated here, the scoreboard right above has them. In high windows it has the items too. Where there is little room the lanes lie over the advice until you close them."

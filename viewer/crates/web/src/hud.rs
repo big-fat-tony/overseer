@@ -11,12 +11,6 @@ use std::cell::RefCell;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlElement;
 
-const BOONS: [(Boon, &str, &str, &str); 4] = [
-    (Boon::Red, "red", "Red buff", "Red"),
-    (Boon::Blue, "blue", "Blue buff", "Blue"),
-    (Boon::Baron, "baron", "Hand of Baron", "Baron"),
-    (Boon::Elder, "elder", "Elder Dragon's buff", "Elder"),
-];
 struct Key {
     e: HtmlElement,
     face: Picture,
@@ -41,7 +35,6 @@ pub struct Hud {
     channel: HtmlElement,
     channel_done: HtmlElement,
     channel_words: Words,
-    boons: Vec<Words>,
     /// (the effects that last there now, where)
     lasting: (RefCell<Vec<(OnBar, Words)>>, HtmlElement),
     /// "+3": those there is no room for.
@@ -75,14 +68,6 @@ impl Bar {
         });
     }
 }
-/// "Conqueror x7"
-fn counted(x: &OnBar) -> String {
-    if x.count > 1 {
-        format!("{} x{}", x.words, x.count)
-    } else {
-        x.words.clone()
-    }
-}
 /// "Bought 2"
 fn deal_words(d: &Deal) -> String {
     let what = if d.sold { "Sold" } else { "Bought" };
@@ -100,21 +85,13 @@ impl Hud {
         let root = add(stage, "div", "ovr-hud");
         let face_e = add(&root, "div", "ovr-hud-face");
         let (level, dead) = (Words::new(add(&face_e, "b", "")), Words::new(add(&face_e, "i", "")));
-        let line = add(&face_e, "div", "ovr-hud-xp");
+        let line = add(&root, "div", "ovr-hud-xp");
         let xp = (line.clone(), add(&line, "u", ""));
         let mid = add(&root, "div", "ovr-hud-mid");
         let channel = add(&mid, "div", "ovr-hud-channel");
         let channel_done = add(&channel, "i", "");
         let channel_words = Words::new(add(&channel, "b", ""));
         let on = add(&mid, "div", "ovr-hud-boons");
-        let boons = BOONS
-            .iter()
-            .map(|b| {
-                let e = add(&on, "span", b.1);
-                tip(&e, &format!("say {}, and how long it lasts", b.2));
-                Words::new(e)
-            })
-            .collect();
         let more = Words::new(add(&on, "span", "more"));
         let lasting = (RefCell::default(), on);
         let row = add(&mid, "div", "ovr-hud-keys");
@@ -133,7 +110,7 @@ impl Hud {
         let kda = Words::new(add(&stats, "b", ""));
         let (cs, gold) = (Words::new(add(&stats, "div", "")), Words::new(add(&stats, "div", "")));
         let deals = (vec![], add(&root, "div", "ovr-hud-deals"));
-        Hud { deals, boons, lasting, more, wide: RefCell::default(), passive, channel, channel_done, channel_words, face: Picture::new(face_e.clone()), root, face_e, level, xp, dead, keys, hp, mana, items, kda, cs, gold }
+        Hud { deals, lasting, more, wide: RefCell::default(), passive, channel, channel_done, channel_words, face: Picture::new(face_e.clone()), root, face_e, level, xp, dead, keys, hp, mana, items, kda, cs, gold }
     }
     /// What the followed one just bought or sold, the newest below.
     pub fn tell_deals(&mut self, r: &Replay, now: &[Deal], icons: &str) {
@@ -159,17 +136,24 @@ impl Hud {
             self.wide.borrow_mut().1.clear();
             was.drain(..).for_each(|x| x.1.element().parent_element().into_iter().for_each(|e| e.remove()));
             for x in now {
-                let e = add(&self.lasting.1, "span", if x.bad { "on lasts foe" } else { "on lasts" });
+                let edge = match x.boon {
+                    Some(Boon::Red) => "red",
+                    Some(Boon::Blue) => "blue",
+                    Some(Boon::Baron) => "baron",
+                    Some(Boon::Elder) => "elder",
+                    None => if x.bad { "foe" } else { "" },
+                };
+                let e = add(&self.lasting.1, "span", &format!("on lasts {edge}"));
                 if let Some(file) = x.picture.filter(|_| !m.icons.is_empty()) {
                     Picture::new(add(&e, "i", "")).set(&format!("{icons}/{}/img/spell/{file}", m.icons));
                 }
                 let who = x.by.and_then(|p| m.players.get(usize::from(p))).map(|p| p.name.as_str());
-                text(&e, "span", "", &counted(&x));
+                text(&e, "span", "", &if x.boon.is_some() { x.words.clone() } else { x.long() });
                 let own = x.by == Some(p);
                 if let Some(who) = who.filter(|_| !own) {
                     named(&e, "small", "", &format!("from {who}"), m);
                 }
-                let what = counted(&x);
+                let what = x.long();
                 let whose = match who {
                     _ if own => ", their own".into(),
                     Some(who) => format!(", from {who}"),
@@ -195,8 +179,11 @@ impl Hud {
         let mut n = 0;
         if !all.is_empty() {
             let wide = |e: &HtmlElement| f64::from(e.offset_width());
-            let boons: f64 = self.boons.iter().map(|b| wide(b.element())).filter(|w| *w > 0.).map(|w| w + GAP).sum();
-            let room = wide(&self.lasting.1) + GAP - boons;
+            // (what was just bought stands at the right end of the same place, in a small window above it)
+            let (row, bought) = (&self.lasting.1, &self.deals.1);
+            let beside = bought.offset_width() > 0 && bought.offset_top() + bought.offset_height() > row.offset_top();
+            let bought = if beside { wide(bought) + GAP } else { 0. };
+            let room = wide(&self.lasting.1) + GAP - bought;
             let mut was = self.wide.borrow_mut();
             if was.0 != room || was.1.len() != all.len() {
                 // (all of them have to be there to be measured; nothing is drawn in between)
@@ -212,7 +199,7 @@ impl Hud {
         self.more.set(&format!("+{}", all.len() - n));
         let one = |x: &OnBar| {
             let who = x.by.filter(|w| *w != p).and_then(|p| m.players.get(usize::from(p))).map_or(String::new(), |p| format!(" from {}", p.name));
-            format!("{}{who}{}", counted(x), x.left.map_or(String::new(), |ms| format!(", {}{} left", clock_left(ms.into()), if ms <= 59_000 { " s" } else { "" })))
+            format!("{}{who}{}", x.long(), x.left.map_or(String::new(), |ms| format!(", {}{} left", clock_left(ms.into()), if ms <= 59_000 { " s" } else { "" })))
         };
         tip(more, &format!("say {}", all[n..].iter().map(|x| one(&x.0)).collect::<Vec<_>>().join("; ")));
     }
@@ -239,6 +226,7 @@ impl Hud {
         self.level.set(&s.level.map_or("?".into(), |l| l.to_string()));
         let way = r.own(team, p, t).and_then(|b| b.level);
         class(&self.xp.0, "on", way.is_some());
+        tip(&self.xp.0, &format!("who {p}"));
         if let Some([had, all]) = way {
             style(&self.xp.1, "width", &format!("{:.1}%", 100. * f64::from(had) / f64::from(all.max(1))));
         }
@@ -252,13 +240,6 @@ impl Hud {
         if let Some((done, teleport)) = channel {
             style(&self.channel_done, "width", &format!("{:.1}%", 100. * done.clamp(0., 1.)));
             self.channel_words.set(if teleport { "Teleport" } else { "Recall" });
-        }
-        for (w, b) in self.boons.iter().zip(&BOONS) {
-            let left = r.boons(p, t).filter(|x| x.0 == b.0 && !dead && known == t).map(|x| x.1).max();
-            class(w.element(), "on", left.is_some());
-            if let Some(l) = left {
-                w.set(&format!("{} {}", b.3, clock_left(l as f64)));
-            }
         }
         self.tell_lasting(p, r.on_bar(team, p, t), m, icons);
         let cooldowns = r.tables().and_then(|x| x.players.get(p as usize)).map_or(&[][..], |x| &x.cooldowns);

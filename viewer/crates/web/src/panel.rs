@@ -12,7 +12,7 @@ use ovr_player::format::*;
 use ovr_player::goal::{Set, GOALS};
 use ovr_player::jumps::{self, landing, Jump};
 use ovr_player::kinds::{self, noisy, Chosen};
-use ovr_player::matchup::{Lane as Role, Matchup, Part};
+use ovr_player::matchup::{thousands, Between, Lane as Role, Matchup, Part};
 use ovr_player::room::Room;
 use ovr_player::start::{Start, STEPS};
 use ovr_player::whatif::Click;
@@ -163,6 +163,41 @@ struct Row {
     items: Vec<Picture>,
     spells: Vec<(HtmlElement, Words)>,
 }
+/// So much room three notes of two lines need.
+const THREE_NOTES: f64 = 186.;
+/// The lanes stay open for the next game, and need not lie over the advice.
+fn high() -> bool {
+    window().inner_height().ok().and_then(|h| h.as_f64()).is_some_and(|h| h > 900.)
+}
+const EARNED: &str = "Who earned more so far, spent or not. The real gold from the replay, in the game nobody sees the enemies' gold";
+/// One role in the lanes side by side: blue on the left, red on the right.
+struct LaneRow {
+    e: HtmlElement,
+    halves: [Half; 2],
+    between: Words,
+}
+struct Half {
+    e: HtmlElement,
+    face: Picture,
+    purse: Words,
+    items: Vec<Picture>,
+}
+impl LaneRow {
+    fn new(to: &HtmlElement) -> LaneRow {
+        let e = add(to, "div", "ovr-pair");
+        let half = |team: &str| {
+            let h = add(&e, "span", &format!("ovr-half {team}"));
+            let face = Picture::new(add(&h, "i", "ovr-face"));
+            let purse = Words::new(add(&h, "b", ""));
+            let items = (0..7).map(|_| Picture::new(add(&h, "i", "ovr-ware"))).collect();
+            Half { e: h, face, purse, items }
+        };
+        let blue = half("blue");
+        let between = Words::new(add(&e, "b", "ovr-between"));
+        let halves = [blue, half("red")];
+        LaneRow { e, halves, between }
+    }
+}
 struct Listed {
     e: HtmlElement,
     t: Ms,
@@ -231,8 +266,8 @@ pub struct Panel {
     made: (Option<u8>, Option<u8>, Option<&'static str>),
     /// (what it says, where): the followed player against the one of the same lane.
     lane: (Option<Matchup>, Option<HtmlElement>),
-    /// (what they say, where); open: it stays so for the next game.
-    lanes: (Vec<Role>, Option<HtmlElement>),
+    lanes: Vec<LaneRow>,
+    /// It stays so for the next game.
     pub lanes_open: bool,
     /// Where to start in one's own game.
     start: Option<Start>,
@@ -515,7 +550,7 @@ impl Panel {
         button(icons::INFO, "Keys, and what this replay does not know (I)", "about");
         Panel {
             root: root.clone(), stage, menu, mouse, parts, side, mini, hud, track, marks, done, head, there, time, total, kills: [kb, kr], towers: [tb, tr], play, playing: None, speeds, speed, sights, all, camera, back,
-            say, note, about, feed, deals: None, deals_told, camps, numbers, rows: vec![], lanes: (vec![], None), lanes_open: false,
+            say, note, about, feed, deals: None, deals_told, camps, numbers, rows: vec![], lanes: vec![], lanes_open: false,
             now: Words::new(document().create_element("p").expect("p").unchecked_into()),
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
             count: Words::new(document().create_element("p").expect("p").unchecked_into()),
@@ -533,7 +568,9 @@ impl Panel {
         self.clear_words();
         self.rows.clear();
         self.lane = (None, None);
-        self.lanes = (vec![], None);
+        self.lanes.clear();
+        // (in a low window they lie over the advice: not in the next game too)
+        self.lanes_open &= high();
         self.chosen = Chosen::default();
         self.jump = None;
         self.say.set("");
@@ -641,7 +678,8 @@ impl Panel {
         let own = add(&lane, "button", "ovr-own");
         let _ = own.set_attribute("type", "button");
         self.lane = (None, Some(own));
-        self.lanes = (vec![], Some(add(&lane, "div", "ovr-lanes")));
+        let lanes = add(&lane, "div", "ovr-lanes");
+        self.lanes = (0..5).map(|_| LaneRow::new(&lanes)).collect();
     }
     /// Level, creep score and gold against the one of the same lane.
     fn tell_lane(&mut self, m: &Meta, now: Option<Matchup>) {
@@ -669,6 +707,10 @@ impl Panel {
             if let Some((words, ahead)) = gold.first() {
                 text(&line, "b", ahead.map_or("low", |a| if a { "low ahead" } else { "low behind" }), words);
             }
+            // (with the lanes open the own gold stands in its row: there is room for two against two)
+            if let Some((words, ahead)) = gold.get(1) {
+                text(&line, "b", if *ahead == Some(true) { "low two ahead" } else { "low two behind" }, words);
+            }
             text(&line, "small", "", &x.age());
             add(&line, "i", "").set_inner_html(icons::DOWN);
             if !gold.is_empty() {
@@ -679,29 +721,53 @@ impl Panel {
         }
         *was = now;
     }
-    /// Every role, and who of the two earned more; a click on the own lane opens it.
-    fn tell_lanes(&mut self, m: &Meta, now: Vec<Role>) {
-        let (Some(own), (was, Some(e))) = (&self.lane.1, &mut self.lanes) else { return };
+    /// Every role: what the scoreboard does not say of the two, and who earned more; a click on the own lane opens it. The rows stay, so that a tip does too.
+    fn tell_lanes(&mut self, r: &Replay, m: &Meta, now: &[Role], team: Option<Team>, icons: &str) {
+        let Some(own) = &self.lane.1 else { return };
         class(own, "still", now.is_empty());
-        class(own, "open", self.lanes_open);
+        class(own, "open", self.lanes_open && !now.is_empty());
         let _ = if now.is_empty() { own.remove_attribute("data-do") } else { own.set_attribute("data-do", "lanes") };
         let _ = own.set_attribute("aria-expanded", if self.lanes_open { "true" } else { "false" });
-        let now = if self.lanes_open { now } else { vec![] };
-        if *was == now {
-            return;
+        let now = if self.lanes_open { now } else { &[] };
+        for (i, row) in self.lanes.iter().enumerate() {
+            let l = now.get(i);
+            class(&row.e, "on", l.is_some());
+            let Some(l) = l else { continue };
+            class(&row.e, "mine", l.mine);
+            for (half, s) in row.halves.iter().zip([&l.blue, &l.red]) {
+                let Some(who) = m.players.get(usize::from(s.player)) else { continue };
+                class(&half.e, "old", s.old);
+                class(&half.e, "dark", team.is_some_and(|e| e != player_team(s.player)));
+                half.face.named(&who.name);
+                half.face.set(&if m.icons.is_empty() { String::new() } else { format!("{icons}/{}/img/champion/{}.png", m.icons, who.champion) });
+                tip(half.face.element(), &format!("who {}", s.player));
+                half.purse.set(&s.purse.map_or(String::new(), thousands));
+                tip(half.purse.element(), &format!("gold {}", s.player));
+                for (k, p) in half.items.iter().enumerate() {
+                    let item = s.items.get(k);
+                    class(p.element(), "on", item.is_some());
+                    if let Some(item) = item {
+                        p.set(&item_picture(r, icons, *item));
+                        tip(p.element(), &format!("ware {item}"));
+                    }
+                }
+            }
+            let (side, words, say) = match &l.between {
+                Between::Gold(None) => ("", "even", EARNED),
+                Between::Gold(Some((team, gold))) => (if *team == Team::Blue { "blue" } else { "red" }, gold.as_str(), EARNED),
+                Between::Seen(ago) => ("seen", ago.as_str(), "When your team last saw them. The items are from then"),
+            };
+            let e = row.between.element();
+            ["blue", "red", "seen"].iter().for_each(|c| class(e, c, *c == side));
+            tip(e, &format!("say {}: {say}", l.role));
+            row.between.set(words);
         }
-        e.set_text_content(None);
-        tip(e, if now.is_empty() { "" } else { "say Who earned more so far, spent or not. The real gold from the replay, in the game nobody sees the enemies' gold" });
-        let name = |p: u8| m.players.get(usize::from(p)).map_or("", |p| p.name.as_str());
-        for l in &now {
-            let row = add(e, "p", if l.mine { "mine" } else { "" });
-            text(&row, "small", "", l.role);
-            named(&row, "span", "", name(l.blue), m);
-            let (side, words) = l.ahead.as_ref().map_or(("", "even"), |(team, gold)| (if *team == Team::Blue { "blue" } else { "red" }, gold.as_str()));
-            text(&row, "b", side, words);
-            named(&row, "span", "", name(l.red), m);
-        }
-        *was = now;
+        let Some(lane) = own.parent_element().filter(|_| !now.is_empty()) else { return };
+        let tall = |e: &Element| e.get_bounding_client_rect().height();
+        let over = lane.class_list().contains("over");
+        // (the list as it is, or would be, with the lanes above it: so the answer does not change by itself)
+        let room = self.side.query_selector(".ovr-list:not(.off)").ok().flatten().map(|l| tall(&l) - if over { 20. * now.len() as f64 } else { 0. });
+        class(&lane, "over", !high() || room.is_some_and(|r| r < THREE_NOTES));
     }
     /// The coach's words for whoever is followed, or whose there are.
     fn coach(&mut self, r: &Replay, follow: Option<u8>) {
@@ -1200,7 +1266,7 @@ impl Panel {
         }
         self.light_up(r, t, follow);
         self.tell_lane(m, r.matchup(follow, t));
-        self.tell_lanes(m, r.lanes(follow, t));
+        self.tell_lanes(r, m, &if self.lane.1.is_some() { r.lanes(follow, t) } else { vec![] }, team, icons);
         self.tell_events(r, m, t, icons);
         self.tell_deals(r, m, [since, t], follow, team, icons, book);
         self.camps.set(&coming(r, t));

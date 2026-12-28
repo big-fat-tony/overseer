@@ -1,0 +1,5 @@
+kind = "new"
+text = "See what each of the four in the bottom lane wants to do, right under them, and for a moment how the last thing went: last hits, damage, or a mistake."
+where = "3D replay, Helpers, Coach: What the bottom lane wants to do. Off until you switch it on"
+test = "Switch it on and watch your lane. Do the labels help you to read the other three, or are they too much?"
+known = "Supports have no word on how it went. An enemy has a label only while your team sees them. In big fights the labels are gone."

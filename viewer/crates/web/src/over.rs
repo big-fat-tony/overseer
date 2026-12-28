@@ -6,10 +6,20 @@ use web_sys::{CanvasRenderingContext2d as Ctx, HtmlImageElement};
 
 pub enum Bar<'a> {
     /// `face`: its portrait, before the level.
-    Champion { name: &'a str, face: Option<HtmlImageElement>, level: Option<i32>, mana: Option<(i32, i32)>, shield: i32, control: &'a str, back: Option<String>, recall: Option<f64> },
+    Champion { name: &'a str, face: Option<HtmlImageElement>, level: Option<i32>, mana: Option<(i32, i32)>, shield: i32, control: &'a str, back: Option<String>, recall: Option<f64>, chips: Vec<Chip> },
     Unit { width: f64, height: f64 },
     /// Turrets, inhibitors, the nexus: with a golden frame, in thirds.
     Building,
+}
+/// A spell over a champion's bar.
+pub struct Chip {
+    pub picture: Option<HtmlImageElement>,
+    /// Stands there while there is no picture.
+    pub letter: &'static str,
+    /// The seconds left; empty: it is ready.
+    pub says: String,
+    /// How much of the wait is left, 0-1.
+    pub part: f64,
 }
 pub struct Over<'a> {
     /// Where the bar's middle goes, in pixels of the page.
@@ -23,6 +33,11 @@ pub struct Over<'a> {
 }
 pub const FONT: &str = "Barlow, 'Segoe UI', system-ui, sans-serif";
 const DARK: &str = "#0b1014";
+/// A spell is this wide and high, six are as wide as the bar; and what is between two.
+const CHIP: f64 = 21.;
+const GAP: f64 = 2.;
+/// So much higher the name stands for them.
+const CHIPS: f64 = CHIP + 2.;
 /// A portrait is this wide and high.
 const FACE: f64 = 27.;
 
@@ -132,7 +147,7 @@ fn health(c: &Ctx, o: &Over, shield: i32, x: f64, y: f64, w: f64, h: f64) -> f64
     all
 }
 fn room(c: &Ctx, o: &Over, k: f64) -> Option<Room> {
-    let Bar::Champion { name, face, control, back, recall, .. } = &o.bar else { return None };
+    let Bar::Champion { name, face, control, back, recall, chips, .. } = &o.bar else { return None };
     let [x, y] = o.at.map(f64::round);
     let wide = |s: &str, size: f64| {
         c.set_font(&format!("700 {size}px {FONT}"));
@@ -144,7 +159,7 @@ fn room(c: &Ctx, o: &Over, k: f64) -> Option<Room> {
     }
     let k = k.max(0.6);
     let w = [131. * k + 4. + if face.is_some() { 2. * FACE * k } else { 0. }, wide(name, 12. * k), wide(control, 13. * k)].into_iter().fold(0., f64::max) / 2.;
-    let top = if !control.is_empty() { 33. } else if !name.is_empty() { 17. } else { 3. };
+    let top = if !control.is_empty() { 33. } else if !name.is_empty() { 17. } else { 3. } + if chips.is_empty() { 0. } else { CHIPS };
     let bottom = if recall.is_some() { 24. } else { 19. };
     Some([x - w, y - top * k, x + w, y + bottom * k])
 }
@@ -157,6 +172,37 @@ fn plain_room(o: &Over, k: f64) -> Option<Room> {
     };
     let [x, y] = o.at.map(f64::round);
     Some([x - w / 2. - edge, y - edge, x + w / 2. + edge, y + h + edge])
+}
+/// Spells beside each other around a place: as they are when ready; else dark, the part that is left more so, with the seconds.
+fn spells(c: &Ctx, all: &[Chip], [x, y]: [f64; 2], k: f64) -> Result<(), JsValue> {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    let (s, step) = (CHIP * k, (CHIP + GAP) * k);
+    let mut left = x - (step * all.len() as f64 - GAP * k) / 2.;
+    for i in all {
+        let (top, mid) = (y - s / 2., [left + s / 2., y]);
+        fill(c, DARK, left, top, s, s);
+        match &i.picture {
+            Some(p) => c.draw_image_with_html_image_element_and_dw_and_dh(p, left + 1., top + 1., s - 2., s - 2.)?,
+            None if i.says.is_empty() => words(c, i.letter, mid[0], y + 0.5, 13. * k, "#ece9e1")?,
+            None => {}
+        }
+        if !i.says.is_empty() {
+            fill(c, "rgba(8,12,16,0.55)", left, top, s, s);
+            c.save();
+            c.begin_path();
+            c.rect(left, top, s, s);
+            c.clip();
+            c.begin_path();
+            c.move_to(mid[0], mid[1]);
+            c.arc(mid[0], mid[1], s, -FRAC_PI_2, TAU * i.part.clamp(0., 1.) - FRAC_PI_2)?;
+            c.set_fill_style_str("rgba(8,12,16,0.4)");
+            c.fill();
+            c.restore();
+            words(c, &i.says, mid[0], y + 0.5, if i.says.len() > 2 { 11. } else { 13. } * k, "#ece9e1")?;
+        }
+        left += step;
+    }
+    Ok(())
 }
 /// `k`: size, 1 for a picture 1080 pixels high. Returns how many pairs of champions' bars and words cover each other: where they belong, and as drawn; and
 /// what all bars take.
@@ -186,7 +232,7 @@ pub fn paint(c: &Ctx, all: &[Over], k: f64) -> Result<([u32; 2], Vec<Room>), JsV
                 health(c, o, 0, left, y, w, h);
                 (1..3).for_each(|i| fill(c, DARK, left + w * i as f64 / 3. - 1., y, 2., h));
             }
-            Bar::Champion { name, face, level, mana, shield, control, back, recall } => {
+            Bar::Champion { name, face, level, mana, shield, control, back, recall, chips } => {
                 if let Some(b) = back {
                     words(c, b, x, y, 20. * k, "#ece9e1")?;
                     continue;
@@ -222,9 +268,11 @@ pub fn paint(c: &Ctx, all: &[Over], k: f64) -> Result<([u32; 2], Vec<Room>), JsV
                     // not known
                     None => (0..6).for_each(|i| fill(c, "#59636f", bx + w * i as f64 / 6., my, w / 12., 3.5 * k)),
                 }
-                words(c, name, x, y - 10. * k, 12. * k, "#ece9e1")?;
+                let up = if chips.is_empty() { 0. } else { CHIPS * k };
+                spells(c, chips, [x, y - 3. - CHIP * k / 2.], k)?;
+                words(c, name, x, y - up - 10. * k, 12. * k, "#ece9e1")?;
                 if !control.is_empty() {
-                    words(c, control, x, y - 25. * k, 13. * k, "#ffd166")?;
+                    words(c, control, x, y - up - 25. * k, 13. * k, "#ffd166")?;
                 }
                 if let Some(d) = recall {
                     fill(c, DARK, bx - 1., my + 6. * k, w + 2., 5. * k);

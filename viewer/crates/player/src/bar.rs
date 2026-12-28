@@ -22,7 +22,10 @@ const SPELLS: [(&str, &str, &str); 4] = [
 const BARRIER: &str = "summonerbarrier";
 /// The pictures of the other summoner spells, by the name on the bar.
 const PICTURES: [(&str, &str); 3] = [("Heal", "SummonerHeal.png"), ("Cleanse", "SummonerBoost.png"), ("Teleport", "SummonerTeleport.png")];
-/// These the page shows in another way: with their time in the same row, or as a bar of their own.
+/// What monsters leave: on the bar in short, and its name.
+const BOONS: [(Boon, &str, &str); 4] =
+    [(Boon::Red, "Red", "Red buff"), (Boon::Blue, "Blue", "Blue buff"), (Boon::Baron, "Baron", "Hand of Baron"), (Boon::Elder, "Elder", "Elder Dragon's buff")];
+/// These come from elsewhere: `BOONS` for all ten and with their time, and the page has a bar of its own for a recall.
 const ELSEWHERE: [&str; 5] = ["Red buff", "Blue buff", "Hand of Baron", "Elder Dragon", "Recall"];
 
 /// One effect on the bar.
@@ -35,6 +38,8 @@ pub struct OnBar {
     pub by: Option<u8>,
     /// It comes from no champion: Baron, a tower, a monster.
     pub unit: bool,
+    /// What a monster left.
+    pub boon: Option<Boon>,
     /// It harms them.
     pub bad: bool,
     pub since: Ms,
@@ -42,6 +47,18 @@ pub struct OnBar {
     pub count: u16,
     /// What is left of it if nobody ends it before. None: not known how long it lasts.
     pub left: Option<Ms>,
+}
+
+impl OnBar {
+    /// Its name where there is room: "Red buff", "Conqueror x7"
+    pub fn long(&self) -> String {
+        let name = BOONS.iter().find(|b| Some(b.0) == self.boon).map_or(self.words.as_str(), |b| b.2);
+        if self.count > 1 {
+            format!("{name} x{}", self.count)
+        } else {
+            name.into()
+        }
+    }
 }
 
 /// How many of these stand in one row, the first first. `widths`: with the gap behind each. Where not all do, there is room for "+3" (`more`).
@@ -107,8 +124,8 @@ impl Replay {
         own.next_back().map_or(last.is_none(), |c| c.2 <= t && last.is_none_or(|l| l.t <= c.0 + ROSE || l.t + ROSE <= c.0))
     }
 
-    /// The effects on champion `h`, as its own player knows them, and as far as `team` sees them, the most important first: what holds them, what harms else, then what is about to
-    /// end, then the newest. The file's own player has all of them (`own`), in newer files; the others only summoner spells and shields.
+    /// The effects on champion `h`, as its own player knows them, and as far as `team` sees them, the most important first: what holds them, what harms else, what monsters
+    /// left, then what is about to end, then the newest. The file's own player has all of them (`own`), in newer files; the others only summoner spells and shields.
     pub fn on_bar(&self, team: Option<Team>, h: u8, t: Ms) -> Vec<OnBar> {
         if self.champions(t.into()).iter().any(|c| c.player == h && c.dead) {
             return vec![];
@@ -127,6 +144,7 @@ impl Replay {
                     picture,
                     by,
                     unit: unit(e.by),
+                    boon: None,
                     bad: !e.good,
                     since: e.since,
                     count: e.said.map_or(1, |s| s.count),
@@ -138,7 +156,13 @@ impl Replay {
                 self.own(team, h, t).into_iter().flat_map(|b| b.effects).filter(|e| e.blocks == Some(true)).map(|e| player(e.by)).collect();
             out.extend(few.into_iter().filter(|f| f.words == SHIELD && !named.contains(&f.by)));
         }
-        out.sort_by_key(|o| (!o.bad, !HELD.contains(&o.words.as_str()), o.left.is_none(), o.left, Reverse(o.since)));
+        // (one out of sight may have lost it)
+        for b in BOONS.iter().filter(|_| self.known_at(team, h, t) == t) {
+            if let Some(left) = self.boons(h, t).filter(|x| x.0 == b.0).map(|x| x.1).max() {
+                out.push(OnBar { words: b.1.into(), picture: None, by: None, unit: true, boon: Some(b.0), bad: false, since: t, count: 1, left: Some(left) });
+            }
+        }
+        out.sort_by_key(|o| (!o.bad, !HELD.contains(&o.words.as_str()), o.boon.is_none(), o.left.is_none(), o.left, Reverse(o.since)));
         out
     }
     /// What there is of all ten: the four summoner spells, and each shield of one player once.
@@ -157,6 +181,7 @@ impl Replay {
                 picture: spell.map(|s| s.1),
                 by,
                 unit: unit(l.by),
+                boon: None,
                 bad: by.is_some_and(|p| team_of(p) != mine),
                 since: l.since,
                 count: 1,
@@ -276,6 +301,18 @@ mod tests {
             r.on_bar(None, 0, 14_500).iter().filter(|o| o.bad && o.words != "Ignite").map(|o| (o.by, o.unit)).collect::<Vec<_>>(),
             [(None, false), (None, true)]
         );
+    }
+    #[test]
+    fn what_holds_comes_first_then_harm_then_what_monsters_left() {
+        let mut r = game();
+        let kind = |name: &str, good| Kind { name: name.into(), good };
+        let e = |t, kind, until| ovr_format::OnBar { t, t1: 17_000, kind, by: Some(6), said: vec![Said { t, until, count: 1 }], blocks: None };
+        let kinds = vec![kind("Slowed", false), kind("Stunned", false), kind("Lich Bane", true)];
+        r.own = Some((Own { kinds, on: vec![e(13_900, 2, Some(14_600)), e(14_000, 0, Some(14_700)), e(14_000, 1, None)], ..Default::default() }, vec![]));
+        r.shown = Some(Shown { boons: vec![(1000, 90_000, 90_000, 0, Boon::Red), (1000, 90_000, 90_000, 0, Boon::Blue)], ..Default::default() });
+        let all = r.on_bar(None, 0, 14_500);
+        assert_eq!(all.iter().map(|o| o.words.as_str()).collect::<Vec<_>>(), ["Stunned", "Slowed", "Red", "Blue", "Lich Bane", "Shield"]);
+        assert_eq!((all[2].long().as_str(), all[2].left), ("Red buff", Some(75_500)));
     }
     #[test]
     fn one_row_and_the_rest_as_a_number() {

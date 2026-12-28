@@ -291,6 +291,18 @@ fn coach(r: &Replay, me: u8, t: Ms) -> [String; 3] {
         format!("{:?}", r.draws(you, t).map(|d| Draw { t1: 0, ..d.clone() }).collect::<Vec<_>>()),
     ]
 }
+/// What is left is compared where the game itself says it: else it goes by how long others of that name lasted, which a shorter game knows less of.
+fn own_bar(r: &Replay, me: u8, t: Ms) -> String {
+    let own = r.own(None, me, t);
+    let told = |name: &str, since: Ms| own.iter().flat_map(|b| &b.effects).any(|e| e.name == name && e.since == since && e.said.is_some());
+    let mut on = r.on_bar(None, me, t);
+    on.iter_mut().filter(|o| !told(&o.words, o.since)).for_each(|o| o.left = None);
+    on.sort_by(|a, b| (&a.words, a.since, a.by).cmp(&(&b.words, b.since, b.by)));
+    if own.is_none() && on.is_empty() {
+        return "[]".into();
+    }
+    format!("{own:?} {on:?}")
+}
 fn said(r: &mut Replay, views: &[Option<Path>], wave: String, me: u8, t: Ms) -> Vec<(&'static str, String)> {
     let at = f64::from(t);
     let ranks: Vec<String> = (0..RANKS.len() as u8)
@@ -332,6 +344,7 @@ fn said(r: &mut Replay, views: &[Option<Path>], wave: String, me: u8, t: Ms) -> 
         ),
         ("count on", format!("{:?}", r.assume_words(you, t))),
         ("what lasts", format!("{:?}", r.lasting(None, me, t))),
+        ("own bar", own_bar(r, me, t)),
         ("ultimate", format!("{:?}", r.ultimate(me, t))),
     ]
 }

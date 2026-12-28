@@ -38,32 +38,76 @@ impl Replay {
     }
 }
 
-/// One role: who of the two earned more. The rule and the words are those of the followed player's own lane.
+/// One role: the two side by side. The rules and the words are those of the followed player's own lane.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lane {
     /// "Top"
     pub role: &'static str,
-    pub blue: u8,
-    pub red: u8,
+    pub blue: Side,
+    pub red: Side,
     /// The followed player's own.
     pub mine: bool,
+    pub between: Between,
+}
+/// What the scoreboard does not tell of one of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Side {
+    pub player: u8,
+    /// Gold to spend. None: not known, or an enemy with one team's eyes.
+    pub purse: Option<i32>,
+    /// What they own, the trinket left out: it costs nothing.
+    pub items: Vec<u32>,
+    /// Not of this moment, but of when they were last in sight.
+    pub old: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Between {
     /// The team that earned more, and "1,250". None: even.
-    pub ahead: Option<(Team, String)>,
+    Gold(Option<(Team, String)>),
+    /// With one team's eyes: "seen 24 s ago", empty while in sight.
+    Seen(String),
 }
 const ROLES: [(&str, &str); 5] = [("top", "Top"), ("the jungle", "Jungle"), ("mid", "Mid"), ("bot", "Bot"), ("support", "Support")];
+/// The slots of what is bought, and the one that a quest opens.
+const BAG: [u8; 7] = [0, 1, 2, 3, 4, 5, 8];
 
 impl Replay {
-    /// All five side by side. Empty where `matchup` knows no gold: with one team's eyes, or in a file that does not say who plays where.
+    /// All five side by side. Empty in a file that does not say who plays where, or how much gold there is.
     pub fn lanes(&self, follow: Option<u8>, t: Ms) -> Vec<Lane> {
-        let Some(me) = self.helped(follow).filter(|_| self.eyes.is_none()) else { return vec![] };
+        let Some(me) = self.helped(follow) else { return vec![] };
         let of = |team: Team, role: &str| self.ranks().of.iter().find(|r| team_of(r.player) == team && r.role == role).map(|r| r.player);
+        // (when the eyes last had them in sight; None: not yet)
+        let then = |p: u8| if self.eyes.is_none_or(|e| e == team_of(p)) { Some(t) } else { self.last_sight(p, t) };
+        let side = |player: u8| {
+            let old = then(player).is_none_or(|x| t - x >= 1000);
+            Side { player, purse: self.score_for(self.eyes, player, t).purse, items: then(player).map_or(vec![], |x| self.bag(player, x)), old }
+        };
         let one = |(role, words): (&str, &'static str)| {
             let (blue, red) = (of(Team::Blue, role)?, of(Team::Red, role)?);
-            let gold = self.score(blue, t).gold? - self.score(red, t).gold?;
-            let team = if gold > 0 { Team::Blue } else { Team::Red };
-            Some(Lane { role: words, blue, red, mine: [blue, red].contains(&me), ahead: (gold.abs() >= EVEN).then(|| (team, thousands(gold))) })
+            let between = match self.eyes {
+                None => {
+                    let gold = self.score(blue, t).gold? - self.score(red, t).gold?;
+                    Between::Gold((gold.abs() >= EVEN).then(|| (if gold > 0 { Team::Blue } else { Team::Red }, thousands(gold))))
+                }
+                Some(e) => Between::Seen(then(if e == Team::Blue { red } else { blue }).map_or("not seen yet".into(), |x| ago(t - x))),
+            };
+            Some(Lane { role: words, blue: side(blue), red: side(red), mine: [blue, red].contains(&me), between })
         };
         ROLES.into_iter().filter_map(one).collect()
+    }
+    fn bag(&self, player: u8, t: Ms) -> Vec<u32> {
+        let all = self.tables().and_then(|x| x.players.get(usize::from(player))).map_or(&[][..], |x| &x.items);
+        let now = &all[..all.partition_point(|i| i.0 <= t)];
+        BAG.iter().filter_map(|slot| now.iter().rev().find(|i| i.1 == *slot)?.2).collect()
+    }
+}
+
+/// How long ago somebody was in sight; empty: now.
+fn ago(ms: Ms) -> String {
+    match ms {
+        60_000.. => format!("seen {}:{:02} ago", ms / 60_000, ms / 1000 % 60),
+        1000.. => format!("seen {} s ago", ms / 1000),
+        _ => String::new(),
     }
 }
 
@@ -71,7 +115,7 @@ impl Replay {
 pub type Part = (String, Option<bool>);
 
 /// 2625: "2,625"
-fn thousands(v: i32) -> String {
+pub fn thousands(v: i32) -> String {
     let v = v.abs();
     if v < 1000 { v.to_string() } else { format!("{},{:03}", v / 1000, v % 1000) }
 }
@@ -102,11 +146,7 @@ impl Matchup {
     }
     /// How long ago the opponent was in sight; empty: now.
     pub fn age(&self) -> String {
-        match self.seen {
-            Some((_, _, ms)) if ms >= 60_000 => format!("seen {}:{:02} ago", ms / 60_000, ms / 1000 % 60),
-            Some((_, _, ms)) if ms >= 1000 => format!("seen {} s ago", ms / 1000),
-            _ => String::new(),
-        }
+        self.seen.map_or(String::new(), |s| ago(s.2))
     }
 }
 
@@ -120,6 +160,8 @@ mod tests {
         let mut players = vec![gold(500, 500); 10];
         players[0] = PlayerTable { level: Steps::new([(0, 1), (3000, 3)]), minions: vec![3000], ..gold(500, 900) };
         players[5] = PlayerTable { level: Steps::new([(0, 1), (9000, 2)]), minions: vec![1000, 2000, 9000], ..gold(500, 1000) };
+        players[0].items = vec![(0, 0, Some(1055), 1), (0, 6, Some(3340), 1), (0, 1, Some(2003), 2), (3000, 1, None, 0), (4000, 8, Some(3006), 1)];
+        players[5].items = vec![(0, 0, Some(1056), 1), (9000, 0, Some(1001), 1)];
         (players[3], players[4]) = (gold(500, 3125), gold(500, 700));
         let mut champions = vec![Champion { places: Places::new(&[[500, 500]; 301]), ..Default::default() }; 10];
         champions[5].seen = vec![(1500, 5000)];
@@ -128,6 +170,7 @@ mod tests {
         let meta = Meta { end: 30_000, players: vec![Player::default(); 10], ..Default::default() };
         let mut r = Replay::default();
         r.push(&with_ranks(write(&meta, &Tables { players, ..Default::default() }, None, None, &[Segment { champions, ..Default::default() }]), &ranks)).unwrap();
+        r.purses = (0..10).map(|p| vec![(0, if p == 0 { 70 } else { 90 })]).collect();
         r
     }
     fn said(m: &Matchup) -> String {
@@ -155,13 +198,28 @@ mod tests {
         let mut r = game();
         let all = r.lanes(Some(8), 10_000);
         assert_eq!(
-            all.iter().map(|l| (l.role, l.blue, l.red, l.mine)).collect::<Vec<_>>(),
+            all.iter().map(|l| (l.role, l.blue.player, l.red.player, l.mine)).collect::<Vec<_>>(),
             [("Top", 0, 5, false), ("Jungle", 1, 6, false), ("Mid", 2, 7, false), ("Bot", 3, 8, true), ("Support", 4, 9, false)]
         );
-        let (blue, red) = (|s: &str| Some((Team::Blue, s.into())), |s: &str| Some((Team::Red, s.into())));
-        assert_eq!(all.into_iter().map(|l| l.ahead).collect::<Vec<_>>(), [red("100"), None, None, blue("2,625"), blue("200")]);
+        let (blue, red) = (|s: &str| Between::Gold(Some((Team::Blue, s.into()))), |s: &str| Between::Gold(Some((Team::Red, s.into()))));
+        assert_eq!(all.into_iter().map(|l| l.between).collect::<Vec<_>>(), [red("100"), Between::Gold(None), Between::Gold(None), blue("2,625"), blue("200")]);
         r.eyes = Some(Team::Blue);
-        assert!(r.lanes(Some(3), 10_000).is_empty(), "nobody sees the enemies' gold in a game");
+        assert!(r.lanes(Some(8), 10_000).is_empty(), "nothing for the others");
+    }
+    #[test]
+    fn items_and_gold_to_spend_and_an_enemy_as_last_seen() {
+        let mut r = game();
+        let top = |r: &Replay, t| r.lanes(Some(0), t).remove(0);
+        // (the trinket is left out, and what was sold)
+        let all = top(&r, 10_000);
+        assert_eq!((all.blue.purse, all.blue.items), (Some(70), vec![1055, 3006]));
+        assert_eq!((all.red.purse, all.red.items, all.red.old), (Some(90), vec![1001], false));
+        r.eyes = Some(Team::Blue);
+        let blue = top(&r, 10_000);
+        assert_eq!((blue.blue.purse, blue.blue.items.len(), blue.blue.old), (Some(70), 2, false));
+        assert_eq!(blue.red, Side { player: 5, purse: None, items: vec![1056], old: true });
+        assert_eq!([1000, 4000, 10_000].map(|t| top(&r, t).between), ["not seen yet", "", "seen 5 s ago"].map(|s| Between::Seen(s.into())));
+        assert!(top(&r, 1000).red.items.is_empty(), "nobody knows them yet");
     }
     #[test]
     fn with_one_teams_eyes_no_gold_of_theirs_and_nothing_for_the_others() {

@@ -169,6 +169,12 @@ mod tests {
         }
         assert!(entry(&GOOD.replace("It works", &"x".repeat(LETTERS + 1))).is_err());
     }
+    /// What the nightly's job would stop at, before it is pushed.
+    #[test]
+    fn the_entries_here_can_be_told() {
+        files("../next", entry).unwrap_or_else(|e| panic!("{e:#}"));
+        files("../past", past).unwrap_or_else(|e| panic!("{e:#}"));
+    }
     #[test]
     fn new_is_what_is_not_out() {
         let day = "2026-12-28";

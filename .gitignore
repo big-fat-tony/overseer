@@ -19,3 +19,6 @@ vite.config.ts.timestamp-*
 *.ovr
 *.ovmap
 *.rofl
+
+# The Tauri of nightlies, made by .github/boxed-tauri.sh
+/tauri-boxed/

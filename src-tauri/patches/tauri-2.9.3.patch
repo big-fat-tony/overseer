@@ -1,0 +1,22 @@
+--- a/src/ipc/mod.rs
++++ b/src/ipc/mod.rs
+@@ -346,18 +346,10 @@
+   {
+     // Dynamic dispatch the call in dev for a faster compile time
+     // TODO: Revisit this and see if we can do this for the release build as well if the performance hit is not a problem
+-    #[cfg(debug_assertions)]
+-    {
+-      self.respond_async_serialized_dyn(Box::pin(task))
+-    }
+-    #[cfg(not(debug_assertions))]
+-    {
+-      self.respond_async_serialized_inner(task)
+-    }
++    self.respond_async_serialized_dyn(Box::pin(task))
+   }
+ 
+   /// Dynamic dispatch the [`Self::respond_async_serialized`] call
+-  #[cfg(debug_assertions)]
+   fn respond_async_serialized_dyn(
+     self,
+     task: std::pin::Pin<

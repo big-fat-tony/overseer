@@ -189,6 +189,9 @@ jobs:
     runs-on: windows-latest
     outputs:
       sums: ${{ steps.sums.outputs.sums }}
+    env:
+      # "no": nightlies too are built with Tauri as it was published (.github/boxed-tauri.sh says what is different; about a minute more)
+      BOXED_TAURI: "yes"
 
     steps:
       - uses: actions/checkout@v4
@@ -204,7 +207,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          shared-key: release
+          shared-key: release-${{ hashFiles('src-tauri/patches/*', 'src-tauri/boxed.toml', 'src-tauri/nightly.toml', '.github/boxed-tauri.sh') }}
           cache-directories: ~/AppData/Local/ort.pyke.io
           save-if: false
 
@@ -231,8 +234,13 @@ jobs:
 
       # Cargo would do this first of all when it builds, for half a minute; here it falls into the time that the page still takes.
       - name: Unpack the crates
-        working-directory: src-tauri
-        run: cargo fetch --target x86_64-pc-windows-msvc
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = push ] && [ "$BOXED_TAURI" = yes ]; then
+            bash .github/boxed-tauri.sh --target x86_64-pc-windows-msvc
+          else
+            cd src-tauri && cargo fetch --target x86_64-pc-windows-msvc
+          fi
 
       # Its files are built into the app, so that the installer's signature covers them.
       - name: Wait for what is new
@@ -290,7 +298,8 @@ jobs:
         # A stable release compiles all of ours, or fails.
         run: |
           if [ "${{ steps.news.outputs.channel }}" = nightly ]; then
-            node tool/node_modules/@tauri-apps/cli/tauri.js build --config src-tauri/nightly.json -- --config by-content.toml --config nightly.toml
+            boxed=(); [ "$BOXED_TAURI" != yes ] || boxed=(--config boxed.toml)
+            node tool/node_modules/@tauri-apps/cli/tauri.js build --config src-tauri/nightly.json -- --config by-content.toml --config nightly.toml "${boxed[@]}"
           else
             # every crate that comes from this repository and not from outside
             mapfile -t ours < <(cd src-tauri && cargo metadata --format-version 1 | jq -r '.packages[] | select(.source == null).name' | tr -d '\r')
@@ -298,6 +307,8 @@ jobs:
             for c in "${ours[@]}"; do (cd src-tauri && cargo clean --release -p "$c"); done
             node tool/node_modules/@tauri-apps/cli/tauri.js build -- --config by-content.toml -v 2>&1 | tee build.log
             bash .github/compiled.sh build.log "${ours[@]}"
+            # with Tauri as it was published
+            grep -A2 -x 'name = "tauri"' <(tr -d '\r' < src-tauri/Cargo.lock) | grep '^source = "registry+'
           fi
         env:
           OVERSEER_ENABLE_UPDATER: "1"

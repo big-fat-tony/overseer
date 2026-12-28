@@ -466,3 +466,20 @@ pub fn run() {
             }
         });
 }
+
+#[cfg(test)]
+mod tests {
+    /// Nightlies are built with a patched Tauri (`.github/boxed-tauri.sh`). With another version of it somebody has to look first
+    /// whether the patch is still right, and then name it after that version.
+    #[test]
+    fn the_patch_is_for_the_tauri_in_use() {
+        let lock = include_str!("../Cargo.lock").replace('\r', "");
+        let (_, tauri) = lock.split_once("\nname = \"tauri\"\nversion = \"").unwrap();
+        let version = tauri.split('"').next().unwrap();
+        let patches: Vec<_> = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/patches"))
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(patches, [format!("tauri-{version}.patch")]);
+    }
+}

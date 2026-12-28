@@ -32,11 +32,12 @@ jobs:
         working-directory: src-tauri
         run: rustup toolchain install
 
-      # (made by caches.yml, as for release.yml)
+      # (made by caches.yml, as for release.yml. The Tauri in it is the patched one of the nightlies: the original is another crate to cargo, and
+      # is compiled here)
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          shared-key: release
+          shared-key: release-${{ hashFiles('src-tauri/patches/*', 'src-tauri/boxed.toml', 'src-tauri/nightly.toml', '.github/boxed-tauri.sh') }}
           cache-directories: ~/AppData/Local/ort.pyke.io
           save-if: false
 
@@ -52,6 +53,10 @@ jobs:
 
       - name: cargo test
         working-directory: src-tauri
-        run: cargo test --release --lib -p overseer --config by-content.toml
+        shell: bash
+        run: |
+          cargo test --release --lib -p overseer --config by-content.toml
+          # with Tauri as it was published, as a stable release has it
+          grep -A2 -x 'name = "tauri"' <(tr -d '\r' < Cargo.lock) | grep '^source = "registry+'
         env:
           OVERSEER_ENABLE_UPDATER: "1"

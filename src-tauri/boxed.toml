@@ -1,0 +1,5 @@
+# `cargo build --config boxed.toml`, only for nightlies: Tauri with the app's commands in boxes, made by .github/boxed-tauri.sh.
+# A third less of the app's code to compile. BOXED_TAURI in release.yml turns it off.
+[patch.crates-io]
+# (seen from the folder above this one)
+tauri = { path = "tauri-boxed" }

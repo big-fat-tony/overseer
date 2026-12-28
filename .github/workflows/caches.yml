@@ -10,6 +10,11 @@ on:
       - "**/Cargo.lock"
       - "**/Cargo.toml"
       - "**/rust-toolchain.toml"
+      - "src-tauri/patches/**"
+      # (these three and the patch are in the name as well: a cache whose name is there already is not made again)
+      - "src-tauri/boxed.toml"
+      - "src-tauri/nightly.toml"
+      - ".github/boxed-tauri.sh"
       - ".github/workflows/caches.yml"
   workflow_dispatch:
 
@@ -48,7 +53,7 @@ jobs:
         id: cache
         with:
           workspaces: src-tauri
-          shared-key: release
+          shared-key: release-${{ hashFiles('src-tauri/patches/*', 'src-tauri/boxed.toml', 'src-tauri/nightly.toml', '.github/boxed-tauri.sh') }}
           cache-directories: ~/AppData/Local/ort.pyke.io
           # overseer-live, which seldom changes; the app itself is thrown out below
           cache-workspace-crates: true
@@ -56,8 +61,9 @@ jobs:
         shell: bash
         run: |
           mkdir -p build && touch build/index.html
+          bash .github/boxed-tauri.sh --target x86_64-pc-windows-msvc
           cd src-tauri
-          cargo build --release --lib --features tauri/custom-protocol --config by-content.toml
+          cargo build --release --lib --features tauri/custom-protocol --config by-content.toml --config nightly.toml --config boxed.toml
           cargo clean --release -p overseer
         env:
           OVERSEER_ENABLE_UPDATER: "1"

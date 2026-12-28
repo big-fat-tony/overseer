@@ -1,0 +1,4 @@
+kind = "new"
+text = "Go through one kind of moment at a time: choose it above the list and step with the arrows, or with N and P. It says which one you are at, like \"3 of 28\"."
+where = "3D replay, the list on the right"
+test = "Choose Dodges, then one kind, and press N a few times. Do you get to the right moments?"

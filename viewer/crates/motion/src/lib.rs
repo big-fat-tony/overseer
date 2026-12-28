@@ -18,7 +18,7 @@ pub mod throws;
 mod unit;
 
 pub use spells::{ended, missile_at, outside, shown, straight, Flight, Shown};
-pub use step::{step, Step};
+pub use step::{step, way, Step};
 
 use ovr_player::format::{Team, Unit, What};
 use ovr_player::Replay;

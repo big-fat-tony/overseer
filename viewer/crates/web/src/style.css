@@ -128,6 +128,8 @@
 .ovr-coach { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ovr-none { padding: 16px; color: var(--o-muted); }
 .ovr-card { flex: none; margin: 8px; padding: 10px 12px; background: var(--o-2); border-left: 3px solid var(--o-gold); border-radius: 4px; }
+.ovr button.ovr-start { flex: none; display: block; margin: 8px 8px 0; padding: 8px 12px; background: var(--o-2); border-left: 3px solid var(--o-line-2); border-radius: 4px; }
+.ovr button.ovr-start:hover { background: var(--o-3); } .ovr button.ovr-start.still { cursor: default; background: var(--o-2); } .ovr-start h3 { color: var(--o-gold); } .ovr-start span, .ovr-start small { display: block; } .ovr-start small { color: var(--o-muted); font-size: 12px; }
 .ovr-did.good, .ovr-did.bad, .ovr-did.unsure { padding-left: 6px; border-left: 2px solid var(--o-good); } .ovr-did.bad { border-left-color: var(--o-bad); } .ovr-did.unsure { border-left-color: var(--o-warn); }
 .ovr-now { font-size: 15px; font-weight: 600; margin-top: 2px !important; } .ovr-why, .ovr-next, .ovr-did { color: var(--o-muted); } .ovr-card p:empty { display: none; }
 .ovr-card.off, .ovr-whose { display: none; }
@@ -136,12 +138,16 @@
 .ovr-chips { flex: none; display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 8px; }
 .ovr .ovr-chips button { padding: 2px 8px; border: 1px solid var(--o-line-2); font-size: 12px; }
 .ovr .ovr-chips button:hover { border-color: #45546a; } .ovr .ovr-chips button.on { background: rgba(200, 170, 110, .12); border-color: rgba(200, 170, 110, .45); }
+.ovr-steps { flex: none; display: flex; align-items: center; gap: 2px; padding: 0 8px 6px; font-size: 12px; color: var(--o-muted); }
+.ovr-steps select { flex: 1; min-width: 0; margin-right: 4px; padding: 3px 4px; border: 1px solid var(--o-line-2); border-radius: 4px; background: var(--o-2); color: inherit; font: inherit; } .ovr-steps select:hover { border-color: #45546a; }
+.ovr-steps span { min-width: 62px; text-align: right; font-variant-numeric: tabular-nums; }
 .ovr button.ovr-all { flex: none; display: flex; align-items: center; justify-content: space-between; margin: 0 8px 6px; padding: 4px 6px; font-size: 12px; color: var(--o-muted); } .ovr button.ovr-all:hover { background: var(--o-2); }
 .ovr-list { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--o-line); scrollbar-width: thin; scrollbar-color: var(--o-line-2) transparent; }
 .ovr button.ovr-moment { display: grid; width: 100%; grid-template-columns: 40px 1fr; gap: 8px; padding: 6px 10px 6px 8px; border-left: 3px solid var(--o-line-2); border-radius: 0; border-bottom: 1px solid var(--o-line); }
 /* (hundreds of them, five in view: the browser works out the others when they come) */
 .ovr button.ovr-moment { content-visibility: auto; contain-intrinsic-size: auto 80px; }
 /* (still to come: its time and its mark) */
+.ovr button.ovr-moment.shut::after { content: "still to come"; color: var(--o-muted); opacity: .7; font-size: 12px; }
 .ovr button.ovr-moment.shut { contain-intrinsic-size: auto 18px; } .ovr-moment.shut > span + span { display: none; }
 .ovr button.ovr-moment.off { display: none; } .ovr button.ovr-moment:hover { background: var(--o-2); } .ovr button.ovr-moment.on { background: var(--o-3); }
 .ovr button.ovr-moment.good { border-left-color: var(--o-good); } .ovr button.ovr-moment.bad { border-left-color: var(--o-bad); } .ovr button.ovr-moment.unsure { border-left-color: var(--o-warn); }
@@ -172,7 +178,7 @@
   .ovr-board { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); padding: 4px 8px; } .ovr-side-name, .ovr-row > :not(.ovr-face) { display: none; }
   .ovr button.ovr-row { display: block; padding: 2px 0; border: 0; border-bottom: 2px solid var(--o-blue); border-radius: 0; } .ovr button.ovr-row:nth-of-type(n + 6) { border-bottom-color: var(--o-red); } .ovr button.ovr-row.on { border-bottom-color: var(--o-gold); }
   .ovr-face { display: block; width: 26px; height: 26px; margin: 0 auto; }
-  .ovr-card, .ovr-whose.on { margin: 4px 8px; padding: 4px 10px; } .ovr-card h3, .ovr-chips, .ovr-next, .ovr-did { display: none; }
+  .ovr-card, .ovr-whose.on { margin: 4px 8px; padding: 4px 10px; } .ovr-card h3, .ovr-chips, .ovr-next, .ovr-did, .ovr button.ovr-start { display: none; }
   .ovr-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--o-line-2) transparent; } .ovr-tools > * { flex: none; }
 }
 @media (max-height: 420px) and (max-width: 900px) { .ovr { grid-template-rows: minmax(0, 1fr) 0 auto; } .ovr-side { display: none; } }
@@ -190,7 +196,11 @@
 }
 @container ovr-stage (max-width: 420px) or (max-height: 200px) { .ovr-hud-face, .ovr-hud-mid .ovr-key.small { display: none; } .ovr-hud { padding: 6px 8px; } }
 /* on a low window the coach needs the room: items and cooldowns are at the bottom for the one followed */
-@media (max-height: 940px) and (min-width: 901px) { .ovr-items, .ovr-spells { display: none; } .ovr button.ovr-row { grid-template: 26px / 26px minmax(0, 1fr) 62px 34px 44px; padding: 1px 6px 1px 4px; } .ovr-face { grid-row: 1; width: 26px; height: 26px; } }
+@media (max-height: 1000px) and (min-width: 901px) { .ovr-items, .ovr-spells { display: none; } .ovr button.ovr-row { grid-template: 26px / 26px minmax(0, 1fr) 62px 34px 44px; padding: 1px 6px 1px 4px; } .ovr-face { grid-row: 1; width: 26px; height: 26px; } }
+/* (and where to start is its name only, the rest is in its tip) */
+@media (max-height: 1100px) { .ovr button.ovr-start { padding: 6px 12px; } .ovr-start span, .ovr-start small { display: none; } }
+/* (lower still: the tools in one row that moves sideways) */
+@media (max-height: 800px) { .ovr-card h3 { display: none; } .ovr-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--o-line-2) transparent; } .ovr .ovr-chips button { flex: none; } }
 /* a picture that does not come: the champion's first letters, or an empty frame */
 .ovr .lost { position: relative; box-shadow: inset 0 0 0 1px #59636f; }
 .ovr .lost[data-short]::before { content: attr(data-short); position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; font-weight: 600; line-height: 1; font-style: normal; color: var(--o-text); }

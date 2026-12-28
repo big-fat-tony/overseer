@@ -124,6 +124,8 @@ pub struct Replay {
     pub(crate) silent: Coach,
     /// Only words for this rank.
     pub(crate) rank: Option<u8>,
+    /// The user's, whether or not only its words are asked for.
+    pub(crate) own_rank: Option<u8>,
     /// They were asked for, but the rank is not known.
     pub(crate) rank_unknown: bool,
     shown: Option<Shown>,

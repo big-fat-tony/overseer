@@ -1,0 +1,5 @@
+kind = "new"
+text = "\"Start here\" tells you the one thing to look at first in your own game. It goes by your rank, and a click takes you to the first moment that went wrong."
+where = "3D replay, above What to do now"
+test = "Open one of your own games. Is it the thing you would work on first?"
+known = "It counts the notes of this one game, not of your last games. Without a rank, or in games made before the notes had ranks, it is not there."

@@ -13,6 +13,7 @@ mod eyes;
 pub mod farm;
 pub mod fight;
 mod followed;
+pub mod kinds;
 mod known;
 pub mod more;
 pub mod names;
@@ -26,6 +27,7 @@ pub mod rank;
 pub use rank::rank_of;
 mod replay;
 pub mod room;
+pub mod start;
 pub mod switches;
 pub mod told;
 #[cfg(test)]

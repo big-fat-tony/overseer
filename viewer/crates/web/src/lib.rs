@@ -163,6 +163,13 @@ impl App {
         self.out.push(("time", (self.clock.t() / 1000.).into()));
         self.touch();
     }
+    /// To a moment of the coach's list: where it begins and ends.
+    fn go_to(&mut self, [t, end]: [f64; 2]) {
+        self.seek(t);
+        if self.switches.on(helpers::SLOW) {
+            self.clock.moment(t, end, helpers::SLOWLY);
+        }
+    }
     fn words_anew(&mut self) {
         if let Some(w) = &mut self.world {
             w.jumped();
@@ -271,14 +278,17 @@ impl App {
             }
             Ask::Seek(t) => self.seek(t),
             Ask::Note(i) => {
-                if let Some(t) = self.replay.coach(self.panel.speaks_to()).moments.get(i).map(|m| m.t as f64) {
+                if let Some(t) = self.replay.coach(self.panel.speaks_to()).moments.get(i).map(|m| [m.t as f64, m.t1 as f64]) {
                     self.panel.picked = Some(i);
-                    self.seek(t)
+                    self.go_to(t)
                 }
             }
             Ask::Jump(on) => {
                 if let Some(t) = self.panel.neighbour(&self.replay, self.clock.t(), on) {
-                    self.seek(t)
+                    match self.panel.until(t) {
+                        Some(end) => self.go_to([t, end]),
+                        None => self.seek(t),
+                    }
                 }
             }
             Ask::Speed(s) => self.clock.set_speed(s),
@@ -1162,6 +1172,18 @@ impl Viewer {
             let on_track = e.target().and_then(|t| t.dyn_into::<Element>().ok()).is_some_and(|t| t.closest(".ovr-track").ok().flatten().is_some());
             if let (Some(a), false) = (Ask::at(e.target()), on_track) {
                 f(&mut |app| app.do_it(a.clone()));
+            }
+        });
+        // (it lets go of the keys at once, so that N and P go on from there)
+        let f = act.clone();
+        l.on(&root, "change", move |e: web_sys::Event| {
+            let field = e.target().and_then(|t| t.dyn_into::<web_sys::HtmlSelectElement>().ok());
+            if let Some(s) = field.filter(|s| s.closest(".ovr-steps").ok().flatten().is_some()) {
+                f(&mut |app| {
+                    app.panel.set_kind(&s.value());
+                    app.touch();
+                });
+                let _ = s.blur();
             }
         });
         // (before the others: they may take the pointer)

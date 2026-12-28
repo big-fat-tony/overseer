@@ -1,0 +1,4 @@
+kind = "better"
+text = "A skill shot that is about to hit has one clear line around all the ground it takes, and words say what to do: \"Step out of it\", \"Stand still\" or \"No way to walk out\". Afterwards a ring shows where you stood."
+where = "3D replay, Helpers, Skill shots"
+test = "Go to a few moments under Dodges in the list on the right. Do the words fit what you could have done?"

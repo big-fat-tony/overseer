@@ -16,6 +16,7 @@ impl Replay {
     /// The switch, and the rank that is known. While it is not, all of them stand, and `all_because` says so.
     pub fn for_my_rank(&mut self, on: bool, rank: Option<u8>) {
         self.only_for(rank.filter(|_| on));
+        self.own_rank = rank;
         self.rank_unknown = on && rank.is_none();
     }
     /// Only the words for one's rank were asked for, and still all of them stand: why.

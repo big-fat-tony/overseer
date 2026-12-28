@@ -56,6 +56,56 @@ pub fn lanes(r: &Replay, me: Option<u8>, d: &Dodge, t: f64) -> Vec<Lane> {
     };
     d.shapes.iter().map(lane).collect()
 }
+/// The line around all the ground they take together, in straight pieces: what is inside another one has none.
+pub fn outline(lanes: &[Lane]) -> Vec<[At; 2]> {
+    let mut out = vec![];
+    for (i, l) in lanes.iter().enumerate() {
+        // (of two alike the later has none)
+        let inside = |p: At| lanes.iter().enumerate().any(|(j, o)| j != i && o.holds(p, if j < i { -1. } else { 1. }));
+        for [a, b] in l.edges() {
+            let n = (apart(a, b) / PIECE).ceil().max(1.) as usize;
+            let at = |k: usize| [0, 1].map(|x| a[x] + (b[x] - a[x]) * k as f64 / n as f64);
+            let mut from = None;
+            for k in 0..n {
+                let (p, q) = (at(k), at(k + 1));
+                if inside([(p[0] + q[0]) / 2., (p[1] + q[1]) / 2.]) {
+                    out.extend(from.take().map(|f| [f, p]));
+                } else {
+                    from.get_or_insert(p);
+                }
+            }
+            out.extend(from.map(|f| [f, b]));
+        }
+    }
+    out
+}
+/// A side is cut into pieces no longer than this to see which are inside another one.
+const PIECE: f64 = 20.;
+fn apart(a: At, b: At) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+impl Lane {
+    /// (along, aside) of the way; None: a circle.
+    fn way(&self) -> Option<(At, f64)> {
+        let long = apart(self.from, self.to);
+        (long >= 1.).then(|| ([(self.to[0] - self.from[0]) / long, (self.to[1] - self.from[1]) / long], long))
+    }
+    /// By more than `deep` units; less than 0: also just outside.
+    fn holds(&self, p: At, deep: f64) -> bool {
+        let d = [p[0] - self.from[0], p[1] - self.from[1]];
+        match self.way() {
+            None => d[0].hypot(d[1]) < self.half - deep,
+            Some((e, long)) => (deep..long - deep).contains(&(d[0] * e[0] + d[1] * e[1])) && (d[0] * e[1] - d[1] * e[0]).abs() < self.half - deep,
+        }
+    }
+    fn edges(&self) -> Vec<[At; 2]> {
+        let corners: Vec<At> = match self.way() {
+            None => (0..48).map(|i| (f64::from(i) * std::f64::consts::TAU / 48.).sin_cos()).map(|(s, c)| [self.from[0] + s * self.half, self.from[1] + c * self.half]).collect(),
+            Some((e, _)) => [(self.from, 1.), (self.to, 1.), (self.to, -1.), (self.from, -1.)].map(|(p, s)| [p[0] + s * self.half * e[1], p[1] - s * self.half * e[0]]).to_vec(),
+        };
+        (0..corners.len()).map(|i| [corners[i], corners[(i + 1) % corners.len()]]).collect()
+    }
+}
 /// How far along its way something that wide first touches somebody at `me`, and is level with them; None: it goes by.
 fn reach(from: Point, to: Point, half: f64, me: At) -> Option<(f64, f64)> {
     let long = crate::replay::far(from, to);
@@ -187,6 +237,21 @@ mod tests {
         r
     }
 
+    #[test]
+    fn one_line_around_all_of_them() {
+        let lane = |from: At, to: At| Lane { from, to, half: 50., come: 0., flies: false };
+        let long = |v: &[Lane]| outline(v).iter().map(|x| apart(x[0], x[1])).sum::<f64>();
+        let one = lane([0., 0.], [1000., 0.]);
+        assert_eq!((outline(&[one]).len(), long(&[one])), (4, 2200.));
+        // the same twice is one; a cross has no line where they meet: 100 of each side of both is gone
+        assert_eq!(long(&[one, one]), 2200.);
+        let across = lane([500., -500.], [500., 500.]);
+        assert!((long(&[one, across]) - (4400. - 400.)).abs() < 1.);
+        // a circle, and one inside a lane
+        let round = |x: f64, half: f64| Lane { half, ..lane([x, 0.], [x, 0.]) };
+        assert!((long(&[round(0., 100.)]) - std::f64::consts::TAU * 100.).abs() < 1.);
+        assert_eq!(long(&[one, round(500., 40.)]), 2200.);
+    }
     #[test]
     fn a_shot_takes_its_way_as_it_flies() {
         let r = game(vec![dodge(800, 1565, [1000, 0])]);

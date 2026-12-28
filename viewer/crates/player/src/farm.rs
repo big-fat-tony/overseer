@@ -195,6 +195,15 @@ pub fn enough(f: &Farm, unit: Who, t: f64) -> Option<i32> {
     let v = &f.enough.iter().find(|e| e.0 == unit)?.1;
     v.partition_point(|x| x.0 as f64 <= t).checked_sub(1).map(|i| v[i].1 as i32)
 }
+/// Whether to begin the last hit on a minion with `hp` left now: its time has come in the list, and what others do to it before the attack lands and the
+/// attack itself are enough. Where there is no list, or the lane is over: whether one attack, that takes `one`, kills it.
+pub fn ripe(f: Option<&Farm>, unit: Who, hp: i32, one: i32, t: f64) -> bool {
+    let Some(f) = f.filter(|f| in_lane(f, t)) else { return hp <= one };
+    let row = f.next.partition_point(|r| r.t as f64 <= t).checked_sub(1).map(|i| &f.next[i]).filter(|r| t < r.t1 as f64);
+    let now = row.is_some_and(|r| r.hits.iter().any(|&(u, when, kills)| u == unit && kills && when as f64 <= t + NOW_MS));
+    // (one more: both are whole numbers)
+    now && hp <= enough(f, unit, t).unwrap_or(one) + 1
+}
 /// The minions that died in the last `back` milliseconds and could have been had, or were tried for.
 pub fn missed(f: &Farm, t: f64, back: Ms) -> impl Iterator<Item = &Gone> {
     let from = f.gone.partition_point(|g| g.t as f64 <= t - back as f64);
@@ -265,6 +274,22 @@ mod tests {
     fn enough_holds_until_it_changes() {
         let f = farm();
         assert_eq!([(A, 999.), (A, 1000.), (A, 2500.), (B, 2500.)].map(|(u, t)| enough(&f, u, t)), [None, Some(65), Some(90), None]);
+    }
+    #[test]
+    fn the_health_turns_gold_when_it_is_time() {
+        // B is to be hit from 3.5 s on; A once before its last hit at 4.5 s
+        let mut f = farm();
+        f.next[0].t1 = 5000;
+        let at = |unit, hp, t| ripe(Some(&f), unit, hp, 60, t);
+        assert_eq!([3300., 3400.].map(|t| at(B, 60, t)), [false, true], "one attack would kill it all the while");
+        assert_eq!([61, 62].map(|hp| at(B, hp, 3400.)), [true, false]);
+        assert!(!at(A, 60, 2500.), "that is not its last hit yet");
+        // others take some of A before the attack lands: 90 is low enough then
+        assert_eq!([91, 92].map(|hp| at(A, hp, 4400.)), [true, false]);
+        assert!(!at(B, 60, 5000.), "the list has nothing any more");
+        // no list, or the lane is over: one attack
+        assert_eq!([60, 61].map(|hp| ripe(None, B, hp, 60, 3300.)), [true, false]);
+        assert!(at(B, 60, 64_000.));
     }
     #[test]
     fn what_became_of_them() {

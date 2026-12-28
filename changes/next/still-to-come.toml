@@ -1,0 +1,4 @@
+kind = "better"
+text = "Notes that you cannot read yet say \"still to come\"."
+where = "3D replay, the list on the right"
+test = "Look at the list early in a game. Is it clear why some notes have no text?"

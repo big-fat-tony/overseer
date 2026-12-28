@@ -38,7 +38,10 @@ pub const EDGE: &str = "edge";
 const VIEW: [Helper; 2] = [Helper { id: SMART, group: "Camera", name: "Smart camera", tip: "Follows as a good player looks: ahead in lane, toward the enemies in a fight, ahead of the way when walking. Off: the champion stays in the middle", on: true }, Helper { id: EDGE, group: "Camera", name: "Move at the edge", tip: "The pointer resting at the edge of the picture moves the camera, as in the game; not while it is locked on the champion", on: true }];
 /// Only the words for one's rank; the ranks to choose from stand below it.
 pub const FOR_RANK: &str = "rank";
-const COACH: [Helper; 1] = [Helper { id: FOR_RANK, group: "Coach", name: "Only advice for my rank", tip: "One new thing a rank, on top of those before: the coach leaves out what comes later. Choose your rank below, or go by the one Overseer knows", on: false }];
+/// The speed of a moment that was chosen from the list, with `SLOW` on.
+pub const SLOW: &str = "slow";
+pub const SLOWLY: f64 = 0.5;
+const COACH: [Helper; 2] = [Helper { id: SLOW, group: "Coach", name: "Play moments slowly", tip: "A moment you go to in the coach's list plays at half speed. When it is over your own speed is back; a speed you choose meanwhile stays", on: false }, Helper { id: FOR_RANK, group: "Coach", name: "Only advice for my rank", tip: "One new thing a rank, on top of those before: the coach leaves out what comes later. Choose your rank below, or go by the one Overseer knows", on: false }];
 /// All of them in the order of the menu.
 fn all() -> impl Iterator<Item = &'static Helper> {
     [ranges::LIST, farm::LIST, wave::LIST, dodge::LIST, fight::LIST, told::LIST, more::LIST, bounce::LIST, looks::LIST, &VIEW, &COACH].into_iter().flatten()
@@ -116,12 +119,12 @@ pub struct Now<'a> {
     /// How wide and fast spells are; empty without the game's files.
     pub timings: &'a ovr_scene::Timings,
     pub cover: &'a ovr_scene::sight::Cover,
-    /// Out of the way of what is about to hit: from where to where.
-    pub step: Option<[[f64; 2]; 2]>,
+    /// Something is about to hit: from where to where out of its way; None: there is no way out.
+    pub step: Option<([f64; 2], Option<[f64; 2]>)>,
 }
 /// Worked out ten times a second, not for every picture.
 #[derive(Default)]
-pub struct Steps(Option<(StepKey, Option<[f64; 2]>)>);
+pub struct Steps(Option<(StepKey, Option<Option<[f64; 2]>>)>);
 /// Whose, the sample, how much of the file was there, and of which patch the spells.
 type StepKey = (u8, Ms, Ms, String);
 impl Steps {
@@ -133,14 +136,14 @@ impl Steps {
         on: &Switches,
         t: f64,
         open: &dyn Fn([f64; 2], [f64; 2]) -> bool,
-    ) -> Option<[[f64; 2]; 2]> {
+    ) -> Option<([f64; 2], Option<[f64; 2]>)> {
         let me = me.filter(|_| on.on(dodge::STEP))?;
         let key = (me, t.max(0.) as Ms / ovr_player::format::PLACE_MS, r.loaded(), timings.patch.clone());
         if self.0.as_ref().is_none_or(|x| x.0 != key) {
-            self.0 = Some((key, ovr_motion::step(r, timings, me, t, open).map(|s| s.to)));
+            self.0 = Some((key, ovr_motion::way(r, timings, me, t, open).map(|s| s.map(|s| s.to))));
         }
         let to = self.0.as_ref()?.1?;
-        Some([r.champions(t).iter().find(|c| c.player == me)?.at, to])
+        Some((r.champions(t).iter().find(|c| c.player == me)?.at, to))
     }
 }
 impl Now<'_> {

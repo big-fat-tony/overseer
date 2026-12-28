@@ -1,0 +1,4 @@
+kind = "new"
+text = "\"Play moments slowly\": a moment you choose from the list plays at half speed until it is over, then your own speed is back. It is off at first."
+where = "3D replay, Helpers, Coach"
+test = "Turn it on and click a moment. Is the speed right again afterwards?"

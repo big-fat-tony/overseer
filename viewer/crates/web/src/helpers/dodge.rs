@@ -23,7 +23,7 @@ pub const LIST: &[Helper] = &[
         id: STEP,
         group: "Skill shots",
         name: "Where to step",
-        tip: "While an enemy skill shot or area would hit you if you went on like now: the shortest walk out of it. Only from what is to be seen at that moment. Once one has hit, for a second: green, the walk that would have dodged it in time; gold, too late for that, but from this spot it could have been dodged",
+        tip: "While an enemy skill shot or area would hit you if you went on like now: the shortest walk out of it, and a word: step, stand still, or no way out. Only from what is to be seen at that moment. Once one has hit, for a second: green, the walk that would have dodged it in time; gold, too late for that, but from this spot it could have been dodged",
         on: true,
     },
     Helper { id: WORD, group: "Skill shots", name: "How it went", tip: "A word once a skill shot is over: dodged, could walk out, no way out, or better spot (from the gold one there was a way out)", on: true },
@@ -32,13 +32,16 @@ pub const LIST: &[Helper] = &[
 const ORANGE: [f32; 3] = [1., 0.45, 0.15];
 const GREEN: [f32; 3] = [0.2, 0.79, 0.54];
 const GOLD: [f32; 3] = [1., 0.85, 0.2];
+const WHITE: [f32; 3] = [0.93; 3];
 /// Half the width of a drawn edge.
-const EDGE: f32 = 4.;
-/// Of a fan of shots only so many get an edge; the list has the closest first.
-const EDGED: usize = 3;
+const EDGE: f32 = 3.;
+/// The same of the front of what comes.
+const FRONT: f32 = 8.;
 /// The clock's ring, and half as wide as a champion.
 const CLOCK: f32 = 118.;
 const BODY: f32 = 65.;
+/// A way shorter than this is none: the last known place is up to a tenth of a second old.
+const STILL: f64 = 40.;
 /// The ring of a shot that is not in the list is full this many milliseconds before it is there.
 const FULL: f64 = 1000.;
 
@@ -60,30 +63,23 @@ impl Pen<'_> {
     fn ring(&mut self, at: Flat, radius: f32, wide: f32, share: f32, colour: [f32; 3], alpha: f32) {
         self.put(Shape::Disc { at, radius, inner: 1. - wide / radius, turn: PI * share, angle: PI * share }, colour, alpha);
     }
-    /// `left`: 1 while it comes, then fading. `fill`: how strong its ground is.
-    fn lane(&mut self, l: &Lane, edged: bool, fill: f32, left: f32) {
+    /// `left`: 1 while it comes, then fading. `fill`: how strong its ground is. The line around all of them is `outline`.
+    fn lane(&mut self, l: &Lane, fill: f32, left: f32) {
         let (a, b, half) = (flat(l.from), flat(l.to), l.half as f32);
         let long = (b[0] - a[0]).hypot(b[1] - a[1]);
         let come = l.come as f32;
         if long < 1. {
-            self.put(Shape::Disc { at: a, radius: half, inner: 0., turn: 0., angle: PI }, ORANGE, 0.1 * fill * left);
+            self.put(Shape::Disc { at: a, radius: half, inner: 0., turn: 0., angle: PI }, ORANGE, 0.16 * fill * left);
             self.put(Shape::Disc { at: a, radius: half * come, inner: 0., turn: 0., angle: PI }, ORANGE, 0.2 * fill * left);
-            self.ring(a, half, 2. * EDGE, 1., ORANGE, 0.75 * left);
             return;
         }
         let e = [(b[0] - a[0]) / long, (b[1] - a[1]) / long];
         let by = |p: Flat, along: f32, aside: f32| [p[0] + along * e[0] + aside * e[1], p[1] + along * e[1] - aside * e[0]];
         let front = by(a, long * come, 0.);
-        self.band(a, b, half, ORANGE, 0.1 * fill * left);
+        self.band(a, b, half, ORANGE, 0.16 * fill * left);
         self.band(a, front, half, ORANGE, 0.2 * fill * left);
-        if edged {
-            for s in [-half, half] {
-                self.band(by(a, 0., s), by(b, 0., s), EDGE, ORANGE, 0.65 * left);
-            }
-            self.band(by(b, 0., -half), by(b, 0., half), EDGE, ORANGE, 0.65 * left);
-        }
         if (0.001..0.999).contains(&come) {
-            self.band(by(front, 0., -half), by(front, 0., half), 2. * EDGE, ORANGE, 0.95 * fill * left);
+            self.band(by(front, 0., -half), by(front, 0., half), FRONT, ORANGE, 0.95 * fill * left);
         }
     }
     /// From where they stood to where to go.
@@ -133,8 +129,11 @@ pub fn shapes(n: &Now, out: &mut Vec<Drawn>) {
             let all = dodge::lanes(n.replay, n.me, d, n.t);
             // (a fan lies over itself)
             let fill = 1. / (all.len().max(1) as f32).sqrt();
-            for (i, l) in all.iter().enumerate() {
-                pen.lane(l, i < EDGED, fill, left(d, n.t));
+            for l in &all {
+                pen.lane(l, fill, left(d, n.t));
+            }
+            for [a, b] in dodge::outline(&all) {
+                pen.band(flat(a), flat(b), EDGE.max(n.px as f32), ORANGE, 0.9 * left(d, n.t));
             }
         }
         if let Some(((_, share), at)) = clock(n).zip(place(n)) {
@@ -144,13 +143,17 @@ pub fn shapes(n: &Now, out: &mut Vec<Drawn>) {
     }
     if n.on.on(STEP) {
         // what is still to come knows nothing of how it ends
-        if let Some([from, to]) = n.step {
-            pen.step(flat(from), flat(to), GREEN, 1.);
+        if let Some((from, to)) = n.step {
+            if let Some(to) = to {
+                pen.step(flat(from), flat(to), GREEN, 1.);
+            }
             return;
         }
         // (once it is over: the one that was last)
         let over = n.made().into_iter().flat_map(|h| dodge::at(h, n.t)).filter(|d| d.t1 as f64 <= n.t && matches!(d.way, Way::Walk | Way::Spot));
         if let Some((d, to)) = over.max_by_key(|d| d.t1).and_then(|d| Some((d, d.to?))) {
+            // (and where they stood)
+            pen.ring(d.from.map(f32::from), BODY, 4f32.max(1.5 * n.px as f32), 1., WHITE, 0.6 * left(d, n.t));
             pen.step(d.from.map(f32::from), to.map(f32::from), if d.way == Way::Walk { GREEN } else { GOLD }, left(d, n.t));
         }
     }
@@ -161,6 +164,16 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     if let Some((ms, _)) = clock(n).filter(|_| n.on.on(PATH)) {
         p.say(Rank::Dodge, format!("{:.1}", ms / 1000.), [x, y], 19., "#ff9a5c");
         y += 22. * p.k;
+    }
+    // (only from what is to be seen now: the list knows how it ends)
+    if let Some((from, to)) = n.step.filter(|_| n.on.on(STEP)) {
+        let (word, colour) = match to {
+            None => ("No way to walk out", "#f05a64"),
+            Some(to) if (to[0] - from[0]).hypot(to[1] - from[1]) < STILL => ("Stand still", "#33c98a"),
+            Some(_) => ("Step out of it", "#33c98a"),
+        };
+        p.say(Rank::Dodge, word, [x, y], 17., colour);
+        return Ok(());
     }
     let over = n.made().filter(|_| n.on.on(WORD)).into_iter().flat_map(|h| dodge::at(h, n.t)).filter(|d| d.t1 as f64 <= n.t).max_by_key(|d| d.t1);
     if let Some(d) = over {

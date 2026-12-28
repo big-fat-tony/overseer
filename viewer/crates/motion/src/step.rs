@@ -220,9 +220,13 @@ fn speed(r: &Replay, me: u8, t: f64) -> f64 {
     };
     (0..8).find_map(|s| (10 * s..10 * s + 10).take_while(|i| t > (*i as u32 * PLACE_MS) as f64 + 100.).filter_map(step).reduce(f64::max)).unwrap_or(USUAL)
 }
-/// Where `me` should step to at `t`; None: going on as they do now they are not hit, cannot walk, or there is no way out. `open`: can one walk straight
-/// from one place to the other. Looks at the last known place, ten times a second, so that it stays the same until the next one.
+/// Where `me` should step to at `t`; None: `way` has nothing to say, or there is no way out.
 pub fn step<'a>(r: &'a Replay, timings: &'a Timings, me: u8, t: f64, open: &dyn Fn(At, At) -> bool) -> Option<Step<'a>> {
+    way(r, timings, me, t, open)?
+}
+/// None: going on as they do now they are not hit, or they cannot walk. Some(None): they are, and there is no way out. `open`: can one walk straight
+/// from one place to the other. Looks at the last known place, ten times a second, so that it stays the same until the next one.
+pub fn way<'a>(r: &'a Replay, timings: &'a Timings, me: u8, t: f64, open: &dyn Fn(At, At) -> bool) -> Option<Option<Step<'a>>> {
     let t = (t.max(0.) as Ms / PLACE_MS * PLACE_MS) as f64;
     let my = r.champions(t).into_iter().find(|c| c.player == me && !c.dead && !c.control.iter().any(|x| HELD.contains(x)))?;
     let p = my.at;
@@ -252,8 +256,8 @@ pub fn step<'a>(r: &'a Replay, timings: &'a Timings, me: u8, t: f64, open: &dyn 
     let fast = speed(r, me, t) / 1000.;
     let all: Vec<&What> = coming.iter().map(|x| &x.what).collect();
     // (out of all of it; if there is no such way, out of what comes first)
-    let to = out(&all, p, t, fast, open).or_else(|| out(&[&first.what], p, t, fast, open))?;
-    Some(Step { from: p, to, by: first.by, spell: first.spell, hits })
+    let to = out(&all, p, t, fast, open).or_else(|| out(&[&first.what], p, t, fast, open));
+    Some(to.map(|to| Step { from: p, to, by: first.by, spell: first.spell, hits }))
 }
 /// The nearest place to walk to from `p`, straight and at `fast` units a millisecond, that all of these miss.
 fn out(all: &[&What], p: At, t: f64, fast: f64, open: &dyn Fn(At, At) -> bool) -> Option<At> {
@@ -447,6 +451,15 @@ mod tests {
         assert!(walled(false, &|_, b| b[0] < 152.).unwrap().to[0] < 152.);
         // a thin one is not walked through either: behind it there is room
         assert!(walled(false, &|_, b| !(100. ..130.).contains(&b[0])).unwrap().to[0] < 100.);
+    }
+    #[test]
+    fn no_way_out_is_not_the_same_as_no_danger() {
+        let way = |v, open: &dyn Fn(At, At) -> bool| {
+            let (r, timings) = game(v, 300, false, None, |_| ());
+            super::way(r, timings, 0, 1049., open).map(|s| s.is_some())
+        };
+        // walls all around, no walls, and one who walks out of it anyway
+        assert_eq!([way([0, 0], &|_, _| false), way([0, 0], &|_, _| true), way([40, 0], &|_, _| true)], [Some(false), Some(true), None]);
     }
     #[test]
     fn who_walks_against_a_wall_stops_there() {

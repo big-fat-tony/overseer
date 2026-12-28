@@ -1,0 +1,4 @@
+kind = "better"
+text = "The health of a minion turns gold when it is time to begin the last hit. Before, it turned gold as soon as one attack was enough."
+where = "3D replay, Helpers, Last hits"
+test = "Follow a marksman in lane. If you began the attack as the health turns gold, would it be the last hit?"

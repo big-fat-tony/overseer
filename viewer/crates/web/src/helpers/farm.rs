@@ -19,7 +19,7 @@ pub const LIST: &[Helper] = &[
         id: BARS,
         group: GROUP,
         name: "One attack on minions",
-        tip: "A white line in the health bar of enemy minions: what the next attack takes, going by the last ones. Below it one attack kills the minion, and the bar turns gold.",
+        tip: "A white line in the health bar of enemy minions: what the next attack takes, going by the last ones. Below it one attack kills the minion. The health turns gold when it is time to begin that attack.",
         on: true,
     },
     Helper {
@@ -158,7 +158,7 @@ fn bars(n: &Now, p: &Paper) {
         takes = Some(t);
         let one = t.from(u.unit.id);
         let at = |hp: i32| (w * hp as f64 / full as f64).min(w);
-        if hp <= one {
+        if farm::ripe(n.made().map(|h| &h.farm), u.unit.id, hp, one, n.t) {
             p.ctx.set_fill_style_str(GOLD);
             p.ctx.fill_rect(x, y, at(hp).max(1.), h);
         }

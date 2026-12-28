@@ -165,6 +165,35 @@ pub fn standing_in(ranked_stats: &Value, queue_type: &str) -> Option<Standing> {
     })
 }
 
+/// The player's tier as the client names it ("GOLD"): solo queue's, else flex's. Empty while
+/// unranked: the estimate shown during placements is not a rank. None if this isn't the client's
+/// answer about ranks.
+pub fn tier_now(ranked_stats: &Value) -> Option<String> {
+    ranked_stats.get("queues")?.as_array()?;
+    let of = |queue| {
+        let s = standing_in(ranked_stats, queue)?;
+        s.rank.filter(|_| s.provisional.is_none())
+    };
+    let rank = of("RANKED_SOLO_5x5").or_else(|| of("RANKED_FLEX_SR"));
+    Some(rank.map_or(String::new(), |r| r.tier.to_ascii_uppercase()))
+}
+
+/// The tier after the last recorded game that says one: solo queue's, else flex's; empty if none
+/// does. `games` from old to new.
+pub fn tier_last_known(games: &[MatchRecord]) -> String {
+    let of = |queue| {
+        games.iter().rev().find_map(|g| {
+            let lp = g.lp.as_ref().filter(|l| l.queue_type == queue);
+            let placed = g.placement.as_ref().filter(|p| p.queue_type == queue);
+            lp.map(|l| &l.after)
+                .or_else(|| placed.and_then(|p| p.placed.as_ref()))
+        })
+    };
+    of("RANKED_SOLO_5x5")
+        .or_else(|| of("RANKED_FLEX_SR"))
+        .map_or(String::new(), |r| r.tier.to_ascii_uppercase())
+}
+
 /// What a counted ranked game did to the player's standing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RankOutcome {
@@ -648,6 +677,61 @@ mod tests {
         let s = standing_in(&stats, "RANKED_SOLO_5x5").unwrap();
         assert_eq!((s.games, s.provisional), (1, Some((4, 5))));
     }
+
+    #[test]
+    fn tier_is_solo_queues_else_flexs() {
+        let queue = |name: &str, tier: &str, provisional: bool| {
+            json!({ "queueType": name, "tier": tier, "division": if tier.is_empty() { "NA" } else { "I" },
+                "leaguePoints": 10, "isProvisional": provisional })
+        };
+        let now = |solo: (&str, bool), flex: (&str, bool)| {
+            tier_now(&json!({ "queues": [
+                queue(FLEX, flex.0, flex.1),
+                queue(SOLO, solo.0, solo.1)
+            ]}))
+        };
+        assert_eq!(now(("GOLD", false), ("SILVER", false)).unwrap(), "GOLD");
+        assert_eq!(now(("MASTER", false), ("", false)).unwrap(), "MASTER");
+        assert_eq!(now(("", false), ("SILVER", false)).unwrap(), "SILVER");
+        // an estimate during placements is no rank
+        assert_eq!(now(("GOLD", true), ("SILVER", false)).unwrap(), "SILVER");
+        assert_eq!(now(("", false), ("", false)).unwrap(), "");
+        assert_eq!(
+            tier_now(&json!({ "errorCode": "RESOURCE_NOT_FOUND" })),
+            None
+        );
+    }
+
+    #[test]
+    fn last_known_tier_comes_from_the_newest_ranked_game() {
+        let game = |lp: Option<(&str, &str)>, placed: Option<(&str, &str)>| {
+            let mut r =
+                record_from_game(&super::tests::game(), None, "c", &none(), "history").unwrap();
+            r.lp = lp.map(|(queue, tier)| LpChange {
+                queue_type: queue.into(),
+                before: rank("IRON", "I", 0),
+                after: rank(tier, "IV", 0),
+                delta: 20,
+            });
+            r.placement = placed.map(|(queue, tier)| Placement {
+                queue_type: queue.into(),
+                played: 5,
+                total: 5,
+                placed: Some(rank(tier, "IV", 0)),
+            });
+            r
+        };
+        assert_eq!(tier_last_known(&[]), "");
+        assert_eq!(tier_last_known(&[game(None, None)]), "");
+        let mut all = vec![game(Some((FLEX, "EMERALD")), None), game(None, None)];
+        assert_eq!(tier_last_known(&all), "EMERALD");
+        all.insert(0, game(None, Some((SOLO, "SILVER"))));
+        assert_eq!(tier_last_known(&all), "SILVER");
+        all.push(game(Some((SOLO, "GOLD")), None));
+        assert_eq!(tier_last_known(&all), "GOLD");
+    }
+
+    const FLEX: &str = "RANKED_FLEX_SR";
 
     fn standing(
         rank: Option<RankSnapshot>,

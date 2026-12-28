@@ -1,6 +1,9 @@
 //! The container: a head, then sections that can be read one by one while the rest is still on its way.
+use crate::aims::Aims;
 use crate::bounce::Bounces;
 use crate::fight::*;
+use crate::purse::Purses;
+use crate::ranks::Ranks;
 use crate::spoken::Spoken;
 use crate::told::Told;
 use crate::types::*;
@@ -28,9 +31,12 @@ const SOLDIERS: u8 = 12;
 const TOLD: u8 = 13;
 const REST: u8 = 14;
 const SPOKEN: u8 = 15;
+const RANKS: u8 = 16;
+const AIMS: u8 = 17;
+const PURSES: u8 = 18;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Section { Meta(Meta), Tables(Tables), Segment(Segment), Coach(Coach), Shown(Shown), Helpers(Helpers), Followed(Followed), Bounces(Bounces), Fights(Fights), Ranges(Ranges), Soldiers(Soldiers), Told(Told), Rest(Rest), Spoken(Spoken) }
+pub enum Section { Meta(Meta), Tables(Tables), Segment(Segment), Coach(Coach), Shown(Shown), Helpers(Helpers), Followed(Followed), Bounces(Bounces), Fights(Fights), Ranges(Ranges), Soldiers(Soldiers), Told(Told), Rest(Rest), Spoken(Spoken), Ranks(Ranks), Aims(Aims), Purses(Purses) }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error { NotAReplay, Version(u16), Broken(String) }
@@ -116,6 +122,24 @@ pub fn with_spoken(mut file: Vec<u8>, s: &Spoken) -> Vec<u8> {
     file
 }
 
+/// `file` with what the camera should show at its end.
+pub fn with_aims(mut file: Vec<u8>, a: &Aims) -> Vec<u8> {
+    section(&mut file, AIMS, a);
+    file
+}
+
+/// `file` with the ranks the coach's words are for at its end.
+pub fn with_ranks(mut file: Vec<u8>, r: &Ranks) -> Vec<u8> {
+    section(&mut file, RANKS, r);
+    file
+}
+
+/// `file` with the gold in everybody's hand at its end.
+pub fn with_purses(mut file: Vec<u8>, p: &Purses) -> Vec<u8> {
+    section(&mut file, PURSES, p);
+    file
+}
+
 /// `file` with what Azir's soldiers reach at its end.
 pub fn with_soldiers(mut file: Vec<u8>, s: &Soldiers) -> Vec<u8> {
     section(&mut file, SOLDIERS, s);
@@ -175,6 +199,9 @@ impl Reader {
                 TOLD => Some(Section::Told(open(kind, d, plain)?)),
                 REST => Some(Section::Rest(open(kind, d, plain)?)),
                 SPOKEN => Some(Section::Spoken(open(kind, d, plain)?)),
+                AIMS => Some(Section::Aims(open(kind, d, plain)?)),
+                RANKS => Some(Section::Ranks(open(kind, d, plain)?)),
+                PURSES => Some(Section::Purses(open(kind, d, plain)?)),
                 SOLDIERS => Some(Section::Soldiers(open(kind, d, plain)?)),
                 FIGHTS => Some(Section::Fights(open(kind, d, plain)?)),
                 BOUNCES => Some(Section::Bounces(open(kind, d, plain)?)),
@@ -202,7 +229,7 @@ fn open<T: DeserializeOwned>(kind: u8, d: &[u8], plain: usize) -> Result<T, Erro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Marks, Notes, Offer, Offers, Outcome, Places, Ricochet, Second, Steps, Ultimate, Went};
+    use crate::{Aim, Marks, Notes, Offer, Offers, Outcome, Places, Ricochet, Second, Steps, Ultimate, Went};
 
     fn game() -> (Meta, Tables, Coach, Vec<Segment>) {
         let meta = Meta {
@@ -326,6 +353,16 @@ mod tests {
         assert_eq!(got.last(), Some(&Section::Told(v)));
     }
     #[test]
+    fn what_the_camera_shows_comes_back() {
+        let (m, t, _, s) = game();
+        let one = Aim { player: 9, x: Steps::new([(0, 620), (900, -450)]), as_was: Steps::new([(0, 0), (1200, 1)]), show: vec![(0, vec![]), (400, vec![(3, None), (1, Some(1400))])], ..Default::default() };
+        let v = Aims { of: vec![Aim::default(), one] };
+        let (mut r, mut got) = (Reader::default(), vec![]);
+        r.push(&with_aims(write(&m, &t, None, None, &s), &v));
+        all(&mut r, &mut got);
+        assert_eq!(got.last(), Some(&Section::Aims(v)));
+    }
+    #[test]
     fn the_words_for_the_others_come_back() {
         let (m, t, c, s) = game();
         let v = Spoken { of: vec![Notes { player: 7, coach: c.clone(), why_not: "a".into() }, Notes::default()] };
@@ -367,6 +404,12 @@ mod tests {
         let mut fresh = vec![];
         all(&mut r, &mut fresh);
         assert_eq!(fresh.pop(), Some(Section::Rest(v)));
+        let v = Purses { of: vec![Steps::new([(0, 500), (90, 50)]), Steps::default()] };
+        let mut r = Reader::default();
+        r.push(&with_purses(old.clone(), &v));
+        let mut fresh = vec![];
+        all(&mut r, &mut fresh);
+        assert_eq!(fresh.pop(), Some(Section::Purses(v)));
         let (mut r, mut before) = (Reader::default(), vec![]);
         r.push(&old);
         all(&mut r, &mut before);

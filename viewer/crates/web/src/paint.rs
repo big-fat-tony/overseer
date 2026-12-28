@@ -1,14 +1,14 @@
 //! The map on the canvas.
 use crate::dom::{document, now};
+use crate::pictures::Pictures;
 use ovr_map::RiftMap;
 use ovr_player::format::*;
 use ovr_player::{Camera, ChampionNow, Replay, UnitNow};
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::cell::Cell;
 use std::f64::consts::{PI, TAU};
 use std::rc::Rc;
-use wasm_bindgen::{closure::Closure, JsCast, JsValue};
-use web_sys::{CanvasRenderingContext2d as Ctx, CanvasWindingRule, HtmlCanvasElement, HtmlImageElement, Path2d};
+use wasm_bindgen::{JsCast, JsValue};
+use web_sys::{CanvasRenderingContext2d as Ctx, CanvasWindingRule, HtmlCanvasElement, Path2d};
 
 pub const BLUE: &str = "#4aa3ff";
 pub const RED: &str = "#ff5a5f";
@@ -62,44 +62,27 @@ impl Sight {
     }
 }
 
-/// Pictures by address; a repaint is asked for when one arrives.
-pub struct Pictures {
-    all: RefCell<HashMap<String, HtmlImageElement>>,
-    arrived: Closure<dyn FnMut()>,
-}
-impl Pictures {
-    pub fn new(dirty: Rc<Cell<bool>>) -> Pictures {
-        Pictures { all: RefCell::default(), arrived: Closure::new(move || dirty.set(true)) }
-    }
-    /// None until it is there, and forever if it can't be had.
-    pub fn get(&self, url: &str) -> Option<HtmlImageElement> {
-        if url.is_empty() {
-            return None;
-        }
-        let mut all = self.all.borrow_mut();
-        let i = all.entry(url.to_string()).or_insert_with(|| {
-            let i = HtmlImageElement::new().expect("an image");
-            i.set_onload(Some(self.arrived.as_ref().unchecked_ref()));
-            i.set_src(url);
-            i
-        });
-        (i.complete() && i.natural_width() > 0).then(|| i.clone())
-    }
-}
-
-/// (a picture that arrives later must not call what is gone)
-impl Drop for Pictures {
-    fn drop(&mut self) {
-        self.all.get_mut().values().for_each(|i| i.set_onload(None));
-    }
-}
-
 pub struct Ground {
     water: Path2d,
     brush: Path2d,
     walls: Path2d,
     /// The whole map drawn once, for the far view.
     far: HtmlCanvasElement,
+}
+/// A canvas nobody sees any more gives its pixels back now: the browser would keep them, megabytes each, until it next tidies up.
+fn give_back(c: &HtmlCanvasElement) {
+    c.set_width(0);
+    c.set_height(0);
+}
+impl Drop for Ground {
+    fn drop(&mut self) {
+        give_back(&self.far);
+    }
+}
+impl Drop for Painter {
+    fn drop(&mut self) {
+        give_back(&self.canvas);
+    }
 }
 const FAR_PIXELS: f64 = 2048.;
 const LOW: f64 = -120.;
@@ -574,8 +557,8 @@ impl Painter {
             self.c.set_global_alpha((1. - k).clamp(0., 1.));
             self.circle(p, 6. + 10. * (k * 3. % 1.))?;
             self.stroke(team_colour(player_team(g.by)), 2.);
-            if !self.mini {
-                self.words(g.kind.as_deref().unwrap_or("ping"), [p[0], p[1] - 14.], 11., TEXT)?;
+            if let (Some(kind), false) = (&g.kind, self.mini) {
+                self.words(kind, [p[0], p[1] - 14.], 11., TEXT)?;
             }
             self.c.set_global_alpha(1.);
         }

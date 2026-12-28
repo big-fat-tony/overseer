@@ -3,6 +3,9 @@
 use crate::Replay;
 use ovr_format::*;
 
+/// ms after the last word
+const QUIET: Ms = 2000;
+
 impl Replay {
     fn notes(&self, player: u8) -> Option<&Notes> {
         self.spoken.of.iter().find(|n| n.player == player)
@@ -10,10 +13,17 @@ impl Replay {
     /// Whose words there are to show: those of the one that is followed; where the file has none (files made before 70 had only one player's), and
     /// while nobody is followed, those of the file's own player.
     pub fn spoken_to(&self, follow: Option<u8>) -> Option<u8> {
+        self.words_of(follow).filter(|_| self.kept_from(follow).is_none())
+    }
+    /// The same, whoever may read them.
+    pub(crate) fn words_of(&self, follow: Option<u8>) -> Option<u8> {
         follow.filter(|p| self.notes(*p).is_some()).or(self.meta()?.pov)
     }
     /// Those words.
     pub fn coach(&self, follow: Option<u8>) -> &Coach {
+        if self.kept_from(follow).is_some() {
+            return &self.silent;
+        }
         follow.and_then(|p| self.notes(p)).map_or(&self.coach, |n| &n.coach)
     }
     /// Why there is never anything to do now for the one that is followed; empty: there is, or the file's own player has the word.
@@ -22,7 +32,7 @@ impl Replay {
     }
     /// There are words for everybody, but nobody is followed whose they could be.
     pub fn ask_whom(&self, follow: Option<u8>) -> bool {
-        self.spoken_to(follow).is_none() && !self.spoken.of.is_empty()
+        self.words_of(follow).is_none() && !self.spoken.of.is_empty()
     }
     /// The words are for another player than the one that is followed: then nothing of them stands on the ground, nor what to do now.
     pub fn not_for(&self, follow: Option<u8>) -> bool {
@@ -30,17 +40,27 @@ impl Replay {
     }
     /// What the coach says to do now.
     pub fn advice(&self, follow: Option<u8>, t: Ms) -> Option<&Advice> {
-        self.coach(follow).plan.iter().find(|a| a.t <= t && t < a.t1).filter(|_| !self.not_for(follow))
+        self.plan(follow).iter().find(|a| a.t <= t && t < a.t1).filter(|_| !self.not_for(follow))
+    }
+    /// Nothing to say now, nor `QUIET` ago: the card with what to do folds away. (not at once, or it would jump between two words)
+    pub fn silent(&self, follow: Option<u8>, t: Ms) -> bool {
+        self.not_for(follow) || !self.plan(follow).iter().any(|a| a.t <= t && t < a.t1 + QUIET)
     }
     /// What the coach draws. Without the skill shots where the helpers have them.
     pub fn draws(&self, follow: Option<u8>, t: Ms) -> impl Iterator<Item = &Draw> {
         let (twice, on) = (self.helpers().is_some(), !self.not_for(follow));
-        self.coach(follow).draws.iter().filter(move |d| on && d.t <= t && t < d.t1 && !(twice && crate::dodge::drawn_twice(d)))
+        self.coach(follow)
+            .draws
+            .iter()
+            .enumerate()
+            .filter(move |(i, _)| self.for_them(follow, *i))
+            .map(|x| x.1)
+            .filter(move |d| on && d.t <= t && t < d.t1 && !(twice && crate::dodge::drawn_twice(d)))
     }
     /// The notes in the order in which they come up while the replay plays, so that the list only ever goes down.
     pub fn notes_in_order(&self, follow: Option<u8>) -> Vec<usize> {
         let all = &self.coach(follow).moments;
-        let mut order: Vec<usize> = (0..all.len()).collect();
+        let mut order: Vec<usize> = (0..all.len()).filter(|&i| self.hears(follow, i)).collect();
         order.sort_by_key(|&i| all[i].t1);
         order
     }
@@ -49,10 +69,15 @@ impl Replay {
     pub fn note_at(&self, follow: Option<u8>, t: Ms, picked: Option<usize>, shown: impl Fn(&Moment) -> bool) -> Option<usize> {
         let all = &self.coach(follow).moments;
         let running = |m: &Moment| m.t <= t && t < m.t1 && shown(m);
-        picked.filter(|&i| all.get(i).is_some_and(running)).or_else(|| {
-            let over = all.iter().enumerate().filter(|(_, m)| m.t1 <= t && shown(m));
+        picked.filter(|&i| all.get(i).is_some_and(running) && self.hears(follow, i)).or_else(|| {
+            let over = all.iter().enumerate().filter(|(i, m)| m.t1 <= t && shown(m) && self.hears(follow, *i));
             over.max_by_key(|(_, m)| m.t1).map(|x| x.0)
         })
+    }
+    /// May the words of note `i` be read? They say how its story ends, so not before it is over, unless the reader opened it himself (`picked`, while
+    /// it runs) or wants `all` of them.
+    pub fn note_open(&self, follow: Option<u8>, t: Ms, i: usize, picked: Option<usize>, all: bool) -> bool {
+        self.coach(follow).moments.get(i).is_some_and(|m| all || m.t1 <= t || picked == Some(i) && m.t <= t)
     }
 }
 
@@ -103,6 +128,27 @@ pub(crate) fn set_right(mut c: Coach) -> Coach {
 mod tests {
     use super::*;
 
+    #[test]
+    fn words_of_the_other_team_are_kept_from_ones_eyes() {
+        // the file is about 0 and has words for 5 too; none for 6
+        let says = |w: &str| Coach { moments: vec![Moment { name: w.into(), ..note(1, 2, "ideas") }], ..Default::default() };
+        let b = write(&Meta { end: 1000, pov: Some(0), players: vec![Player::default(); 10], ..Default::default() }, &Tables::default(), Some(&says("own")), None, &[]);
+        let mut r = Replay::default();
+        r.push(&with_spoken(b, &Spoken { of: vec![Notes { player: 5, coach: says("theirs"), ..Default::default() }] })).unwrap();
+        let mut at = |eyes, follow| {
+            r.look_with(eyes);
+            (r.coach(follow).moments.first().map(|m| m.name.clone()), r.helped(follow), r.kept_from(follow), r.ask_whom(follow))
+        };
+        let (blue, red) = (Some(Team::Blue), Some(Team::Red));
+        assert_eq!(at(None, Some(5)), (Some("theirs".into()), Some(5), None, false));
+        assert_eq!(at(red, Some(5)), (Some("theirs".into()), Some(5), None, false));
+        assert_eq!(at(blue, Some(5)), (None, None, blue, false));
+        assert_eq!(at(blue, None), (Some("own".into()), Some(0), None, false));
+        assert_eq!(at(red, None), (None, None, red, false));
+        // (where there are none for whom one follows, those of the file's own player stand there)
+        assert_eq!(at(red, Some(6)), (None, Some(6), red, false));
+    }
+
     fn note(t: Ms, t1: Ms, tool: &str) -> Moment {
         Moment { t, t1, name: "n".into(), detail: String::new(), ask: None, mark: Mark::None, tool: tool.into() }
     }
@@ -124,6 +170,10 @@ mod tests {
         let row = |t| at(t, None).and_then(|i| order.iter().position(|x| *x == i));
         assert!((order == [1, 0]) && (300_000..330_000).step_by(500).map(row).is_sorted());
         assert_eq!(r.note_at(None, 330_000, None, |m| m.tool == "dodge"), Some(1));
+        let open = |t, picked, all| [0, 1, 2].map(|i| r.note_open(None, t, i, picked, all));
+        assert_eq!([306_999, 307_000, 322_000].map(|t| open(t, None, false)), [[false; 3], [false, true, false], [true, true, false]]);
+        assert_eq!((open(299_999, Some(0), false), open(300_000, Some(0), false)), ([false; 3], [true, false, false]), "picked: from its start on");
+        assert_eq!(open(0, None, true), [true, true, false], "all of them");
         assert_eq!(r.note_at(None, 310_000, Some(0), |m| m.tool == "dodge"), Some(1), "no longer in the list");
     }
     #[test]
@@ -140,13 +190,29 @@ mod tests {
             r
         };
         let now = |r: &Replay, f| r.advice(f, 15).map(|a| a.now.clone());
-        let r = with(Some(3), Some(Spoken { of: vec![Notes { player: 4, coach: says("theirs"), ..Default::default() }, Notes { player: 5, why_not: "a remake".into(), ..Default::default() }] }));
+        let r = with(
+            Some(3),
+            Some(Spoken {
+                of: vec![
+                    Notes { player: 4, coach: says("theirs"), ..Default::default() },
+                    Notes { player: 5, why_not: "a remake".into(), ..Default::default() },
+                ],
+            }),
+        );
         assert_eq!([None, Some(3), Some(4), Some(5), Some(6)].map(|f| r.spoken_to(f)), [Some(3), Some(3), Some(4), Some(5), Some(3)]);
         assert_eq!((now(&r, None), now(&r, Some(3)), now(&r, Some(4))), (Some("own".into()), Some("own".into()), Some("theirs".into())));
         assert_eq!((now(&r, Some(5)), r.no_words(Some(5)), r.no_words(Some(4))), (None, "a remake", ""));
-        assert_eq!((now(&r, Some(6)), r.not_for(Some(6)), r.draws(Some(6), 15).count(), r.draws(Some(4), 15).count()), (None, true, 0, 1), "a word is never for somebody else");
+        assert_eq!(
+            (now(&r, Some(6)), r.not_for(Some(6)), r.draws(Some(6), 15).count(), r.draws(Some(4), 15).count()),
+            (None, true, 0, 1),
+            "a word is never for somebody else"
+        );
         let old = with(Some(3), None);
-        assert_eq!((old.spoken_to(Some(4)), old.not_for(Some(4)), old.not_for(None), now(&old, Some(4))), (Some(3), true, false, None), "a file with one player's words");
+        assert_eq!(
+            (old.spoken_to(Some(4)), old.not_for(Some(4)), old.not_for(None), now(&old, Some(4))),
+            (Some(3), true, false, None),
+            "a file with one player's words"
+        );
         assert_eq!((with(None, None).spoken_to(Some(4)), with(None, None).not_for(Some(4))), (None, false), "not known whose");
         let all = with(None, Some(Spoken { of: vec![Notes { player: 4, coach: says("theirs"), ..Default::default() }] }));
         assert_eq!((all.ask_whom(None), all.ask_whom(Some(4)), now(&all, Some(4)), old.ask_whom(None)), (true, false, Some("theirs".into()), false));

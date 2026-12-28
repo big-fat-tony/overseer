@@ -336,6 +336,7 @@ pub fn run() {
             log_feed_clear,
             default_pick_conditions,
             list_match_stats,
+            my_tier,
             import_match_history,
             delete_match_stat,
             youtube_status,

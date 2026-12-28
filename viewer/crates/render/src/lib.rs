@@ -175,7 +175,8 @@ pub struct Renderer {
     size: (u32, u32),
     pipes: Pipes,
     colour: Option<wgpu::TextureView>,
-    depth: wgpu::TextureView,
+    /// None only until the size is known.
+    depth: Option<wgpu::TextureView>,
     shadow: wgpu::TextureView,
     globals: wgpu::Buffer,
     bones: wgpu::Texture,
@@ -342,7 +343,7 @@ impl Renderer {
             options,
             size: (0, 0),
             colour: None,
-            depth: shadow.clone(),
+            depth: None,
             shadow,
             globals,
             bones,
@@ -414,9 +415,11 @@ impl Renderer {
         } else {
             self.memory = Some(texture(&self.device, size, self.pipes.format, 1, attach | wgpu::TextureUsages::COPY_SRC));
         }
+        // (a web page would keep the old ones, megabytes each, until it next tidies up)
+        self.colour.iter().chain(&self.depth).for_each(|v| v.texture().destroy());
         let n = self.options.samples;
         self.colour = (n > 1).then(|| view(&texture(&self.device, size, self.pipes.format, n, attach)));
-        self.depth = view(&texture(&self.device, size, pipes::DEPTH, n, attach));
+        self.depth = Some(view(&texture(&self.device, size, pipes::DEPTH, n, attach)));
     }
 
     // -------------------------------------------------------------------------------------------- loading
@@ -541,6 +544,9 @@ impl Renderer {
             let s = there.next() == Some(&true);
             if !s {
                 self.made = self.made.saturating_sub(b.bytes);
+                // (a web page would give them back only when it next tidies up)
+                b.mesh.paint.pictures.iter().for_each(|p| p.on_card.destroy());
+                [&b.mesh.vertices, &b.mesh.indices, &b.mesh.paint.uniforms].into_iter().for_each(wgpu::Buffer::destroy);
             }
             s
         });
@@ -641,6 +647,7 @@ impl Renderer {
             return;
         }
         if self.vision.0.width() != side {
+            self.vision.0.destroy();
             self.vision.0 = vision_texture(&self.device, side);
             self.regroup();
         }
@@ -713,7 +720,7 @@ impl Renderer {
                 _ => (None, None),
             },
         };
-        let Some(picture) = picture else { return };
+        let (Some(picture), Some(depth)) = (picture, &self.depth) else { return };
         let picture = view(&picture);
         let mut enc = self.device.create_command_encoder(&Default::default());
         if self.options.shadow > 0 {
@@ -744,7 +751,7 @@ impl Renderer {
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth,
+                    view: depth,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.), store: wgpu::StoreOp::Discard }),
                     stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Discard }),
                 }),
@@ -845,6 +852,7 @@ impl Renderer {
         fill(&self.device, &self.queue, &mut self.copies, &copies);
         let rows = bones.len().div_ceil(ROW);
         if rows as u32 > self.bones.height() {
+            self.bones.destroy();
             self.bones = bone_texture(&self.device, (rows as u32).next_power_of_two());
             self.regroup();
         }

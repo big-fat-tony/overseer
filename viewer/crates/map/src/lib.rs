@@ -79,6 +79,48 @@ pub fn inside(outlines: &[Vec<Point>], x: f32, y: f32) -> bool {
     odd
 }
 
+/// The walls as squares, to ask often.
+pub struct Floor {
+    min: [f64; 2],
+    size: [usize; 2],
+    wall: Vec<bool>,
+}
+/// Units a square is wide.
+const SQUARE: f64 = 20.;
+impl Floor {
+    pub fn new(m: &RiftMap) -> Floor {
+        let min = m.min.map(f64::from);
+        let size = [0, 1].map(|i| ((m.max[i] as f64 - min[i]) / SQUARE).ceil().max(0.) as usize);
+        let mut rows = vec![vec![]; size[1]];
+        for o in &m.walls {
+            let Some(last) = o.last() else { continue };
+            let mut a = last.map(f64::from);
+            for b in o.iter().map(|b| b.map(f64::from)) {
+                // the rows whose middle it crosses, and where: as in `inside`
+                let row = |y: f64| ((y - min[1]) / SQUARE + 0.5).floor().clamp(0., size[1] as f64) as usize;
+                for (j, r) in rows.iter_mut().enumerate().take(row(a[1].max(b[1]))).skip(row(a[1].min(b[1]))) {
+                    let y = min[1] + (j as f64 + 0.5) * SQUARE;
+                    if (a[1] > y) != (b[1] > y) {
+                        r.push(a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
+                    }
+                }
+                a = b;
+            }
+        }
+        let wall = |r: Vec<f64>| (0..size[0]).map(move |i| r.iter().filter(|x| **x > min[0] + (i as f64 + 0.5) * SQUARE).count() % 2 == 1).collect::<Vec<_>>();
+        Floor { min, size, wall: rows.into_iter().flat_map(wall).collect() }
+    }
+    fn wall(&self, p: [f64; 2]) -> bool {
+        let [i, j] = [0, 1].map(|k| ((p[k] - self.min[k]) / SQUARE).floor());
+        i < 0. || j < 0. || i >= self.size[0] as f64 || j >= self.size[1] as f64 || self.wall[j as usize * self.size[0] + i as usize]
+    }
+    /// No wall on the straight way from a to b. (`a` itself may lie in one: places are some units off.)
+    pub fn open(&self, a: [f64; 2], b: [f64; 2]) -> bool {
+        let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / SQUARE).ceil().max(1.);
+        (1..=n as usize).all(|i| !self.wall([0, 1].map(|k| a[k] + (b[k] - a[k]) * i as f64 / n)))
+    }
+}
+
 fn zigzag(v: i32) -> u32 {
     ((v << 1) ^ (v >> 31)) as u32
 }
@@ -197,6 +239,18 @@ mod tests {
         assert!(!inside(&walls, 500.0, 300.0), "a hole");
         assert!(!inside(&walls, -50.0, 300.0));
         assert!(!inside(&[], 0.0, 0.0));
+    }
+
+    #[test]
+    fn squares_are_as_the_outlines() {
+        let m = sample();
+        let f = Floor::new(&m);
+        for (x, y) in (0..700).map(|i| (i as f64 * 21.3 + 9., (i * 37 % 700) as f64 * 21. + 9.)) {
+            let middle = [0, 1].map(|k| f.min[k] + (([x, y][k] - f.min[k]) / SQUARE).floor() * SQUARE + SQUARE / 2.);
+            assert_eq!(f.wall([x, y]), inside(&m.walls, middle[0] as f32, middle[1] as f32) || x > m.max[0] as f64 || y > m.max[1] as f64, "{x} {y}");
+        }
+        // (in the hole)
+        assert!(f.open([450., 300.], [550., 300.]) && !f.open([500., 300.], [500., 7000.]));
     }
 
     /// The real map is not in the repo: `OVMAP=<map11.ovmap> cargo test -p ovr-map -- --ignored`

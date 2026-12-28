@@ -107,6 +107,11 @@ export function revealInExplorer(path) {
     return invoke("reveal_in_explorer", { path });
 }
 
+/** The user's tier ("GOLD"), solo queue's or else flex's; "" while unranked. Without the client the last one known. */
+export function myTier() {
+    return invoke("my_tier");
+}
+
 export function listMatchStats() {
     return invoke("list_match_stats");
 }

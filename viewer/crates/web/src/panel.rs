@@ -2,6 +2,7 @@
 //! pictures are touched.
 use crate::book::Book;
 use crate::dom::*;
+use crate::pictures::Picture;
 use crate::helpers::Menu;
 use crate::hud::{item_picture, Hud};
 use crate::icons;
@@ -33,6 +34,10 @@ pub enum Ask {
     /// The menu of helpers, and one of its switches.
     Helpers,
     Helper(String),
+    /// Back to the one followed, or the next way to follow.
+    Camera,
+    /// One's own, for the switch that leaves out what is for higher ones; None: the one the page knows.
+    Rank(Option<u8>),
 }
 /// Whose numbers float over the 3D picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +63,32 @@ impl Whose {
         }
     }
 }
+/// The part of the height of a picture that the followed champion's own bar covers at its bottom, by the sizes in style.css.
+pub fn covered(w: i32, h: i32) -> f64 {
+    let bar = if w <= 760 || h <= 330 { 70. } else if w <= 890 { 90. } else { 112. };
+    (bar / f64::from(h.max(1))).min(0.45)
+}
+/// How the one followed is looked at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// Nobody is followed.
+    Nobody,
+    Smart,
+    /// Always in the middle.
+    Locked,
+    /// The mouse has the camera.
+    Free,
+}
+impl Hold {
+    pub fn word(self) -> &'static str {
+        match self {
+            Hold::Smart => "smart",
+            Hold::Locked => "locked",
+            Hold::Free => "free",
+            Hold::Nobody => "off",
+        }
+    }
+}
 impl Ask {
     /// "seek 1000"
     pub fn parse(s: &str) -> Option<Ask> {
@@ -80,8 +111,11 @@ impl Ask {
             "about" => Ask::About,
             "gold" => Ask::Gold,
             "damage" => Ask::Damage,
+            "camera" => Ask::Camera,
             "helpers" => Ask::Helpers,
             "helper" => Ask::Helper(rest.into()),
+            "rank" if rest == "page" => Ask::Rank(None),
+            "rank" => Ask::Rank(Some(rest.parse().ok()?)),
             _ => return None,
         })
     }
@@ -109,6 +143,10 @@ struct Listed {
     e: HtmlElement,
     t: Ms,
     tool: String,
+    /// For the rank that is set; the others are never shown.
+    heard: bool,
+    /// Its words can be read.
+    open: bool,
 }
 pub struct Panel {
     root: HtmlElement,
@@ -132,6 +170,9 @@ pub struct Panel {
     speed: Words,
     sights: Vec<(Sight, HtmlElement)>,
     all: HtmlElement,
+    camera: (HtmlElement, Words),
+    /// Over the picture while the mouse has the camera.
+    back: (HtmlElement, Words),
     /// (of what is told in the last seconds; where)
     feed: (Vec<usize>, HtmlElement),
     /// Everything bought and sold, by time; None: Data Dragon's items are not here yet.
@@ -155,8 +196,12 @@ pub struct Panel {
     words: Option<HtmlElement>,
     word_marks: Vec<HtmlElement>,
     to: Option<u8>,
+    /// What the words were made for: `Replay::heard`.
+    made: (Option<u8>, Option<u8>, Option<&'static str>),
     /// It asks to follow a player.
     asks: bool,
+    /// Whose eyes keep them from the page.
+    kept: Option<Team>,
     list: Option<HtmlElement>,
     listed: Vec<Listed>,
     tools: Vec<(String, HtmlElement)>,
@@ -165,6 +210,9 @@ pub struct Panel {
     current: Option<usize>,
     /// The note the reader pressed.
     pub picked: Option<usize>,
+    /// The switch over the list, and whether the reader wants every note open.
+    all_switch: Option<HtmlElement>,
+    pub all_notes: bool,
     pub over_list: bool,
     /// Width and height of the list when it was last looked at.
     list_size: [i32; 2],
@@ -349,16 +397,25 @@ impl Panel {
             (b, w)
         });
         button(icons::TARGET, "Helpers: ranges, last hits, skill shots and more (H)", "helpers");
+        let camera = icon_button(&tools, icons::VIDEO, "Camera: smart, or locked on the champion; after moving it yourself, back to the one followed (C)");
+        class(&camera, "ovr-numbers", true);
+        ask(&camera, "camera");
+        let camera = (camera.clone(), Words::new(add(&camera, "span", "")));
+        let back = text(&stage, "button", "ovr-back", "");
+        back.set_inner_html(icons::VIDEO);
+        let _ = back.set_attribute("type", "button");
+        ask(&back, "camera");
+        let back = (back.clone(), Words::new(add(&back, "span", "")));
         let all = button(icons::MAP, "Whole map (M)", "all");
         button(icons::INFO, "Keys, and what this replay does not know (I)", "about");
         Panel {
-            root: root.clone(), stage, menu, side, mini, hud, track, marks, done, head, there, time, total, kills: [kb, kr], towers: [tb, tr], play, playing: None, speeds, speed, sights, all,
+            root: root.clone(), stage, menu, side, mini, hud, track, marks, done, head, there, time, total, kills: [kb, kr], towers: [tb, tr], play, playing: None, speeds, speed, sights, all, camera, back,
             say, note, about, feed, deals: None, deals_told, camps, numbers, rows: vec![],
             now: Words::new(document().create_element("p").expect("p").unchecked_into()),
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
             next: Words::new(document().create_element("p").expect("p").unchecked_into()),
             did: Words::new(document().create_element("p").expect("p").unchecked_into()),
-            card: None, whose: None, words: None, word_marks: vec![], to: None, asks: false, list: None, listed: vec![], tools: vec![], tool: String::new(), current: None, picked: None, over_list: false, list_size: [0; 2],
+            card: None, whose: None, words: None, word_marks: vec![], to: None, made: (None, None, None), asks: false, kept: None, list: None, listed: vec![], tools: vec![], tool: String::new(), current: None, picked: None, all_switch: None, all_notes: false, over_list: false, list_size: [0; 2],
         }
     }
 
@@ -380,13 +437,13 @@ impl Panel {
     }
     fn clear_words(&mut self) {
         self.words.take().into_iter().chain(self.word_marks.drain(..)).for_each(|e| e.remove());
-        (self.card, self.whose, self.list, self.current, self.picked) = (None, None, None, None, None);
+        (self.card, self.whose, self.list, self.all_switch, self.current, self.picked) = (None, None, None, None, None, None);
         self.listed.clear();
         self.tools.clear();
     }
     /// Where something fixed lies over the picture, in pixels of the picture: small map, what was told, the followed champion, open menus.
     pub fn rooms(&self) -> Vec<Room> {
-        const FIXED: &str = ".ovr-top, .ovr-camps, .ovr-told, .ovr-say, .ovr-note, .ovr-hud, .ovr-hud-channel.on, .ovr-hud-boons .on, .ovr-hud-deals > div, .ovr-mini, .ovr-menu, .ovr-about";
+        const FIXED: &str = ".ovr-top, .ovr-camps, .ovr-told, .ovr-say, .ovr-note, .ovr-hud, .ovr-hud-channel.on, .ovr-hud-boons .on, .ovr-hud-deals > div, .ovr-back.on, .ovr-mini, .ovr-menu, .ovr-about";
         let Ok(list) = self.stage.query_selector_all(FIXED) else { return vec![] };
         let o = self.stage.get_bounding_client_rect();
         let all = (0..list.length()).filter_map(|i| Some(list.item(i)?.dyn_into::<Element>().ok()?.get_bounding_client_rect()));
@@ -433,7 +490,7 @@ impl Panel {
             ask(&row, &format!("follow {i}"));
             class(&row, "you", m.pov == Some(i as u8));
             let face = add(&row, "span", "ovr-face");
-            Picture::new(face.clone()).set(&pic("champion", &format!("{}.png", p.champion)));
+            Picture::face(face.clone(), &p.name).set(&pic("champion", &format!("{}.png", p.champion)));
             let dead = Words::new(add(&face, "b", "ovr-dead"));
             let level = Words::new(add(&face, "i", ""));
             let name = add(&row, "span", "ovr-name");
@@ -472,7 +529,9 @@ impl Panel {
     fn coach(&mut self, r: &Replay, follow: Option<u8>) {
         self.clear_words();
         self.to = r.spoken_to(follow);
+        self.made = r.heard(follow);
         self.asks = r.ask_whom(follow);
+        self.kept = r.kept_from(follow);
         let (c, to) = (r.coach(follow), self.to);
         let about = r.meta().cloned().unwrap_or_default();
         let e = add(&self.side, "div", "ovr-coach");
@@ -487,6 +546,10 @@ impl Panel {
             let b = text(whose, "button", "", &format!("Back to {name}"));
             let _ = b.set_attribute("type", "button");
             ask(&b, &format!("follow {of}"));
+        }
+        if let Some(team) = self.kept {
+            text(&e, "p", "ovr-none", &format!("{}.", crate::helpers::eyes(team)));
+            return;
         }
         let why = r.no_words(follow);
         if self.asks {
@@ -505,7 +568,14 @@ impl Panel {
         if c.plan.is_empty() && !why.is_empty() {
             text(&e, "p", "ovr-none", &format!("No word on what to do now: {why}."));
         }
-        if !c.plan.is_empty() {
+        let to_come = r.still_to_come(follow);
+        if let Some(words) = &to_come {
+            text(&e, "p", "ovr-none", words);
+        }
+        if let Some(words) = r.all_because(follow).or(r.no_notes(follow)) {
+            text(&e, "p", "ovr-none", words);
+        }
+        if !c.plan.is_empty() && to_come.is_none() {
             let card = add(&e, "div", "ovr-card");
             text(&card, "h3", "", "What to do now");
             self.now = Words::new(add(&card, "p", "ovr-now"));
@@ -515,14 +585,15 @@ impl Panel {
             self.card = Some(card);
         }
         let mut tools: Vec<(&str, usize)> = vec![];
-        for m in &c.moments {
+        let heard = || c.moments.iter().enumerate().filter(|(i, _)| r.hears(follow, *i)).map(|x| x.1);
+        for m in heard() {
             match tools.iter_mut().find(|t| t.0 == m.tool) {
                 Some(t) => t.1 += 1,
                 None => tools.push((&m.tool, 1)),
             }
         }
         let chips = add(&e, "div", "ovr-chips");
-        let main = c.moments.iter().filter(|m| !noisy(&m.tool)).count();
+        let main = heard().filter(|m| !noisy(&m.tool)).count();
         for (id, words) in std::iter::once((String::new(), format!("Main {main}"))).chain(tools.iter().map(|(t, n)| (t.to_string(), format!("{} {n}", tool_name(t))))) {
             let b = text(&chips, "button", "", &words);
             let _ = b.set_attribute("type", "button");
@@ -530,15 +601,26 @@ impl Panel {
             tip(&b, &if id.is_empty() { "say All moments but the many small ones".to_string() } else { format!("say Only {}", tool_name(&id)) });
             self.tools.push((id, b));
         }
+        if !c.moments.is_empty() {
+            let h = &crate::helpers::ALL_NOTES;
+            let b = text(&e, "button", "ovr-all", h.name);
+            let _ = b.set_attribute("type", "button");
+            let _ = b.set_attribute("role", "switch");
+            ask(&b, &format!("helper {}", h.id));
+            tip(&b, &format!("say {}", h.tip));
+            self.all_switch = Some(b);
+        }
         let list = add(&e, "div", "ovr-list");
         let mut listed = vec![];
-        for i in r.notes_in_order(follow) {
-            let m = &c.moments[i];
-            let b = add(&list, "button", &format!("ovr-moment {}", mark_class(m.mark)));
+        // (those for higher ranks stand hidden: a note goes by its place among all)
+        for i in r.notes_in_order(follow).into_iter().chain((0..c.moments.len()).filter(|i| !r.hears(follow, *i))) {
+            let (m, heard) = (&c.moments[i], r.hears(follow, i));
+            let b = add(&list, "button", &format!("ovr-moment shut {}", mark_class(m.mark)));
             let _ = b.set_attribute("type", "button");
             ask(&b, &format!("note {i}"));
             tip(&b, &moment_tip(i, to));
-            text(&b, "span", "ovr-when", &clock(m.t as f64, false));
+            // (the time it opens at, which the list goes by; its story begins sooner)
+            text(&b, "span", "ovr-when", &clock(m.t1 as f64, false));
             let words = add(&b, "span", "");
             named(&words, "b", "", &m.name, &about);
             if let Some(q) = &m.ask {
@@ -547,13 +629,13 @@ impl Panel {
             if !m.detail.is_empty() {
                 named(&words, "small", "", &m.detail, &about);
             }
-            listed.push((i, Listed { e: b, t: m.t, tool: m.tool.clone() }));
+            listed.push((i, Listed { e: b, t: m.t, tool: m.tool.clone(), heard, open: false }));
         }
         // (by their number, wherever they stand)
         listed.sort_by_key(|x| x.0);
         self.listed = listed.into_iter().map(|x| x.1).collect();
         self.list = Some(list);
-        for (i, x) in c.moments.iter().enumerate().filter(|(_, x)| !noisy(&x.tool)) {
+        for (i, x) in c.moments.iter().enumerate().filter(|(i, x)| !noisy(&x.tool) && r.hears(follow, *i)) {
             self.word_marks.push(self.mark(r.end(), x.t, &format!("coach {}", mark_class(x.mark)), &moment_tip(i, to)));
         }
         // (the kind of notes that was chosen stays, if there is any for this player)
@@ -566,7 +648,7 @@ impl Panel {
             class(b, "on", id == tool);
         }
         for l in &self.listed {
-            class(&l.e, "off", !Self::in_list(tool, &l.tool));
+            class(&l.e, "off", !l.heard || !Self::in_list(tool, &l.tool));
         }
         if let Some(i) = self.current.take() {
             class(&self.listed[i].e, "on", false);
@@ -606,6 +688,8 @@ impl Panel {
             ("P, N", "moment before, next moment"),
             ("1 to 9, 0", "follow a champion; the same key again: whole map"),
             ("M", "whole map"),
+            ("C", "smart or locked camera; after moving it yourself: back to it"),
+            ("Alt + arrows", "move the camera; so do dragging, the wheel, the edge of the picture and the small map"),
             ("V", "vision: all, blue, red"),
             ("H", "helpers: ranges, last hits, skill shots and more"),
             ("G, D", "gold and damage numbers: of the followed champion, of all, off"),
@@ -644,7 +728,8 @@ impl Panel {
             let _ = self.play.set_attribute("aria-label", words);
         }
     }
-    pub fn choices(&self, speed: f64, sight: Sight, follow: Option<u8>, numbers: [Whose; 2]) {
+    pub fn choices(&self, speed: f64, sight: Sight, follow: Option<u8>, hold: Hold, smart: bool, numbers: [Whose; 2]) {
+        // (`smart`: what it would be without the hand)
         let press = |b: &HtmlElement, on: bool| {
             class(b, "on", on);
             let _ = b.set_attribute("aria-pressed", if on { "true" } else { "false" });
@@ -660,6 +745,10 @@ impl Panel {
             press(&r.row, follow == Some(i as u8));
         }
         press(&self.all, follow.is_none());
+        press(&self.camera.0, hold == Hold::Smart);
+        self.camera.1.set(hold.word());
+        class(&self.back.0, "on", hold == Hold::Free);
+        self.back.1.set(if smart { "Smart camera (C)" } else { "Back to the champion (C)" });
         for ((b, w), n) in self.numbers.iter().zip(numbers) {
             press(b, n != Whose::Nobody);
             w.set(n.words());
@@ -684,7 +773,7 @@ impl Panel {
             let dead = c.is_some_and(|c| c.dead);
             class(&row.row, "dead", dead);
             row.dead.set(&c.filter(|c| c.dead).map_or(String::new(), |c| c.back.map_or("-".into(), |b| (b.saturating_sub(t)).div_ceil(1000).to_string())));
-            let (no_items, no_cooldowns) = (r.lacks("items"), r.lacks("cooldowns"));
+            let no_items = r.lacks("items");
             for (p, i) in row.items.iter().zip(&s.items) {
                 p.unknown(no_items || i.is_some() && m.icons.is_empty());
                 match i {
@@ -695,7 +784,7 @@ impl Panel {
             for ((e, w), ready) in row.spells.iter().zip(&s.ready_at) {
                 let left = ready.map_or(0, |x| x.saturating_sub(t));
                 class(e, "cooling", left > 0);
-                w.set(&if no_cooldowns { "?".into() } else if left == 0 { String::new() } else { left.div_ceil(1000).to_string() });
+                w.set(&r.cooldown(left, false));
             }
         }
         for (team, first) in [(Team::Blue, 0), (Team::Red, 5)] {
@@ -708,7 +797,7 @@ impl Panel {
             self.towers[k].set(&format!("{gold}, {down} {}", if down == 1 { "tower" } else { "towers" }));
         }
         // (the words of the others come last in the file)
-        if r.spoken_to(follow) != self.to || r.ask_whom(follow) != self.asks {
+        if r.heard(follow) != self.made || r.ask_whom(follow) != self.asks || r.kept_from(follow) != self.kept {
             self.coach(r, follow);
         }
         if let Some(e) = &self.whose {
@@ -718,7 +807,7 @@ impl Panel {
         self.say.set_named(&say.join("\n"), m);
         class(self.say.element(), "on", !say.is_empty());
         if let Some(card) = &self.card {
-            class(card, "off", r.not_for(follow));
+            class(card, "off", r.silent(follow, t));
             let a = r.advice(follow, t);
             self.now.set_named(a.map_or("No advice for this moment.", |a| &a.now), m);
             self.why.set_named(a.map_or("", |a| &a.why), m);
@@ -751,7 +840,7 @@ impl Panel {
             let face = |p: u8| {
                 let f = add(&row, "i", crate::tip::side(p));
                 if let Some(x) = m.players.get(p as usize).filter(|_| !m.icons.is_empty()) {
-                    Picture::new(f).set(&format!("{icons}/{}/img/champion/{}.png", m.icons, x.champion));
+                    Picture::face(f, &x.name).set(&format!("{icons}/{}/img/champion/{}.png", m.icons, x.champion));
                 }
             };
             let killer = match &e.what {
@@ -795,7 +884,7 @@ impl Panel {
             let side = crate::tip::side(d.player);
             let row = add(&self.deals_told.1, "div", &format!("ovr-told {side}"));
             tip(&row, &format!("ware {}", d.item));
-            let face = Picture::new(add(&row, "i", side));
+            let face = Picture::face(add(&row, "i", side), &p.name);
             if !m.icons.is_empty() {
                 face.set(&format!("{icons}/{}/img/champion/{}.png", m.icons, p.champion));
             }
@@ -808,11 +897,23 @@ impl Panel {
     fn light_up(&mut self, r: &Replay, t: Ms, follow: Option<u8>) {
         let on = r.note_at(follow, t, self.picked, |m| Self::in_list(&self.tool, &m.tool)).filter(|&i| i < self.listed.len());
         self.picked = self.picked.filter(|_| on == self.picked);
+        if let Some(b) = &self.all_switch {
+            let _ = b.set_attribute("aria-checked", if self.all_notes { "true" } else { "false" });
+        }
+        let mut turned = 0;
+        for (i, l) in self.listed.iter_mut().enumerate() {
+            let open = r.note_open(follow, t, i, self.picked, self.all_notes);
+            if open != l.open {
+                class(&l.e, "shut", !open);
+                (l.open, turned) = (open, turned + 1);
+            }
+        }
         // (another size puts the lines elsewhere, and a list that was not shown forgets where it stood)
         let size = self.list.as_ref().map_or([0; 2], |l| [l.client_width(), l.client_height()]);
         let was = std::mem::replace(&mut self.list_size, size);
         if on == self.current {
-            if size != was && size[1] > 0 && (size[0] != was[0] || was[1] == 0 || !self.over_list) {
+            // (many at once: the switch)
+            if turned > 1 && !self.over_list || size != was && size[1] > 0 && (size[0] != was[0] || was[1] == 0 || !self.over_list) {
                 self.show_current();
             }
             return;
@@ -821,7 +922,12 @@ impl Panel {
             class(&self.listed[i].e, "on", false);
         }
         self.current = on;
-        let Some(i) = on else { return };
+        let Some(i) = on else {
+            if let Some(list) = self.list.as_ref().filter(|_| !self.over_list) {
+                list.set_scroll_top(0);
+            }
+            return;
+        };
         class(&self.listed[i].e, "on", true);
         if !self.over_list {
             self.show_current();
@@ -834,7 +940,7 @@ impl Panel {
     }
     /// Start of the moment before or after `t`, of those in the list; without a coach: of the events.
     pub fn neighbour(&self, r: &Replay, t: f64, on: bool) -> Option<f64> {
-        let listed: Vec<f64> = self.listed.iter().filter(|l| Self::in_list(&self.tool, &l.tool)).map(|l| l.t as f64).collect();
+        let listed: Vec<f64> = self.listed.iter().filter(|l| l.heard && Self::in_list(&self.tool, &l.tool)).map(|l| l.t as f64).collect();
         let all = if listed.is_empty() { r.tables()?.events.iter().map(|e| e.t as f64).collect() } else { listed };
         if on {
             all.into_iter().find(|x| *x > t + 1.)
@@ -864,7 +970,7 @@ fn coming(r: &Replay, t: Ms) -> String {
             now = Some(c);
         }
         let next = of.next();
-        // (a herald that nobody killed leaves shortly before Baron comes; the replay does not say when)
+        // (a herald that nobody killed leaves shortly before Baron comes, should the file not say when)
         let left = |c: &Camp| c.cleared.is_none() && next.is_some_and(|n| n.up < t + 60_000);
         if let Some(c) = now.filter(|c| c.cleared.is_none_or(|x| x > t) && !left(c)) {
             return Some(format!("{} {} up", crate::tip::monster(&c.name), if c.name == "grubs" { "are" } else { "is" }));

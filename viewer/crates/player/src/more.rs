@@ -6,9 +6,9 @@ mod lost;
 mod spells;
 mod strip;
 pub use camps::{Camps, CAMPS};
-pub use hook::Hook;
+pub use hook::{Hook, Throw};
 pub use lost::{Lost, WALK};
-pub use spells::Key;
+pub use spells::{holds, Key};
 pub use strip::Stretch;
 
 use crate::Replay;

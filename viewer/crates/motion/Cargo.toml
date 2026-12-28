@@ -8,3 +8,6 @@ license.workspace = true
 [dependencies]
 ovr-player = { workspace = true }
 ovr-scene = { workspace = true }
+
+[dev-dependencies]
+ovr-map = { workspace = true }

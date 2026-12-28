@@ -131,6 +131,12 @@ pub struct Key {
     pub left: Ms,
 }
 
+/// Is this a key spell: one that holds somebody? `champion` in small letters.
+pub fn holds(champion: &str, slot: u8) -> bool {
+    let key = |k: u8| b"QWER".get(usize::from(slot)) == Some(&k);
+    KEYS.iter().any(|k| k.0 == champion && k.1.bytes().any(key))
+}
+
 impl Replay {
     /// The key spells of an enemy as their opponents know them: a cast nobody saw does not count.
     pub fn keys(&self, h: u8, t: Ms) -> Vec<Key> {

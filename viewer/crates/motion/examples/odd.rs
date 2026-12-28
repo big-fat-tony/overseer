@@ -1,6 +1,6 @@
 //! Files that are not as they should be: cut off, a remake, without a player, without minions, without a section. Asks everything the page asks, for
 //! everybody, and says where it falls over. cargo run --release -p ovr-motion --example odd -- TIMINGS.ova GAME.ovr ...
-use ovr_motion::{stage, Options};
+use ovr_motion::{stage, throws::throws, Options};
 use ovr_player::format::*;
 use ovr_player::{calm, dodge, farm, Replay};
 use ovr_scene::{from_bytes, Index, Timings};
@@ -30,6 +30,8 @@ fn write_again(all: &[Section]) -> Vec<u8> {
             Section::Told(x) => with_told(f, x),
             Section::Rest(x) => with_rest(f, x),
             Section::Spoken(x) => with_spoken(f, x),
+            Section::Purses(x) => with_purses(f, x),
+            Section::Ranks(x) => with_ranks(f, x),
             _ => f,
         };
     }
@@ -71,7 +73,7 @@ fn ask(file: &[u8], timings: &Timings, every: usize) -> String {
             one("bounce", &|| {
                 let _ = (r.bounce(me, at), r.bounced(me, at), r.bounce_word(me, at));
             });
-            one("more", &|| drop((r.hooks(me, at), r.all_lost(me, ms), r.keys(me, ms), r.stretches(me), r.camp_counts(me, ms), r.jungler(me, true))));
+            one("more", &|| drop((r.hooks(me, at, &|c| throws(timings, c), &|_, _| false), r.all_lost(me, ms), r.keys(me, ms), r.stretches(me), r.camp_counts(me, ms), r.jungler(me, true))));
             one("made", &|| {
                 if let Some(h) = r.made(me) {
                     drop((farm::next(&h.farm, at), farm::tally(&h.farm, at), dodge::at(h, at).count()));

@@ -320,6 +320,7 @@ pub struct Camp {
     /// "dragon_fire", "baron", "herald", "grubs"; "red", "gromp", "crab"
     pub name: String,
     pub at: Point,
+    /// The big ones: when they have come up and can be fought.
     pub up: Ms,
     /// All of it dead; None: not in this game.
     pub cleared: Option<Ms>,

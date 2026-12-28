@@ -19,6 +19,7 @@ mod load;
 mod paint;
 mod over;
 mod panel;
+mod pictures;
 mod tip;
 mod world;
 
@@ -26,10 +27,11 @@ use dom::*;
 use eye::Camera3;
 use load::Pack;
 use ovr_player::format::{BuildingKind, Ms, Team, UnitKind, Who};
+use ovr_player::aim::{self, from_distance};
 use ovr_player::room::{hidden, Room};
 use ovr_player::{Camera, Clock, Replay};
 use paint::{Ground, Painter, Sight, View};
-use panel::{Ask, Panel, Whose};
+use panel::{Ask, Hold, Panel, Whose};
 use tip::{Over, Tip};
 use world::World;
 use std::cell::{Cell, RefCell};
@@ -49,6 +51,10 @@ const LEAP_MS: f64 = 10_000.;
 /// one drawing late, so that a paused jump would leave the place before it standing under the new words.
 const AGAIN: u8 = 2;
 
+/// Within so many pixels of the edge of the picture, for so many ms, the pointer pushes the camera: passing by to the lists beside it does not.
+const EDGE: f64 = 12.;
+const REST_MS: f64 = 300.;
+
 /// A jump no longer than this is a step.
 const STEP_MS: f64 = 1000.;
 
@@ -63,6 +69,16 @@ struct App {
     /// The moment and place whose models were asked for while it comes.
     ahead: Option<(u32, [f32; 2], usize, usize)>,
     camera3: Camera3,
+    /// The view of the last picture: on its way back to the one followed it is not yet where `camera3` is.
+    drawn: Camera3,
+    /// Who was followed last, for the key that goes back to them.
+    last: Option<u8>,
+    /// Arrow keys that are down (left, right, up, down), and where the pointer rests at the edge of the picture, since when; never, if the
+    /// camera was given back meanwhile: then it has to leave the edge first.
+    arrows: [bool; 4],
+    edge: Option<([f32; 2], f64)>,
+    /// The way of the smart camera, and for whom and what it was worked out.
+    way: Option<(WayKey, Option<aim::Path>)>,
     sight: Sight,
     painter: Painter,
     /// The map in the corner, always whole.
@@ -103,6 +119,15 @@ struct App {
     gold: Whose,
     damage: Whose,
     switches: helpers::Switches,
+    /// Where one can walk.
+    floor: Option<ovr_map::Floor>,
+}
+/// Player, with the eyes of which team, 100 times the width over the height, the height in pixels, up to when the game is there, and whether the
+/// wishes are.
+type WayKey = (u8, Option<Team>, i32, i32, Ms, bool);
+/// Left, right, up, down.
+fn arrow(key: &str) -> Option<usize> {
+    ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].iter().position(|k| *k == key)
 }
 type Shared = Rc<RefCell<App>>;
 
@@ -122,6 +147,7 @@ impl App {
     fn seek(&mut self, t: f64) {
         let was = self.clock.t();
         self.clock.seek(t);
+        self.camera3.no_glide();
         // (step by step is like playing)
         if (self.clock.t() - was).abs() > STEP_MS || self.clock.t() < self.jumped {
             self.jumped = self.clock.t();
@@ -146,6 +172,8 @@ impl App {
     fn follow(&mut self, p: Option<u8>) {
         match p.filter(|p| self.replay.meta().is_some_and(|m| (*p as usize) < m.players.len())) {
             Some(p) => {
+                self.last = Some(p);
+                self.camera3.no_glide();
                 self.camera3.follow(p);
                 if self.camera.follow.is_none() {
                     self.camera.show_width(FOLLOW_WIDTH);
@@ -157,11 +185,79 @@ impl App {
         self.words_anew();
         self.touch();
     }
+    fn goes_smart(&self) -> bool {
+        self.switches.on(helpers::SMART) && self.replay.has_aims()
+    }
+    fn hold(&self) -> Hold {
+        match self.camera3.follow.filter(|_| self.world.is_some()) {
+            None => Hold::Nobody,
+            Some(_) if self.camera3.free => Hold::Free,
+            Some(_) if self.goes_smart() => Hold::Smart,
+            Some(_) => Hold::Locked,
+        }
+    }
+    /// Both cameras to the one followed, by the moment alone. With the eyes of a team that does not see them: where they went out of sight.
+    fn go_along(&mut self, t: f64) {
+        let Some(p) = self.following() else { return };
+        let t = self.replay.looked_at(self.sight.team(), p, t);
+        let Some(me) = self.replay.champions(t).iter().find(|c| c.player == p).map(|c| c.at) else { return };
+        self.camera.look_at(me);
+        let hold = self.hold();
+        let at = match hold {
+            Hold::Free => return,
+            Hold::Smart => {
+                let (w, h) = (self.painter.canvas.client_width().max(1), self.painter.canvas.client_height().max(1));
+                let key = (p, self.sight.team(), 100 * w / h, h, self.replay.loaded(), self.replay.has_aims());
+                if self.way.as_ref().is_none_or(|x| x.0 != key) {
+                    let screen = aim::Screen { wide: f64::from(w) / f64::from(h), covered: panel::covered(w, h) };
+                    self.way = Some((key, aim::Path::of(&self.replay, p, self.sight.team(), &screen)));
+                }
+                self.way.as_ref().and_then(|x| x.1.as_ref()).map_or(me, |x| from_distance(x.at(t), me, f64::from(self.camera3.distance / eye::FAR)))
+            }
+            _ => me,
+        };
+        self.camera3.look_at(at.map(|v| v as f32));
+    }
+    /// A hand takes the camera, wherever it is just then. False: there is only the flat map, or nothing yet.
+    fn take(&mut self) -> bool {
+        if self.world.is_some() {
+            self.camera3.take(now());
+        }
+        self.world.is_some()
+    }
+    /// Which way the keys and the edge push, to the right and up. The edge only while the camera is not locked, as in the game, and not over the
+    /// whole map.
+    fn pushed(&self, now: f64) -> Option<[f32; 2]> {
+        let [left, right, up, down] = self.arrows.map(|a| f32::from(u8::from(a)));
+        let keys = [right - left, up - down];
+        let edge = self.edge.filter(|e| now - e.1 >= REST_MS && self.drag.is_none() && self.on_mini.is_none() && self.switches.on(helpers::EDGE));
+        let edge = edge.filter(|_| self.hold() != Hold::Locked && !self.camera3.far_away()).map(|e| e.0);
+        if keys != [0.; 2] { Some(keys) } else { edge }.filter(|_| self.world.is_some())
+    }
+    /// At which edge of the picture this place of the page is.
+    fn at_edge(&self, at: [f64; 2]) -> Option<[f32; 2]> {
+        let r = self.painter.canvas.get_bounding_client_rect();
+        let side = |near: bool, far: bool| f32::from(u8::from(far)) - f32::from(u8::from(near));
+        let way = [side(at[0] < r.left() + EDGE, at[0] >= r.right() - EDGE), side(at[1] >= r.bottom() - EDGE, at[1] < r.top() + EDGE)];
+        (way != [0.; 2]).then_some(way)
+    }
     fn show_all(&mut self) {
         self.camera.show_all();
         self.camera3.whole_map();
     }
     fn do_it(&mut self, a: Ask) {
+        // (whoever asks for another view sees where it goes; a jump in time is one for the camera too)
+        let glides = matches!(&a, Ask::Follow(_) | Ask::Camera | Ask::Sight(_)) || matches!(&a, Ask::Helper(id) if id == helpers::SMART);
+        let was = glides.then(|| self.camera3.stands(now()));
+        self.do_that(a);
+        if let Some(was) = was.filter(|_| matches!(self.hold(), Hold::Smart | Hold::Locked)) {
+            self.go_along(self.clock.t());
+            self.camera3.glide_from(was, now());
+            self.edge = self.edge.map(|e| (e.0, f64::INFINITY));
+        }
+        self.touch();
+    }
+    fn do_that(&mut self, a: Ask) {
         match a {
             Ask::Toggle if self.clock.playing() => self.clock.pause(),
             Ask::Toggle => self.clock.play(),
@@ -184,6 +280,7 @@ impl App {
                 }
             }
             Ask::Speed(s) => self.clock.set_speed(s),
+            Ask::Follow(p) if self.hold() == Hold::Free && self.following() == Some(p) => self.camera3.back(),
             Ask::Follow(p) => self.follow((self.following() != Some(p)).then_some(p)),
             Ask::ShowAll => self.show_all(),
             Ask::Sight(s) => self.sight = s,
@@ -191,21 +288,44 @@ impl App {
             Ask::About => self.panel.toggle_about(),
             Ask::Gold => self.gold = self.gold.next(),
             Ask::Damage => self.damage = self.damage.next(),
+            Ask::Camera => match self.hold() {
+                Hold::Nobody => {
+                    let who = self.last.or_else(|| self.replay.meta().and_then(|m| m.pov));
+                    self.follow(who.or(Some(0)))
+                }
+                Hold::Free => self.camera3.back(),
+                Hold::Smart | Hold::Locked => {
+                    self.switches.toggle(helpers::SMART);
+                    self.camera3.back();
+                    self.panel.menu.show(&self.switches, &self.replay);
+                }
+            },
             Ask::Helpers => {
                 self.panel.menu.show(&self.switches, &self.replay);
                 self.panel.menu.toggle();
             }
+            Ask::Rank(r) => {
+                self.switches.choose_rank(r);
+                self.switches.leave_out(&mut self.replay);
+                self.panel.menu.show(&self.switches, &self.replay);
+            }
             Ask::Helper(id) => {
                 self.switches.toggle(&id);
+                self.switches.leave_out(&mut self.replay);
                 self.panel.menu.show(&self.switches, &self.replay);
             }
         }
-        self.touch();
     }
     /// True if the key was for the viewer.
     fn key(&mut self, e: &KeyboardEvent) -> bool {
-        if e.ctrl_key() || e.meta_key() || e.alt_key() {
+        if e.ctrl_key() || e.meta_key() {
             return false;
+        }
+        // (the bare arrows are for the time)
+        if e.alt_key() {
+            let Some(k) = arrow(&e.key()).filter(|_| self.filled && self.take()) else { return false };
+            self.arrows[k] = true;
+            return true;
         }
         let step = if e.shift_key() { 1000. } else { 10_000. };
         let ask = match e.key().as_str() {
@@ -223,6 +343,7 @@ impl App {
             "g" | "G" => Ask::Gold,
             "d" | "D" => Ask::Damage,
             "h" | "H" => Ask::Helpers,
+            "c" | "C" => Ask::Camera,
             "Home" => Ask::Seek(0.),
             "End" => Ask::Seek(self.clock.end()),
             "v" | "V" => Ask::Sight(match self.sight {
@@ -256,6 +377,7 @@ impl App {
 
     /// More of the file has arrived.
     fn arrived(&mut self) {
+        self.switches.leave_out(&mut self.replay);
         if !self.filled && self.replay.meta().is_some() && self.replay.loaded() > 0 {
             self.filled = true;
             self.clock.set_end(self.replay.end() as f64);
@@ -279,6 +401,7 @@ impl App {
     fn frame(&mut self, now: f64) {
         let real = now - std::mem::replace(&mut self.frame, now);
         let was = self.clock.t();
+        self.replay.look_with(self.sight.team());
         let loaded = self.replay.loaded();
         let waits = self.clock.tick(real, loaded as f64);
         if self.filled && waits != self.waiting {
@@ -287,6 +410,14 @@ impl App {
         }
         let t = self.clock.t();
         if t != was {
+            self.touch();
+        }
+        if let Some(way) = self.pushed(now) {
+            if !self.camera3.free {
+                self.take();
+            }
+            // (after a pause in the frames it does not leap)
+            self.camera3.push(way, real.clamp(0., 50.));
             self.touch();
         }
         if let Some((w, h)) = self.painter.fit(window().device_pixel_ratio()) {
@@ -315,7 +446,9 @@ impl App {
                     self.out.push(("event", object(&[("time", at.into()), ("kind", kind.into()), ("text", words.into())])));
                 }
                 // (once its story is over, as in the list: the name says how it went)
-                for m in self.replay.coach(self.following()).moments.iter().filter(|m| (m.t1 as f64) > self.told && m.t1 as f64 <= t) {
+                let to = self.following();
+                let heard = self.replay.coach(to).moments.iter().enumerate().filter(|(i, _)| self.replay.hears(to, *i)).map(|x| x.1);
+                for m in heard.filter(|m| (m.t1 as f64) > self.told && m.t1 as f64 <= t) {
                     self.out.push(("event", object(&[("time", (m.t as f64 / 1000.).into()), ("kind", "coach".into()), ("text", m.name.as_str().into()), ("tool", m.tool.as_str().into())])));
                 }
             }
@@ -325,8 +458,9 @@ impl App {
         self.say_what_comes();
         if self.words.0 && (now - self.words.1 >= WORDS_MS || !self.clock.playing()) {
             self.words = (false, now);
+            self.panel.all_notes = self.switches.on(helpers::ALL_NOTES.id);
             self.panel.update(&self.replay, t as u32, self.jumped as u32, self.following(), self.sight.team(), &self.icons, &self.book);
-            self.panel.choices(self.clock.speed(), self.sight, self.following(), [self.gold, self.damage]);
+            self.panel.choices(self.clock.speed(), self.sight, self.following(), self.hold(), self.goes_smart(), [self.gold, self.damage]);
             self.fixed = self.panel.rooms();
             self.look();
         }
@@ -356,27 +490,26 @@ impl App {
     }
     fn paint(&mut self) {
         let t = self.clock.t();
-        if let Some(p) = self.following() {
-            // (it waits where they went out of sight)
-            if let Some(c) = self.replay.champions(t).iter().find(|c| c.player == p && self.replay.seen_by(self.sight.team(), c, t as Ms)) {
-                self.camera.look_at(c.at);
-                self.camera3.look_at(c.at.map(|v| v as f32));
-            }
+        self.go_along(t);
+        let (view, glides) = self.camera3.shown(now());
+        self.drawn = view;
+        if glides {
+            self.dirty.set(true);
         }
         let size = (self.painter.canvas.client_width() as f64, self.painter.canvas.client_height() as f64, window().device_pixel_ratio());
         let (w, h, ratio) = size;
         let corners = [[0., 0.], [w, 0.], [w, h], [0., h]];
         let mut seen = corners.map(|p| self.camera.to_map(p));
-        let numbers = world::Numbers { gold: self.gold, damage: self.damage, me: self.following().or_else(|| self.replay.meta().and_then(|m| m.pov)), helpers: &self.switches, panels: &self.fixed };
+        let numbers = world::Numbers { gold: self.gold, damage: self.damage, me: self.replay.helped(self.following()), kept: self.replay.kept_from(self.following()), helpers: &self.switches, panels: &self.fixed, floor: self.floor.as_ref() };
         let big = match &mut self.world {
             Some(x) => {
                 x.paused(!self.clock.playing());
-                let eye = x.eye(&self.camera3);
+                let eye = x.eye(&self.drawn);
                 for (s, p) in seen.iter_mut().zip(corners) {
                     let at = x.renderer.unproject(&eye, p.map(|v| (v * ratio) as f32));
                     *s = at.map_or(*s, |a| [a[0] as f64, a[2] as f64]);
                 }
-                x.draw(&self.replay, t, &self.camera3, self.sight, &numbers, &self.painter, size).map(|more| self.dirty.set(self.dirty.get() || more))
+                x.draw(&self.replay, t, &self.drawn, self.sight, &numbers, &self.painter, size).map(|more| self.dirty.set(self.dirty.get() || more))
             }
             None if self.comes.is_some() => {
                 let (c, all) = (self.painter.ctx(), &self.painter.canvas);
@@ -388,8 +521,8 @@ impl App {
         let window = (self.world.is_none() || !self.camera3.far_away()).then_some(seen);
         let small = self.mini.paint(&View { camera: &self.mini_camera, window, ..self.view() }).and_then(|_| {
             // (nothing on the small map asks for the size of a pixel or of a spell)
-            let none = ovr_scene::Timings::default();
-            let now = helpers::Now { replay: &self.replay, t, me: self.following().or_else(|| self.replay.meta().and_then(|m| m.pov)), on: &self.switches, px: 1., timings: &none };
+            let (none, cover) = (ovr_scene::Timings::default(), ovr_scene::sight::Cover::default());
+            let now = helpers::Now { replay: &self.replay, t, me: self.replay.helped(self.following()), kept: self.replay.kept_from(self.following()), on: &self.switches, px: 1., timings: &none, cover: &cover, step: None };
             helpers::map(&now, self.mini.ctx(), &self.mini_camera)
         });
         for e in [big, small].into_iter().filter_map(Result::err) {
@@ -402,6 +535,7 @@ impl App {
     /// The pointer went from one pixel to another with the map in its hand.
     fn pull(&mut self, from: [f64; 2], to: [f64; 2]) {
         self.camera.drag(to[0] - from[0], to[1] - from[1]);
+        self.take();
         if let Some(w) = &self.world {
             let (k, eye) = (window().device_pixel_ratio(), w.eye(&self.camera3));
             let at = |p: [f64; 2]| w.renderer.unproject(&eye, p.map(|v| (v * k) as f32)).map(|a| [a[0], a[2]]);
@@ -412,7 +546,7 @@ impl App {
     }
     fn look_from_mini(&mut self, p: [f64; 2]) {
         let at = self.mini_camera.to_map(p);
-        self.camera3.follow = None;
+        self.camera3.take(now());
         if self.camera3.far_away() {
             self.camera3.as_in_game();
         }
@@ -453,10 +587,10 @@ impl App {
         match (&self.world, small) {
             (Some(w), false) => {
                 let k = window().device_pixel_ratio();
-                let who = w.renderer.pick(&w.eye(&self.camera3), p.map(|v| (v * k) as f32));
+                let who = w.renderer.pick(&w.eye(&self.drawn), p.map(|v| (v * k) as f32));
                 let t = self.clock.t();
                 let known = |id: &u32| *id < 10 || self.replay.units(t).any(|u| u.unit.id == *id);
-                who.filter(known).map(Over::Who).or_else(|| w.building_at(&self.replay, t, &self.camera3, p, k).map(Over::Building))
+                who.filter(known).map(Over::Who).or_else(|| w.building_at(&self.replay, t, &self.drawn, p, k).map(Over::Building))
             }
             _ => self.on_map(p, small),
         }
@@ -482,7 +616,8 @@ impl App {
     fn look(&mut self) {
         let held = self.drag.is_some_and(|d| d.3 >= 1e9) || self.on_mini.is_some();
         let at = self.pointer.as_ref().filter(|_| !held && self.filled);
-        let told = at.and_then(|(at, e)| tip::tell(&self.over(*at, e)?, &self.replay, self.clock.t(), self.sight.team(), &self.book));
+        let notes = tip::Notes { picked: self.panel.picked, all: self.switches.on(helpers::ALL_NOTES.id) };
+        let told = at.and_then(|(at, e)| tip::tell(&self.over(*at, e)?, &self.replay, self.clock.t(), self.sight.team(), &self.book, &notes));
         let at = at.map_or([0.; 2], |x| x.0);
         self.tip.show(told, at, self.panel.root(), self.replay.meta());
     }
@@ -490,7 +625,7 @@ impl App {
     fn champion_at(&self, x: f64, y: f64) -> Option<u8> {
         if let Some(w) = &self.world {
             let k = window().device_pixel_ratio();
-            return w.renderer.pick(&w.eye(&self.camera3), [(x * k) as f32, (y * k) as f32]).filter(|i| *i < 10).map(|i| i as u8);
+            return w.renderer.pick(&w.eye(&self.drawn), [(x * k) as f32, (y * k) as f32]).filter(|i| *i < 10).map(|i| i as u8);
         }
         let r = Painter::radius(&self.camera) + 2.;
         let near = |c: &ovr_player::ChampionNow| {
@@ -558,7 +693,7 @@ fn sight(s: &str) -> Sight {
 impl Viewer {
     /// `options`: `map` (address of the terrain, map11.ovmap), `icons` (Data Dragon's cdn folder), `panel: false` (only map and timeline),
     /// `assets` (address of a pack of models; what it lacks, or all without it, comes from ovr-own), `view: "flat"` or `"webgl"` (not WebGPU), for tests,
-    /// `keys: "page"` (keys work anywhere on the page, not only when the viewer has the focus).
+    /// `rank` (see `setRank`), `keys: "page"` (keys work anywhere on the page, not only when the viewer has the focus).
     #[wasm_bindgen(constructor)]
     pub fn new(host: HtmlElement, options: JsValue) -> Result<Viewer, JsValue> {
         let words = |k: &str| option(&options, k).and_then(|v| v.as_string());
@@ -572,7 +707,7 @@ impl Viewer {
         let icons = words("icons").unwrap_or(DDRAGON.into()).trim_end_matches('/').to_string();
         let painter = Painter::new(canvas.unchecked_into(), icons.clone(), false, dirty.clone())?;
         let mini = Painter::new(add(&panel.mini, "canvas", "").unchecked_into(), icons.clone(), true, dirty.clone())?;
-        let app = App {
+        let mut app = App {
             replay: Replay::default(),
             clock: Clock::default(),
             camera: Camera::default(),
@@ -580,6 +715,11 @@ impl Viewer {
             comes: None,
             ahead: None,
             camera3: Camera3::default(),
+            drawn: Camera3::default(),
+            last: None,
+            arrows: [false; 4],
+            edge: None,
+            way: None,
             sight: Sight::All,
             painter,
             mini,
@@ -609,7 +749,9 @@ impl Viewer {
             gold: Whose::Own,
             damage: Whose::Own,
             switches: helpers::Switches::load(),
+            floor: None,
         };
+        app.switches.know_rank(words("rank").and_then(|r| ovr_player::rank_of(&r)));
         let mut v = Viewer { app: Rc::new(RefCell::new(app)), tell: Tell::default(), listeners: Listeners::default(), frame: Frame::default(), handle: Rc::default() };
         v.listen(words("keys").as_deref() == Some("page"));
         v.run()?;
@@ -664,6 +806,17 @@ impl Viewer {
     pub fn follow(&self, player: Option<u8>) {
         self.with(|a| a.follow(player));
     }
+    /// The user's rank as the League client names it ("GOLD"), for the switch "Only advice for my rank"; what is no rank changes nothing. One
+    /// chosen by hand in the menu wins over it. The option `rank` does the same from the start.
+    #[wasm_bindgen(js_name = setRank)]
+    pub fn set_rank(&self, tier: &str) {
+        self.with(|a| {
+            a.switches.know_rank(ovr_player::rank_of(tier));
+            a.switches.leave_out(&mut a.replay);
+            a.panel.menu.show(&a.switches, &a.replay);
+            a.touch()
+        });
+    }
     /// "all", "blue", "red"
     #[wasm_bindgen(js_name = setVision)]
     pub fn set_vision(&self, of: &str) {
@@ -714,7 +867,8 @@ impl Viewer {
     pub fn look_at(&self, x: f64, z: f64, distance: Option<f64>, pitch: Option<f64>, yaw: Option<f64>) {
         self.with(|a| {
             let c = &mut a.camera3;
-            c.follow = None;
+            (c.follow, c.free) = (None, false);
+            c.no_glide();
             c.look_at([x as f32, z as f32]);
             c.zoom(distance.map_or(1., |d| c.distance / (d as f32).max(1.)));
             c.pitch = (pitch.unwrap_or(eye::PITCH as f64) as f32).to_radians().clamp(0.3, 1.55);
@@ -722,6 +876,15 @@ impl Viewer {
             a.camera.look_at([x, z]);
             a.touch();
         });
+    }
+    /// The camera, for tests: [the word at its button, east, north, distance, pitch, yaw, still on its way].
+    pub fn camera(&self) -> js_sys::Array {
+        let made = self.with(|a| {
+            let (c, more) = a.camera3.shown(now());
+            let n = |v: f32| JsValue::from(f64::from(v));
+            [a.hold().word().into(), n(c.at[0]), n(c.at[1]), n(c.distance), n(c.pitch.to_degrees()), n(c.yaw.to_degrees()), more.into()]
+        });
+        made.into_iter().flatten().collect()
     }
     /// About the 3D picture, for tests: null, or {backend, draws, triangles, actors, memory, waiting, lost, decide, draw}.
     pub fn stats(&self) -> JsValue {
@@ -842,7 +1005,7 @@ impl Viewer {
             a.clock = Clock::default();
             a.camera.show_all();
             a.camera3.whole_map();
-            a.camera3.follow = None;
+            (a.way, a.last) = (None, None);
             if let Some(w) = &mut a.world {
                 w.forget();
             }
@@ -908,17 +1071,19 @@ impl Viewer {
     fn get_map(&self, url: Option<String>) {
         let app = Rc::downgrade(&self.app);
         wasm_bindgen_futures::spawn_local(async move {
-            let got: Result<Ground, JsValue> = async {
+            let got: Result<(Ground, ovr_map::Floor), JsValue> = async {
                 let file = match &url {
                     Some(u) => load::fetch(u).await.and_then(|b| ovr_map::RiftMap::decode(&b)).map_err(|e| log(&e.into())).ok(),
                     None => None,
                 };
-                Ground::new(&file.unwrap_or_else(ovr_own::rift::map))
+                let map = file.unwrap_or_else(ovr_own::rift::map);
+                Ok((Ground::new(&map)?, ovr_map::Floor::new(&map)))
             }
             .await;
             match (got, app.upgrade()) {
-                (Ok(g), Some(app)) => {
+                (Ok((g, floor)), Some(app)) => {
                     let mut a = app.borrow_mut();
+                    a.floor = Some(floor);
                     let g = Rc::new(g);
                     a.mini.ground = Some(g.clone());
                     a.painter.ground = Some(g);
@@ -984,13 +1149,16 @@ impl Viewer {
             let on = e.target().and_then(|t| t.dyn_into::<Element>().ok()).filter(|_| e.pointer_type() == "mouse" || e.pointer_type() == "pen");
             f(&mut |app| {
                 app.pointer = on.clone().map(|x| ([e.client_x() as f64, e.client_y() as f64], x));
+                let way = app.pointer.as_ref().filter(|(_, x)| x.tag_name() == "CANVAS" && x.closest(".ovr-mini").ok().flatten().is_none());
+                let way = way.and_then(|(at, _)| app.at_edge(*at));
+                app.edge = way.map(|w| (w, app.edge.map_or_else(now, |e| e.1)));
                 app.look();
             });
         });
         let f = act.clone();
         l.on(&root, "pointerleave", move |_: PointerEvent| {
             f(&mut |app| {
-                app.pointer = None;
+                (app.pointer, app.edge) = (None, None);
                 app.look();
             })
         });
@@ -1006,13 +1174,31 @@ impl Viewer {
                 });
             }
         });
+        // (an arrow let go without Alt, which was let go before, is one too)
+        let f = act.clone();
+        l.on(&document(), "keyup", move |e: KeyboardEvent| {
+            f(&mut |app| match (arrow(&e.key()), e.key().as_str()) {
+                (Some(k), _) => app.arrows[k] = false,
+                (_, "Alt") => app.arrows = [false; 4],
+                _ => {}
+            })
+        });
+        let f = act.clone();
+        l.on(&window(), "blur", move |_: JsValue| f(&mut |app| (app.arrows, app.edge) = ([false; 4], None)));
         let (f, c) = (act.clone(), canvas.clone());
         l.on(&canvas, "wheel", move |e: WheelEvent| {
             e.prevent_default();
             let lines = if e.delta_mode() == 0 { 1. } else { 30. };
             let p = place(&e, &c);
             f(&mut |app| {
+                // (sideways on a trackpad is nothing)
+                if e.delta_y() == 0. {
+                    return;
+                }
                 let by = (-e.delta_y() * lines * 0.0015).clamp(-0.7, 0.7).exp();
+                if app.hold() == Hold::Smart {
+                    app.take();
+                }
                 app.camera.zoom(by, p);
                 app.camera3.zoom(by as f32);
                 app.touch()
@@ -1036,6 +1222,9 @@ impl Viewer {
                 // a click that trembles is no drag
                 if far + dx.hypot(dy) > 4. {
                     if app.turning {
+                        if app.hold() == Hold::Smart {
+                            app.take();
+                        }
                         app.camera3.turn(dx as f32 * 0.005, dy as f32 * 0.004);
                     } else {
                         app.pull([x, y], p);

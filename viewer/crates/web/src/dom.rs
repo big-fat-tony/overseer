@@ -90,31 +90,6 @@ impl Words {
         &self.e
     }
 }
-/// A picture that may have to go away or change. An address that fails leaves an empty box.
-pub struct Picture {
-    e: HtmlElement,
-    was: RefCell<String>,
-}
-impl Picture {
-    pub fn new(e: HtmlElement) -> Picture {
-        Picture { e, was: RefCell::default() }
-    }
-    /// Hatched: what belongs here is not known.
-    pub fn unknown(&self, yes: bool) {
-        class(&self.e, "unknown", yes);
-    }
-    pub fn element(&self) -> &HtmlElement {
-        &self.e
-    }
-    /// `url` empty: no picture.
-    pub fn set(&self, url: &str) {
-        if *self.was.borrow() != url {
-            style(&self.e, "background-image", &if url.is_empty() { "none".into() } else { format!("url(\"{}\")", url.replace(['"', '\\', '\n'], "")) });
-            *self.was.borrow_mut() = url.into();
-        }
-    }
-}
-
 /// Listeners that go away with this.
 #[derive(Default)]
 #[allow(clippy::type_complexity)]

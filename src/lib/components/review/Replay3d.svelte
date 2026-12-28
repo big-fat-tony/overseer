@@ -5,7 +5,7 @@
     import { onMount, onDestroy } from "svelte"
     import { convertFileSrc } from "@tauri-apps/api/core"
     import { open } from "@tauri-apps/plugin-dialog"
-    import { viewerState, viewerPrepare, viewerChoose, viewerLinkVideo, listMatchStats, listChampions, youtubeRecordings } from "$lib/commands.js"
+    import { viewerState, viewerPrepare, viewerChoose, viewerLinkVideo, listMatchStats, listChampions, youtubeRecordings, myTier } from "$lib/commands.js"
     import { viewerOptions, wordsFor } from "$lib/review/prepare.js"
     import { lanes } from "$lib/review/library.js"
     import { recordingFor, videoTime } from "$lib/videos/match.js"
@@ -47,10 +47,18 @@
 
     /** Settled once the lists are in: which champion is the user's, and the recording. @type {Promise<void>} */
     let lists
+    /** The user's tier, once it is known: the viewer doesn't wait for it. */
+    let rank = ""
     onMount(() => {
+        myTier().then(rankIs, () => {})
         lists = loadLists()
         if (gameId) prepare()
     })
+    function rankIs(/** @type {string} */ tier) {
+        rank = tier
+        // (older viewers don't know it)
+        viewer?.setRank?.(tier)
+    }
     async function loadLists() {
         const [g, c, v] = await Promise.allSettled([listMatchStats(), listChampions(), youtubeRecordings()])
         if (g.status === "fulfilled") games = g.value
@@ -82,7 +90,7 @@
             const made = await import(/* @vite-ignore */ code)
             await made.default()
             if (gone) return
-            viewer = new made.Viewer(host, viewerOptions(files, at))
+            viewer = new made.Viewer(host, viewerOptions(files, at, rank))
             await viewer.load(at(`games/${gameId}`))
             if (gone) return
             if (start > 0) viewer.seek(start)

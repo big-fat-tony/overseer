@@ -52,7 +52,10 @@ pub struct Score {
     pub assists: Option<u32>,
     /// Lane minions and monsters, as the game counts them.
     pub cs: u32,
+    /// Earned in all.
     pub gold: Option<i32>,
+    /// In hand, to spend; None: the file does not say.
+    pub purse: Option<i32>,
     pub level: Option<i32>,
     /// Item in slots 0-5 and the trinket's (6).
     pub items: [Option<u32>; 7],

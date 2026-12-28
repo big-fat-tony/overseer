@@ -38,16 +38,18 @@ pub struct Numbers<'a> {
     pub damage: Whose,
     /// Who is meant by "own".
     pub me: Option<u8>,
+    /// See `helpers::Now`.
+    pub kept: Option<Team>,
     pub helpers: &'a Switches,
     /// What lies fixed over the picture.
     pub panels: &'a [Room],
+    /// Where one can walk; None: not here yet.
+    pub floor: Option<&'a ovr_map::Floor>,
 }
 /// So long taking over what has arrived may take in one picture, in ms; the last step can go beyond.
 const TEND_MS: f64 = 3.;
 /// Bytes that go to the graphics card with a frame while somebody watches: models, and pictures with what they leave.
 const UPLOAD: usize = 2 << 20;
-/// Models of champions that are kept from game to game at most.
-const CHAMPIONS_KEPT: usize = 40;
 /// So long the picture of a viewer that was closed is kept for the next one.
 const PARKED_MS: i32 = 180_000;
 /// What the names of our own models begin with.
@@ -91,6 +93,8 @@ pub struct World {
     /// None: everything is our own.
     pack: Option<Pack>,
     only_webgl: bool,
+    /// The champions' models of this game and of the one before: only they are kept, else memory grows with every game.
+    games: [Vec<String>; 2],
     /// No picture was made yet.
     fresh: bool,
     /// The map is our own: its buildings stand where the replay says.
@@ -109,6 +113,7 @@ pub struct World {
     unit_bars: RefCell<HashMap<Who, [f64; 4]>>,
     /// Where the words over the picture are.
     places: Places,
+    steps: helpers::Steps,
     /// Something was still missing in the last picture.
     loading: bool,
 }
@@ -149,7 +154,7 @@ impl World {
         timings.characters.sort_by(|a, b| a.name.cmp(&b.name));
         let renderer = card.await?;
         let index = there.as_ref().map_or_else(Rc::default, Pack::index);
-        let mut w = World { canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), dark: None, things: vec![], unit_bars: RefCell::default(), places: Places::default(), loading: false, pack: there, only_webgl, fresh: true, failed: HashSet::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
+        let mut w = World { canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), dark: None, things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
         let land = land.unwrap_or_else(|| Land { terrain: ovr_own::rift::terrain(), finer: vec![] });
         w.things = land.terrain.things.clone();
         w.cover = Cover::new(&land.terrain.ground);
@@ -192,8 +197,12 @@ impl World {
             }
         }
         let mine = of_game(p, r);
-        let keep = |n: &str| !n.starts_with("champion/") || mine.iter().any(|m| m == n);
-        if !mine.is_empty() && self.renderer.models().filter(|n| n.starts_with("champion/")).count() > CHAMPIONS_KEPT {
+        // (the same game may be prepared twice)
+        if !mine.is_empty() && mine != self.games[0] {
+            let before = std::mem::replace(&mut self.games[0], mine);
+            self.games[1] = before;
+            let games = &self.games;
+            let keep = |n: &str| !n.starts_with("champion/") || games.iter().flatten().any(|m| m == n);
             self.renderer.keep_models(keep);
             p.keep(keep);
         }
@@ -281,7 +290,8 @@ impl World {
         let view = sight.team();
         let eye = self.eye(camera);
         let px = 2. * eye.distance as f64 * (eye.fov as f64 / 2.).tan() / size.1.max(1.);
-        let at = Now { replay: r, t, me: numbers.me, on: numbers.helpers, px, timings: &self.timings };
+        let step = self.steps.at(r, &self.timings, numbers.me, numbers.helpers, t, &|a, b| numbers.floor.is_none_or(|f| f.open(a, b)));
+        let at = Now { replay: r, t, me: numbers.me, kept: numbers.kept, on: numbers.helpers, px, timings: &self.timings, cover: &self.cover, step };
         let how = ovr_motion::Options {
             timings: &self.timings,
             index: &self.index,
@@ -296,7 +306,8 @@ impl World {
         let champions = r.champions(t);
         let busy = numbers.me.map_or(0., |me| busy(&champions, me));
         let mut ground = Ground::default();
-        ground.at(Rank::Danger).extend(r.draws(numbers.me, t as Ms).filter_map(|d| coach_shape(d, coach_is_red(r, numbers.me))));
+        let draws = numbers.me.into_iter().flat_map(|me| r.draws(Some(me), t as Ms));
+        ground.at(Rank::Danger).extend(draws.filter_map(|d| coach_shape(d, coach_is_red(r, numbers.me))));
         helpers::shapes(&at, &mut ground);
         let lens = self.renderer.view(&eye);
         let there = |[x, y]: [f32; 2]| {
@@ -334,7 +345,7 @@ impl World {
                 bar: &|id| self.unit_bars.borrow().get(&id).copied(),
                 desk: &desk,
             };
-            helpers::write(&Now { replay: r, t, me: numbers.me, on: numbers.helpers, px, timings: &self.timings }, &paper)?;
+            helpers::write(&Now { replay: r, t, me: numbers.me, kept: numbers.kept, on: numbers.helpers, px, timings: &self.timings, cover: &self.cover, step }, &paper)?;
         }
         desk.draw(painter.ctx(), &mut self.places, t)?;
         if std::mem::take(&mut self.fresh) {
@@ -514,14 +525,17 @@ impl World {
             c.set_global_alpha(1. - past);
             over::ring(c, p, (10. + 22. * (past * 3. % 1.)) * k, team_colour(player_team(g.by)), 2.5 * k)?;
             c.set_global_alpha(1.);
-            desk.of((g.t, g.by)).say(c, Rank::Number, g.kind.as_deref().unwrap_or("ping"), [p[0], p[1] - 40. * k], 14. * k, "#ece9e1", 1. - past);
+            // a kind without a name yet: the ring says it all
+            if let Some(kind) = &g.kind {
+                desk.of((g.t, g.by)).say(c, Rank::Number, kind, [p[0], p[1] - 40. * k], 14. * k, "#ece9e1", 1. - past);
+            }
         }
         // the nearer ones over the farther ones
         list.sort_by(|a, b| matches!(a.bar, Bar::Champion { .. }).cmp(&matches!(b.bar, Bar::Champion { .. })).then(a.at[1].total_cmp(&b.at[1])));
         let (covered, rooms) = over::paint(c, &list, k)?;
         self.covered.set(covered);
         desk.take(rooms);
-        for d in r.draws(me, t as Ms).filter(|d| !d.text.is_empty()) {
+        for d in me.into_iter().flat_map(|me| r.draws(Some(me), t as Ms)).filter(|d| !d.text.is_empty()) {
             let at = match d.shape {
                 Shape::Ring { at, r } => [at[0] as f32, at[1] as f32 - r as f32 - 60.],
                 _ => continue,

@@ -34,11 +34,13 @@ struct Game {
     tables: Tables,
     shown: Option<Shown>,
     parts: Vec<Segment>,
+    purses: Purses,
     more: Vec<u8>,
+    aims: Aims,
 }
 impl Game {
     fn read(b: &[u8]) -> Game {
-        let (mut reader, mut g) = (Reader::default(), Game { meta: Meta::default(), tables: Tables::default(), shown: None, parts: vec![], more: vec![] });
+        let (mut reader, mut g) = (Reader::default(), Game { meta: Meta::default(), tables: Tables::default(), shown: None, parts: vec![], purses: Purses::default(), more: vec![], aims: Aims::default() });
         reader.push(b);
         while let Ok(Some(s)) = reader.next() {
             let f = std::mem::take(&mut g.more);
@@ -47,6 +49,7 @@ impl Game {
                 Section::Tables(t) => (g.tables = t, f).1,
                 Section::Shown(s) => (g.shown = Some(s), f).1,
                 Section::Segment(s) => (g.parts.push(s), f).1,
+                Section::Purses(p) => (g.purses = p, f).1,
                 Section::Helpers(h) => with_helpers(f, &h),
                 Section::Followed(h) => with_followed(f, &[h]),
                 Section::Fights(x) => with_fights(f, &x),
@@ -55,14 +58,26 @@ impl Game {
                 Section::Bounces(x) => with_bounces(f, &x),
                 Section::Ranges(x) => with_ranges(f, &x),
                 Section::Soldiers(x) => with_soldiers(f, &x),
+                Section::Ranks(x) => with_ranks(f, &x),
+                Section::Aims(x) => (g.aims = x, f).1,
                 Section::Coach(_) | Section::Spoken(_) => f,
             };
         }
         g
     }
-    fn open(&self, tables: &Tables, parts: &[Segment]) -> Replay {
-        let mut f = write(&self.meta, tables, None, self.shown.as_ref(), parts);
+    /// What the file says of the cameras of the other team, who knew other things: something else for all of the game.
+    fn other_aims(&self, team: Team) -> Aims {
+        let mut a = self.aims.clone();
+        for a in a.of.iter_mut().filter(|a| foe(team, a.player as usize)) {
+            (a.x, a.y) = (Steps::new([(0, -300)]), Steps::new([(0, 200)]));
+            (a.show, a.hold, a.away) = (vec![], Steps::default(), a.away.iter().map(|x| (x.0, Away::Place([2000, 12_000]))).collect());
+        }
+        a
+    }
+    fn open(&self, tables: &Tables, purses: &Purses, parts: &[Segment], aims: &Aims) -> Replay {
+        let mut f = with_purses(write(&self.meta, tables, None, self.shown.as_ref(), parts), purses);
         f.extend(&self.more);
+        let f = if aims.of.is_empty() { f } else { with_aims(f, aims) };
         let mut r = Replay::default();
         r.push(&f).unwrap();
         r
@@ -199,6 +214,12 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
             .map(|c| c.at)
             .collect::<Vec<_>>()
     };
+    // all the page asks for about one player, but for the words the coach wrote before (`Replay::coach`)
+    let about = |me: u8| {
+        let drawn = (r.own_circle(&all, me, t), r.more_circles(&all, me, t), r.circles(&all, me, t, true), r.circles(&all, me, t, false), r.duel(&all, me, t));
+        let words = (r.steady_fight(Some(me), t), r.stretches_until(me, t), r.ultimate(me, t), r.wave(me, at), r.hooks(me, at, &|c| ovr_motion::throws::throws(timings, c), &|_, _| false));
+        format!("{drawn:?} {words:?} {:?} {:?} {:?}", r.takes(me, at), r.all_lost(me, t), r.camp_counts(me, t))
+    };
     let straight = |p: &Projectile| ovr_motion::straight(r, timings, p).filter(|_| r.helpers().is_some_and(|h| ovr_player::dodge::sound(h, &p.spell)));
     vec![
         ("figures", s.actors.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join("\n")),
@@ -213,13 +234,15 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
             "tip of a champion (before)",
             theirs().map(|h| format!("{:?}", all.iter().find(|c| c.player == h).map(|c| (c.hp, c.mana, &c.control, c.recall)))).collect::<Vec<_>>().join("\n"),
         ),
+        ("one of the others is followed", theirs().filter_map(|h| r.helped(Some(h))).map(about).collect::<Vec<_>>().join("\n")),
+        ("one of the others is followed (before)", theirs().map(about).collect::<Vec<_>>().join("\n")),
         ("damage numbers", format!("{:?}", numbers(true))),
         ("damage numbers (before)", format!("{:?}", numbers(false))),
         ("whom a turret shoots at", format!("{:?}", lines(true))),
         ("whom a turret shoots at (before)", format!("{:?}", lines(false))),
         ("bounce", each(&|me| format!("{:?}", (r.bounce(me, at), r.bounced(me, at), r.bounce_word(me, at))))),
         ("wave", each(&|me| format!("{:?}", r.wave(me, at)))),
-        ("hook", each(&|me| format!("{:?}", r.hooks(me, at)))),
+        ("hook", each(&|me| format!("{:?}", r.hooks(me, at, &|c| ovr_motion::throws::throws(timings, c), &|_, _| false)))),
         ("last seen", format!("{:?}", r.all_lost(mine[0], t))),
         (
             "key spells",
@@ -238,8 +261,15 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
         ("go in, back off", each(&|me| format!("{:?}", r.stretches_until(me, t)))),
         ("ultimate", each(&|me| format!("{:?}", r.ultimate(me, t)))),
         ("last hits", each(&|me| format!("{:?}", r.takes(me, at)))),
+        ("where to step", each(&|me| format!("{:?}", ovr_motion::step(r, timings, me, at, &|_, _| true)))),
         ("clock of a shot", each(&|me| format!("{:?}", ovr_player::dodge::loose(r, r.made(me), me, at, &straight).map(|x| x.1)))),
     ]
+}
+/// Where the smart camera stands. It is worked out from the start of the game on, so it needs all parts until then.
+fn cameras(r: &Replay, team: Team, t: Ms) -> Vec<(&'static str, String)> {
+    let at = |h: u8| ovr_player::aim::Path::of(r, h, Some(team), &Default::default()).map(|p| p.at(r.looked_at(Some(team), h, f64::from(t))));
+    let of = |theirs: bool| (0..PLAYERS as u8).filter(|h| foe(team, *h as usize) == theirs).map(|h| format!("{:?}", at(h))).collect::<Vec<_>>().join("\n");
+    vec![("camera", of(false)), ("camera on an enemy", of(true))]
 }
 fn main() {
     let number = |name: &str, usual: usize| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(usual);
@@ -256,16 +286,35 @@ fn main() {
             // (not on a whole second or the border of two parts)
             let t = (60_000 + (end - 60_000) / moments as Ms * i) / PLACE_MS * PLACE_MS + 37;
             let parts = g.around(t);
-            let whole = g.open(&g.tables, &parts);
+            let until: Vec<Segment> = g.parts.iter().filter(|p| p.t0 <= t).cloned().collect();
+            let mut whole = g.open(&g.tables, &g.purses, &parts, &g.aims);
             for team in [Team::Blue, Team::Red] {
+                let others = g.other_aims(team);
+                whole.look_with(Some(team));
                 let truth = said(&whole, &timings, team, t);
-                for kind in ["champions", "units", "camps"] {
-                    let (mut tables, mut other) = (g.tables.clone(), parts.clone());
-                    let n = if kind == "champions" { champions(team, t, &mut tables, &mut other) } else { units(team, t, kind == "camps", &mut other) };
+                for kind in ["champions", "units", "camps", "cameras"] {
+                    let camera = kind == "cameras";
+                    if camera && i % 4 != 0 {
+                        continue;
+                    }
+                    let (mut tables, mut purses, mut other) = (g.tables.clone(), g.purses.clone(), if camera { until.clone() } else { parts.clone() });
+                    let n = if camera || kind == "champions" { champions(team, t, &mut tables, &mut other) } else { units(team, t, kind == "camps", &mut other) };
+                    if camera || kind == "champions" {
+                        purses.of.iter_mut().enumerate().filter(|(h, _)| foe(team, *h)).for_each(|(_, p)| *p = Steps::new(p.rows().into_iter().map(|r| (r.0, r.1 + 700))));
+                    }
                     if n == 0 {
                         continue;
                     }
-                    for ((what, a), (_, b)) in truth.iter().zip(said(&g.open(&tables, &other), &timings, team, t)) {
+                    let mut new = g.open(&tables, &purses, &other, &others);
+                    new.look_with(Some(team));
+                    let views;
+                    let (truth, new) = if camera {
+                        views = cameras(&g.open(&g.tables, &g.purses, &until, &g.aims), team, t);
+                        (&views, cameras(&new, team, t))
+                    } else {
+                        (&truth, said(&new, &timings, team, t))
+                    };
+                    for ((what, a), (_, b)) in truth.iter().zip(new) {
                         let c = count.entry(what).or_default().entry(kind).or_default();
                         c[1] += 1;
                         c[2] += usize::from(!["", "None", "[]"].contains(&a.as_str()));

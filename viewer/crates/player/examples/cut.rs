@@ -1,6 +1,8 @@
 //! Does what the page says know anything from later? A game is cut off at a moment, as if it ended there, and what is said of that moment has to be
 //! what the whole game says. cargo run --release -p ovr-player --example cut -- GAME.ovr ...
-use ovr_format::*;
+use ovr_player::format::*;
+use ovr_player::aim::{Path, Screen};
+use ovr_player::more::Throw;
 use ovr_player::Replay;
 use std::collections::BTreeMap;
 
@@ -77,6 +79,23 @@ fn words(c: &mut Coach, t: Ms) {
     spans(&mut c.plan, t, |a| (a.t, &mut a.t1));
     spans(&mut c.draws, t, |d| (d.t, &mut d.t1));
 }
+/// `all`: of the whole game, as these go by the place of a word among all of them.
+fn ranks(r: &mut Ranks, all: &[Section], t: Ms) {
+    let pov = all.iter().find_map(|s| if let Section::Meta(m) = s { m.pov } else { None });
+    let whole = |p: u8| {
+        all.iter().find_map(|s| match s {
+            Section::Coach(c) if pov == Some(p) => Some(c),
+            Section::Spoken(s) => s.of.iter().find(|n| n.player == p).map(|n| &n.coach),
+            _ => None,
+        })
+    };
+    for x in &mut r.of {
+        let Some(c) = whole(x.player) else { continue };
+        x.moments = x.moments.iter().zip(&c.moments).filter(|(_, m)| m.t1 <= t).map(|x| *x.0).collect();
+        x.draws = x.draws.iter().zip(&c.draws).filter(|(_, d)| d.t <= t).map(|x| *x.0).collect();
+        x.plans.iter_mut().for_each(|p| spans(p, t, |a| (a.t, &mut a.t1)));
+    }
+}
 /// None: all of it is later. What can be counted down to stays: who is dead comes back, a spell or a camp too.
 fn cut(s: &Section, t: Ms) -> Option<Vec<u8>> {
     let mut f = vec![];
@@ -104,6 +123,8 @@ fn cut(s: &Section, t: Ms) -> Option<Vec<u8>> {
             r.marked.retain(|m| m.t <= t);
             f = with_ranges(f, &r);
         }
+        // (two numbers of the game's files)
+        Section::Soldiers(x) => f = with_soldiers(f, &x),
         Section::Rest(mut x) => {
             x.cards.retain(|c| c.1.t <= t);
             x.cards.iter_mut().filter(|c| c.1.t1 > t).for_each(|c| c.1.t1 = t + SEGMENT_MS);
@@ -114,6 +135,14 @@ fn cut(s: &Section, t: Ms) -> Option<Vec<u8>> {
         Section::Spoken(mut x) => {
             x.of.iter_mut().for_each(|n| words(&mut n.coach, t));
             f = with_spoken(f, &x);
+        }
+        Section::Aims(mut x) => {
+            for a in &mut x.of {
+                [&mut a.x, &mut a.y, &mut a.as_was, &mut a.hold, &mut a.rest].into_iter().for_each(|s| steps(s, t));
+                a.show.retain(|s| s.0 <= t);
+                a.away.retain(|s| s.0 <= t);
+            }
+            f = with_aims(f, &x);
         }
         Section::Told(mut x) => {
             for o in &mut x.free {
@@ -127,7 +156,7 @@ fn cut(s: &Section, t: Ms) -> Option<Vec<u8>> {
     }
     Some(f)
 }
-fn until(all: &[Section], t: Ms) -> Vec<u8> {
+pub fn until(all: &[Section], t: Ms) -> Vec<u8> {
     let (mut meta, mut tables, mut shown, mut coach, mut parts, mut more) = (Meta::default(), Tables::default(), None, None, vec![], vec![]);
     for s in all {
         match s.clone() {
@@ -170,6 +199,14 @@ fn until(all: &[Section], t: Ms) -> Vec<u8> {
                 segment(&mut x, t);
                 parts.push(x);
             }
+            Section::Ranks(mut x) => {
+                ranks(&mut x, all, t);
+                more.push(with_ranks(vec![], &x));
+            }
+            Section::Purses(mut x) => {
+                x.of.iter_mut().for_each(|p| steps(p, t));
+                more.push(with_purses(vec![], &x));
+            }
             s => more.extend(cut(&s, t)),
         }
     }
@@ -177,17 +214,37 @@ fn until(all: &[Section], t: Ms) -> Vec<u8> {
     more.into_iter().for_each(|m| f.extend(m));
     f
 }
-fn said(r: &Replay, me: u8, t: Ms) -> Vec<(&'static str, String)> {
+/// What to do now, the note and the drawings.
+fn coach(r: &Replay, me: u8, t: Ms) -> [String; 3] {
+    let you = Some(me);
+    [
+        format!("{:?}", r.advice(you, t).map(|a| Advice { t1: 0, ..a.clone() })),
+        format!("{:?}", r.note_at(you, t, None, |_| true).map(|i| &r.coach(you).moments[i])),
+        format!("{:?}", r.draws(you, t).map(|d| Draw { t1: 0, ..d.clone() }).collect::<Vec<_>>()),
+    ]
+}
+fn said(r: &mut Replay, views: &[Option<Path>], me: u8, t: Ms) -> Vec<(&'static str, String)> {
     let at = f64::from(t);
+    let ranks: Vec<String> = (0..RANKS.len() as u8)
+        .map(|rank| {
+            r.only_for(Some(rank));
+            coach(r, me, t).join(" ")
+        })
+        .collect();
+    r.only_for(None);
+    let [now, note, draws] = coach(r, me, t);
     let all = r.champions(at);
-    let (you, any) = (Some(me), |_: &Moment| true);
+    let you = Some(me);
+    let open: Vec<_> = r.notes_in_order(you).into_iter().filter(|i| r.note_open(you, t, *i, None, false)).map(|i| &r.coach(you).moments[i]).collect();
     vec![
-        ("now", format!("{:?}", r.advice(you, t).map(|a| Advice { t1: 0, ..a.clone() }))),
-        ("note", format!("{:?}", r.note_at(you, t, None, any).map(|i| &r.coach(you).moments[i]))),
-        ("draws", format!("{:?}", r.draws(you, t).map(|d| Draw { t1: 0, ..d.clone() }).collect::<Vec<_>>())),
+        ("now", now),
+        ("note", note),
+        ("notes to read", format!("{open:?}")),
+        ("draws", draws),
+        ("ranks", ranks.join(" / ")),
         ("bounce", format!("{:?}", r.bounce(me, at))),
         ("wave", format!("{:?}", r.wave(me, at))),
-        ("hook", format!("{:?}", r.hooks(me, at))),
+        ("hook", format!("{:?}", r.hooks(me, at, &|_| (0..3).map(|slot| Throw { slot, range: 1100., half: 70., walls: false }).collect(), &|_, _| false))),
         ("strip", format!("{:?}", r.stretches_until(me, t))),
         ("lane", format!("{:?}", r.lane(me, t))),
         ("lost", format!("{:?}", r.all_lost(me, t))),
@@ -197,6 +254,7 @@ fn said(r: &Replay, me: u8, t: Ms) -> Vec<(&'static str, String)> {
         ("turrets", format!("{:?}", r.turret_circles(&all, me, t))),
         ("duel", format!("{:?}", r.duel(&all, me, t))),
         ("fight", format!("{:?}", r.fight_card(Some(me), t).ok().flatten().map(|f| Fight { t1: 0, ..f }))),
+        ("camera", format!("{:?}", views[usize::from(me)].as_ref().map(|v| v.at(at).map(|x| x.round())))),
         ("ultimate", format!("{:?}", r.ultimate(me, t))),
     ]
 }
@@ -241,22 +299,32 @@ fn main() {
             r.push(b).unwrap();
             r
         };
-        let whole = open(&bytes);
+        let views = |r: &Replay| [None, Some(Team::Blue), Some(Team::Red)].into_iter().flat_map(|eyes| (0..PLAYERS as u8).map(move |p| Path::of(r, p, eyes, &Screen::default()))).collect::<Vec<_>>();
+        let mut whole = open(&bytes);
+        let ways = views(&whole);
         // (not on a whole second or the border of two segments)
-        let even = (0..MOMENTS).map(|i| (90_000 + (whole.end().min(900_000) - 90_000) / MOMENTS * i) / PLACE_MS * PLACE_MS + 300);
+        // (a remake can be over before 90 s)
+        let end = whole.end().min(900_000);
+        let from = 90_000.min(end / 2);
+        let even = (0..MOMENTS).map(|i| (from + (end - from) / MOMENTS * i) / PLACE_MS * PLACE_MS + 300);
         // a bounce is seldom on offer: look for some
         let hers: Vec<u8> = whole.bounces().iter().flat_map(|b| &b.of).map(|o| o.0).collect();
         let offered = (900..9000).map(|i| i * PLACE_MS).filter(|t| hers.iter().any(|h| whole.bounce(*h, f64::from(*t)).is_some()));
         // and a free hit lasts for less than half a second
         let free: Vec<(Ms, Ms)> = whole.said().iter().flat_map(|t| &t.free).flat_map(|o| &o.open).map(|o| (o.t, (o.t + o.t1) / 2)).collect();
-        let free = free
-            .iter()
-            .step_by((free.len() / MOMENTS as usize).max(1))
-            .map(|(from, t)| if between { *t } else { (t / PLACE_MS * PLACE_MS).max(from.next_multiple_of(PLACE_MS)) });
-        for t in even.chain(offered.step_by(7).take(MOMENTS as usize)).chain(free) {
-            let then = open(&until(&all, t));
+        let free = free.iter().step_by((free.len() / MOMENTS as usize).max(1)).map(|(from, t)| {
+            if between {
+                *t
+            } else {
+                (t / PLACE_MS * PLACE_MS).max(from.next_multiple_of(PLACE_MS))
+            }
+        });
+        let times: Vec<Ms> = even.chain(offered.step_by(7).take(MOMENTS as usize)).chain(free).collect();
+        for t in times {
+            let mut then = open(&until(&all, t));
+            let then_ways = views(&then);
             for me in 0..PLAYERS as u8 {
-                for ((what, a), (_, b)) in said(&whole, me, t).into_iter().zip(said(&then, me, t)) {
+                for ((what, a), (_, b)) in said(&mut whole, &ways, me, t).into_iter().zip(said(&mut then, &then_ways, me, t)) {
                     let on = t % PLACE_MS == 0;
                     let (c, most) = count.entry((on, what)).or_default();
                     c[1] += 1;

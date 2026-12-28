@@ -1,6 +1,6 @@
 //! Grounds that something else than the cast sets off: his attacks, a missile where it comes down, a thing of his that lies there; and spells whose
 //! parts say how they hit.
-use crate::spells::{At, Ground, Of, FLASH, LATE, NEAR};
+use crate::spells::{ahead, wide, At, Ground, Of, FLASH, LATE, NEAR};
 use ovr_player::format::{Cast, Ms, Projectile, PLAYERS, SEGMENT_MS};
 use ovr_player::UnitBody;
 use ovr_scene::{ranked, Area, Course, Kind, Spell};
@@ -18,6 +18,8 @@ const ONE: Ms = 40;
 /// Such a leap begins at most so long after its cast, and is over at most so long after that.
 const RISES: Ms = 1600;
 const FALLS: Ms = 1600;
+/// So long before and after a leap or a shot ends may what comes of its end hurt somebody.
+const AT_END: f64 = 150.;
 /// Two pieces of a leap go the same way: the cosine of what is between them.
 const STRAIGHT: f64 = 0.95;
 /// (its middle, how large, when it began to come down, when it hits, slot)
@@ -57,7 +59,8 @@ impl<'a> Of<'a> {
                 && u.gone.is_none_or(|g| t < g as f64 + FLASH)
                 && u.name.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(&pet.name))
         };
-        let b = self.r.unit_bodies(t).filter(mine).min_by_key(|b| b.u.born)?;
+        let there = |b: &UnitBody| b.u.gone.is_some_and(|g| g as f64 <= t) || self.sees(b.u.id, t);
+        let b = self.r.unit_bodies(t).filter(mine).filter(there).min_by_key(|b| b.u.born)?;
         let far = crate::far(self.place((c.t + c.windup as Ms) as f64)?, b.at(b.u.born as f64));
         let size = pet.sizes.iter().find(|s| far <= s.0 as f64).or(pet.sizes.last()).map_or(&a.radius, |s| &s.1);
         Some((b, size))
@@ -102,7 +105,7 @@ impl<'a> Of<'a> {
         (t >= from).then(|| Some(Ground::Round { at: self.place(at)?, radius: ranked(&a.radius, rank)? }))?
     }
     /// The ways of the units that `c` sends off: from where to where, and until when.
-    pub fn sent(&self, a: &Area, c: &Cast) -> Vec<(At, At, f64)> {
+    pub fn sent(&self, a: &Area, c: &Cast, t: f64) -> Vec<(At, At, f64)> {
         let (from, ends) = (c.t as f64, c.t as f64 + a.lasts.unwrap_or(0.) as f64 * 1000.);
         let Some(pet) = a.pet.as_ref().filter(|_| a.course == Course::Sent) else { return vec![] };
         let mine = |b: &UnitBody| b.u.owner == Some(self.by) && b.u.name.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(&pet.name));
@@ -111,15 +114,16 @@ impl<'a> Of<'a> {
             let there = (0..=((ends - from) / 50.) as usize).map(|i| from + i as f64 * 50.).find(|t| crate::far(b.at(*t), q) < 1.);
             (crate::far(p, q) > STANDS).then_some((p, q, there.unwrap_or(ends)))
         };
-        self.r.unit_bodies(from).filter(mine).filter_map(way).collect()
+        self.r.unit_bodies(from).filter(mine).filter(|b| self.sees(b.u.id, t)).filter_map(way).collect()
     }
-    /// The one of his things that came with `c`, where it stood then.
+    /// The one of his things that came with `c`, where it stood then: to those who do not see it, where he stood himself as he left it there.
     pub fn stood(&self, a: &Area, c: &Cast) -> Option<At> {
         let pet = a.pet.as_ref()?;
         let mine = |b: &UnitBody| {
             b.u.owner == Some(self.by) && b.u.born.abs_diff(c.t) <= NEAR as Ms && b.u.name.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(&pet.name))
         };
-        self.r.unit_bodies(c.t as f64 + NEAR).find(mine).map(|b| b.at(b.u.born as f64))
+        let b = self.r.unit_bodies(c.t as f64 + NEAR).find(mine)?;
+        if self.sees(b.u.id, c.t as f64 + NEAR) { Some(b.at(b.u.born as f64)) } else { self.place(c.t as f64) }
     }
     /// When the first attack hits that he strikes from `from` until `ends`.
     fn strikes(&self, from: f64, ends: f64) -> Option<f64> {
@@ -129,19 +133,21 @@ impl<'a> Of<'a> {
     /// The attacks that bear the area of `c`, around `t`: its ground, when the arm goes up, and when it hits.
     pub fn blows(&self, a: &Area, c: &Cast, rank: usize, t: f64) -> Vec<(Ground, f64, f64)> {
         let (from, ends) = (c.t as f64, c.t as f64 + a.lasts.unwrap_or(0.) as f64 * 1000.);
-        let Some(size) = ranked(if a.kind == Kind::Cone { &a.range } else { &a.radius }, rank) else { return vec![] };
+        let Some(size) = ranked(if matches!(a.kind, Kind::Cone | Kind::Line) { &a.range } else { &a.radius }, rank) else { return vec![] };
         let slice = |me: At, turn: f32, angle: f32| Ground::Slice { at: me, radius: size, turn, angle: angle.to_radians() };
         let mut all: Vec<(Ground, f64, f64)> = vec![];
-        // the cast is itself the first of them, where he looks
+        let root = self.spell(&c.spell).map_or("", |s| &s.root);
+        let mine = |n: &str| !root.is_empty() && self.spell(n).is_some_and(|s| s.root == root);
+        // the cast is itself the first of them, where he looks; its damage may come a tick before the time the cast tells
         let go = from + c.windup as f64;
+        let first = |h: &&ovr_player::format::Dealt| h.to < PLAYERS as u32 && h.spell.as_deref().is_some_and(mine);
+        let go = self.r.dealt(self.by, (go - 2. * LATE).max(from), go).find(first).map_or(go, |h| h.t as f64);
         if let Some(angle) = a.angle.filter(|_| a.kind == Kind::Cone && c.windup > 0 && !c.stopped && t >= from && t < go + FLASH) {
             let at = t.min(go);
             all.extend(self.place(at).zip(self.looks(at)).map(|(me, look)| (slice(me, look as f32, angle), from, go)));
         }
         let only = if a.course == Course::Strikes { self.strikes(from, ends) } else { None };
         // (the replay's hit of an attack is the first damage of any kind after it began: a burn may come before the blow itself)
-        let root = self.spell(&c.spell).map_or("", |s| &s.root);
-        let mine = |n: &str| !root.is_empty() && self.spell(n).is_some_and(|s| s.root == root);
         let real = |who, up: f64, hit: f64| {
             let of = |h: &&ovr_player::format::Dealt| h.to == who && h.t as f64 >= up && h.spell.as_deref().is_some_and(mine);
             self.r.dealt(self.by, up, hit + SWINGS).find(of).map_or(hit, |h| h.t as f64)
@@ -158,15 +164,27 @@ impl<'a> Of<'a> {
                 if t < up - NEAR || t >= hit + FLASH || all.iter().any(|y| y.1 == up) {
                     continue;
                 }
-                let (Some(me), Some(it)) = (self.place(t.min(hit)), self.r.place_of(who, t.min(hit - 1.))) else { continue };
-                let g = match a.angle.filter(|_| a.kind == Kind::Cone) {
-                    Some(angle) => slice(me, (it[0] - me[0]).atan2(it[1] - me[1]) as f32, angle),
-                    None => Ground::Round { at: it, radius: size },
+                let (Some(me), Some(it)) = (self.place(t.min(hit)), self.whom(who, t.min(hit - 1.))) else { continue };
+                let g = match (a.kind, a.angle, ranked(&a.half, rank)) {
+                    (Kind::Cone, Some(angle), _) => slice(me, (it[0] - me[0]).atan2(it[1] - me[1]) as f32, angle),
+                    (Kind::Line, _, Some(half)) => Ground::Lane { from: me, to: ahead(me, it, size as f64), half },
+                    _ => Ground::Round { at: it, radius: size },
                 };
                 all.push((g, up, hit));
             }
         }
         all
+    }
+    /// Some ends hit only when something else is so: he runs into a wall, or a thing of his that lands there strikes with him. The replay does not say
+    /// that, only the damage does: when `c` hurt a champion within `radius` of `at`, around `end`, whom its way `way` does not reach.
+    pub fn proven(&self, c: &Cast, way: Option<&Ground>, at: impl Fn(f64) -> Option<At>, radius: f32, end: f64) -> Option<(Ground, f64)> {
+        let root = self.spell(&c.spell).map(|s| s.root.as_str()).filter(|r| !r.is_empty())?;
+        let mine = |h: &&ovr_player::format::Dealt| h.to < PLAYERS as u32 && h.spell.as_deref().and_then(|n| self.spell(n)).is_some_and(|s| s.root == root);
+        self.r.dealt(self.by, (end - AT_END).max(c.t as f64), end + AT_END).filter(mine).find_map(|h| {
+            let (t, g) = (h.t as f64, Ground::Round { at: at(h.t as f64)?, radius });
+            let it = self.r.place_of(h.to, t).filter(|_| self.sees(h.to, t))?;
+            (g.outside(it) <= wide(h.to) && way.is_none_or(|w| w.outside(it) > wide(h.to))).then_some((g, t))
+        })
     }
     /// Where the missile came down that he sent off after `c`, and when, if that was before `t`.
     pub fn fell(&self, a: &Area, c: &Cast, t: f64) -> Option<(At, f64)> {
@@ -212,6 +230,7 @@ impl<'a> Of<'a> {
                 let hurt = |h: &ovr_player::format::Dealt| {
                     h.to < PLAYERS as u32
                         && h.spell.as_deref().and_then(|n| self.spell(n)).is_some_and(|x| x.root == s.root)
+                        && self.sees(h.to, h.t as f64)
                         && self.r.place_of(h.to, h.t as f64).is_some_and(|p| crate::far(p, at) <= radius as f64 + 2. * NEAR)
                 };
                 if self.r.dealt(self.by, g - NEAR, g + 2. * NEAR).any(hurt) {

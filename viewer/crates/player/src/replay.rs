@@ -101,6 +101,17 @@ pub struct Replay {
     pub(crate) tables: Option<TableRows>,
     pub(crate) coach: Coach,
     pub(crate) spoken: Spoken,
+    pub(crate) ranks: Ranks,
+    /// The gold in hand, per player.
+    purses: Vec<Rows>,
+    /// With whose eyes the page looks.
+    pub(crate) eyes: Option<Team>,
+    /// No words at all.
+    pub(crate) silent: Coach,
+    /// Only words for this rank.
+    pub(crate) rank: Option<u8>,
+    /// They were asked for, but the rank is not known.
+    pub(crate) rank_unknown: bool,
     shown: Option<Shown>,
     helpers: Option<Helpers>,
     fights: Option<Fights>,
@@ -110,6 +121,7 @@ pub struct Replay {
     pub(crate) ranges: Option<crate::ranges::Rows>,
     pub(crate) soldiers: Option<Soldiers>,
     bounces: Option<Bounces>,
+    pub(crate) aims: Aims,
     pub(crate) parts: BTreeMap<u32, Part>,
     /// The big monster of every camp that a champion killed: when it came, when it died, by whom, and where it stood.
     pub(crate) big: HashMap<Who, (Ms, Ms, u8, Point)>,
@@ -141,8 +153,11 @@ impl Replay {
                     x.of.iter_mut().for_each(|n| n.coach = crate::notes::set_right(std::mem::take(&mut n.coach)));
                     self.spoken = x;
                 }
+                Section::Ranks(x) => self.ranks = x,
+                Section::Purses(x) => self.purses = x.of.iter().map(Steps::rows).collect(),
                 Section::Told(x) => self.told = Some(x),
                 Section::Ranges(r) => self.ranges = Some(r.into()),
+                Section::Aims(a) => self.aims = a,
                 Section::Soldiers(s) => self.soldiers = Some(s),
                 Section::Bounces(b) => self.bounces = Some(b),
                 Section::Segment(s) => {
@@ -184,6 +199,17 @@ impl Replay {
         let is = |what: &str| what.split_once(':').is_some_and(|(name, parts)| name == table && parts.split(',').any(|p| p.trim() == part));
         self.meta.as_ref().is_some_and(|m| m.missing.iter().any(|x| is(&x.what)))
     }
+    /// What stands on a spell: "12", or "0.4" with `tenths`; "~12" or "~3m" where only the casts say it, "?" where they say nothing either.
+    pub fn cooldown(&self, left: Ms, tenths: bool) -> String {
+        let unsure = self.lacks("cooldowns");
+        match left {
+            0 => if unsure { "?" } else { "" }.into(),
+            1..1000 if tenths && !unsure => format!("{:.1}", left as f64 / 1000.),
+            // (three figures and the sign are wider than the picture)
+            99_001.. if unsure => format!("~{}m", (left + 30_000) / 60_000),
+            _ => format!("{}{}", if unsure { "~" } else { "" }, left.div_ceil(1000)),
+        }
+    }
     pub fn tables(&self) -> Option<&Tables> {
         self.tables.as_ref().map(|t| &t.t)
     }
@@ -221,11 +247,20 @@ impl Replay {
         self.parts.get(&(t / SEGMENT_MS).min(last))
     }
 
+    /// Whether the file says what a camera should show; it may still be on its way.
+    pub fn has_aims(&self) -> bool {
+        !self.aims.of.is_empty()
+    }
+    /// Where a champion was at step `i` of PLACE_MS from the start of the game. None: not loaded, or not known.
+    pub(crate) fn step(&self, h: u8, i: usize) -> Option<Point> {
+        const STEPS: usize = (SEGMENT_MS / PLACE_MS) as usize;
+        self.parts.get(&((i / STEPS) as u32))?.champions.get(h as usize)?.places.get(i % STEPS).copied()
+    }
     pub(crate) fn champion_part(&self, h: u8, t: Ms) -> Option<&Champion> {
         self.part(t)?.s.champions.get(h as usize)
     }
     /// When the other team last saw a champion; None: never, or in a part that is not loaded.
-    pub(crate) fn last_sight(&self, h: u8, t: Ms) -> Option<Ms> {
+    pub fn last_sight(&self, h: u8, t: Ms) -> Option<Ms> {
         let parts = self.parts.range(..=t / SEGMENT_MS).rev();
         parts.filter_map(|(_, p)| p.s.champions.get(h as usize)?.seen.iter().filter(|s| s.0 <= t).map(|s| s.1.min(t)).max()).next()
     }
@@ -286,6 +321,10 @@ impl Replay {
         let ms = t.max(0.) as Ms;
         self.part(ms).into_iter().flat_map(move |p| p.s.projectiles.iter().filter_map(move |s| Some(ShotNow { shot: s, at: fly(s, t)? })))
     }
+    /// What was shot from `since` to `t`, also what is gone by now.
+    pub fn shots_since(&self, since: f64, t: f64) -> impl Iterator<Item = &Projectile> {
+        self.part(t.max(0.) as Ms).into_iter().flat_map(move |p| p.s.projectiles.iter().filter(move |s| s.t as f64 >= since && s.t as f64 <= t))
+    }
     /// Casts of the last `back` milliseconds (at most 3 s), without the parts of spells.
     pub fn casts(&self, t: f64, back: Ms) -> impl Iterator<Item = &Cast> {
         self.all_casts(t, back).filter(|c| c.slot < SLOT_PART)
@@ -325,7 +364,7 @@ impl Replay {
     pub fn score(&self, h: u8, t: Ms) -> Score {
         let Some(x) = &self.tables else { return Score::default() };
         let Some(p) = x.t.players.get(h as usize) else { return Score::default() };
-        let mut s = Score { assists: (!self.lacks_part("deaths", "assists")).then_some(0), gold: held(&x.gold[h as usize], t), level: self.level(h as usize, t), ..Default::default() };
+        let mut s = Score { assists: (!self.lacks_part("deaths", "assists")).then_some(0), gold: held(&x.gold[h as usize], t), purse: self.purses.get(h as usize).and_then(|p| held(p, t)), level: self.level(h as usize, t), ..Default::default() };
         for e in x.t.events.iter().take_while(|e| e.t <= t) {
             if let What::Kill { victim, killer, assists } = &e.what {
                 s.kills += (*killer == Some(h)) as u32;
@@ -466,6 +505,19 @@ pub(crate) fn fly(s: &Projectile, t: f64) -> Option<[f64; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cooldown_says_how_sure_it_is() {
+        let of = |what: Option<&str>| Replay {
+            meta: Some(Meta { missing: what.into_iter().map(|w| Missing { what: w.into(), why: String::new() }).collect(), ..Default::default() }),
+            ..Default::default()
+        };
+        let all = |r: Replay| [(0, true), (400, true), (400, false), (11_200, true)].map(|(left, tenths)| r.cooldown(left, tenths));
+        assert_eq!(all(of(None)), ["", "0.4", "1", "12"]);
+        assert_eq!(all(of(Some("cooldowns: left"))), ["?", "~1", "~1", "~12"]);
+        assert_eq!([99_000, 99_001, 183_000].map(|left| of(Some("cooldowns: left")).cooldown(left, true)), ["~99", "~2m", "~3m"]);
+        assert_eq!(all(of(Some("cooldowns: count"))), ["", "0.4", "1", "12"]);
+    }
 
     fn unit(id: Who, born: Ms, gone: Option<Ms>, legs: Vec<Leg>) -> Unit {
         Unit {

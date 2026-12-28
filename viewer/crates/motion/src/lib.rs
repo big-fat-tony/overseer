@@ -8,11 +8,14 @@ pub mod clips;
 mod course;
 mod shapes;
 mod spells;
+mod step;
+pub mod throws;
 #[cfg(test)]
 mod tests;
 mod unit;
 
 pub use spells::{ended, missile_at, outside, shown, straight, Flight, Shown};
+pub use step::{step, Step};
 
 use ovr_player::format::{Team, Unit, What};
 use ovr_player::Replay;

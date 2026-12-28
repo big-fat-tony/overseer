@@ -185,7 +185,7 @@ fn card(n: &Now, p: &Paper, f: &Fight, k: f64) -> Result<(), JsValue> {
         put(c, &cut(c, &name(who.player), size, 58. * k), x, y, size, if n.me == Some(who.player) { YOU } else { team_colour(player_team(who.player)) })?;
         c.set_text_align("right");
         put(c, &who.hp.to_string(), health, y, size, LIGHT)?;
-        put(c, &damage(who), hurts, y, size, if who.does == Does::Fights { LIGHT } else { MUTED })?;
+        put(c, &damage(f, who), hurts, y, size, if who.does == Does::Fights { LIGHT } else { MUTED })?;
         c.set_text_align("left");
         ready(c, who, t, [up, y, x + inner], size)?;
     }

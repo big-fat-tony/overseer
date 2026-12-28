@@ -10,6 +10,8 @@ const NEVER: u16 = 1200;
 const ROW: f64 = 15.;
 const ROWS: f64 = 120.;
 const LOWEST: f64 = 12.;
+/// Out of sight for less than this is not worth a word.
+const BLINK: Ms = 1000;
 /// All ten and a note.
 const MOST_LINES: usize = 11;
 
@@ -42,9 +44,13 @@ impl Others {
 }
 
 impl Replay {
-    /// `steady_fight` with everybody's health as their bar has it at this moment, not as of the last calculation; of an enemy out of sight as last seen.
+    /// `steady_fight` as it is at this moment, not as of the last calculation: everybody's health as on their bar (of an enemy out of sight as last
+    /// seen), who is in sight, and a reason that goes with the table. None as well for the moment in which one of them has just died.
     pub fn fight_card(&self, me: Option<u8>, t: Ms) -> Result<Option<Fight>, String> {
         let Some(mut f) = self.steady_fight(me, t)?.cloned() else { return Ok(None) };
+        if self.dead_of(&f, t) {
+            return Ok(None);
+        }
         let all = self.champions(f64::from(t));
         let ours = |p: u8| me.is_some_and(|me| (me < 5) == (p < 5));
         for x in f.sides.iter_mut().flatten() {
@@ -59,6 +65,14 @@ impl Replay {
             };
             (x.hp, x.hp_max) = known.unwrap_or((x.hp, x.hp_max));
         }
+        if f.why == APART {
+            return Ok(Some(f));
+        }
+        let sees = |p: u8| all.iter().any(|c| c.player == p && c.seen_by_enemy);
+        let away = |p: u8| !sees(p) && self.last_sight(p, t).is_none_or(|l| t.saturating_sub(l) >= BLINK);
+        f.unseen = f.sides[1].iter().map(|x| x.player).filter(|p| away(*p)).collect();
+        f.gone.retain(|p| !sees(*p) && all.iter().any(|c| c.player == *p && !c.dead));
+        self.reason_as_in_the_table(&mut f, me, t);
         if let Some((who, _)) = f.why.strip_suffix(" %").and_then(|w| w.rsplit_once(" at ")) {
             let name = |p: u8| self.meta().and_then(|m| m.players.get(usize::from(p))).map_or("", |p| &p.name);
             let is = |x: &&Fighter| if who == "You are" { Some(x.player) == me } else { name(x.player) == who };
@@ -67,6 +81,25 @@ impl Replay {
             }
         }
         Ok(Some(f))
+    }
+    /// The reason is looked for once a second, the table is newer.
+    fn reason_as_in_the_table(&self, f: &mut Fight, me: Option<u8>, t: Ms) {
+        let name = |p: u8| self.meta().and_then(|m| m.players.get(usize::from(p))).map_or("", |p| &p.name);
+        let of = |who: &str| f.sides.iter().flatten().find(|x| if ["You", "Your"].contains(&who) { Some(x.player) == me } else { name(x.player) == who });
+        let who = f.why.split_once(" get").filter(|w| w.1.ends_with("there too late")).map(|w| w.0);
+        match who.and_then(of).map(|x| x.does) {
+            // (after the first of his side is dead, but not too late for a kill)
+            Some(Does::Fights) => f.why = f.why.replace(" too late", " late"),
+            Some(Does::Leaves) => f.why = if f.why.starts_with("You ") { "You leave".into() } else { f.why.replace(" gets there too late", " leaves") },
+            _ => {}
+        }
+        let Some((who, what)) = f.why.strip_suffix(" down").and_then(|w| w.rsplit_once(' ')) else { return };
+        let row = of(who).and_then(|x| x.ready.iter().find(|k| tool(&(k.0, Up::Ready), t).0 == what));
+        match row.map(|k| k.1) {
+            Some(Up::Back(b)) if b > t => f.back = Some(b),
+            Some(Up::Back(_) | Up::Ready) => (f.why, f.back) = (String::new(), None),
+            _ => {}
+        }
     }
     fn dead_of(&self, f: &Fight, t: Ms) -> bool {
         self.champions(f64::from(t)).iter().any(|c| c.dead && f.sides.iter().flatten().any(|x| x.player == c.player))
@@ -172,11 +205,18 @@ pub fn reason(f: &Fight, t: Ms) -> String {
     if !settled(f) {
         return String::new();
     }
-    let [us, them] = [0, 1].map(|i| f.sides[i].len());
+    // (who leaves or is too far is not one of them: the table says so)
+    let [us, them] = [0, 1].map(|i| f.sides[i].iter().filter(|x| x.does == Does::Fights).count());
+    let more = match f.says {
+        Says::Winning | Says::Ahead => us > them && them > 0,
+        Says::Behind | Says::Losing => us < them && us > 0,
+        Says::Even => false,
+    };
+    let people = f.why.contains(" against ");
     match f.back {
         Some(b) => format!("{}, {} s", f.why, b.saturating_sub(t).div_ceil(1000).max(1)),
-        None if f.why.contains(" against ") => format!("{} have more people, {us} against {them}", if us > them { "You" } else { "They" }),
-        None if !f.why.is_empty() => f.why.clone(),
+        None if people && more => format!("{} have more people, {us} against {them}", if us > them { "You" } else { "They" }),
+        None if !people && !f.why.is_empty() => f.why.clone(),
         None => match f.says {
             Says::Winning => "Stronger overall",
             Says::Losing => "They are stronger overall",
@@ -234,9 +274,10 @@ pub fn tool(x: &(Tool, Up), t: Ms) -> (String, bool) {
         Up::NoMana => (format!("{name} mana"), false),
     }
 }
-/// The damage a fighter does, or why none.
-pub fn damage(x: &Fighter) -> String {
+/// The damage a fighter does, or why none. (Who runs and is killed all the same does not leave.)
+pub fn damage(f: &Fight, x: &Fighter) -> String {
     match x.does {
+        Does::Leaves if settled(f) && f.falls.contains(&Some(x.player)) => "runs".into(),
         Does::Late if x.damage == 0 => "too far".into(),
         Does::Leaves => "leaves".into(),
         _ => x.damage.to_string(),
@@ -307,6 +348,30 @@ mod tests {
         let at = |t| r.fight_card(Some(3), t).unwrap().map(|f| (f.sides[0][0].hp, f.sides[1][0].hp, f.why)).unwrap();
         assert_eq!(at(1100), (608, 608, "You are at 76 %".into()));
         assert_eq!(at(1600), (232, 608, "You are at 29 %".into()), "what nobody saw is not told");
+    }
+    #[test]
+    fn words_go_with_the_table() {
+        // who leaves or is too far is not counted
+        let who = |player, does| Fighter { player, hp: 600, hp_max: 800, damage: if does == Does::Fights { 300 } else { 0 }, does, ready: vec![] };
+        let two = |a| Fight { why: "2 against 1".into(), sides: [vec![who(3, Does::Fights), who(4, a)], vec![who(8, Does::Fights)]], ..one(1000, 2000) };
+        assert_eq!(reason(&two(Does::Fights), 1000), "You have more people, 2 against 1");
+        assert_eq!([Does::Leaves, Does::Late].map(|d| reason(&two(d), 1000)), ["A little stronger overall"; 2]);
+        let f = Fight { falls: [Some(8), None], sides: [vec![who(3, Does::Fights)], vec![who(8, Does::Leaves), who(9, Does::Leaves)]], ..one(1000, 2000) };
+        assert_eq!([0, 1].map(|i| damage(&f, &f.sides[1][i])), ["runs", "leaves"]);
+        // an ability is back when the table says so
+        let down = |back: Up, t: Ms| {
+            let mut f = Fight { why: "P8 E down".into(), back: Some(9000), ..one(1000, 60_000) };
+            f.sides[1][0].ready = vec![(Tool::E, back)];
+            game(None).reason_as_in_the_table(&mut f, Some(3), t);
+            reason(&f, t)
+        };
+        assert_eq!(
+            [down(Up::Back(7000), 2000), down(Up::Back(7000), 7000), down(Up::Ready, 2000)],
+            ["P8 E down, 5 s", "A little stronger overall", "A little stronger overall"]
+        );
+        let mut late = Fight { why: "You get there too late".into(), ..one(1000, 2000) };
+        game(None).reason_as_in_the_table(&mut late, Some(3), 1000);
+        assert_eq!(late.why, "You get there late", "the table has him in the fight");
     }
     #[test]
     fn stays_a_moment_when_nobody_is_in_reach() {

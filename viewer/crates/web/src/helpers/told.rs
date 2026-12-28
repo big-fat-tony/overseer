@@ -42,15 +42,21 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     if r.loaded() < r.end() {
         return Ok(());
     }
-    let (c, k) = (p.ctx, (p.desk.page[1] / 1080.).clamp(0.9, 1.5));
     for says in [other_patch(n), r.nothing_for(me, |id| n.on.on(id))].into_iter().flatten() {
-        let Some(room) = p.desk.corner([width(c, &says, 12. * k) + 14., 20. * k]) else { break };
+        corner(p, &says)?;
+    }
+    Ok(())
+}
+/// A line in the corner, if there is room.
+pub fn corner(p: &Paper, says: &str) -> Result<(), JsValue> {
+    let (c, k) = (p.ctx, (p.desk.page[1] / 1080.).clamp(0.9, 1.5));
+    if let Some(room) = p.desk.corner([width(c, says, 12. * k) + 14., 20. * k]) {
         c.save();
         c.set_fill_style_str("rgba(10,13,17,0.82)");
         c.fill_rect(room[0], room[1], room[2] - room[0], room[3] - room[1]);
         c.set_text_align("left");
         c.set_text_baseline("middle");
-        words(c, &says, room[0] + 7., room[1] + 10. * k + 0.5, 12. * k, "#9aa4b0")?;
+        words(c, says, room[0] + 7., room[1] + 10. * k + 0.5, 12. * k, "#9aa4b0")?;
         c.restore();
     }
     Ok(())

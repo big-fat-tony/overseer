@@ -113,20 +113,20 @@ pub fn touches(p: &Projectile, s: Straight, me: At, t: f64) -> Option<f64> {
 pub fn sound(h: &Helpers, spell: &str) -> bool {
     h.sound.binary_search(&spell.to_lowercase()).is_ok()
 }
+/// Can a shot that is at `now` be seen by somebody at `me`, whose team saw the caster as it left, or whom it is near?
+pub fn in_sight(r: &Replay, p: &Projectile, now: At, me: At, t: f64) -> bool {
+    let from = p.t.saturating_sub(300);
+    let caster = r.part(t.max(0.) as Ms).and_then(|x| x.s.champions.get(p.by as usize)).is_some_and(|c| c.seen.iter().any(|s| s.0 as f64 <= t && s.1 > from));
+    // (on its way to them it only comes nearer)
+    caster || (now[0] - me[0]).hypot(now[1] - me[1]) < SIGHT
+}
 /// Any other enemy shot that is about to touch `me`, and in how many milliseconds if they stay where they are. `list`: what was judged beforehand
 /// for `me`, left out here. `straight`: None for whatever is not one.
 pub fn loose<'a>(r: &'a Replay, list: Option<&Helpers>, me: u8, t: f64, straight: &dyn Fn(&Projectile) -> Option<Straight>) -> Option<(&'a Projectile, f64)> {
     let my = r.champions(t).into_iter().find(|c| c.player == me && !c.dead)?;
     let listed = |p: &Projectile| list.is_some_and(|h| at(h, t).any(|d| whose(r, d) == Some((p.by, p.slot))));
-    let part = r.part(t.max(0.) as Ms)?;
-    let seen = |p: &Projectile, now: At| {
-        let from = p.t.saturating_sub(300);
-        let caster = part.s.champions.get(p.by as usize).is_some_and(|c| c.seen.iter().any(|s| s.0 as f64 <= t && s.1 > from));
-        // (on its way to them it only comes nearer)
-        caster || (now[0] - my.at[0]).hypot(now[1] - my.at[1]) < SIGHT
-    };
     r.shots(t)
-        .filter(|x| (x.shot.by < 5) != (me < 5) && !listed(x.shot) && seen(x.shot, x.at))
+        .filter(|x| (x.shot.by < 5) != (me < 5) && !listed(x.shot) && in_sight(r, x.shot, x.at, my.at, t))
         .filter_map(|x| Some((x.shot, touches(x.shot, straight(x.shot)?, my.at, t)?)))
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }

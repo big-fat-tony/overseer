@@ -5,6 +5,7 @@ use ovr_scene::{name_hash, Area, Kind, Spell, Stops, Strike, Timing};
 
 mod borne;
 mod course;
+mod sight;
 
 const N: usize = (SEGMENT_MS / PLACE_MS) as usize;
 
@@ -532,7 +533,7 @@ fn a_swing_is_as_the_replay_says() {
     let k = clips::Clips { t: timings.of("turret"), ..Default::default() };
     let s = |start, fired, hit| ovr_player::Swing { start, fired, slot: None, target: 1, hit };
     let v = [s(Some(20_000), Some(20_267), Some(20_900)), s(Some(24_000), None, None)];
-    let at = |t| unit::swing(&r, &k, &v, t, |_| [0., 0.]);
+    let at = |t| unit::swing((&r, None), &k, &v, t, |_| [0., 0.]);
     assert!(at(19_990.).is_none());
     let b = at(20_100.).unwrap();
     assert_eq!((b.start, b.went, b.hit, b.landed), (20_000., 20_267., 20_900, true));

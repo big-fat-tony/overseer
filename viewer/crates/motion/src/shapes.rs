@@ -48,7 +48,7 @@ pub fn shapes(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
         for a in &b.c.attacks {
             let (Some(f), Some(hit), Some(u)) = (a.fired, a.hit, a.target) else { continue };
             if f <= ms && ms < hit {
-                if let (Some(from), Some(to)) = (r.place_of(h as u32, f as f64), r.place_of(u, t)) {
+                if let (Some(from), Some(to)) = (r.place_of(h as u32, f as f64), r.place_for(o.view, u, t)) {
                     let k = (t - f as f64) / (hit - f) as f64;
                     bolt(o, Flight { from, to, up: (CHEST, CHEST), k, radius: 12., colour: colour(side(h)) }, s);
                 }
@@ -60,8 +60,8 @@ pub fn shapes(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
         let key = |x: &Swing| x.hit.or(x.start).unwrap_or(0);
         let ahead = swings[swings.partition_point(|x| key(x) <= ms)..].iter().take_while(|x| key(x) < ms + LONGEST);
         for one in ahead.filter(|x| x.hit.is_some()) {
-            let Some(x) = unit::swing(r, k, std::slice::from_ref(one), key(one) as f64, from).filter(|x| x.landed && x.went <= t) else { continue };
-            if let Some(to) = r.place_of(x.target, t) {
+            let Some(x) = unit::swing((r, o.view), k, std::slice::from_ref(one), key(one) as f64, from).filter(|x| x.landed && x.went <= t) else { continue };
+            if let Some(to) = r.place_for(o.view, x.target, t) {
                 bolt(o, Flight { from: from(x.went), to, up: (up, CHEST), k: (t - x.went) / (x.hit as f64 - x.went).max(1.), radius, colour: colour(team) }, s);
             }
         }

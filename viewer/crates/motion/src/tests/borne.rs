@@ -78,7 +78,7 @@ fn its_middle_is_so_far_beyond_the_aim() {
     plays(vec![of_s("s", a)], near, |r, o| assert_eq!(out(r, o, 1000., [0., 580.]), 10.));
 }
 /// A thing of champion 0 that lies at (0, 700), or goes on from there.
-fn thing(name: &str, born: Ms, gone: Option<Ms>, more: Vec<Leg>) -> Unit {
+pub(super) fn thing(name: &str, born: Ms, gone: Option<Ms>, more: Vec<Leg>) -> Unit {
     Unit {
         id: 0x4000_0001,
         kind: UnitKind::Caster,
@@ -219,4 +219,55 @@ fn a_trap_goes_off_only_with_a_hit() {
     };
     plays(vec![of_s("s", a.clone())], hurts, |r, o| assert_eq!((discs(r, o, 8900., 350.), discs(r, o, 9050., 350.) > 0), (0, true)));
     plays(vec![of_s("s", a)], lies, |r, o| assert_eq!(discs(r, o, 9050., 350.), 0, "it ran out"));
+}
+#[test]
+fn a_line_with_each_of_his_attacks_and_a_circle_around_whom_he_strikes() {
+    let of = |kind| Area { kind, range: vec![1000.], half: vec![150.], radius: vec![300.], lasts: Some(4.), course: Course::Struck, ..Default::default() };
+    let blow = Attack { t: 2000, target: Some(1), fired: None, hit: Some(2300), stopped: None, slot: None, spell: None };
+    let strikes = |s: &mut Segment| s.champions[0].attacks = vec![blow.clone()];
+    plays(vec![of_s("s", of(Kind::Line))], strikes, |r, o| {
+        let at = |x, z| out(r, o, 2300., [x, z]);
+        assert_eq!((at(140., 990.), at(160., 500.), at(0., 1050.)), (0., 10., 50.), "through him, as far as it goes");
+        // what flies on hits the others a little later, while it is still seen
+        assert_eq!(out(r, o, 2550., [140., 500.]), 0.);
+        assert!(outside(r, o, r.casts(2700., 9000).next().unwrap(), 2700., [0., 500.]).is_none());
+    });
+    plays(vec![of_s("s", of(Kind::Around))], strikes, |r, o| {
+        assert_eq!((out(r, o, 2300., [0., 510.]), out(r, o, 2300., [0., 450.])), (0., 50.));
+        assert_eq!((discs(r, o, 1800., 300.), discs(r, o, 2310., 300.) > 0), (0, true));
+    });
+}
+#[test]
+fn an_end_that_hits_only_sometimes_is_seen_when_it_hurts() {
+    let hurts = |t: Ms, spell: &str| Dealt { t, to: 1, spell: Some(spell.into()) };
+    // a leap from 0 to 400; champion 1 stands 400 beyond its end
+    let a = Area { kind: Kind::Dash, half: vec![100.], radius: vec![350.], course: Course::Struck, ..Default::default() };
+    let leaps = |dealt: Vec<Dealt>| {
+        move |s: &mut Segment| {
+            s.champions[0].places = Places::new(&(0..=N as i16).map(|i| [0, (i - 10).clamp(0, 4) * 100]).collect::<Vec<_>>());
+            s.champions[0].dashes = vec![(1000, 1400, false)];
+            s.champions[0].dealt = dealt.clone();
+        }
+    };
+    let seen = |dealt: Vec<Dealt>| {
+        let n = std::cell::Cell::new((0, 0));
+        plays(vec![of_s("s", a.clone())], leaps(dealt), |r, o| n.set((discs(r, o, 1440., 350.), discs(r, o, 1460., 350.))));
+        (n.get().0, n.get().1 > 0)
+    };
+    assert_eq!(seen(vec![hurts(1450, "S")]), (0, true), "from when it hurts");
+    assert_eq!((seen(vec![]), seen(vec![hurts(1450, "X")]), seen(vec![hurts(1600, "S")])), ((0, false), (0, false), (0, false)));
+    // a missile that comes down 200 before him
+    let a = Area { kind: Kind::Line, range: vec![600.], half: vec![40.], radius: vec![250.], course: Course::Struck, ..Default::default() };
+    let mis = Area { kind: Kind::Line, half: vec![40.], flies: true, ..Default::default() };
+    let flies = |dealt: Vec<Dealt>| {
+        move |s: &mut Segment| {
+            s.projectiles = vec![Projectile { by: 0, slot: 0, t: 1000, from: [0, 0], to: [0, 600], speed: 1000, end: Some(1600), spell: "SMis".into() }];
+            s.champions[0].dealt = dealt.clone();
+        }
+    };
+    let spells = || vec![of_s("s", a.clone()), of_s("smis", mis.clone())];
+    plays(spells(), flies(vec![hurts(1600, "SMis")]), |r, o| {
+        assert_eq!((out(r, o, 1600., [0., 800.]), discs(r, o, 1590., 250.), discs(r, o, 1610., 250.) > 0), (0., 0, true));
+    });
+    plays(spells(), flies(vec![]), |r, o| assert_eq!((out(r, o, 1600., [0., 800.]), discs(r, o, 1610., 250.)), (200., 0)));
 }

@@ -6,7 +6,7 @@
 use crate::adapters::outbound::live_client_api::LiveClientApi;
 use crate::domain::match_stats::{
     lp_change, positions_from_eog, positions_from_live_players, rank_outcome, ranked_queue_type,
-    record_from_game, standing_in, KnownPositions, RankOutcome, Standing,
+    record_from_game, standing_in, tier_now, KnownPositions, RankOutcome, Standing,
 };
 use crate::domain::match_stats_store::MatchStatsStore;
 use crate::domain::ports::LcuApiPort;
@@ -63,6 +63,11 @@ impl MatchStatsService {
 
     pub fn store(&self) -> &Arc<MatchStatsStore> {
         &self.store
+    }
+
+    /// The player's tier ("GOLD"), empty while unranked; None if the client doesn't answer.
+    pub async fn tier(&self) -> Option<String> {
+        tier_now(&self.api.get(RANKED_STATS).await.ok()?)
     }
 
     /// Called with every gameflow session update.

@@ -14,7 +14,7 @@ use wasm_bindgen::JsValue;
 use web_sys::CanvasRenderingContext2d as Ctx;
 
 pub const LIST: &[Helper] = &[
-    Helper { id: "hook", group: "Fights", name: "Hook line", tip: "From an enemy whose hook is ready and reaches you. Red: it would hit you. Green dashes: a minion, a jungle monster or a teammate is in the way", on: false },
+    Helper { id: "hook", group: "Fights", name: "Hook line", tip: "From an enemy whose hook is ready and reaches you, or another shot that holds or slows and ends at the first it hits. Red: it can hit you, if need be aimed past somebody. Green dashes: a minion, a jungle monster or a teammate is in the way, for Nautilus also a wall", on: false },
     Helper { id: "keys", group: "Fights", name: "Key enemy spells", tip: "Under the enemies: their spells that stun or hold. Red: up. Grey: down, with the seconds left, if your team saw it used", on: false },
     Helper { id: "strip", group: "Fights", name: "Go in or back off", tip: "The lane phase as a strip, for anybody with a lane: above when your side was clearly stronger, below when it was weaker. Green: you did it, red: the opposite, gold: neither", on: false },
     Helper { id: "jungler", group: "Map", name: "Their jungler", tip: "Where your team saw their jungler last. The ring is as far as they can have walked since; it goes after 10 seconds. A recall takes them out of it", on: false },
@@ -53,7 +53,8 @@ pub fn shapes(n: &Now, all: &mut Ground) {
     let Some(me) = n.me else { return };
     if n.on.on("hook") {
         let out = all.at(Rank::Danger);
-        for h in n.replay.hooks(me, n.t) {
+        let wall = |a, b| n.cover.between(f(a), f(b));
+        for h in n.replay.hooks(me, n.t, &|c| ovr_motion::throws::throws(n.timings, c), &wall) {
             if h.open {
                 out.push(lies(Shape::Band { from: f(h.from), to: f(h.to), half: 7. }, RED, 0.8));
                 continue;

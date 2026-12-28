@@ -9,7 +9,7 @@ use std::f32::consts::PI;
 use wasm_bindgen::JsValue;
 
 const PATH: &str = "dodge";
-const STEP: &str = "dodge-step";
+pub(super) const STEP: &str = "dodge-step";
 const WORD: &str = "dodge-word";
 pub const LIST: &[Helper] = &[
     Helper {
@@ -23,7 +23,7 @@ pub const LIST: &[Helper] = &[
         id: STEP,
         group: "Skill shots",
         name: "Where to step",
-        tip: "For a skill shot that hit. Green: this walk, begun in time, would have dodged it. Gold: too late for that, but from this spot it could have been dodged",
+        tip: "While an enemy skill shot or area would hit you if you went on like now: the shortest walk out of it. Only from what is to be seen at that moment. Once one has hit, for a second: green, the walk that would have dodged it in time; gold, too late for that, but from this spot it could have been dodged",
         on: true,
     },
     Helper { id: WORD, group: "Skill shots", name: "How it went", tip: "A word once a skill shot is over: dodged, could walk out, no way out, or better spot (from the gold one there was a way out)", on: true },
@@ -143,10 +143,14 @@ pub fn shapes(n: &Now, out: &mut Vec<Drawn>) {
         }
     }
     if n.on.on(STEP) {
-        // (of several at once the one that is there first, then the one that was last)
-        let all = n.made().into_iter().flat_map(|h| dodge::at(h, n.t)).filter(|d| matches!(d.way, Way::Walk | Way::Spot));
-        let now = all.min_by_key(|d| ((d.t1 as f64) <= n.t, (d.t1 as f64 - n.t).abs() as u32));
-        if let Some((d, to)) = now.and_then(|d| Some((d, d.to?))) {
+        // what is still to come knows nothing of how it ends
+        if let Some([from, to]) = n.step {
+            pen.step(flat(from), flat(to), GREEN, 1.);
+            return;
+        }
+        // (once it is over: the one that was last)
+        let over = n.made().into_iter().flat_map(|h| dodge::at(h, n.t)).filter(|d| d.t1 as f64 <= n.t && matches!(d.way, Way::Walk | Way::Spot));
+        if let Some((d, to)) = over.max_by_key(|d| d.t1).and_then(|d| Some((d, d.to?))) {
             pen.step(d.from.map(f32::from), to.map(f32::from), if d.way == Way::Walk { GREEN } else { GOLD }, left(d, n.t));
         }
     }

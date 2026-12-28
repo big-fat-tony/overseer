@@ -1,4 +1,6 @@
 //! What is true at any moment of a replay (`Replay`), and the clock and camera of a viewer. No browser in here: everything can be tested as it is.
+pub mod aim;
+pub mod against;
 mod body;
 pub mod bounce;
 pub mod calm;
@@ -19,6 +21,8 @@ pub use notes::{times, told_early};
 mod now;
 pub mod places;
 pub mod ranges;
+pub mod rank;
+pub use rank::rank_of;
 mod replay;
 pub mod room;
 pub mod switches;

@@ -90,17 +90,22 @@ impl Tip {
         style(&self.e, "transform", &format!("translate({}px, {}px)", x.round(), y.round()));
     }
 }
+/// Which of the coach's notes may be read although they are not over: `Replay::note_open`.
+pub struct Notes {
+    pub picked: Option<usize>,
+    pub all: bool,
+}
 /// `team`: with whose eyes; what that team does not know is not told.
-pub fn tell(over: &Over, r: &Replay, t: f64, team: Option<Team>, book: &Book) -> Option<Told> {
+pub fn tell(over: &Over, r: &Replay, t: f64, team: Option<Team>, book: &Book, notes: &Notes) -> Option<Told> {
     match over {
-        Over::Key(k) => key(k, r, t, team, book),
+        Over::Key(k) => key(k, r, t, team, book, notes),
         Over::Who(w) if (*w as usize) < PLAYERS => champion(*w as u8, r, t, team, book),
         Over::Who(w) => unit(*w, r, t),
         Over::Building(i) => building(*i, r, t, team),
         Over::Time(at) => Some(Told::new(clock(*at, false), "")),
     }
 }
-fn key(k: &str, r: &Replay, t: f64, team: Option<Team>, book: &Book) -> Option<Told> {
+fn key(k: &str, r: &Replay, t: f64, team: Option<Team>, book: &Book, notes: &Notes) -> Option<Told> {
     let (what, rest) = k.split_once(' ').unwrap_or((k, ""));
     let mut n = rest.split(' ').map(|x| x.parse::<usize>().ok());
     let mut next = || n.next().flatten();
@@ -126,9 +131,10 @@ fn key(k: &str, r: &Replay, t: f64, team: Option<Team>, book: &Book) -> Option<T
         }
         "gold" => {
             let s = r.score_for(team, next()? as u8, ms);
-            let mut x = Told::new("Gold earned", s.gold.map(thousands).unwrap_or("not known".into()));
-            if s.gold.is_some() {
-                x.muted("In all, with what it started with and what comes by itself.");
+            let mut x = Told::new("Gold to spend", s.purse.map(thousands).unwrap_or("not known".into()));
+            if let Some(g) = s.gold {
+                x.row("Earned in all", thousands(g));
+                x.muted("With what it started with and what comes by itself.");
             }
             Some(x)
         }
@@ -182,9 +188,17 @@ fn key(k: &str, r: &Replay, t: f64, team: Option<Team>, book: &Book) -> Option<T
             let i = next()?;
             let whose = next().map(|p| p as u8);
             let m = r.coach(whose).moments.get(i)?;
-            let mut x = Told::new(&m.name, clock(m.t as f64, false));
+            if !r.note_open(whose, ms, i, notes.picked, notes.all) {
+                let mut x = Told::new("A note, still to come", clock(m.t1 as f64, false));
+                x.muted("It opens then. A click goes to the start of its story");
+                return Some(x);
+            }
+            let mut x = Told::new(&m.name, clock(m.t1 as f64, false));
             let of = r.meta().and_then(|m| m.players.get(usize::from(whose?))).map_or(String::new(), |p| format!(" for {}", p.name));
             x.muted(format!("Coach{of}: {}", tool_name(&m.tool)));
+            if m.t / 1000 != m.t1 / 1000 {
+                x.muted(format!("Begins at {}", clock(m.t as f64, false)));
+            }
             if let Some(q) = &m.ask {
                 x.say(q);
             }
@@ -261,8 +275,8 @@ fn spell(p: u8, k: usize, r: &Replay, t: Ms, team: Option<Team>, book: &Book) ->
             x.row("Cost", format!("{c} {unit}"));
         }
     }
-    if let Some(ready) = r.score_for(team, p, t).ready_at[k].filter(|a| *a > t && !r.lacks("cooldowns")) {
-        x.row("Ready in", seconds(ready - t));
+    if let Some(ready) = r.score_for(team, p, t).ready_at[k].filter(|a| *a > t) {
+        x.row("Ready in", format!("{}{}", if r.lacks("cooldowns") { "about " } else { "" }, seconds(ready - t)));
     }
     plain(&words(&d, &["description"]).unwrap_or_default()).into_iter().for_each(|l| x.say(l));
     Some(x)

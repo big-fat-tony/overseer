@@ -67,7 +67,7 @@ impl<'a> Of<'a> {
                 && u.gone.is_none_or(|g| g as f64 > t)
                 && u.name.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(&pet.name))
         };
-        let mut units: Vec<_> = self.r.unit_bodies(t).filter(mine).collect();
+        let (mut units, unseen): (Vec<_>, Vec<_>) = self.r.unit_bodies(t).filter(mine).partition(|b| self.sees(b.u.id, t));
         if !pet.alone {
             return me.into_iter().chain(units.iter().map(|b| (b.at(t), radius))).collect();
         }
@@ -82,12 +82,15 @@ impl<'a> Of<'a> {
         // (where it lay before is still there for a moment)
         units.sort_by_key(|b| b.u.born);
         let lies = flying.or_else(|| units.last().map(|b| b.at(t)));
+        if lies.is_none() && !unseen.is_empty() {
+            return vec![];
+        }
         let friend = || {
             let sends = |c: &&Cast| {
                 pet.carriers.iter().filter_map(|x| self.spell(x)).any(|x| self.spell(&c.spell).is_some_and(|s| !s.root.is_empty() && s.root == x.root))
             };
             let to = self.long_casts(t).into_iter().filter(|c| c.t as f64 <= t && !c.stopped).rfind(sends)?.target?;
-            self.r.place_of(to, t).filter(|_| to < PLAYERS as u32 && (to < 5) == (self.by < 5))
+            self.r.place_of(to, t).filter(|_| self.sees(to, t) && to < PLAYERS as u32 && (to < 5) == (self.by < 5))
         };
         lies.or_else(friend).or_else(|| self.place(t)).map(|p| (p, radius)).into_iter().collect()
     }

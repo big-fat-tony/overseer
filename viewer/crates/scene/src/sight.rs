@@ -62,6 +62,12 @@ impl Cover {
         let [x, y] = [0, 1].map(|k| (at[k] - self.low[k]) / self.cell);
         (x >= 0. && y >= 0. && (x as usize) < self.side && (y as usize) < self.side).then(|| y as usize * self.side + x as usize)
     }
+    /// Is there a wall on the straight way between two places?
+    pub fn between(&self, a: [f32; 2], b: [f32; 2]) -> bool {
+        let long = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let steps = (long / (self.cell.max(1.) * 0.5)) as usize;
+        (1..steps).any(|s| self.square([0, 1].map(|k| a[k] + (b[k] - a[k]) * s as f32 / steps as f32)).is_some_and(|i| self.wall[i]))
+    }
     /// 255 where one of them sees, else 0: a square, row by row from the south west.
     pub fn seen(&self, watchers: &[Watcher]) -> Vec<u8> {
         let mut out = vec![0u8; self.side * self.side];

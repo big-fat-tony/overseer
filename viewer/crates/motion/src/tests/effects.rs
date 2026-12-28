@@ -423,6 +423,22 @@ fn what_is_sent_to_look_flies_to_its_end() {
     assert_eq!([there(vec![], None, 6200.).len(), there(vec![], Some(Team::Red), 6200.).len(), there(vec![], None, 9900.).len()], [1, 0, 0]);
     assert!(there(vec![60.], None, 9900.).is_empty());
 }
+/// Held from 1.0 s on and thrown at 2.0 s, 1000 a second, as a part with a name of its own: that is what flies, and no part of what is not held.
+#[test]
+fn what_is_held_and_then_thrown_has_its_look() {
+    let there = |charged, t| {
+        let held = Area { kind: Kind::Line, half: vec![70.], range: vec![900.], charged, ..Default::default() };
+        let throw = Cast { by: 0, slot: SLOT_PART, t: 2000, aim: Some([0, 900]), target: None, stopped: false, spell: "S2".into(), windup: 0, total: 0, until: None };
+        let (r, mut k) = changed(held.clone(), Some([0, 900]), None, vec![], |s| s.casts.push(throw.clone()));
+        let thrown = Area { speed: Some(1000.), flies: true, charged: false, ..held };
+        k.characters[0].spells.push(Spell { name: "s2".into(), root: "s".into(), area: thrown, ..Default::default() });
+        let mut e = on_spell(On::Flies);
+        e.uses = vec![Use { what: name_hash("s2"), on: On::Flies, effect: 1, start: 0., goes: false, at: [0.; 3] }];
+        ages(&r, &k, &e, None, t).iter().map(|x| x.0[2].round()).collect::<Vec<_>>()
+    };
+    assert_eq!([1900., 2300., 2600.].map(|t| there(true, t)), [vec![], vec![300.], vec![600.]]);
+    assert!(there(false, 2300.).is_empty());
+}
 /// Cast on a minion at 1.0 s with 0.2 s of windup: a summoner spell shows on it at once, for who sees it.
 #[test]
 fn a_summoner_spell_shows_on_its_target_at_once() {
@@ -478,6 +494,23 @@ fn who_jumps_away_leaves_the_look_behind() {
         ages(&r, &k, &on_spell(On::Casts), None, 1300.).iter().map(|x| x.0[2]).collect::<Vec<_>>()
     };
     assert_eq!([at(vec![12]), at(vec![])], [[0.], [900.]]);
+}
+/// What he left behind lies on the ground: for the other team it ends where they stop seeing that. What goes along with him does not.
+#[test]
+fn a_look_left_behind_ends_at_the_light() {
+    let cut = |jumps: Vec<u16>, view| {
+        let (r, timings) = changed(Area::default(), None, None, vec![], |s| {
+            s.champions[0].places = Places::new(&(0..=N).map(|i| [0, if i < 12 { 0 } else { 900 }]).collect::<Vec<_>>());
+            (s.champions[0].jumps, s.champions[0].seen) = (jumps.clone(), vec![(0, 30_000)]);
+        });
+        let (index, e) = (Index::default(), on_spell(On::Casts));
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+        let mut s = stage(&r, 1300., &o);
+        effects(&r, 1300., &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| p.lit).collect::<Vec<_>>()
+    };
+    let (blue, red) = (Some(Team::Blue), Some(Team::Red));
+    assert_eq!([cut(vec![12], red), cut(vec![], red), cut(vec![12], blue), cut(vec![12], None)], [[true], [false], [false], [false]]);
 }
 /// The spell goes off 0.2 s after it was begun at 1.0 s; its look waits 0.27 s for the blow.
 #[test]

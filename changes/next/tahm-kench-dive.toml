@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The area of Tahm Kench's W now goes off as he comes up, about 1.5 seconds after the press, and no longer at the press."
+where = "3D replay"
+test = "Open a game with Tahm Kench and jump to one of his dives. Does the area stay until he comes up and hits?"

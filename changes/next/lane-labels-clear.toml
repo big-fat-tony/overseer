@@ -1,0 +1,4 @@
+kind = "better"
+text = "What the others in the bottom lane want to do no longer covers a champion's bar or name, and never stands behind the messages about kills."
+where = "3D replay, Helpers, Coach: What the bottom lane wants to do"
+test = "Watch your lane with it on. Is it fine that a part of the words is hidden while a champion's bar is in front of them?"

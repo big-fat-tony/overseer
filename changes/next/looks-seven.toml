@@ -1,0 +1,5 @@
+kind = "new"
+text = "More abilities look like in the game: some of Karma's, Milio's, Vayne's, Yuumi's, Xerath's, Camille's, Aphelios', Heimerdinger's, Kog'Maw's, Tahm Kench's, Vel'Koz', Ezreal's, Pyke's, Blitzcrank's, Kai'Sa's, Nami's and Samira's, and Swain's E."
+where = "3D replay"
+test = "Open a game with one of these champions and jump to one of the abilities. Does it look like in the game, and can you still read the health bars?"
+known = "Only part of each champion's abilities. The others keep their plain shapes, such as Xerath's Q and ultimate, Yuumi's Q, Vayne's tumble and Vel'Koz' ultimate."

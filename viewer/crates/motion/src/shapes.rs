@@ -1,6 +1,6 @@
 //! What lies between the bodies: the spells, and the shots of attacks, minions and turrets.
 use crate::clips::Clips;
-use crate::spells::{colour as tone, spells, CHEST};
+use crate::spells::{colour as tone, hidden, spells, CHEST};
 use crate::{far, unit, Options};
 use ovr_player::format::{BuildingKind, Ms, Team, UnitKind};
 use ovr_player::{Replay, Swing};
@@ -25,6 +25,8 @@ struct Flight {
     k: f64,
     radius: f32,
     colour: [f32; 4],
+    /// Of the other team, and not about to be there: only where the watching team sees the ground.
+    lit: bool,
 }
 fn bolt(o: &Options, f: Flight, s: &mut Stage) {
     let long = far(f.from, f.to).max(1.);
@@ -34,7 +36,13 @@ fn bolt(o: &Options, f: Flight, s: &mut Stage) {
         [p[0] as f32, ground + (f.up.0 + k * (f.up.1 - f.up.0)) as f32, p[1] as f32]
     };
     let tail = (f.k - 6. * f.radius as f64 / long).max(0.);
-    s.shapes.push(Drawn { shape: Shape::Bolt { at: at(f.k), tail: at(tail), radius: f.radius }, colour: f.colour, glows: true, lit: false });
+    s.shapes.push(Drawn { shape: Shape::Bolt { at: at(f.k), tail: at(tail), radius: f.radius }, colour: f.colour, glows: true, lit: f.lit });
+}
+
+/// Does it stop at the edge of the light, `k` of the way from `from` to `to`, for all of which it takes `long` milliseconds?
+#[allow(clippy::too_many_arguments)]
+fn dark(r: &Replay, o: &Options, by: Team, from: [f64; 2], to: [f64; 2], k: f64, long: f64, t: f64) -> bool {
+    hidden(r, o.view, by, [0, 1].map(|i| from[i] + k * (to[i] - from[i])), far(from, to) / long.max(1.), t)
 }
 
 pub fn shapes(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
@@ -50,7 +58,8 @@ pub fn shapes(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
             if f <= ms && ms < hit {
                 if let (Some(from), Some(to)) = (r.place_of(h as u32, f as f64), r.place_for(o.view, u, t)) {
                     let k = (t - f as f64) / (hit - f) as f64;
-                    bolt(o, Flight { from, to, up: (CHEST, CHEST), k, radius: 12., colour: colour(side(h)) }, s);
+                    let lit = dark(r, o, side(h), from, to, k, (hit - f) as f64, t);
+                    bolt(o, Flight { from, to, up: (CHEST, CHEST), k, radius: 12., colour: colour(side(h)), lit }, s);
                 }
             }
         }
@@ -62,7 +71,9 @@ pub fn shapes(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
         for one in ahead.filter(|x| x.hit.is_some()) {
             let Some(x) = unit::swing((r, o.view), k, std::slice::from_ref(one), key(one) as f64, from).filter(|x| x.landed && x.went <= t) else { continue };
             if let Some(to) = r.place_for(o.view, x.target, t) {
-                bolt(o, Flight { from: from(x.went), to, up: (up, CHEST), k: (t - x.went) / (x.hit as f64 - x.went).max(1.), radius, colour: colour(team) }, s);
+                let (from, long) = (from(x.went), (x.hit as f64 - x.went).max(1.));
+                let k = (t - x.went) / long;
+                bolt(o, Flight { from, to, up: (up, CHEST), k, radius, colour: colour(team), lit: dark(r, o, team, from, to, k, long, t) }, s);
             }
         }
     };

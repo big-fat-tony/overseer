@@ -204,17 +204,30 @@ fn spells(c: &Ctx, all: &[Chip], [x, y]: [f64; 2], k: f64) -> Result<(), JsValue
     }
     Ok(())
 }
-/// `k`: size, 1 for a picture 1080 pixels high. Returns how many pairs of champions' bars and words cover each other: where they belong, and as drawn; and
-/// what all bars take.
-pub fn paint(c: &Ctx, all: &[Over], k: f64) -> Result<([u32; 2], Vec<Room>), JsValue> {
-    c.set_text_align("center");
-    c.set_text_baseline("middle");
-    // (names and levels belong to their bars)
-    let from = NOTED.with_borrow(|n| n.as_ref().map_or(0, Vec::len));
+/// Where the champions' bars stand so that none covers another.
+pub struct Stand {
+    /// Which of `all` they are, and how far each goes up.
+    who: Vec<usize>,
+    up: Vec<f64>,
+    /// How many pairs would cover each other where they belong.
+    before: u32,
+    /// With their words, as drawn.
+    pub rooms: Vec<Room>,
+}
+pub fn stand(c: &Ctx, all: &[Over], k: f64) -> Stand {
     let (who, mut rooms): (Vec<usize>, Vec<Room>) = all.iter().enumerate().filter_map(|(i, o)| Some((i, room(c, o, k)?))).unzip();
     let before = pairs(&rooms);
     let up = apart(&rooms);
     rooms.iter_mut().zip(&up).for_each(|(r, u)| (r[1], r[3]) = (r[1] - u, r[3] - u));
+    Stand { who, up, before, rooms }
+}
+/// `k`: size, 1 for a picture 1080 pixels high; `stand`: of the same bars. Returns how many pairs of champions' bars and words cover each other: where they belong, and as drawn; and
+/// what all bars take.
+pub fn paint(c: &Ctx, all: &[Over], k: f64, Stand { who, up, before, mut rooms }: Stand) -> Result<([u32; 2], Vec<Room>), JsValue> {
+    c.set_text_align("center");
+    c.set_text_baseline("middle");
+    // (names and levels belong to their bars)
+    let from = NOTED.with_borrow(|n| n.as_ref().map_or(0, Vec::len));
     for (i, o) in all.iter().enumerate() {
         let [x, mut y] = o.at.map(f64::round);
         y -= who.iter().position(|w| *w == i).map_or(0., |n| up[n].round());

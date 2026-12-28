@@ -366,12 +366,7 @@ impl World {
             let p = lens.pixel([x, self.renderer.ground(x, z) + up, z].into())?.map(|v| v as f64 / size.2);
             (p[0] > -60. && p[1] > -60. && p[0] < size.0 + 60. && p[1] < size.1 + 60.).then_some(p)
         };
-        if eye.distance < 7000. {
-            let page = [size.0, size.1];
-            let at = |p: u8| pixel(champions.iter().find(|c| c.player == p)?.at, 0.).filter(|p| (0..2).all(|i| (0. ..page[i]).contains(&p[i])));
-            desk.take(helpers::under::draw(painter.ctx(), k, page, numbers.panels, &labels, at)?);
-        }
-        self.bars(r, t, sight, &eye, &champions, painter, size, &desk, numbers.me, numbers.helpers, camera.follow)?;
+        self.bars(r, t, sight, &eye, &champions, painter, size, &desk, numbers, &labels, camera.follow)?;
         self.numbers(r, t, &eye, &champions, painter, size, view, numbers, &desk);
         if eye.distance < 7000. {
             let paper = Paper {
@@ -465,7 +460,7 @@ impl World {
         self.renderer.set_vision(Some(&seen));
     }
     #[allow(clippy::too_many_arguments)]
-    fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), desk: &Desk, me: Option<u8>, on: &Switches, follow: Option<u8>) -> Result<(), JsValue> {
+    fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), desk: &Desk, &Numbers { me, helpers: on, panels, .. }: &Numbers, labels: &[helpers::under::Label], follow: Option<u8>) -> Result<(), JsValue> {
         let c = painter.ctx();
         let Some(m) = r.meta() else { return Ok(()) };
         // the bars keep their size when the camera comes nearer, as in the game; from far away they get smaller
@@ -546,6 +541,17 @@ impl World {
             let bar = Bar::Champion { face, name: if words { &m.players[x.player as usize].name } else { "" }, level: x.level, mana: x.mana.zip(x.mana_max), shield: x.shield.unwrap_or(0), control: if words { control } else { "" }, back, recall: x.recall.map(|r| r.0), chips };
             list.push(Over { at, colour: if m.pov == Some(x.player) { YOU } else { team_colour(player_team(x.player)) }, hp: x.hp.zip(x.hp_max), before: before(r, x.player as Who, t), bar });
         }
+        // the nearer ones over the farther ones
+        list.sort_by(|a, b| matches!(a.bar, Bar::Champion { .. }).cmp(&matches!(b.bar, Bar::Champion { .. })).then(a.at[1].total_cmp(&b.at[1])));
+        let stand = over::stand(c, &list, k);
+        // under all bars, and nowhere on those of champions
+        if eye.distance < 7000. {
+            let at = |p: u8| {
+                let [x, z] = champions.iter().find(|c| c.player == p)?.at.map(|v| v as f32);
+                view.pixel([x, self.renderer.ground(x, z), z].into()).map(|p| p.map(|v| v as f64 / ratio))
+            };
+            desk.take(helpers::under::draw(c, k, [w, h], panels, &stand.rooms, labels, at)?);
+        }
         // whom a tower shoots at
         let ms = t as Ms;
         for b in r.buildings(t as Ms).filter(|b| b.standing) {
@@ -569,9 +575,7 @@ impl World {
                 desk.of((g.t, g.by)).say(c, Rank::Number, kind, [p[0], p[1] - 40. * k], 14. * k, "#ece9e1", 1. - past);
             }
         }
-        // the nearer ones over the farther ones
-        list.sort_by(|a, b| matches!(a.bar, Bar::Champion { .. }).cmp(&matches!(b.bar, Bar::Champion { .. })).then(a.at[1].total_cmp(&b.at[1])));
-        let (covered, rooms) = over::paint(c, &list, k)?;
+        let (covered, rooms) = over::paint(c, &list, k, stand)?;
         self.covered.set(covered);
         desk.take(rooms);
         for d in me.into_iter().flat_map(|me| r.draws(Some(me), t as Ms)).filter(|d| !d.text.is_empty()) {

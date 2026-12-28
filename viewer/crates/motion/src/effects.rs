@@ -44,6 +44,8 @@ pub struct Looks<'a> {
 #[derive(Clone, Debug)]
 pub struct Shot {
     pub by: Who,
+    /// The key of its spell; SLOT_OTHER: an attack.
+    pub slot: u8,
     /// Lower case name of what flies.
     pub spell: String,
     /// The files that may have its look, the first that is there counts.
@@ -112,6 +114,7 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
                 // (gone before it was there: something was in its way)
                 out.push(Shot {
                     by: h.into(),
+                    slot: f.cast_of(m, t).1,
                     spell,
                     files: files.clone(),
                     start,
@@ -122,7 +125,8 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
                 });
             }
         }
-        for c in cast.iter().filter(|c| c.by == h && c.slot < SLOT_OTHER) {
+        let f = Of { r, known: of, by: h, view: o.view, lit: o.lit };
+        for c in cast.iter().copied().filter(|c| c.by == h && c.slot < SLOT_OTHER).chain(f.let_loose(t)) {
             let Some(Shown::Flies(x)) = shown(r, o, c).filter(|_| c.t as f64 <= t) else { continue };
             if t < x.go {
                 continue;
@@ -132,6 +136,7 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             let at = ahead(x.from, x.to, long.min(far(x.from, x.to)));
             out.push(Shot {
                 by: h.into(),
+                slot: c.slot,
                 spell: c.spell.to_lowercase(),
                 files: files.clone(),
                 start: x.go,
@@ -158,6 +163,7 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
                 let at = std::array::from_fn(|i| from[i] + k * (to[i] - from[i]));
                 out.push(Shot {
                     by: h.into(),
+                    slot: SLOT_OTHER,
                     spell,
                     files: files.clone(),
                     start: f.into(),
@@ -186,7 +192,7 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
                 let (a, k) = (stands(x.went), (now - x.went) / (end - x.went));
                 let at = std::array::from_fn(|i| a[i] + k * (to[i] - a[i]));
                 let (from, at) = (on(o, a, up), on(o, at, up + k * (CHEST - up)));
-                out.push(Shot { by: id, spell, files: [file.clone(), name.into()], start: x.went, end, from, at, hits: Some(x.target) });
+                out.push(Shot { by: id, slot: SLOT_OTHER, spell, files: [file.clone(), name.into()], start: x.went, end, from, at, hits: Some(x.target) });
             }
         }
     };
@@ -217,7 +223,7 @@ fn scout(r: &Replay, t: f64, o: &Options, c: &Cast, files: &[String; 2]) -> Opti
     }
     let at = ahead(from, to, s.area.flown(((t.min(end) - go) / 1000.) as f32)? as f64);
     let (from, at) = (on(o, from, CHEST), on(o, at, CHEST));
-    Some(Shot { by: c.by.into(), spell: c.spell.to_lowercase(), files: files.clone(), start: go, end, from, at, hits: None })
+    Some(Shot { by: c.by.into(), slot: c.slot, spell: c.spell.to_lowercase(), files: files.clone(), start: go, end, from, at, hits: None })
 }
 /// The shot of a spell cast at somebody, for those whose shot the replay does not have, as Miss Fortune's Q or Annie's: from who cast it to where the
 /// target is known to be, as fast as its record says, just as `spells` lets the streak of such a spell fly.
@@ -241,7 +247,18 @@ fn at_target(r: &Replay, t: f64, o: &Options, c: &Cast, files: &[String; 2]) -> 
     let at = std::array::from_fn(|i| from[i] + k * (to[i] - from[i]));
     // (its hits come from the damage, as those of all spells)
     let (from, at) = (on(o, from, CHEST), on(o, at, CHEST));
-    Some(Shot { by: c.by.into(), spell: c.spell.to_lowercase(), files: files.clone(), start: go, end, from, at, hits: None })
+    Some(Shot { by: c.by.into(), slot: c.slot, spell: c.spell.to_lowercase(), files: files.clone(), start: go, end, from, at, hits: None })
+}
+/// Does a shot stop at the edge of the light at `t`? As the plain drawing of it.
+fn dark(r: &Replay, o: &Options, x: &Shot, t: f64) -> bool {
+    let building = || r.tables()?.buildings.iter().find(|b| b.id == x.by).map(|b| b.team);
+    let Some(by) = (if x.by < PLAYERS as Who { Some(side(x.by as u8)) } else { r.unit_body(x.by, t).map(|b| b.u.team).or_else(building) }) else { return false };
+    // (what the dodge list shows)
+    if o.bare.iter().any(|b| Who::from(b.0) == x.by && b.1 == x.slot) {
+        return false;
+    }
+    let (from, at) = ([x.from[0], x.from[2]].map(f64::from), [x.at[0], x.at[2]].map(f64::from));
+    crate::spells::hidden(r, o.view, by, at, far(from, at) / (t.min(x.end) - x.start).max(1.), t)
 }
 fn seed(by: Who, start: f64, what: u32) -> u32 {
     (by.wrapping_mul(0x9e37_79b1) ^ (start as u32).wrapping_mul(0x85eb_ca6b)).rotate_left(13) ^ what
@@ -285,7 +302,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
             tied: r.place_of(x.by, t).map_or(x.from, |p| on(o, p, (x.from[1] - (o.ground)(x.from[0], x.from[2])) as f64)),
             strength: strong(x.by, x.hits),
             scale: 1.,
-            lit: false,
+            lit: dark(r, o, x, t),
         };
         for u in e.of(what, On::Flies) {
             if one.over.is_none() && !e.effects[u.effect as usize].faint {
@@ -296,6 +313,8 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
             }
         }
         if let (Some(over), Some(who)) = (one.over, x.hits.filter(|w| seen(r, o, *w, x.end))) {
+            // (whom it hit is in sight)
+            let one = Played { lit: false, ..one };
             for u in e.of(what, On::Hits).iter().filter(|u| over < e.effects[u.effect as usize].lasts.min(1.5)) {
                 // (it goes along with whom it hit, as long as they are in sight: else it would show where they went)
                 let at = r.place_of(who, t).filter(|_| there(who)).map_or(x.at, |p| on(o, p, CHEST));
@@ -427,8 +446,8 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
         // (what is cast in a direction keeps it, however he turns after it)
         let kind = of.and_then(|x| x.spell(&c.spell)).map(|s| s.area.kind);
         let aimed = matches!(kind, Some(Kind::Line | Kind::Cone));
-        // (such a look is the ground it hits, from him on: it ends at the light as that does)
-        let lit = crate::spells::cut(o, h) && (aimed || kind == Some(Kind::Around));
+        // (such a look is the ground it hits, from him on: it ends at the light as that does, and so does what he left behind)
+        let ground = aimed || kind == Some(Kind::Around);
         let way = stood.zip(c.aim.filter(|_| aimed)).map(|(p, a)| [a[0] as f64 - p[0], a[1] as f64 - p[1]]).filter(|w| w[0].hypot(w[1]) > 1.);
         // (what turns with him looks where he does, as its area)
         let f = Of { r, known: of, by: h, view: o.view, lit: o.lit };
@@ -472,7 +491,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                     tied: left.unwrap_or(now),
                     strength,
                     scale: 1.,
-                    lit,
+                    lit: crate::spells::cut(o, h) && (ground || left.is_some()),
                 });
             }
         }

@@ -21,6 +21,10 @@ pub struct Corner {
     /// Inner radius; 1: in the air, 2: a line with a glow inside; 1: only adds light, and 2 more: only where the ground is seen; how strong that glow is.
     pub kind: [f32; 4],
 }
+/// The third number of `Corner::kind`.
+fn adds(d: &Drawn) -> f32 {
+    f32::from(d.glows) + 2. * f32::from(d.lit)
+}
 pub fn on_ground(s: &Shape) -> bool {
     matches!(s, Shape::Disc { .. } | Shape::Ring { .. } | Shape::Fan { .. } | Shape::Band { .. } | Shape::Piece { .. })
 }
@@ -35,7 +39,7 @@ fn grid(n: usize, m: usize, corner: impl Fn(f32, f32) -> Corner, out: &mut Vec<C
     }
 }
 pub fn add(d: &Drawn, ground: &Ground, view: &View, out: &mut Vec<Corner>) {
-    let glows = f32::from(d.glows) + 2. * f32::from(d.lit);
+    let glows = adds(d);
     let lie = |x: f32, z: f32| [x, ground.at(x, z) + LIFT, z];
     let steps = |l: f32| ((l / STEP).ceil() as usize).clamp(1, 64);
     match d.shape {
@@ -114,7 +118,7 @@ pub fn add(d: &Drawn, ground: &Ground, view: &View, out: &mut Vec<Corner>) {
 fn fly(a: Vec3, b: Vec3, ra: f32, rb: f32, d: &Drawn, view: &View, out: &mut Vec<Corner>) {
     let along = (b - a).try_normalize().unwrap_or(view.up);
     let side = along.cross(view.from - b).try_normalize().unwrap_or(view.right);
-    let corner = |p: Vec3, s: f32, e: f32| Corner { at: p.into(), edge: [s, e], colour: d.colour, kind: [0., 1., f32::from(d.glows), 0.] };
+    let corner = |p: Vec3, s: f32, e: f32| Corner { at: p.into(), edge: [s, e], colour: d.colour, kind: [0., 1., adds(d), 0.] };
     // rounded ends, then the line between them
     let rows = [(a - along * ra, ra, -1.), (a, ra, 0.), (b, rb, 0.), (b + along * rb, rb, 1.)];
     for w in rows.windows(2) {

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "With one team's sight, an enemy's shot now shows only where that team sees the ground, and always on its last stretch before a champion of that team."
+where = "3D replay, spells"
+known = "Far ultimates such as Ashe's, Jinx's, Ezreal's and Senna's now vanish over dark ground too. The game may show more of them. A shot in the dodge list stays visible all the way."
+test = "Pick one team's sight and find a far enemy ultimate that crosses the fog: a shot like Ashe's, Jinx's, Ezreal's or Senna's, or an area like Pantheon's, Gangplank's, Galio's, Ziggs's or Xerath's. Does the game show you more of it than the replay does, and for which of them?"

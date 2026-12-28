@@ -227,6 +227,36 @@ fn a_shot_from_something_unseen_shows_from_where_it_comes_into_sight() {
     assert_eq!(star(1940, [2000, -60], red, 4500.), (drawn, looks, step), "from further back it is the same");
     assert!(star(2000, [100, 0], red, 2500.).2, "one of his own is known at once");
 }
+/// Champion 0 of blue shoots north from its own place at 2.0 s, with 1000 units a second, at champion 5, who stands 3500 away: the shot and its look end at
+/// the edge of the light for red alone, but not on the last stretch before them.
+#[test]
+fn a_shot_of_the_others_ends_at_the_light() {
+    use ovr_scene::effects::{Effect, Effects, On, Use};
+    let looks = Effects { effects: vec![Effect { emitters: vec![], lasts: 5., fades: 0., faint: true }], uses: vec![Use { what: name_hash("smissile"), on: On::Flies, effect: 0, start: 0., goes: false, at: [0.; 3] }], ..Default::default() };
+    let marks = |view, now: f64, bare: &[(u8, u8)]| {
+        let stands = |at| Champion { places: Places::new(&vec![at; N + 1]), seen: vec![(0, 30_000)], ..Default::default() };
+        let mut champions = vec![stands([9000, 0]); 6];
+        (champions[0], champions[5]) = (stands([0, 0]), stands([0, 3500]));
+        let shot = Projectile { by: 0, slot: 0, t: 2000, from: [0, 0], to: [0, 4000], speed: 1000, end: None, spell: "smissile".into() };
+        let segment = Segment { t0: 0, champions, projectiles: vec![shot], ..Default::default() };
+        let players = (0..6).map(|_| Player { champion: "a".into(), ..Default::default() }).collect();
+        let tables = Tables { players: vec![PlayerTable::default(); 6], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
+        let line = Area { kind: Kind::Line, half: vec![50.], range: vec![4000.], speed: Some(1000.), flies: true, ..Default::default() };
+        let characters = vec![Timing { name: "a".into(), spells: vec![of_s("smissile", line)], ..Default::default() }];
+        let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare, lit: &|_, _| false };
+        let mut s = stage(&r, now, &o);
+        crate::effects::effects(&r, now, &o, &crate::effects::Looks { file: &|n| (n == "a_0").then_some(&looks), me: None, others: 1. }, &mut s);
+        let bolts: Vec<bool> = s.shapes.iter().filter(|d| matches!(d.shape, Shape::Bolt { .. })).map(|d| d.lit).collect();
+        (bolts, s.effects.iter().filter(|p| p.flies).map(|p| p.lit).collect::<Vec<_>>())
+    };
+    let both = |lit| (vec![lit], vec![lit]);
+    let red = Some(Team::Red);
+    assert_eq!([marks(red, 4000., &[]), marks(red, 4900., &[]), marks(red, 5100., &[])], [both(true), both(true), both(false)]);
+    assert_eq!([marks(BLUE, 4000., &[]), marks(None, 4000., &[]), marks(red, 4000., &[(0, 0)])], [both(false), both(false), both(false)], "the last: the dodge list shows it");
+}
 /// The ground of a spell ends where the watching team's light does, if the other team cast it: its outline as its look.
 #[test]
 fn the_ground_of_the_others_ends_at_the_light() {

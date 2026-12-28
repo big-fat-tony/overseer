@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "With one team's sight, the look of a spell that an enemy leaves behind when jumping away now also ends where that team stops seeing the ground."
+where = "3D replay, spells"
+test = "Pick one team's sight and find an enemy who jumps away into the fog, such as Tristana with W. Is anything of the spell left on the dark ground?"

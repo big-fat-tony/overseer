@@ -254,7 +254,8 @@ struct ShapeOut {
     var glows = i.kind.z;
     if glows > 1.5 {
         glows -= 2.0;
-        a *= light(i.at);
+        // (a shot shows a little beyond the edge: better than one that flickers there)
+        a *= select(light(i.at), min(light(i.at) * 4.0, 1.0), abs(i.kind.y - 1.0) < 0.5);
     }
     return vec4f(c * a, a * (1.0 - glows));
 }

@@ -151,6 +151,17 @@ struct Paint<'a> {
 pub(crate) fn cut(o: &Options, by: u8) -> bool {
     o.view.is_some_and(|v| v != side(by))
 }
+/// So long before it is at somebody a shot shows in any case, in milliseconds: how far a team sees is only nearly known, and they must not be hit by
+/// what the picture does not have.
+const NEARLY: f64 = 300.;
+/// It is at somebody when its edge touches theirs: half as wide as the wide ones, and as a champion.
+const TOUCH: f64 = 200.;
+/// Does a shot of the other team stop at the edge of the light, at `at` and `fast` units a millisecond? Not close to a living champion of `view`. (What
+/// the dodge list shows does not either: `Options::bare`.)
+pub(crate) fn hidden(r: &Replay, view: Option<Team>, by: Team, at: At, fast: f64, t: f64) -> bool {
+    let near = |h: u8| r.champion_body(h, t).filter(|b| b.fell(t as Ms).is_none()).and_then(|b| b.at(t)).is_some_and(|p| far(p, at) <= fast * NEARLY + TOUCH);
+    view.is_some_and(|v| v != by && !(0..PLAYERS as u8).filter(|h| side(*h) == v).any(near))
+}
 impl Paint<'_> {
     /// A piece of the ground of a spell.
     fn put(&mut self, shape: Shape, alpha: f32) {
@@ -256,29 +267,30 @@ impl Paint<'_> {
         self.add(Shape::Disc { at: flat(at), radius: 1.45 * FEET, inner: 0.86, turn: PI * k, angle: PI * k }, 0.75, false);
     }
     /// What flies along a lane, at `k` of its way: the way it has come, its own width under it, and the edge of all of it.
-    fn flying(&mut self, o: &Options, from: At, to: At, half: f32, k: f64) {
+    fn flying(&mut self, o: &Options, from: At, to: At, half: f32, k: f64, hides: &dyn Fn(At) -> bool) {
         let long = far(from, to);
         let (at, back) = (ahead(from, to, long * k), ahead(from, to, (long * k - 2. * half as f64).max(0.)));
         self.edge(&Ground::Lane { from, to, half }, 0.45);
         if !self.bare {
             self.band(from, back, half, 0.07);
-            self.band(back, at, half, 0.42);
+            self.add(Shape::Band { from: flat(back), to: flat(at), half }, 0.42, hides(at));
         }
-        self.bolt(o, from, to, k, (half * 0.4).clamp(14., 45.));
+        self.bolt(o, from, to, k, (half * 0.4).clamp(14., 45.), hides);
     }
-    fn bolt(&mut self, o: &Options, from: At, to: At, k: f64, radius: f32) {
+    fn bolt(&mut self, o: &Options, from: At, to: At, k: f64, radius: f32, hides: &dyn Fn(At) -> bool) {
         let long = far(from, to).max(1.);
-        self.shot(o, &|k| ahead(from, to, long * k), long, k, radius);
+        self.shot(o, &|k| ahead(from, to, long * k), long, k, radius, hides);
     }
-    /// The same on any way: `on` says where it is at which share of it.
-    fn shot(&mut self, o: &Options, on: &dyn Fn(f64) -> At, long: f64, k: f64, radius: f32) {
+    /// The same on any way: `on` says where it is at which share of it, `hides` whether it stops at the edge of the light there ([`hidden`]).
+    #[allow(clippy::too_many_arguments)]
+    fn shot(&mut self, o: &Options, on: &dyn Fn(f64) -> At, long: f64, k: f64, radius: f32, hides: &dyn Fn(At) -> bool) {
         let at = |k: f64| {
             let p = flat(on(k));
             [p[0], (o.ground)(p[0], p[1]) + CHEST as f32, p[1]]
         };
         let shape = Shape::Bolt { at: at(k), tail: at((k - 6. * radius as f64 / long).max(0.)), radius };
         let [r, g, b] = self.colour;
-        self.s.shapes.push(Drawn { shape, colour: [r, g, b, 0.9], glows: true, lit: false });
+        self.s.shapes.push(Drawn { shape, colour: [r, g, b, 0.9], glows: true, lit: hides(on(k)) });
     }
 }
 
@@ -316,7 +328,18 @@ impl<'a> Of<'a> {
             let (from, to, k) = way(a, m, t);
             a.and_then(|a| a.bend.as_ref()).map_or_else(|| ahead(from, to, far(from, to) * k), |b| on_bow(from, to, b, k))
         };
-        seen_from(self.r, m, &at, m.end.map_or(t, |e| t.min(e.into())), self.lit)
+        let lit = |t: f64, at: At| (self.lit)(t, at) || !self.hides(at, m.speed as f64 / 1000., t);
+        seen_from(self.r, m, &at, m.end.map_or(t, |e| t.min(e.into())), &lit)
+    }
+    /// The cast a missile of his came from, and on which key that is.
+    pub fn cast_of(&self, m: &Projectile, t: f64) -> (Option<&'a Cast>, u8) {
+        let spell = self.spell(&m.spell);
+        let of = spell.filter(|s| !s.root.is_empty()).and_then(|s| self.casts(t).filter(|c| self.spell(&c.spell).is_some_and(|x| x.root == s.root)).last());
+        (of, of.map(|c| c.slot).or(spell.and_then(|s| s.slot)).unwrap_or(m.slot))
+    }
+    /// Does a shot of his stop at the edge of the light there: see [`hidden`].
+    fn hides(&self, at: At, fast: f64, t: f64) -> bool {
+        hidden(self.r, self.view, side(self.by), at, fast, t)
     }
     pub fn spell(&self, name: &str) -> Option<&'a Spell> {
         self.known?.spell(name)
@@ -355,6 +378,13 @@ impl<'a> Of<'a> {
                 !shots.is_empty() && !shots.iter().any(|x| x.0.spell.eq_ignore_ascii_case(&s.name))
             };
             (!shown || s.area.course == Course::Comes || lost()).then(|| (c, s.slot.or(whole.map(|w| w.slot)).unwrap_or(c.slot)))
+        })
+    }
+    /// What the spells that are held first let go, as Pyke's hook: a part with a name of its own.
+    pub fn let_loose(&self, t: f64) -> impl Iterator<Item = &'a Cast> + use<'a, '_> {
+        self.parts(t).map(|x| x.0).filter(|c| {
+            let root = self.spell(&c.spell).map(|s| &s.root);
+            self.casts(c.t as f64).filter_map(|w| self.spell(&w.spell)).filter(|w| Some(&w.root) == root).last().is_some_and(|w| w.area.charged)
         })
     }
     /// The leap of `c`: from where to where, and when. The first towards the aim: some step back before. `early`: so long before the cast it may begin.
@@ -910,7 +940,8 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
             let radius = ranked(&a.radius, rank).unwrap_or(x.half.max(FEET));
             p.whole(&Ground::Round { at: ahead(x.from, x.to, way), radius }, t, start, at, 0.);
         } else if t < x.ends() {
-            p.flying(o, x.from, x.to, x.half, a.flown(((t - x.go) / 1000.) as f32).unwrap_or(0.) as f64 / long);
+            let (fast, listed) = (long / (x.ends() - x.go).max(1.), p.bare);
+            p.flying(o, x.from, x.to, x.half, a.flown(((t - x.go) / 1000.) as f32).unwrap_or(0.) as f64 / long, &|at| !listed && f.hides(at, fast, t));
         }
         if t < until(x.go) {
             let to = end.map_or(x.to, |e| ahead(x.from, x.to, e.1));
@@ -930,7 +961,7 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
         let hits = inside.first().map_or(hits, |h| h.t.min(hits));
         let there = hits - a.delay.unwrap_or(0.) as f64 * 1000.;
         if let (Ground::Round { at, .. }, Some(from), true) = (g, f.place(go), flies && (go..there).contains(&t)) {
-            p.bolt(o, from, *at, (t - go) / (there - go), 22.);
+            p.bolt(o, from, *at, (t - go) / (there - go), 22., &|p| f.hides(p, far(from, *at) / (there - go), t));
         }
         if let Some(bow) = all.get(1).filter(|_| a.bend.is_some()) {
             p.whole(bow, t, start, go, there);
@@ -971,7 +1002,7 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
         p.feet(to, FEET, 0.45);
     } else if t < hits {
         if flown.is_some() {
-            p.bolt(o, from, to, (t - go) / (hits - go), 22.);
+            p.bolt(o, from, to, (t - go) / (hits - go), 22., &|p| f.hides(p, far(from, to) / (hits - go), t));
         }
     } else {
         let k = fades(t - hits, FLASH);
@@ -1060,25 +1091,26 @@ fn missiles(f: &Of, t: f64, o: &Options, s: &mut Stage) {
             continue;
         }
         let Some((_, seen)) = f.comes_from(m, t) else { continue };
-        let of = spell.filter(|s| !s.root.is_empty()).and_then(|s| f.casts(t).filter(|c| f.spell(&c.spell).is_some_and(|x| x.root == s.root)).last());
-        let slot = of.map(|c| c.slot).or(spell.and_then(|s| s.slot)).unwrap_or(m.slot);
+        let (of, slot) = f.cast_of(m, t);
         let mut p = Paint { s, colour: colour(side(f.by), slot), edge: EDGE, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by) };
         let (from, to, k) = way(spell.map(|s| &s.area), m, t);
+        let listed = p.bare;
+        let hides = |at: At| !listed && f.hides(at, m.speed as f64 / 1000., t);
         // thrown onto its area: it flies over what lies between
         let thrown =
             of.is_some_and(|c| f.spell(&c.spell).is_some_and(|s| s.area.kind == Kind::Circle) && c.aim.is_some_and(|a| far(a.map(f64::from), to) < 200.));
         let many = all.iter().filter(|y| y.shot.t.abs_diff(m.t) < 30 && y.shot.spell == m.spell).count() > MANY;
         let aimed = spell.is_some_and(|s| matches!(s.area.kind, Kind::Line | Kind::Circle));
         if let Some(b) = spell.and_then(|s| s.area.bend.as_ref()) {
-            p.shot(o, &|k| on_bow(from, to, b, k), far(from, to).max(1.), k, 25.);
+            p.shot(o, &|k| on_bow(from, to, b, k), far(from, to).max(1.), k, 25., &hides);
             continue;
         }
         match half.filter(|h| *h > 2. && aimed && !thrown && !many) {
             Some(half) => {
                 let (long, gone) = (far(from, to), far(from, seen));
-                p.flying(o, seen, to, half, ((long * k - gone) / (long - gone).max(1.)).clamp(0., 1.))
+                p.flying(o, seen, to, half, ((long * k - gone) / (long - gone).max(1.)).clamp(0., 1.), &hides)
             }
-            None => p.bolt(o, from, to, k, if many || spell.is_none() { 12. } else { 20. }),
+            None => p.bolt(o, from, to, k, if many || spell.is_none() { 12. } else { 20. }, &hides),
         }
     }
 }

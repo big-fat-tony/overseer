@@ -92,6 +92,10 @@ fn what_is_marked_ends_at_the_light() {
         let round = Shape::Disc { at: [1000., 1000.], radius: 500., inner: 0., turn: 0., angle: std::f32::consts::PI };
         Stage { shapes: vec![Drawn { shape: round, colour: [1., 0., 0., 0.8], glows: false, lit }], ..Default::default() }
     };
+    let bolts = |lit| {
+        let bolt = |x| Drawn { shape: Shape::Bolt { at: [x, 60., 1000.], tail: [x, 60., 900.], radius: 60. }, colour: [1., 0., 0., 0.9], glows: true, lit };
+        Stage { shapes: vec![bolt(600.), bolt(1400.)], ..Default::default() }
+    };
     let look = |lit| {
         let at = [1000., 60., 1000.];
         let p = Played { file: "x".into(), effect: 0, seed: 1, age: 1., over: None, from: at, at, ahead: [0., 1.], flies: false, tied: at, strength: 1., scale: 1., lit };
@@ -105,5 +109,6 @@ fn what_is_marked_ends_at_the_light() {
         [of(0..230) > 0, of(410..640) > 0]
     };
     assert_eq!([changed(&shape(true)), changed(&shape(false))], [[false, true], [true, true]], "outline");
+    assert_eq!([changed(&bolts(true)), changed(&bolts(false))], [[false, true], [true, true]], "shot");
     assert_eq!([changed(&look(true)), changed(&look(false))], [[false, true], [true, true]], "look");
 }

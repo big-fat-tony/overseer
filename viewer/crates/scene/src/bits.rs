@@ -1,6 +1,6 @@
 //! A model unpacked bit by bit, so that a picture that is moving meanwhile does not wait for it. In the file one field follows the other, and
 //! the pictures and animations of a list as well.
-use crate::{Model, Stored, check};
+use crate::{Animation, Model, Packed, Stored, check};
 use serde::de::DeserializeOwned;
 
 pub struct Unpacking {
@@ -57,8 +57,11 @@ impl Unpacking {
             5 => self.model.skeleton = self.take()?,
             6 => self.model.clips = self.take()?,
             7 => {
-                if let Some(x) = self.one()? {
-                    self.model.animations.push(x);
+                // (their tracks stay as they are)
+                if let Some((frames, rate, adds, tracks)) = self.one()? {
+                    let (packed, n) = Packed::take(&self.bytes[self.at..], tracks).ok_or("the file is cut off")?;
+                    self.at += n;
+                    self.model.animations.push(Animation { frames, rate, adds, tracks: vec![], packed });
                     return Ok(false);
                 }
             }
@@ -91,7 +94,7 @@ mod tests {
             textures: vec![picture(1), picture(2)],
             skeleton: Skeleton::default(),
             clips: vec![Clip { id: 5, name: Some("Run".into()), play: Play::Sequence(vec![1, 0]), loops: true, parts: vec![] }],
-            animations: (1..4).map(|n| Animation { frames: n, rate: 30., adds: n == 2, tracks: vec![track.clone(); n as usize] }).collect(),
+            animations: (1..4).map(|n| Animation { frames: n, rate: 30., adds: n == 2, tracks: vec![track.clone(); n as usize], ..Default::default() }).collect(),
             scale: 1.5,
             self_light: 0.25,
             size: Size { radius: 65., tall: 180., bar_height: 100. },
@@ -101,6 +104,10 @@ mod tests {
     #[test]
     fn bit_by_bit_is_the_same_as_at_once() {
         for m in [some_model(), Model::default()] {
+            let same = |mut x: Model| {
+                x.animations.iter_mut().for_each(Animation::unpack);
+                x == m
+            };
             let (mut u, mut times) = (Unpacking::new(to_bytes(&m)).unwrap(), 1);
             let got = loop {
                 match u.some(|| false).unwrap() {
@@ -108,9 +115,9 @@ mod tests {
                     Err(rest) => (u, times) = (rest, times + 1),
                 }
             };
-            assert_eq!(got, m);
+            assert!(same(got));
             assert!(times >= 9 + m.textures.len() + m.animations.len(), "{times} steps");
-            assert!(Unpacking::new(to_bytes(&m)).unwrap().some(|| true).unwrap().is_ok_and(|x| x == m));
+            assert!(Unpacking::new(to_bytes(&m)).unwrap().some(|| true).unwrap().is_ok_and(same));
         }
     }
     #[test]

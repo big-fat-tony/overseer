@@ -30,7 +30,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::Notify;
 
-use crate::application::features::recorder::replay::claim_request;
+use crate::application::features::recorder::replay::Requests;
 use crate::domain::events::{EventType, LeagueEvent};
 use crate::domain::match_stats_store::replays::{Replay, DONE, PENDING, UNAVAILABLE};
 use crate::domain::match_stats_store::MatchStatsStore;
@@ -165,6 +165,8 @@ pub struct ReplayService {
     api: Arc<dyn LcuApiPort>,
     store: Arc<MatchStatsStore>,
     host: Box<dyn ReplayHost>,
+    /// Shared with the recorder.
+    requests: &'static Requests,
     session: Mutex<Session>,
     /// The game id and phase last seen, as the same session is reported many times.
     seen: Mutex<(i64, String)>,
@@ -222,11 +224,13 @@ impl ReplayService {
         api: Arc<dyn LcuApiPort>,
         store: Arc<MatchStatsStore>,
         host: Box<dyn ReplayHost>,
+        requests: &'static Requests,
     ) -> Arc<Self> {
         Arc::new(Self {
             api,
             store,
             host,
+            requests,
             session: Mutex::new(Session::default()),
             seen: Mutex::new((0, String::new())),
             wanted: Mutex::default(),
@@ -602,7 +606,7 @@ impl ReplayService {
                     s.asked.push(now);
                 }
                 // the recorder may just have asked for the same one
-                if claim_request(id, "replays") {
+                if self.requests.claim(id, "replays") {
                     self.post(
                         id,
                         &format!("/lol-replays/v1/rofls/{id}/download/graceful"),

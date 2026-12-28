@@ -388,10 +388,9 @@ mod tests {
     async fn loopback_listener_returns_the_code() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
+        // (no limit: how long the browser takes is not what is tested)
         let waiter =
-            tokio::spawn(
-                async move { wait_for_code(listener, "st", Duration::from_secs(5)).await },
-            );
+            tokio::spawn(async move { wait_for_code(listener, "st", Duration::MAX).await });
         let http = reqwest::Client::new();
         let fav = http
             .get(format!("http://127.0.0.1:{port}/favicon.ico"))

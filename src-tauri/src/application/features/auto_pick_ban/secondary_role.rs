@@ -307,7 +307,8 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    // (paused: tokio's clock jumps over the pauses between two lines)
+    #[tokio::test(start_paused = true)]
     async fn asks_the_support_once_per_champ_select_when_we_play_bot() {
         let chat = Arc::new(Chat::default());
         let r = SecondaryRole::new(chat.clone(), Arc::new(PickConditions::new()));
@@ -328,7 +329,8 @@ mod tests {
         assert_eq!(sent().len(), 6, "a new champ select asks again");
     }
 
-    #[tokio::test]
+    // (paused: tokio's clock jumps over the pauses between two lines)
+    #[tokio::test(start_paused = true)]
     async fn writes_nothing_while_the_list_order_is_forced() {
         let chat = Arc::new(Chat::default());
         let conditions = Arc::new(PickConditions::new());

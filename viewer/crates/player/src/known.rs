@@ -1,6 +1,6 @@
 //! What a team knows of the other one, for the page while it shows the game with that team's eyes. `team` None: everything is shown.
 use crate::more::team_of;
-use crate::{ChampionNow, Replay, Score};
+use crate::{BuildingNow, ChampionNow, Replay, Score, UnitNow};
 use ovr_format::*;
 
 /// Who is seen to fall is seen until so shortly before.
@@ -10,6 +10,9 @@ impl Replay {
     /// With whose eyes the page looks. None: with everybody's.
     pub fn look_with(&mut self, team: Option<Team>) {
         self.eyes = team;
+    }
+    pub fn looking(&self) -> Option<Team> {
+        self.eyes
     }
     /// The team with whose eyes the page looks, if the helpers and the coach's words of the one that is followed (else of the file's own player) are
     /// those of the other team: they rest on what that team knew, so they are not shown.
@@ -38,6 +41,43 @@ impl Replay {
             return team == team_of(h) || self.champion_body(h, t).is_some_and(|b| on(&b.c.seen)) || self.fallen_there(h, ms);
         }
         self.unit_body(who, t).is_none_or(|b| b.u.team == team || on(&b.u.seen[usize::from(team == Team::Red)]))
+    }
+    /// The champion a building shoots at, if `team` sees it. `all`: `champions(t)`.
+    pub fn shot_at<'a, 'b>(&self, b: &BuildingNow, all: &'a [ChampionNow<'b>], team: Option<Team>, t: Ms) -> Option<&'a ChampionNow<'b>> {
+        all.iter().find(|c| b.target == Some(c.player.into()) && !c.dead && self.seen_by(team, c, t))
+    }
+    /// Damage of the last `back` milliseconds to be written over the heads: `me`'s, or without one that of whoever `team` is. With one team's eyes
+    /// only on what is there for them (`there`): on one out of sight it would show where they went.
+    pub fn numbers(&self, t: f64, back: Ms, team: Option<Team>, me: Option<u8>, there: impl Fn(Who) -> bool) -> impl Iterator<Item = &Hit> {
+        let wanted = move |p: Who| me.map_or_else(|| (p as usize) < PLAYERS && team.is_none_or(|t| t == team_of(p as u8)), |m| Who::from(m) == p);
+        self.hits(t, back).iter().filter(move |h| (wanted(h.by) || wanted(h.to)) && (team.is_none() || there(h.to)))
+    }
+    /// The units `team` sees, on both maps.
+    pub fn units_for(&self, team: Option<Team>, t: f64) -> impl Iterator<Item = UnitNow<'_>> {
+        self.units(t).filter(move |u| team.is_none_or(|x| u.seen[usize::from(x == Team::Red)]))
+    }
+    /// The pings `team` hears: its own.
+    pub fn pings_for(&self, team: Option<Team>, t: f64, back: Ms) -> impl Iterator<Item = &Ping> {
+        self.pings(t, back).filter(move |g| team.is_none_or(|x| x == team_of(g.by)))
+    }
+    /// The camps that are gone, and when they come back. A team would know it only of those it saw fall, which the replay does not say: nothing.
+    pub fn gone_for(&self, team: Option<Team>, t: Ms) -> impl Iterator<Item = (&Camp, Ms)> {
+        self.gone(t).filter(move |_| team.is_none())
+    }
+    /// Who has a new level since less than `back` milliseconds: (player, since when, which). Only of those who are there for the team (`there`).
+    pub fn levels(&self, all: &[ChampionNow], t: f64, back: Ms, there: impl Fn(Who) -> bool) -> Vec<(u8, Ms, i32)> {
+        let new = |c: &ChampionNow| self.level_since(c.player, t as Ms).filter(|l| l.1 > 1 && t - f64::from(l.0) < f64::from(back)).map(|l| (c.player, l.0, l.1));
+        all.iter().filter(|c| !c.dead && there(c.player.into())).filter_map(new).collect()
+    }
+    /// The gold `p` got in the last `back` milliseconds. Of the other team nobody is told.
+    pub fn gold_for(&self, team: Option<Team>, p: u8, t: f64, back: Ms) -> &[Gold] {
+        if team.is_none_or(|x| x == team_of(p)) { self.gold(p, t, back) } else { &[] }
+    }
+    /// Where that gold is written: over what it was paid for. None if that has no place, or `team` did not see it go: it would show where.
+    pub fn paid_at(&self, team: Option<Team>, g: &Gold) -> Option<[f64; 2]> {
+        let t = f64::from(g.t);
+        let seen = self.visible_to(team, g.on, t) || self.visible_to(team, g.on, t - f64::from(FALLS));
+        self.whereabouts(g.on, t).filter(|_| seen)
     }
     /// It lies dead where it was seen to fall.
     fn fallen_there(&self, h: u8, t: Ms) -> bool {
@@ -143,5 +183,77 @@ mod tests {
             [seen(Some(Team::Blue), 3000), seen(Some(Team::Blue), 13_000), seen(Some(Team::Red), 13_000), seen(None, 13_000)],
             [true, false, true, true]
         );
+    }
+    /// Blue's 0 hurts red's 5 at 4 s, while he is in sight, and at 9 s; red's 6 hurts 5 too. A blue turret shoots at 5 all the time.
+    fn struck() -> Replay {
+        let mut champions = vec![Champion { places: Places::new(&[[500, 500]; 301]), ..Default::default() }; 10];
+        champions[5].seen = vec![(0, 5000)];
+        let turret = Building {
+            id: 0x4000_2000,
+            team: Team::Blue,
+            kind: BuildingKind::Outer,
+            lane: Lane::Mid,
+            at: [900, 500],
+            hp: Steps::default(),
+            hp_max: None,
+            standing: vec![],
+            target: vec![(0, Some(5))],
+            strikes: Marks::default(),
+            starts: Marks::default(),
+            windups: vec![],
+        };
+        let hit = |t, by| Hit { t, by, to: 5, amount: 50, kind: Hurt::Magic, crit: false };
+        let shown = Shown { hits: vec![hit(4000, 0), hit(9000, 0), hit(9000, 6)], ..Default::default() };
+        let tables = Tables { players: vec![PlayerTable::default(); 10], buildings: vec![turret], ..Default::default() };
+        let meta = Meta { end: 30_000, players: vec![Player::default(); 10], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&meta, &tables, None, Some(&shown), &[Segment { champions, ..Default::default() }])).unwrap();
+        r
+    }
+    const BLUE: Option<Team> = Some(Team::Blue);
+    #[test]
+    fn no_line_from_a_turret_to_one_out_of_sight() {
+        let r = struck();
+        let line = |team, t: Ms| {
+            let all = r.champions(t.into());
+            let b = r.buildings(t).next().unwrap();
+            r.shot_at(&b, &all, team, t).map(|c| c.player)
+        };
+        assert_eq!([line(BLUE, 4100), line(BLUE, 9100), line(None, 9100), line(Some(Team::Red), 9100)], [Some(5), None, Some(5), Some(5)]);
+    }
+    #[test]
+    fn no_damage_number_on_one_out_of_sight() {
+        let r = struck();
+        let n = |team, me, t: f64| r.numbers(t, 900, team, me, |w| r.visible_to(team, w, t)).count();
+        assert_eq!([n(BLUE, Some(0), 4100.), n(BLUE, Some(0), 9100.), n(BLUE, None, 9100.)], [1, 0, 0]);
+        // everybody's eyes: his own, or all of them; red's: also what red did to its own
+        assert_eq!([n(None, Some(0), 9100.), n(None, None, 9100.), n(Some(Team::Red), None, 9100.)], [1, 2, 2]);
+    }
+    /// Blue's 0 is paid for red's 5 at 4 s and at 9 s, and for two monsters: one blue sees, one it does not.
+    #[test]
+    fn gold_is_not_written_where_nobody_looked() {
+        let mut champions = vec![Champion { places: Places::new(&[[500, 500]; 301]), ..Default::default() }; 10];
+        (champions[0].places, champions[5].seen) = (Places::new(&[[100, 100]; 301]), vec![(0, 5000)]);
+        let monster = |id, seen: &[(Ms, Ms)]| Unit { id, gone: Some(9000), ..crate::twins::monster(0, seen) };
+        let units = vec![monster(0x4000_3000, &[(0, 9000)]), monster(0x4000_3001, &[])];
+        let shown = Shown { gold: vec![vec![], vec![Gold { t: 9000, on: 5, tenths: 3000 }]], ..Default::default() };
+        let meta = Meta { end: 30_000, players: vec![Player::default(); 10], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 10], ..Default::default() }, None, Some(&shown), &[Segment { champions, units, ..Default::default() }])).unwrap();
+        let at = |team, on, t| r.paid_at(team, &Gold { t, on, tenths: 3000 });
+        let (five, monster) = (Some([500., 500.]), Some([700., 700.]));
+        assert_eq!([at(BLUE, 5, 4000), at(BLUE, 5, 5300), at(BLUE, 5, 9000), at(None, 5, 9000)], [five, five, None, five]);
+        assert_eq!([at(BLUE, 0x4000_3000, 9000), at(BLUE, 0x4000_3001, 9000), at(None, 0x4000_3001, 9000)], [monster, None, monster]);
+        assert_eq!([BLUE, Some(Team::Red), None].map(|team| r.gold_for(team, 1, 9100., 900).len()), [1, 0, 1], "what the others get is told to nobody");
+    }
+    #[test]
+    fn who_follows_one_of_the_others_gets_no_help_of_theirs() {
+        let mut r = game();
+        let of = |r: &Replay| [r.helped(Some(0)), r.helped(Some(5)), r.helped(None)];
+        assert_eq!(of(&r), [Some(0), Some(5), None], "nobody's eyes");
+        r.look_with(BLUE);
+        assert_eq!(of(&r), [Some(0), None, None]);
+        r.look_with(Some(Team::Red));
+        assert_eq!(of(&r), [None, Some(5), None]);
     }
 }

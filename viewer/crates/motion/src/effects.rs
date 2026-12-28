@@ -1,0 +1,485 @@
+//! What shots, casts and hits look like, for who has the files of it (`ovr_scene::effects`): which effect is where at a moment. A shot that has one
+//! of its own loses its streak; whatever has none keeps it. The ground of the spells stays as `spells` draws it.
+use crate::clips::{elf, Clips};
+use crate::fog::{known_place, seen};
+use crate::spells::{ahead, broken, ended, landing, missile_at, outside, reaches, shown, Shown, CHEST};
+use crate::{far, unit, Options};
+use ovr_player::format::*;
+use ovr_player::{Replay, Swing};
+use ovr_scene::effects::{Effects, On, Played};
+use ovr_scene::stage::{Shape, Stage};
+use ovr_scene::{name_hash, Kind};
+
+type At = [f64; 2];
+/// The file of what belongs to no champion.
+pub const SHARED: &str = "shared";
+/// Height of the top of a turret.
+const TOP: f64 = 420.;
+/// Milliseconds after its end that something of a shot, a hit or a cast may still be seen.
+const AFTER: Ms = 1500;
+/// Damage of one spell on one body closer together than this is one hit: burning, or a beam.
+const AGAIN: Ms = 700;
+/// So long before the blow of an attack lands its swing is seen.
+const SWING: f64 = 120.;
+/// Casts are looked for this far back, twice: what the replay can be asked for at once.
+const BACK: Ms = 3000;
+/// Damage to a minion or a monster this close to the moment a spell hits, in milliseconds, comes from the spell; the shots of it reach further.
+const CLOSE: f64 = 90.;
+/// So far off, on the map, the head of a streak may be that belongs to an effect.
+const SAME: f32 = 40.;
+
+pub struct Looks<'a> {
+    /// The effects of a file by its name, "jinx_4" or "turret"; None: not there, or not yet.
+    pub file: &'a dyn Fn(&str) -> Option<&'a Effects>,
+    /// Whose own shots, and those at him, are always as strong; how strong the others are.
+    pub me: Option<u8>,
+    pub others: f32,
+}
+/// Something that flies, or has just arrived.
+#[derive(Clone, Debug)]
+pub struct Shot {
+    pub by: Who,
+    /// Lower case name of what flies.
+    pub spell: String,
+    /// The files that may have its look, the first that is there counts.
+    pub files: [String; 2],
+    pub start: f64,
+    /// When it arrives, or did.
+    pub end: f64,
+    pub from: [f32; 3],
+    pub at: [f32; 3],
+    /// Whom it is known to hit at its end.
+    pub hits: Option<Who>,
+}
+/// "jinx_4", and the one to take where that is missing.
+pub fn files(r: &Replay, h: u8) -> Option<[String; 2]> {
+    let p = r.meta()?.players.get(h as usize)?;
+    let name = p.champion.to_lowercase();
+    Some([format!("{name}_{}", p.skin.unwrap_or(0)), format!("{name}_0")])
+}
+fn side(h: u8) -> Team {
+    if h < 5 {
+        Team::Blue
+    } else {
+        Team::Red
+    }
+}
+/// The name of an attack, as the lists of the champion's file have it.
+fn attack(o: &Options, name: &str, slot: Option<u8>, hash: Option<u32>) -> Option<String> {
+    let t = o.timings.of(name)?;
+    if let Some(h) = hash {
+        let own = t.attacks.iter().chain(&t.crits).map(|s| &s.spell).chain(t.spells.iter().map(|s| &s.name));
+        return own.into_iter().find(|n| elf(n) == h).cloned();
+    }
+    let s = match slot {
+        Some(s @ SLOT_ATTACK..SLOT_CRIT) => t.attacks.get((s - SLOT_ATTACK) as usize),
+        Some(s @ SLOT_CRIT..) => t.crits.get((s - SLOT_CRIT) as usize),
+        _ => None,
+    };
+    s.or(t.attacks.first()).map(|s| s.spell.clone())
+}
+fn on(o: &Options, p: At, up: f64) -> [f32; 3] {
+    let [x, z] = p.map(|v| v as f32);
+    [x, (o.ground)(x, z) + up as f32, z]
+}
+
+/// All that flies at `t`, and what has arrived in the last moments; of those whose shots are in the picture. `there`: who is in it.
+pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> bool) -> Vec<Shot> {
+    let mut out = vec![];
+    let ms = t.max(0.) as Ms;
+    let (recent, cast): (Vec<_>, Vec<_>) = (r.recent_shots(t, AFTER).into_iter().collect(), r.casts(t, 3000).collect());
+    for h in 0..PLAYERS as u8 {
+        let Some(files) = files(r, h).filter(|_| o.view.is_none_or(|v| v == side(h)) || there(h.into())) else { continue };
+        let name = &r.meta().map_or("", |m| &m.players[h as usize].champion).to_lowercase();
+        let of = o.timings.of(name);
+        for m in recent.iter().filter(|m| m.by == h && m.speed > 0) {
+            let spell = m.spell.to_lowercase();
+            // (the shots of attacks come from the attacks)
+            let area = of.and_then(|x| x.spell(&spell)).map(|s| &s.area);
+            if spell.contains("attack") && area.is_none_or(|a| a.half.is_empty()) || area.is_some_and(|a| a.bend.is_some()) {
+                continue;
+            }
+            let (from, to) = (m.from.map(f64::from), m.to.map(f64::from));
+            let whole = m.t as f64 + far(from, to) / m.speed as f64 * 1000.;
+            let end = m.end.map_or(whole, f64::from);
+            if let Some(at) = missile_at(r, o, m, t.min(end)) {
+                // (gone before it was there: something was in its way)
+                out.push(Shot {
+                    by: h.into(),
+                    spell,
+                    files: files.clone(),
+                    start: m.t.into(),
+                    end,
+                    from: on(o, from, CHEST),
+                    at: on(o, at, CHEST),
+                    hits: None,
+                });
+            }
+        }
+        for c in cast.iter().filter(|c| c.by == h && c.slot < SLOT_OTHER) {
+            let Some(Shown::Flies(x)) = shown(r, o, c).filter(|_| c.t as f64 <= t) else { continue };
+            if t < x.go {
+                continue;
+            }
+            let end = ended(r, o, c).unwrap_or(f64::MAX).min(x.ends());
+            let long = x.area.flown(((t.min(end) - x.go) / 1000.) as f32).unwrap_or(0.) as f64;
+            let at = ahead(x.from, x.to, long.min(far(x.from, x.to)));
+            out.push(Shot {
+                by: h.into(),
+                spell: c.spell.to_lowercase(),
+                files: files.clone(),
+                start: x.go,
+                end,
+                from: on(o, x.from, CHEST),
+                at: on(o, at, CHEST),
+                hits: None,
+            });
+        }
+        let Some(b) = r.champion_body(h, t).filter(|_| there(h.into())) else { continue };
+        for a in b.c.attacks.iter().filter(|a| a.fired.is_some_and(|f| f <= ms)) {
+            let (Some(f), Some(hit), Some(u)) = (a.fired, a.hit, a.target) else { continue };
+            if ms >= hit + AFTER || hit <= f {
+                continue;
+            }
+            let now = t.min(hit as f64);
+            let k = (now - f as f64) / (hit - f) as f64;
+            if let (Some(from), Some(to), Some(spell)) = (r.place_of(h.into(), f as f64), known_place(r, o, u, now), attack(o, name, a.slot, a.spell)) {
+                let at = std::array::from_fn(|i| from[i] + k * (to[i] - from[i]));
+                out.push(Shot {
+                    by: h.into(),
+                    spell,
+                    files: files.clone(),
+                    start: f.into(),
+                    end: hit.into(),
+                    from: on(o, from, CHEST),
+                    at: on(o, at, CHEST),
+                    hits: Some(u),
+                });
+            }
+        }
+    }
+    let mut swings = |name: &str, file: String, id: Who, all: &[Swing], stands: &dyn Fn(f64) -> At, up: f64| {
+        let k = Clips { t: o.timings.of(name), ..Default::default() };
+        let key = |x: &Swing| x.hit.or(x.start).unwrap_or(0);
+        let from = all.partition_point(|x| key(x) + AFTER <= ms);
+        for one in all[from..].iter().take_while(|x| key(x) < ms + 2500).filter(|x| x.hit.is_some()) {
+            let Some(x) = unit::swing((r, o.view), &k, std::slice::from_ref(one), key(one) as f64, stands).filter(|x| x.landed && x.went <= t) else { continue };
+            let end = x.hit as f64;
+            let now = t.min(end);
+            if end <= x.went {
+                continue;
+            }
+            if let (Some(to), Some(spell)) = (known_place(r, o, x.target, now), attack(o, name, one.slot, None)) {
+                let (a, k) = (stands(x.went), (now - x.went) / (end - x.went));
+                let at = std::array::from_fn(|i| a[i] + k * (to[i] - a[i]));
+                let (from, at) = (on(o, a, up), on(o, at, up + k * (CHEST - up)));
+                out.push(Shot { by: id, spell, files: [file.clone(), name.into()], start: x.went, end, from, at, hits: Some(x.target) });
+            }
+        }
+    };
+    for b in r.unit_bodies(t).filter(|b| there(b.u.id) && !b.swings().is_empty()) {
+        let name = unit::name(b.u);
+        swings(&name, name.to_string(), b.u.id, b.swings(), &|t| b.at(t), CHEST / 2.);
+    }
+    for (i, b) in r.tables().map_or(&[][..], |t| &t.buildings).iter().enumerate().filter(|b| b.1.kind != BuildingKind::Crystal) {
+        let file = if b.team == Team::Red { "turret_3" } else { "turret" };
+        swings("turret", file.into(), b.id, r.building_swings(i), &|_| b.at.map(f64::from), TOP);
+    }
+    out
+}
+fn seed(by: Who, start: f64, what: u32) -> u32 {
+    (by.wrapping_mul(0x9e37_79b1) ^ (start as u32).wrapping_mul(0x85eb_ca6b)).rotate_left(13) ^ what
+}
+fn first<'a>(l: &Looks<'a>, files: &[String; 2]) -> Option<(String, &'a Effects)> {
+    files.iter().find_map(|f| Some((f.clone(), (l.file)(f)?)))
+}
+/// The file with the look of a shot: its own, or that of what belongs to nobody: items, runes, plants.
+pub fn of<'a>(file: &dyn Fn(&str) -> Option<&'a Effects>, files: &[String; 2], what: u32) -> Option<(String, &'a Effects)> {
+    let own = files.iter().find_map(|f| Some((f.as_str(), file(f)?)));
+    let has = |e: &Effects| [On::Flies, On::Hits].iter().any(|on| !e.of(what, *on).is_empty());
+    own.filter(|x| has(x.1)).or_else(|| Some((SHARED, file(SHARED)?)).filter(|x| has(x.1))).map(|x| (x.0.to_string(), x.1))
+}
+
+/// Adds the effects to the picture at `t`, and takes away the streaks they stand for. `s`: what [`crate::stage`] made of the same moment.
+pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut Stage) {
+    let ids: std::collections::HashSet<Who> = s.actors.iter().map(|a| a.id).collect();
+    let there = |w: Who| ids.contains(&w);
+    let mine = |w: Option<Who>| w.is_some() && w == l.me.map(Who::from);
+    let strong = |by: Who, on: Option<Who>| match () {
+        _ if mine(Some(by)) || mine(on) => 1.,
+        _ if by < PLAYERS as Who => l.others,
+        _ => 0.8 * l.others,
+    };
+    let mut heads: Vec<[f32; 2]> = vec![];
+    for x in shots(r, t, o, &there) {
+        let what = name_hash(&x.spell);
+        let Some((file, e)) = of(l.file, &x.files, what) else { continue };
+        let way = [x.at[0] - x.from[0], x.at[2] - x.from[2]];
+        let one = Played {
+            file,
+            effect: 0,
+            seed: seed(x.by, x.start, what),
+            age: ((t - x.start) / 1000.) as f32,
+            over: (t >= x.end).then_some(((t - x.end) / 1000.) as f32),
+            from: x.from,
+            at: x.at,
+            ahead: way,
+            flies: true,
+            tied: r.place_of(x.by, t).map_or(x.from, |p| on(o, p, (x.from[1] - (o.ground)(x.from[0], x.from[2])) as f64)),
+            strength: strong(x.by, x.hits),
+            scale: 1.,
+        };
+        for u in e.of(what, On::Flies) {
+            if one.over.is_none() && !e.effects[u.effect as usize].faint {
+                heads.push([x.at[0], x.at[2]]);
+            }
+            if one.over.is_none_or(|over| over < e.effects[u.effect as usize].fades) {
+                s.effects.push(Played { effect: u.effect, ..one.clone() });
+            }
+        }
+        if let (Some(over), Some(who)) = (one.over, x.hits.filter(|w| seen(r, o, *w, x.end))) {
+            for u in e.of(what, On::Hits).iter().filter(|u| over < e.effects[u.effect as usize].lasts.min(1.5)) {
+                // (it goes along with whom it hit, as long as they are in sight: else it would show where they went)
+                let at = r.place_of(who, t).filter(|_| there(who)).map_or(x.at, |p| on(o, p, CHEST));
+                s.effects.push(Played { effect: u.effect, seed: one.seed ^ 1, age: over, over: None, from: x.at, at, flies: false, ..one.clone() });
+            }
+        }
+    }
+    s.shapes.retain(|d| match d.shape {
+        Shape::Bolt { at, .. } => !heads.iter().any(|h| (h[0] - at[0]).hypot(h[1] - at[2]) < SAME),
+        _ => true,
+    });
+    for h in 0..PLAYERS as u8 {
+        let Some((file, e)) = files(r, h).and_then(|f| first(l, &f)) else { continue };
+        casts(r, t, o, (h, &file, e), strong(h.into(), None), s);
+        if o.view.is_none_or(|v| v == side(h)) || there(h.into()) {
+            hits(r, t, o, (h, &file, e), &|to| strong(h.into(), Some(to)), &there, s);
+            struck(r, t, o, (h, &file, e), &|to| strong(h.into(), Some(to)), &there, s);
+            grounds(r, t, o, (h, &file, e), strong(h.into(), None), s);
+        }
+    }
+}
+/// What is seen on who casts.
+fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: f32, s: &mut Stage) {
+    let Some(a) = s.actors.iter().find(|a| a.id == h as Who) else { return };
+    let (sin, cos) = a.turn.sin_cos();
+    let floor = a.height.unwrap_or_else(|| (o.ground)(a.at[0], a.at[1]));
+    let mut new = vec![];
+    let of = r.meta().and_then(|m| o.timings.of(&m.players[h as usize].champion.to_lowercase()));
+    // (what goes with him for a while is not over with the cast)
+    let stays = |c: &Cast| of.and_then(|x| x.spell(&c.spell)).filter(|s| s.area.kind == Kind::Around && !c.stopped).and_then(|s| s.area.lasts).unwrap_or(0.);
+    for c in r.casts(t, 3000).filter(|c| c.by == h && c.slot < SLOT_OTHER) {
+        let what = name_hash(&c.spell);
+        for u in e.of(what, On::Casts) {
+            let began = c.t as f64 + if u.goes { c.windup as f64 } else { 0. };
+            let age = ((t - began) / 1000.) as f32 - u.start;
+            let x = &e.effects[u.effect as usize];
+            // one without an end of its own is over with the cast
+            let done = c.until.unwrap_or(c.t + c.total.max(c.windup) as Ms).max(c.t + (stays(c) * 1000.) as Ms) as f64;
+            let over = (x.lasts > 60. || c.stopped).then_some(((t - done) / 1000.) as f32).filter(|o| *o >= 0.);
+            if age < 0. || age >= x.lasts || over.is_some_and(|o| o >= x.fades || o > age) {
+                continue;
+            }
+            let at = |p: At| [p[0] as f32 + cos * u.at[0] + sin * u.at[2], floor + u.at[1], p[1] as f32 - sin * u.at[0] + cos * u.at[2]];
+            let now = at(a.at.map(f64::from));
+            let from =
+                r.place_of(h.into(), c.t as f64).filter(|_| seen(r, o, h.into(), c.t as f64)).filter(|p| far(*p, a.at.map(f64::from)) < 600.).map_or(now, at);
+            new.push(Played {
+                file: file.into(),
+                effect: u.effect,
+                seed: seed(h.into(), c.t.into(), what ^ u.effect),
+                age,
+                over,
+                from,
+                at: now,
+                ahead: [sin, cos],
+                flies: false,
+                tied: now,
+                strength,
+                scale: 1.,
+            });
+        }
+    }
+    let name = r.meta().map_or(String::new(), |m| m.players[h as usize].champion.to_lowercase());
+    for w in r.champion_body(h, t).map_or(&[][..], |b| &b.c.attacks) {
+        // (one that was broken off before its blow is not seen)
+        let Some(blow) = w.fired.map(f64::from).filter(|f| t >= f - SWING && t < f + AFTER as f64) else { continue };
+        let Some(what) = attack(o, &name, w.slot, w.spell).map(|n| name_hash(&n)) else { continue };
+        for u in e.of(what, On::Casts) {
+            let began = if u.goes { blow - SWING } else { (w.t as f64 + u.start as f64 * 1000.).min(blow) };
+            let (age, x) = (((t - began) / 1000.) as f32, &e.effects[u.effect as usize]);
+            if age < 0. || age >= x.lasts || x.lasts > 60. {
+                continue;
+            }
+            let p = a.at;
+            let at = [p[0] + cos * u.at[0] + sin * u.at[2], floor + u.at[1], p[1] - sin * u.at[0] + cos * u.at[2]];
+            let seed = seed(h.into(), w.t.into(), what ^ u.effect);
+            new.push(Played {
+                file: file.into(),
+                effect: u.effect,
+                seed,
+                age,
+                over: None,
+                from: at,
+                at,
+                ahead: [sin, cos],
+                flies: false,
+                tied: at,
+                strength,
+                scale: 1.,
+            });
+        }
+    }
+    s.effects.extend(new);
+}
+/// The casts of `h` that may still show something at `t`, by time.
+fn recent(r: &Replay, h: u8, t: f64) -> impl Iterator<Item = &Cast> {
+    let old = (t >= BACK as f64).then(|| r.casts(t - BACK as f64, BACK));
+    old.into_iter().flatten().chain(r.casts(t, BACK)).filter(move |c| c.by == h && c.slot < SLOT_OTHER && c.t as f64 <= t && !broken(c, t))
+}
+/// What is seen where a spell lands.
+fn grounds(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: f32, s: &mut Stage) {
+    for c in recent(r, h, t) {
+        let what = name_hash(&c.spell);
+        let uses = [On::Lands, On::Marks].map(|on| e.of(what, on));
+        if uses.iter().all(|u| u.is_empty()) {
+            continue;
+        }
+        // (nor does it show where one was who is out of sight)
+        let Some(x) = landing(r, o, c, t).filter(|x| seen(r, o, h.into(), x.begins.min(t))) else { continue };
+        for u in uses.into_iter().flatten() {
+            let look = &e.effects[u.effect as usize];
+            let marks = u.on == On::Marks;
+            let age = ((t - if marks { x.begins } else { x.hits }) / 1000.) as f32;
+            let over = (marks && t >= x.hits).then_some(((t - x.hits) / 1000.) as f32);
+            if age < 0. || age >= look.lasts.min(6.) || over.is_some_and(|o| o >= look.fades) {
+                continue;
+            }
+            let at = on(o, x.at, u.at[1] as f64);
+            s.effects.push(Played {
+                file: file.into(),
+                effect: u.effect,
+                seed: seed(h.into(), c.t.into(), what ^ u.effect),
+                age,
+                over,
+                from: at,
+                at,
+                ahead: x.way.map(|v| v as f32),
+                flies: false,
+                tied: at,
+                strength,
+                scale: 1.,
+            });
+        }
+    }
+}
+/// What is seen on whom blows land that the replay does not name a spell for: attacks without a shot, and spells on minions and monsters.
+fn struck<'a>(
+    r: &'a Replay,
+    t: f64,
+    o: &Options<'a>,
+    (h, file, e): (u8, &str, &Effects),
+    strength: &dyn Fn(Who) -> f32,
+    there: &dyn Fn(Who) -> bool,
+    s: &mut Stage,
+) {
+    let name = r.meta().map_or(String::new(), |m| m.players[h as usize].champion.to_lowercase());
+    let mut found: Vec<(Who, f64, u32)> = vec![];
+    let fresh = |at: f64| at <= t && t < at + AFTER as f64;
+    let attacks = r.champion_body(h, t).map_or(&[][..], |b| &b.c.attacks);
+    // (without a hit it is still in the air, or never arrived)
+    let blow = |a: &Attack| a.hit.map(f64::from);
+    for a in attacks {
+        let (Some(to), Some(at)) = (a.target, blow(a).filter(|x| fresh(*x))) else { continue };
+        if a.hit.zip(a.fired).is_some_and(|(hit, fired)| hit > fired) {
+            continue;
+        }
+        found.extend(attack(o, &name, a.slot, a.spell).map(|n| (to, at, name_hash(&n))));
+    }
+    let of = o.timings.of(&name);
+    let looks = |c: &Cast| {
+        let root = of.and_then(|x| x.spell(&c.spell)).map(|s| s.root.as_str()).filter(|r| !r.is_empty());
+        [Some(c.spell.as_str()), root].into_iter().flatten().map(name_hash).find(|w| !e.of(*w, On::Hits).is_empty())
+    };
+    let casts: Vec<(&Cast, u32)> = recent(r, h, t).filter_map(|c| Some((c, looks(c)?))).collect();
+    // (a champion's damage has the name of its spell: `hits`)
+    let unit = |w: Who| w >= PLAYERS as Who;
+    for (c, what) in &casts {
+        let Some(to) = c.target.filter(|w| unit(*w)) else { continue };
+        found.extend(reaches(r, o, c, to).filter(|x| fresh(*x)).map(|x| (to, x, *what)));
+    }
+    if !casts.is_empty() {
+        for d in r.dealt(h, t - AFTER as f64, t).filter(|d| unit(d.to) && d.spell.is_none()) {
+            let at = d.t as f64;
+            if attacks.iter().any(|a| a.target == Some(d.to) && blow(a).is_some_and(|b| (b - at).abs() <= CLOSE))
+                || found.iter().any(|f| f.0 == d.to && (f.1 - at).abs() < 400.)
+            {
+                continue;
+            }
+            let Some(p) = r.place_of(d.to, at) else { continue };
+            let hit = |c: &Cast| {
+                let near = match shown(r, o, c) {
+                    Some(Shown::At(x)) => (x - at).abs() <= CLOSE,
+                    Some(Shown::Flies(x)) => at >= x.go && at <= x.ends() + CLOSE,
+                    None => at >= (c.t + c.windup as Ms) as f64 && at <= ended(r, o, c).unwrap_or((c.t + c.windup as Ms) as f64) + CLOSE,
+                };
+                near && outside(r, o, c, at, p).is_some_and(|x| x <= 65.)
+            };
+            found.extend(casts.iter().rev().find(|c| hit(c.0)).map(|c| (d.to, at, c.1)));
+        }
+    }
+    for (to, at, what) in found.into_iter().filter(|x| there(x.0) && seen(r, o, x.0, x.1)) {
+        let age = ((t - at) / 1000.) as f32;
+        for u in e.of(what, On::Hits).iter().filter(|u| age < e.effects[u.effect as usize].lasts) {
+            let (Some(then), Some(now)) = (r.place_of(to, at), r.place_of(to, t)) else { continue };
+            let from = known_place(r, o, h.into(), at).unwrap_or(then);
+            s.effects.push(Played {
+                file: file.into(),
+                effect: u.effect,
+                seed: seed(h.into(), at, u.effect ^ to),
+                age,
+                over: None,
+                from: on(o, then, CHEST),
+                at: on(o, now, CHEST),
+                ahead: [(then[0] - from[0]) as f32, (then[1] - from[1]) as f32],
+                flies: false,
+                tied: on(o, from, CHEST),
+                strength: strength(to) * (1. - age / (AFTER as f32 / 1000.)).clamp(0., 0.25) * 4.,
+                scale: 1.,
+            });
+        }
+    }
+}
+/// What is seen on champions that a spell hurt: the replay names the spell.
+fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: &dyn Fn(Who) -> f32, there: &dyn Fn(Who) -> bool, s: &mut Stage) {
+    let of = r.meta().and_then(|m| o.timings.of(&m.players[h as usize].champion.to_lowercase()));
+    let all: Vec<_> = r.dealt(h, t - (AFTER + AGAIN) as f64, t).collect();
+    for (i, d) in all.iter().enumerate().filter(|(_, d)| t - (d.t as f64) < AFTER as f64 && there(d.to) && seen(r, o, d.to, d.t.into())) {
+        let Some(name) = &d.spell else { continue };
+        if all[..i].iter().any(|b| b.to == d.to && b.spell == d.spell && d.t - b.t < AGAIN) {
+            continue;
+        }
+        let root = of.and_then(|x| x.spell(name)).map(|s| s.root.as_str()).filter(|r| !r.is_empty());
+        let uses = [Some(name.as_str()), root].into_iter().flatten().map(|n| e.of(name_hash(n), On::Hits)).find(|u| !u.is_empty());
+        let age = ((t - d.t as f64) / 1000.) as f32;
+        for u in uses.unwrap_or(&[]).iter().filter(|u| age < e.effects[u.effect as usize].lasts) {
+            let (Some(then), Some(now)) = (r.place_of(d.to, d.t.into()), r.place_of(d.to, t)) else { continue };
+            let from = known_place(r, o, h.into(), d.t.into()).unwrap_or(then);
+            let (a, b) = (on(o, then, CHEST), on(o, now, CHEST));
+            s.effects.push(Played {
+                file: file.into(),
+                effect: u.effect,
+                seed: seed(h.into(), d.t.into(), u.effect ^ d.to),
+                age,
+                over: None,
+                from: a,
+                at: b,
+                ahead: [(then[0] - from[0]) as f32, (then[1] - from[1]) as f32],
+                flies: false,
+                tied: on(o, from, CHEST),
+                strength: strength(d.to) * (1. - age / (AFTER as f32 / 1000.)).clamp(0., 0.25) * 4.,
+                scale: 1.,
+            });
+        }
+    }
+}

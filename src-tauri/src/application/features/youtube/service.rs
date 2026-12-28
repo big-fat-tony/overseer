@@ -2810,9 +2810,18 @@ mod edit_tests {
         let video = dir.join("2026-12-14_20-31 Jinx.mp4");
         let made = std::process::Command::new("ffmpeg")
             .args(["-hide_banner", "-v", "error", "-y"])
-            .args(["-f", "lavfi", "-i", "testsrc=size=320x240:rate=30"])
+            .args(["-f", "lavfi", "-i", "testsrc=size=64x48:rate=30"])
             .args(["-f", "lavfi", "-i", "sine=frequency=440"])
-            .args(["-t", "8", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .args([
+                "-t",
+                "8",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+            ])
             .args([
                 "-g",
                 "30",

@@ -81,6 +81,7 @@ pub struct Stage {
     pub seconds: f32,
     pub actors: Vec<Actor>,
     pub shapes: Vec<Drawn>,
+    pub effects: Vec<crate::effects::Played>,
     /// State of the map: 0 the usual one, else the dragon's (bit of `Piece::layers`).
     pub layer: u8,
 }

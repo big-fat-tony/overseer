@@ -10,7 +10,7 @@ pub const AFTER: f64 = 1000.;
 /// Half as wide as a champion.
 const BODY: f64 = 65.;
 /// A champion sees so far in the open: a shot out of the fog shows from here on.
-const SIGHT: f64 = 1200.;
+pub const SIGHT: f64 = 1200.;
 /// The list's places are rounded.
 const SAME: f64 = 3.;
 
@@ -86,26 +86,40 @@ pub fn whose(r: &Replay, d: &Dodge) -> Option<(u8, u8)> {
 pub struct Straight {
     /// Half its width.
     pub half: f64,
+    /// Units a second it leaves with, by the game's data. (That in the replay is of all its way where it came to its end: nobody knows that yet)
+    pub speed: f64,
     /// Units a second it gains each second, and the speed it ends up with.
     pub gains: Option<(f64, f64)>,
+}
+impl Straight {
+    /// The seconds in which it changes its speed, the units it has flown by then, and the speed from then on.
+    fn turns(&self) -> Option<(f64, f64, f64)> {
+        let (a, top) = self.gains.filter(|g| g.0 != 0. && g.1 > 0.)?;
+        let until = ((top - self.speed) / a).max(0.);
+        Some((until, self.speed * until + a / 2. * until * until, top))
+    }
+    /// Where `p` is at `t`, if nothing stopped it. Not where it is drawn, for the same reason.
+    fn at(&self, p: &Projectile, t: f64) -> At {
+        let s = ((t - p.t as f64) / 1000.).max(0.);
+        let far = match (self.turns(), self.gains) {
+            (Some((until, there, top)), _) if s > until => there + top * (s - until),
+            (Some(_), Some((a, _))) => self.speed * s + a / 2. * s * s,
+            _ => self.speed * s,
+        };
+        let k = (far / crate::replay::far(p.from, p.to).max(1.)).min(1.);
+        [0, 1].map(|i| f64::from(p.from[i]) + k * f64::from(i32::from(p.to[i]) - i32::from(p.from[i])))
+    }
 }
 /// Milliseconds until `p` touches somebody who stays at `me`; None: it goes by, or has.
 pub fn touches(p: &Projectile, s: Straight, me: At, t: f64) -> Option<f64> {
     if p.speed == 0 || p.from == p.to {
         return None;
     }
-    let (first, v) = (reach(p.from, p.to, s.half, me)?.0, p.speed as f64);
-    let takes = match s.gains.filter(|g| g.0 != 0. && g.1 > 0.) {
-        Some((a, top)) => {
-            let until = ((top - v) / a).max(0.);
-            let there = v * until + a / 2. * until * until;
-            if first >= there {
-                until + (first - there) / top
-            } else {
-                ((v * v + 2. * a * first).max(0.).sqrt() - v) / a
-            }
-        }
-        None => first / v,
+    let (first, v) = (reach(p.from, p.to, s.half, me)?.0, s.speed);
+    let takes = match (s.turns(), s.gains) {
+        (Some((until, there, top)), _) if first >= there => until + (first - there) / top,
+        (Some(_), Some((a, _))) => ((v * v + 2. * a * first).max(0.).sqrt() - v) / a,
+        _ => first / v,
     };
     Some(takes * 1000. - (t - p.t as f64)).filter(|left| *left > 0.)
 }
@@ -126,8 +140,11 @@ pub fn loose<'a>(r: &'a Replay, list: Option<&Helpers>, me: u8, t: f64, straight
     let my = r.champions(t).into_iter().find(|c| c.player == me && !c.dead)?;
     let listed = |p: &Projectile| list.is_some_and(|h| at(h, t).any(|d| whose(r, d) == Some((p.by, p.slot))));
     r.shots(t)
-        .filter(|x| (x.shot.by < 5) != (me < 5) && !listed(x.shot) && in_sight(r, x.shot, x.at, my.at, t))
-        .filter_map(|x| Some((x.shot, touches(x.shot, straight(x.shot)?, my.at, t)?)))
+        .filter(|x| (x.shot.by < 5) != (me < 5) && !listed(x.shot))
+        .filter_map(|x| {
+            let s = straight(x.shot)?;
+            in_sight(r, x.shot, s.at(x.shot, t), my.at, t).then_some((x.shot, touches(x.shot, s, my.at, t)?))
+        })
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
@@ -195,19 +212,26 @@ mod tests {
     }
     #[test]
     fn when_it_touches() {
-        let left = |me: At, t: f64| touches(&HOOK, Straight { half: 70., gains: None }, me, t);
+        let left = |me: At, t: f64| touches(&HOOK, Straight { half: 70., speed: 1000., gains: None }, me, t);
         // 135 before their middle
         assert!((left([700., 0.], 1100.).unwrap() - 465.).abs() < 0.01);
         // slows from 1000 to 400 at 600 a second squared: 565 units take 0.722 s
-        let slow = touches(&HOOK, Straight { half: 70., gains: Some((-600., 400.)) }, [700., 0.], 1000.);
+        let slow = touches(&HOOK, Straight { half: 70., speed: 1000., gains: Some((-600., 400.)) }, [700., 0.], 1000.);
         assert!((slow.unwrap() - 721.9).abs() < 1., "{slow:?}");
         assert_eq!([left([700., 136.], 1100.), left([700., 0.], 1600.), left([1200., 0.], 1100.), left([-200., 0.], 1000.)], [None; 4]);
+    }
+    #[test]
+    fn where_it_is_by_its_own_speed() {
+        let at = |gains, t: f64| Straight { half: 70., speed: 1000., gains }.at(&HOOK, t)[0].round();
+        assert_eq!([900., 1000., 1500., 2500.].map(|t| at(None, t)), [0., 0., 500., 1000.]);
+        // slows down for a second, to 400
+        assert_eq!([1500., 2000., 2500.].map(|t| at(Some((-600., 400.)), t)), [425., 700., 900.]);
     }
     #[test]
     fn a_shot_that_is_not_in_the_list() {
         let h = Helpers { sound: vec!["a".into(), "hook".into()], ..Default::default() };
         assert!(sound(&h, "Hook") && !sound(&h, "Smoke"));
-        let half = |_: &Projectile| Some(Straight { half: 70., gains: None });
+        let half = |_: &Projectile| Some(Straight { half: 70., speed: 1000., gains: None });
         let left = |r: &Replay, me: u8, t: f64| loose(r, r.helpers().filter(|h| h.me == Some(me)), me, t, &half).map(|x| x.1.round());
         let r = game(vec![]);
         assert_eq!((left(&r, 2, 1100.), left(&r, 3, 1100.), left(&r, 7, 1100.)), (Some(465.), None, None));

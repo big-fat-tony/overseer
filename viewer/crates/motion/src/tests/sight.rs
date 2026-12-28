@@ -8,9 +8,15 @@ fn at(there: Point, view: Option<Team>, t: f64) -> Stage {
 }
 /// `missile`: how fast the shots are; None: blows by hand.
 fn game_at(there: Point, view: Option<Team>, t: f64, missile: Option<f32>) -> Stage {
+    seen_at(&played(there, 5), view, t, missile)
+}
+/// A red minion that can stand in the place of champion 5: gone from sight at 2.0 s, at `there` from 2.2 s on.
+const PREY: Who = 0x4000_0002;
+/// `whom` they shoot at and strike: champion 5 or `PREY`.
+fn played(there: Point, whom: Who) -> Replay {
     let stands = |p: Point| Champion { places: Places::new(&vec![p; N + 1]), look: Steps::new([(0, 900)]), ..Default::default() };
     let mut champions: Vec<Champion> = (0..6).map(|h| stands([0, h * 2500])).collect();
-    champions[0].attacks = vec![Attack { t: 2000, target: Some(5), fired: Some(2400), hit: Some(3400), stopped: None, slot: None, spell: None }];
+    champions[0].attacks = vec![Attack { t: 2000, target: Some(whom), fired: Some(2400), hit: Some(3400), stopped: None, slot: None, spell: None }];
     champions[0].dealt = vec![Dealt { t: 2600, to: 5, spell: Some("S".into()) }];
     champions[5].places = Places::new(&(0..=N).map(|i| if i < 22 { [800, 0] } else { there }).collect::<Vec<_>>());
     champions[5].seen = vec![(0, 2000)];
@@ -26,24 +32,37 @@ fn game_at(there: Point, view: Option<Team>, t: f64, missile: Option<f32>) -> St
         legs: vec![Leg { t: 100, speed: 0, path: vec![[0, 800]], dash: false }],
         hp: Steps::default(),
         hp_max: Steps::default(),
-        strikes: Marks::new([(3000, 5)]),
+        strikes: Marks::new([(3000, whom)]),
         starts: Marks::default(),
         slots: vec![],
         windups: vec![],
         walked: 0,
         seen: [vec![], vec![]],
     };
-    let segment = Segment { t0: 0, champions, units: vec![minion], casts: vec![north("S", 0, 2000, 250)], ..Default::default() };
+    let stands = |t, p| Leg { t, speed: 0, path: vec![p], dash: false };
+    let prey = Unit {
+        id: PREY,
+        team: Team::Red,
+        legs: vec![stands(100, [800, 0]), stands(2200, there)],
+        strikes: Marks::default(),
+        seen: [vec![(100, 2000)], vec![]],
+        ..minion.clone()
+    };
+    let units = if whom == PREY { vec![minion, prey] } else { vec![minion] };
+    let segment = Segment { t0: 0, champions, units, casts: vec![north("S", 0, 2000, 250)], ..Default::default() };
     let players = (0..6).map(|h| Player { champion: if h == 0 { "a" } else { "b" }.into(), ..Default::default() }).collect();
     let mut r = Replay::default();
     let tables = Tables { players: vec![PlayerTable::default(); 6], ..Default::default() };
     r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
+    r
+}
+fn seen_at(r: &Replay, view: Option<Team>, t: f64, missile: Option<f32>) -> Stage {
     let area = Area { kind: Kind::Around, radius: vec![300.], ..Default::default() };
     let shoots = Strike { spell: "a".into(), clip: "Attack1".into(), cast: 0.25, total: 1.25, missile };
     let one = |name: &str, spells| Timing { name: name.into(), attacks: vec![shoots.clone()], spells, ..Default::default() };
     let characters = vec![one("a", vec![of_s("s", area)]), one("b", vec![]), one("sru_orderminionranged", vec![])];
     let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-    stage(&r, t, &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] })
+    stage(r, t, &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] })
 }
 const NORTH: Point = [800, 3000];
 const WEST: Point = [-900, 0];
@@ -65,6 +84,33 @@ fn a_shot_flies_to_where_its_target_was_seen_last() {
         assert!(!v.is_empty() && v == bolts(WEST, BLUE, t), "at {t}");
         assert!(bolts(NORTH, None, t) != bolts(WEST, None, t));
     }
+}
+#[test]
+fn a_unit_faces_where_another_unit_was_seen_last() {
+    let turn = |there, view, t| who(&seen_at(&played(there, PREY), view, t, None), 0x4000_0001).turn;
+    for t in [2600., 2900., 3100.] {
+        assert_eq!(turn(NORTH, BLUE, t), turn(WEST, BLUE, t), "at {t}");
+    }
+    assert_ne!(turn(NORTH, None, 2950.), turn(WEST, None, 2950.));
+}
+#[test]
+fn a_shot_flies_to_where_a_unit_was_seen_last() {
+    let bolts = |there, view, t| seen_at(&played(there, PREY), view, t, Some(1000.)).shapes.into_iter().filter(|d| matches!(d.shape, Shape::Bolt { .. })).collect::<Vec<_>>();
+    for t in [2500., 2900., 3300.] {
+        let v = bolts(NORTH, BLUE, t);
+        assert!(!v.is_empty() && v == bolts(WEST, BLUE, t), "at {t}");
+        assert_ne!(bolts(NORTH, None, t), bolts(WEST, None, t));
+    }
+}
+#[test]
+fn when_a_blow_begins_tells_nothing_of_how_far_its_target_is() {
+    // only its hit is known: the shot is reckoned backwards from there
+    let known = Timing { attacks: vec![Strike { spell: "a".into(), clip: "Attack1".into(), cast: 0.25, total: 1.25, missile: Some(1000.) }], ..Default::default() };
+    let k = clips::Clips { t: Some(&known), ..Default::default() };
+    let blow = [ovr_player::Swing { start: None, fired: None, slot: None, target: 5, hit: Some(3000) }];
+    let start = |there, view| unit::swing((&played(there, 5), view), &k, &blow, 2950., |_| [0., 800.]).unwrap().start;
+    assert_eq!(start(NORTH, BLUE), start(WEST, BLUE));
+    assert_ne!(start(NORTH, None), start(WEST, None));
 }
 #[test]
 fn a_hit_out_of_sight_draws_nothing() {
@@ -95,4 +141,26 @@ fn what_he_put_down_is_not_told_to_those_who_do_not_see_it() {
     };
     let red = Some(Team::Red);
     assert_eq!([r(None, vec![]), r(Some(Team::Blue), vec![]), r(red, vec![(1000, 9000)]), r(red, vec![])], [true, true, true, false]);
+}
+/// A thing of nobody's or red's stands at `at` from 2.0 s on, when blue has lost sight of it: does the stage have it, and all that is in the stage.
+fn in_the_dark(kind: UnitKind, team: Team, at: Point, view: Option<Team>, seen: Ms) -> (bool, String) {
+    let to = Leg { t: 2000, speed: 0, path: vec![at], dash: false };
+    let thing = Unit { kind, team, owner: None, name: (team == Team::Neutral).then(|| "Gromp".into()), seen: [vec![(0, seen)], vec![]], ..super::borne::thing("", 1000, None, vec![to]) };
+    let champions = (0..6).map(|h| Champion { places: Places::new(&vec![[0, h * 2500]; N + 1]), ..Default::default() }).collect();
+    let players = (0..6).map(|_| Player { champion: "a".into(), ..Default::default() }).collect();
+    let tables = Tables { players: vec![PlayerTable::default(); 6], ..Default::default() };
+    let mut r = Replay::default();
+    r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[Segment { t0: 0, champions, units: vec![thing], ..Default::default() }])).unwrap();
+    let characters = vec![Timing { name: "a".into(), ..Default::default() }];
+    let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
+    let s = stage(&r, 2600., &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] });
+    (s.actors.iter().any(|a| a.id == 0x4000_0001), format!("{:?} {:?}", s.actors, s.shapes))
+}
+#[test]
+fn a_ward_a_minion_or_a_monster_in_the_dark_is_told_to_nobody() {
+    for (kind, team) in [(UnitKind::WardStealth, Team::Red), (UnitKind::Caster, Team::Red), (UnitKind::SmallMonster, Team::Neutral)] {
+        let at = |place, view, seen| in_the_dark(kind, team, place, view, seen);
+        assert_eq!(at(NORTH, BLUE, 1500).1, at(WEST, BLUE, 1500).1, "{kind:?}: where it went");
+        assert!(at(NORTH, BLUE, 9000).0 && at(NORTH, BLUE, 9000).1 != at(WEST, BLUE, 9000).1, "{kind:?}: in sight it is there");
+    }
 }

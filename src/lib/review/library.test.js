@@ -41,11 +41,25 @@ describe("rows", () => {
         expect(ids({ champion: "kha, JIN" })).toHaveLength(4)
         expect(ids({ champion: "ashe, teemo" })).toEqual([])
     })
-    it("is quick with 400 games", () => {
+    it("looks at each of 400 games once, not at all of them for each", () => {
         const many = Array.from({ length: 400 }, (_, i) => game(i + 1, "other", i % 2 ? "Gold" : "Iron"))
-        const began = performance.now()
-        const list = rows(many, many.map((g) => head(g.gameId)))
-        for (const champion of ["a", "as", "ash", "ashe"]) expect(pick(list, { champion }).length).toBeGreaterThan(0)
-        expect(performance.now() - began).toBeLessThan(200)
+        // (counted, not timed: a busy computer is no fault of the list)
+        let ids = 0
+        let teams = 0
+        const heads = many.map((g) => ({
+            ...head(g.gameId),
+            get gameId() {
+                ids++
+                return g.gameId
+            },
+            get champions() {
+                teams++
+                return TEN
+            },
+        }))
+        const list = rows(many, heads)
+        expect([ids, teams]).toEqual([400, 400])
+        for (const champion of ["a", "as", "ash", "ashe"]) expect(pick(list, { champion })).toHaveLength(400)
+        expect(teams).toBe(5 * 400)
     })
 })

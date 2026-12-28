@@ -78,6 +78,10 @@ ovr-format = { path = "../viewer/crates/format" }
 xxhash-rust = { version = "0.8", features = ["xxh3", "xxh64"] }
 regex = "1"
 
+[dev-dependencies]
+# a clock that tests can stop, so that none of them waits
+tokio = { version = "1.48", features = ["test-util"] }
+
 [target.'cfg(windows)'.dependencies]
 libobs-recorder = { git = "https://github.com/big-fat-tony/libobs-recorder.git", rev = "fc85edafa0d428b84d3a313d44517899ca0fff2e" }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }

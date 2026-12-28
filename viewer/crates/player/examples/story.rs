@@ -1,8 +1,20 @@
 //! Everything a reader is told, in the order of the clock, for whoever is followed: what to do now, notes, words and rings on the ground, skill shots, last hits,
 //! fights, what happened. To read a whole game, or to count over many.
 //! cargo run --release -p ovr-player --example story -- GAME.ovr [-f 0-9] ... ; one line each: game, whom it is for, seconds, until, what, words
+//! `one` looks at one game and `Sum` adds them up: ovr-checks (private) asks all its checks of a game that is loaded once.
 use ovr_player::{fight, format::*, Replay};
 
+/// The lines of all games.
+#[derive(Default)]
+pub struct Sum(String);
+impl Sum {
+    pub fn add(&mut self, o: Sum) {
+        self.0 += &o.0;
+    }
+    pub fn tell(&self) -> (String, bool) {
+        (self.0.clone(), true)
+    }
+}
 fn main() {
     let (mut files, mut follow) = (vec![], None);
     let mut args = std::env::args().skip(1);
@@ -18,12 +30,13 @@ fn main() {
             eprintln!("{file}: {e}");
             continue;
         }
-        tell(&r, follow);
+        print!("{}", one(&r, follow).0);
     }
 }
-fn tell(r: &Replay, follow: Option<u8>) {
-    let Some(m) = r.meta() else { return };
-    let Some(me) = follow.or(m.pov) else { return };
+pub fn one(r: &Replay, follow: Option<u8>) -> Sum {
+    let mut text = String::new();
+    let Some(m) = r.meta() else { return Sum(text) };
+    let Some(me) = follow.or(m.pov) else { return Sum(text) };
     let name = |p: u8| m.players.get(p as usize).map_or("?".into(), |p| p.name.clone());
     let mut out: Vec<(Ms, Ms, &str, String)> = vec![];
     let one = |s: &str| s.replace(['\n', '\t'], " / ");
@@ -80,6 +93,7 @@ fn tell(r: &Replay, follow: Option<u8>) {
     }
     out.sort_by_key(|x| x.0);
     for (t, t1, kind, words) in out {
-        println!("{}\t{me}\t{:.1}\t{:.1}\t{kind}\t{words}", m.game, f64::from(t) / 1000., f64::from(t1) / 1000.);
+        text += &format!("{}\t{me}\t{:.1}\t{:.1}\t{kind}\t{words}\n", m.game, f64::from(t) / 1000., f64::from(t1) / 1000.);
     }
+    Sum(text)
 }

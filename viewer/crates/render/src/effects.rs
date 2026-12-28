@@ -1,0 +1,244 @@
+//! Draws the effects of a [`Stage`]: all sprites in one buffer and two draws, what lies on the ground before the plain shapes and what flies after
+//! everybody. Their pictures are layers of one texture; one that is needed takes the place of the one that was not for longest.
+use crate::eye::View;
+use crate::sprites::{self, Corner, Heap};
+use crate::{fill, pictures, pipes, Stats};
+use ovr_scene::effects::{Effects, Sheets, SIDE};
+use ovr_scene::stage::Stage;
+use ovr_scene::{Ground, Pixels, Texture};
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+const LAYERS: usize = 256;
+/// Pictures that go up in one frame at most.
+const UP: usize = 24;
+/// Farther away than this from what is seen nothing of an effect is.
+const REACH: f32 = 700.;
+
+pub struct Sparks {
+    pipe: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    group: Option<wgpu::BindGroup>,
+    texture: Option<wgpu::Texture>,
+    corners: wgpu::Buffer,
+    /// Where the corners of what flies begin, in bytes.
+    above: u64,
+    order: wgpu::Buffer,
+    files: HashMap<String, Effects>,
+    pictures: HashMap<u64, Texture>,
+    /// Which picture is in each layer, and when it was last needed.
+    layers: Vec<(u64, u64)>,
+    at: HashMap<u64, usize>,
+    frame: u64,
+    /// Of `order`: what lies, what flies.
+    ranges: [Range<u32>; 2],
+    /// Pictures that did not go up with this frame and have to with the next.
+    pub waiting: usize,
+}
+impl Sparks {
+    pub fn new(device: &wgpu::Device, frame: &wgpu::BindGroupLayout, format: wgpu::TextureFormat, samples: u32) -> Sparks {
+        let shader = device.create_shader_module(wgpu::include_wgsl!("effects.wgsl"));
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
+        let picture = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        };
+        let entries = [entry(0, picture), entry(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering))];
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("effects"), entries: &entries });
+        let whole = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(frame), Some(&layout)],
+            immediate_size: 0,
+        });
+        let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x2, 3 => Unorm8x4, 4 => Uint8x4, 5 => Unorm8x4];
+        let buffers =
+            [Some(wgpu::VertexBufferLayout { array_stride: size_of::<Corner>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes })];
+        let blend = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("effects"),
+            layout: Some(&whole),
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("effect_v"), compilation_options: Default::default(), buffers: &buffers },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: pipes::DEPTH,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("effect_f"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let corners = crate::buffer(device, size_of::<Corner>() * 1024, wgpu::BufferUsages::VERTEX);
+        let order = crate::buffer(device, 4096, wgpu::BufferUsages::INDEX);
+        Sparks {
+            pipe,
+            layout,
+            group: None,
+            texture: None,
+            corners,
+            order,
+            above: 0,
+            files: HashMap::new(),
+            pictures: HashMap::new(),
+            layers: vec![],
+            at: HashMap::new(),
+            frame: 0,
+            ranges: [0..0, 0..0],
+            waiting: 0,
+        }
+    }
+    pub fn add(&mut self, name: &str, e: Effects) {
+        self.files.insert(name.into(), e);
+    }
+    pub fn add_sheets(&mut self, s: Sheets) {
+        self.pictures.extend(s.all.into_iter().map(|s| (s.id, s.picture)));
+    }
+    /// Leaves out all other files, and the pictures that only those need.
+    pub fn keep(&mut self, keep: impl Fn(&str) -> bool) {
+        self.files.retain(|n, _| keep(n));
+        let needed: HashSet<u64> = self.files.values().flat_map(|f| &f.pictures).copied().collect();
+        self.pictures.retain(|id, _| needed.contains(id));
+    }
+    pub fn file(&self, name: &str) -> Option<&Effects> {
+        self.files.get(name)
+    }
+    /// Room for the pictures; only made when there is something to put into it.
+    fn room(&mut self, device: &wgpu::Device) {
+        let blocks = device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        let t = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("effects"),
+            size: wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: LAYERS as u32 },
+            mip_level_count: levels(blocks),
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: if blocks { wgpu::TextureFormat::Bc3RgbaUnorm } else { wgpu::TextureFormat::Rgba8Unorm },
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let repeat = wgpu::AddressMode::Repeat;
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: repeat,
+            address_mode_v: repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let view = t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let entries = [
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+        ];
+        self.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.layout, entries: &entries }));
+        self.texture = Some(t);
+        self.layers = vec![(0, 0); LAYERS];
+    }
+    /// Bytes on the graphics card.
+    pub fn memory(&self) -> usize {
+        let each = self.texture.as_ref().map_or(0, |t| if t.format() == wgpu::TextureFormat::Rgba8Unorm { 4 } else { 1 });
+        LAYERS * (SIDE * SIDE) as usize * each * 4 / 3
+    }
+    /// Works out all sprites and puts them up.
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, stage: &Stage, view: &View, ground: &Ground) {
+        self.ranges = [0..0, 0..0];
+        self.waiting = 0;
+        self.frame += 1;
+        if stage.effects.is_empty() {
+            return;
+        }
+        if self.texture.is_none() {
+            self.room(device);
+        }
+        let Some(texture) = &self.texture else { return };
+        let (layers, at, now, waiting, pictures) = (&mut self.layers, &mut self.at, self.frame, &mut self.waiting, &self.pictures);
+        let mut left = UP;
+        let mut out = <[Heap; 2]>::default();
+        // (there is an end to how many there can be: the own ones first)
+        let own = stage.effects.iter().filter(|p| p.strength >= 1.);
+        for p in own.chain(stage.effects.iter().filter(|p| p.strength < 1.)) {
+            let Some(f) = self.files.get(&p.file) else { continue };
+            if !view.sees(p.at.into(), REACH) && !view.sees(p.from.into(), REACH) {
+                continue;
+            }
+            let mut layer = |n: u16| {
+                let id = *f.pictures.get(n as usize)?;
+                if let Some(&i) = at.get(&id) {
+                    layers[i].1 = now;
+                    return Some(i as u8);
+                }
+                let picture = pictures.get(&id)?;
+                if left == 0 {
+                    *waiting += 1;
+                    return None;
+                }
+                let i = (0..LAYERS).min_by_key(|i| layers[*i].1).filter(|i| layers[*i].1 < now)?;
+                left -= 1;
+                at.remove(&layers[i].0);
+                at.insert(id, i);
+                layers[i] = (id, now);
+                up(queue, texture, i as u32, picture);
+                Some(i as u8)
+            };
+            sprites::add(p, f, &mut layer, view, ground, &mut out);
+        }
+        let [mut all, above] = out;
+        let low = all.order.len() as u32;
+        self.above = (all.corners.len() * size_of::<Corner>()) as u64;
+        all.corners.extend_from_slice(&above.corners);
+        all.order.extend_from_slice(&above.order);
+        self.ranges = [0..low, low..all.order.len() as u32];
+        fill(device, queue, &mut self.corners, &all.corners);
+        fill(device, queue, &mut self.order, &all.order);
+    }
+    pub fn draw(&self, pass: &mut wgpu::RenderPass, flies: bool, stats: &mut Stats) {
+        let r = self.ranges[usize::from(flies)].clone();
+        let Some(group) = self.group.as_ref().filter(|_| !r.is_empty()) else { return };
+        pass.set_pipeline(&self.pipe);
+        pass.set_bind_group(1, group, &[]);
+        pass.set_vertex_buffer(0, self.corners.slice(if flies { self.above } else { 0 }..));
+        stats.draws += 1;
+        stats.triangles += r.len() as u64 / 3;
+        pass.set_index_buffer(self.order.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(r, 0, 0..1);
+    }
+}
+/// Down to 4 pixels where the pictures are in blocks.
+fn levels(blocks: bool) -> u32 {
+    SIDE.ilog2() + 1 - if blocks { 2 } else { 0 }
+}
+fn up(queue: &wgpu::Queue, to: &wgpu::Texture, layer: u32, t: &Texture) {
+    let blocks = to.format() != wgpu::TextureFormat::Rgba8Unorm;
+    let own;
+    let t = if blocks {
+        t
+    } else {
+        own = pictures::plain(t);
+        &own
+    };
+    if t.width != SIDE || t.height != SIDE || blocks != (t.pixels == Pixels::Bc3) {
+        return;
+    }
+    let mut from = 0;
+    for i in 0..to.mip_level_count().min(t.levels) {
+        let side = SIDE >> i;
+        let (row, rows) = if blocks { (side.div_ceil(4) * 16, side.div_ceil(4)) } else { (side * 4, side) };
+        let Some(data) = t.data.get(from..from + (row * rows) as usize) else { return };
+        from += data.len();
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: to, mip_level: i, origin: wgpu::Origin3d { x: 0, y: 0, z: layer }, aspect: wgpu::TextureAspect::All },
+            data,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+            wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+        );
+    }
+}

@@ -18,7 +18,7 @@ use crate::application::features::youtube::service::YouTubeService;
 use crate::application::hud_commands::*;
 use crate::application::league_lifetime_manager::LeagueLifetimeManager;
 use crate::application::live_overlay_commands::{
-    live_overlay_send, live_overlay_start, live_overlay_stop, LiveOverlay,
+    live_overlay_ready, live_overlay_send, live_overlay_start, live_overlay_stop, LiveOverlay,
 };
 use crate::application::lobby_reveal_commands::*;
 use crate::application::log_commands::*;
@@ -166,6 +166,7 @@ fn setup_services(
             settings: store.clone(),
             folder: app.path().app_data_dir()?.join("replays"),
         }),
+        &crate::application::features::recorder::replay::REQUESTS,
     );
     app.manage(replays.clone());
     league_pub.subscribe(Arc::new(ReplaySubscriber(replays.clone())));
@@ -357,6 +358,7 @@ pub fn run() {
             youtube_edit_locally,
             youtube_video_source,
             review_overlay,
+            live_overlay_ready,
             live_overlay_start,
             live_overlay_send,
             live_overlay_stop,

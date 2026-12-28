@@ -486,4 +486,40 @@ mod tests {
         assert_eq!(at(Up::Back(12_300)), ("R 3".into(), false));
         assert_eq!(at(Up::NoMana), ("R mana".into(), false));
     }
+    /// What the headline says of who is faster: 1 you, -1 they, 0 as good as even; None: it does not say.
+    fn told(title: &str) -> Option<i32> {
+        [("slightly winning", 1), ("slightly losing", -1), ("winning", 1), ("losing", -1), ("even", 0)].iter().find(|x| title.ends_with(x.0)).map(|x| x.1)
+    }
+    #[test]
+    fn a_headline_never_contradicts_the_times_under_it() {
+        // (tenths of a second; whoever kills nobody has no time)
+        let seconds = |line: &str| line.split_whitespace().filter_map(|w| w.parse::<f64>().ok()).next_back().unwrap_or(120.);
+        let times_of = [1, 20, 25, 34, 42, 60, 72, 110, 300, 1199, 1200];
+        for says in [Says::Winning, Says::Ahead, Says::Even, Says::Behind, Says::Losing] {
+            let mut said = 0;
+            for (kill, die) in times_of.iter().flat_map(|k| times_of.map(|d| (*k, d))) {
+                let f = Fight { says, kill, die, falls: [None, None], ..one(0, 1) };
+                let (word, [a, b]) = (title(&f), times(&f, Some(3), &|p| format!("P{p}")));
+                let Some(who) = told(word) else {
+                    assert_eq!((word, a.as_str(), b.as_str()), ("Changing", "Too early to say who wins", ""));
+                    continue;
+                };
+                said += 1;
+                let (a, b) = (seconds(&a), seconds(&b));
+                assert!(match who { 0 => a.max(b) / a.min(b) < 1.71, 1 => a < b, _ => b < a }, "{word}: {a} s and {b} s");
+            }
+            assert!(said > 9, "{says:?} says nothing at all");
+        }
+    }
+    #[test]
+    fn a_headline_changes_with_what_it_says_and_not_a_moment_too_late() {
+        // the word turns at 2 s: the last answer stays 1.5 s while it cannot be told, and not at all once it can
+        let turns = |die| Fight { says: Says::Losing, kill: 300, die, ..one(2000, 9000) };
+        let at = |die, t| {
+            let r = game(Some(Fights { me: Some(3), why_not: String::new(), list: vec![one(1000, 2000), turns(die)] }));
+            title(r.steady_fight(Some(3), t).unwrap().unwrap())
+        };
+        assert_eq!([1999, 2000].map(|t| at(42, t)), ["If you go in: slightly winning", "If you go in: losing"]);
+        assert_eq!([2000, 3499, 3500].map(|t| at(400, t)), ["If you go in: slightly winning", "If you go in: slightly winning", "Changing"]);
+    }
 }

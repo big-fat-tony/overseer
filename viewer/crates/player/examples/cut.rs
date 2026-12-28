@@ -1,10 +1,13 @@
 //! Does what the page says know anything from later? A game is cut off at a moment, as if it ended there, and what is said of that moment has to be
 //! what the whole game says. cargo run --release -p ovr-player --example cut -- GAME.ovr ...
-use ovr_player::format::*;
 use ovr_player::aim::{Path, Screen};
+use ovr_player::format::*;
 use ovr_player::more::Throw;
+use ovr_player::wave::Lanes;
 use ovr_player::Replay;
+use rayon::prelude::*;
 use std::collections::BTreeMap;
+use std::mem::take;
 
 const MOMENTS: u32 = 40;
 
@@ -97,44 +100,43 @@ fn ranks(r: &mut Ranks, all: &[Section], t: Ms) {
     }
 }
 /// None: all of it is later. What can be counted down to stays: who is dead comes back, a spell or a camp too.
-fn cut(s: &Section, t: Ms) -> Option<Vec<u8>> {
-    let mut f = vec![];
-    match s.clone() {
+fn cut(s: &Section, t: Ms) -> Option<Section> {
+    Some(match s.clone() {
         Section::Helpers(mut h) => {
             h.reach.iter_mut().for_each(|x| steps(x, t));
             h.spans.retain(|s| s.t <= t);
             h.spans.iter_mut().filter(|s| s.t1 > t).for_each(|s| (s.t1, s.mark) = (t + SEGMENT_MS, Mark::None));
-            f = with_helpers(f, &h);
+            Section::Helpers(h)
         }
         Section::Fights(mut x) => {
             x.list.retain(|c| c.t <= t);
             x.list.iter_mut().filter(|c| c.t1 > t).for_each(|c| c.t1 = t + SEGMENT_MS);
-            f = with_fights(f, &x);
+            Section::Fights(x)
         }
         Section::Bounces(mut b) => {
             b.shots.retain(|s| s.t <= t);
             b.shots.iter_mut().filter(|s| s.then.as_ref().is_some_and(|x| x.hit > t)).for_each(|s| (s.then, s.damage) = (None, None));
             b.missed.retain(|m| m.2 <= t);
             spans(&mut b.apart, t, |x| (x.1, &mut x.2));
-            f = with_bounces(f, &b);
+            Section::Bounces(b)
         }
         Section::Ranges(mut r) => {
             r.from.iter_mut().chain(&mut r.body).for_each(|x| steps(x, t));
             r.marked.retain(|m| m.t <= t);
-            f = with_ranges(f, &r);
+            Section::Ranges(r)
         }
         // (two numbers of the game's files)
-        Section::Soldiers(x) => f = with_soldiers(f, &x),
+        Section::Soldiers(x) => Section::Soldiers(x),
         Section::Rest(mut x) => {
             x.cards.retain(|c| c.1.t <= t);
             x.cards.iter_mut().filter(|c| c.1.t1 > t).for_each(|c| c.1.t1 = t + SEGMENT_MS);
             x.strips.retain(|s| s.1.t <= t);
             x.strips.iter_mut().filter(|s| s.1.t1 > t).for_each(|s| (s.1.t1, s.1.mark) = (t + SEGMENT_MS, Mark::None));
-            f = with_rest(f, &x);
+            Section::Rest(x)
         }
         Section::Spoken(mut x) => {
             x.of.iter_mut().for_each(|n| words(&mut n.coach, t));
-            f = with_spoken(f, &x);
+            Section::Spoken(x)
         }
         Section::Aims(mut x) => {
             for a in &mut x.of {
@@ -142,7 +144,7 @@ fn cut(s: &Section, t: Ms) -> Option<Vec<u8>> {
                 a.show.retain(|s| s.0 <= t);
                 a.away.retain(|s| s.0 <= t);
             }
-            f = with_aims(f, &x);
+            Section::Aims(x)
         }
         Section::Told(mut x) => {
             for o in &mut x.free {
@@ -150,15 +152,15 @@ fn cut(s: &Section, t: Ms) -> Option<Vec<u8>> {
                 o.went.retain(|w| w.t <= t);
             }
             x.ultimates.retain(|u| u.t <= t);
-            f = with_told(f, &x);
+            Section::Told(x)
         }
         _ => return None,
-    }
-    Some(f)
+    })
 }
-pub fn until(all: &[Section], t: Ms) -> Vec<u8> {
-    let (mut meta, mut tables, mut shown, mut coach, mut parts, mut more) = (Meta::default(), Tables::default(), None, None, vec![], vec![]);
-    for s in all {
+/// What there is of a game that ends at `t`, but for the segments.
+fn left(all: &[Section], t: Ms) -> [Vec<Section>; 2] {
+    let (mut meta, mut tables, mut shown, mut coach, mut more) = (Meta::default(), Tables::default(), None, None, vec![]);
+    for s in all.iter().filter(|s| !matches!(s, Section::Segment(_))) {
         match s.clone() {
             // (of the last second nothing is said of the wave)
             Section::Meta(m) => meta = Meta { end: t + 1000, winner: None, ..m },
@@ -195,24 +197,63 @@ pub fn until(all: &[Section], t: Ms) -> Vec<u8> {
                 words(&mut x, t);
                 coach = Some(x);
             }
-            Section::Segment(mut x) if x.t0 <= t => {
-                segment(&mut x, t);
-                parts.push(x);
-            }
             Section::Ranks(mut x) => {
                 ranks(&mut x, all, t);
-                more.push(with_ranks(vec![], &x));
+                more.push(Section::Ranks(x));
             }
             Section::Purses(mut x) => {
                 x.of.iter_mut().for_each(|p| steps(p, t));
-                more.push(with_purses(vec![], &x));
+                more.push(Section::Purses(x));
             }
             s => more.extend(cut(&s, t)),
         }
     }
-    let mut f = write(&meta, &tables, coach.as_ref(), shown.as_ref(), &parts);
-    more.into_iter().for_each(|m| f.extend(m));
-    f
+    let first = [Some(Section::Meta(meta)), Some(Section::Tables(tables)), coach.map(Section::Coach), shown.map(Section::Shown)];
+    [first.into_iter().flatten().collect(), more]
+}
+/// The file of a game that ends at `t`.
+pub fn until(all: &[Section], t: Ms) -> Vec<u8> {
+    let [first, more] = left(all, t);
+    let parts = segments(all).filter(|x| x.t0 <= t).map(|x| {
+        let mut x = x.clone();
+        segment(&mut x, t);
+        Section::Segment(x)
+    });
+    first.into_iter().chain(parts).chain(more).fold(vec![], |f, s| with(f, &s))
+}
+/// That game opened, without writing it and reading it again.
+#[allow(dead_code)] // (this file is also a module of others)
+pub fn game(all: &[Section], t: Ms) -> Replay {
+    ends(&Replay::default(), all, &vec![Ms::MAX; segments(all).count()], t)
+}
+fn segments(all: &[Section]) -> impl Iterator<Item = &Segment> {
+    all.iter().filter_map(|s| if let Section::Segment(s) = s { Some(s) } else { None })
+}
+/// From which of these times on (in order) cutting a segment there leaves it as it is.
+fn settled(s: &Segment, times: &[Ms]) -> Ms {
+    let same = |t: &Ms| {
+        let mut x = s.clone();
+        segment(&mut x, *t);
+        x == *s
+    };
+    // (what lies before a time lies before every later one)
+    times.get(times.partition_point(|t| *t < s.t0 || !same(t))).copied().unwrap_or(Ms::MAX)
+}
+/// The game that ends at `t`, as `until` has it, without a file in between. `settled`: of every segment.
+fn ends(r: &Replay, all: &[Section], settled: &[Ms], t: Ms) -> Replay {
+    let (mut then, [first, more]) = (Replay::default(), left(all, t));
+    first.into_iter().for_each(|s| then.take(s));
+    for (x, from) in segments(all).zip(settled).filter(|x| x.0.t0 <= t) {
+        if t >= *from {
+            then.share(r, x.t0);
+        } else {
+            let mut x = x.clone();
+            segment(&mut x, t);
+            then.take(Section::Segment(x));
+        }
+    }
+    more.into_iter().for_each(|s| then.take(s));
+    then
 }
 /// What to do now, the note and the drawings.
 fn coach(r: &Replay, me: u8, t: Ms) -> [String; 3] {
@@ -223,7 +264,7 @@ fn coach(r: &Replay, me: u8, t: Ms) -> [String; 3] {
         format!("{:?}", r.draws(you, t).map(|d| Draw { t1: 0, ..d.clone() }).collect::<Vec<_>>()),
     ]
 }
-fn said(r: &mut Replay, views: &[Option<Path>], me: u8, t: Ms) -> Vec<(&'static str, String)> {
+fn said(r: &mut Replay, views: &[Option<Path>], wave: String, me: u8, t: Ms) -> Vec<(&'static str, String)> {
     let at = f64::from(t);
     let ranks: Vec<String> = (0..RANKS.len() as u8)
         .map(|rank| {
@@ -243,7 +284,7 @@ fn said(r: &mut Replay, views: &[Option<Path>], me: u8, t: Ms) -> Vec<(&'static 
         ("draws", draws),
         ("ranks", ranks.join(" / ")),
         ("bounce", format!("{:?}", r.bounce(me, at))),
-        ("wave", format!("{:?}", r.wave(me, at))),
+        ("wave", wave),
         ("hook", format!("{:?}", r.hooks(me, at, &|_| (0..3).map(|slot| Throw { slot, range: 1100., half: 70., walls: false }).collect(), &|_, _| false))),
         ("strip", format!("{:?}", r.stretches_until(me, t))),
         ("lane", format!("{:?}", r.lane(me, t))),
@@ -255,6 +296,13 @@ fn said(r: &mut Replay, views: &[Option<Path>], me: u8, t: Ms) -> Vec<(&'static 
         ("duel", format!("{:?}", r.duel(&all, me, t))),
         ("fight", format!("{:?}", r.fight_card(Some(me), t).ok().flatten().map(|f| Fight { t1: 0, ..f }))),
         ("camera", format!("{:?}", views[usize::from(me)].as_ref().map(|v| v.at(at).map(|x| x.round())))),
+        (
+            "camera, a team's eyes",
+            format!(
+                "{:?}",
+                views.iter().skip(usize::from(me) + PLAYERS).step_by(PLAYERS).map(|v| Some(v.as_ref()?.at(at).map(|x| x.round()))).collect::<Vec<_>>()
+            ),
+        ),
         ("ultimate", format!("{:?}", r.ultimate(me, t))),
     ]
 }
@@ -282,70 +330,165 @@ fn apart(a: &str, b: &str) -> Option<[f64; 2]> {
     }
     Some(most)
 }
-/// Between two samples of the places a champion is drawn half way to the next one: up to 0.1 s ahead, on purpose. With `--between` such moments are
+/// Differ, looked at, with something to say, differ in more than numbers; brightness and places at most.
+type Count = ([usize; 4], [f64; 2]);
+/// What came of one game, or of some.
+#[derive(Default)]
+pub struct Sum {
+    /// By (on a sample, what).
+    count: BTreeMap<(bool, &'static str), Count>,
+    /// The first ones that differ: which one of its kind it is, and of those in more than numbers.
+    first: Vec<First>,
+}
+struct First {
+    of: (bool, &'static str),
+    nth: usize,
+    /// None: only in numbers.
+    kind: Option<usize>,
+    text: String,
+}
+impl First {
+    fn told(&self) -> bool {
+        self.nth <= 3 && self.of.0 || self.kind.is_some_and(|k| k <= 3)
+    }
+}
+impl Sum {
+    fn put(&mut self, on: bool, held: Held, at: impl Fn() -> String) {
+        let of = (on, held.what);
+        let (c, most) = self.count.entry(of).or_default();
+        c[1] += 1;
+        c[2] += usize::from(held.some);
+        let Some((a, b)) = held.off else { return };
+        c[0] += 1;
+        let far = apart(&a, &b);
+        c[3] += usize::from(far.is_none());
+        *most = far.map_or(*most, |f| [most[0].max(f[0]), most[1].max(f[1])]);
+        let mut new = First { of, nth: c[0], kind: far.is_none().then_some(c[3]), text: String::new() };
+        if new.told() {
+            new.text = format!("{}, {}\n  whole: {a:.600}\n  then:  {b:.600}\n", held.what, at());
+            self.first.push(new);
+        }
+    }
+    /// `o` comes after this one.
+    pub fn add(&mut self, o: Sum) {
+        for mut x in o.first {
+            let before = self.count.get(&x.of).map_or([0; 4], |c| c.0);
+            (x.nth, x.kind) = (x.nth + before[0], x.kind.map(|k| k + before[3]));
+            if x.told() {
+                self.first.push(x);
+            }
+        }
+        for (of, (n, far)) in o.count {
+            let (c, most) = self.count.entry(of).or_default();
+            (0..4).for_each(|i| c[i] += n[i]);
+            (0..2).for_each(|i| most[i] = most[i].max(far[i]));
+        }
+    }
+    /// The words, and whether nothing differs.
+    pub fn tell(&self) -> (String, bool) {
+        let mut s: String = self.first.iter().map(|x| x.text.as_str()).collect();
+        for ((on, what), ([off, n, some, kind], [bright, place])) in &self.count {
+            let when = if *on { "on a sample" } else { "between two" };
+            s += &format!(
+                "{when}: {what}: {off} of {n} moments differ, {some} with something to say; {kind} in more than numbers, else brightness by up to {bright:.3}, places by up to {place:.1}\n"
+            );
+        }
+        (s, self.count.values().all(|c| c.0[0] == 0))
+    }
+}
+/// What was asked, whether the first answer says something, and both where they differ.
+struct Held {
+    what: &'static str,
+    some: bool,
+    off: Option<(String, String)>,
+}
+/// One game: `file` is what `r` was read from.
+pub fn one(name: &str, file: &[u8], r: &Replay) -> Sum {
+    look(name, file, r, false)
+}
+/// Between two samples of the places a champion is drawn half way to the next one: up to 0.1 s ahead, on purpose. With `between` such moments are
 /// looked at too, and counted by themselves.
+fn look(name: &str, file: &[u8], r: &Replay, between: bool) -> Sum {
+    let (mut reader, mut all) = (Reader::default(), vec![]);
+    reader.push(file);
+    while let Ok(Some(s)) = reader.next() {
+        all.push(s);
+    }
+    let views = |r: &Replay| {
+        let eyes = [None, Some(Team::Blue), Some(Team::Red)].into_iter();
+        eyes.flat_map(|eyes| (0..PLAYERS as u8).map(move |p| Path::of(r, p, eyes, &Screen::default()))).collect::<Vec<_>>()
+    };
+    let ways = views(r);
+    // (not on a whole second or the border of two segments)
+    // (a remake can be over before 90 s)
+    let end = r.end().min(900_000);
+    let from = 90_000.min(end / 2);
+    let even = (0..MOMENTS).map(|i| (from + (end - from) / MOMENTS * i) / PLACE_MS * PLACE_MS + 300);
+    // a bounce is seldom on offer: look for some
+    let hers: Vec<u8> = r.bounces().iter().flat_map(|b| &b.of).map(|o| o.0).collect();
+    let offered = (900..9000).map(|i| i * PLACE_MS).filter(|t| hers.iter().any(|h| r.bounce(*h, f64::from(*t)).is_some()));
+    // and a free hit lasts for less than half a second
+    let free: Vec<(Ms, Ms)> = r.said().iter().flat_map(|t| &t.free).flat_map(|o| &o.open).map(|o| (o.t, (o.t + o.t1) / 2)).collect();
+    let free = free.iter().step_by((free.len() / MOMENTS as usize).max(1)).map(|(from, t)| {
+        if between {
+            *t
+        } else {
+            (t / PLACE_MS * PLACE_MS).max(from.next_multiple_of(PLACE_MS))
+        }
+    });
+    let times: Vec<Ms> = even.chain(offered.step_by(7).take(MOMENTS as usize)).chain(free).collect();
+    let lanes = Lanes::of(r);
+    let mut order = times.clone();
+    order.sort_unstable();
+    let settled: Vec<Ms> = segments(&all).collect::<Vec<_>>().into_par_iter().map(|s| settled(s, &order)).collect();
+    // (each piece asks a game of its own, as asking for one rank sets it)
+    let answers = times.par_chunks(8).flat_map_iter(|times| {
+        let mut whole = Replay::default();
+        for s in &all {
+            match s {
+                Section::Segment(s) => whole.share(r, s.t0),
+                s => whole.take(s.clone()),
+            }
+        }
+        let one = |t: &Ms| {
+            let mut then = ends(r, &all, &settled, *t);
+            let then_ways = views(&then);
+            let waves = |l: &Lanes| (0..PLAYERS as u8).map(|me| format!("{:?}", l.wave(me, f64::from(*t)))).collect::<Vec<_>>();
+            let (mut wave, mut then_wave) = (waves(&lanes), waves(&Lanes::of(&then)));
+            let mut of = |me: u8| {
+                let (a, b) = (
+                    said(&mut whole, &ways, take(&mut wave[usize::from(me)]), me, *t),
+                    said(&mut then, &then_ways, take(&mut then_wave[usize::from(me)]), me, *t),
+                );
+                let held = |((what, a), (_, b)): ((&'static str, String), (_, String))| Held {
+                    what,
+                    some: !["None", "[]"].contains(&a.as_str()),
+                    off: (a != b).then_some((a, b)),
+                };
+                a.into_iter().zip(b).map(held).collect::<Vec<_>>()
+            };
+            (*t, (0..PLAYERS as u8).map(&mut of).collect::<Vec<_>>())
+        };
+        times.iter().map(one).collect::<Vec<_>>()
+    });
+    let mut sum = Sum::default();
+    for (t, players) in answers.collect::<Vec<_>>() {
+        for (me, held) in players.into_iter().enumerate() {
+            held.into_iter().for_each(|h| sum.put(t % PLACE_MS == 0, h, || format!("player {me} at {t} in {name}")));
+        }
+    }
+    sum
+}
+#[allow(dead_code)] // (this file is also a module of others)
 fn main() {
     let between = std::env::args().any(|a| a == "--between");
-    let mut count = BTreeMap::<(bool, &str), ([usize; 4], [f64; 2])>::new();
-    for file in std::env::args().skip(1).filter(|a| a != "--between") {
-        let bytes = std::fs::read(&file).unwrap();
-        let (mut reader, mut all) = (Reader::default(), vec![]);
-        reader.push(&bytes);
-        while let Ok(Some(s)) = reader.next() {
-            all.push(s);
-        }
-        let open = |b: &[u8]| {
-            let mut r = Replay::default();
-            r.push(b).unwrap();
-            r
-        };
-        let views = |r: &Replay| [None, Some(Team::Blue), Some(Team::Red)].into_iter().flat_map(|eyes| (0..PLAYERS as u8).map(move |p| Path::of(r, p, eyes, &Screen::default()))).collect::<Vec<_>>();
-        let mut whole = open(&bytes);
-        let ways = views(&whole);
-        // (not on a whole second or the border of two segments)
-        // (a remake can be over before 90 s)
-        let end = whole.end().min(900_000);
-        let from = 90_000.min(end / 2);
-        let even = (0..MOMENTS).map(|i| (from + (end - from) / MOMENTS * i) / PLACE_MS * PLACE_MS + 300);
-        // a bounce is seldom on offer: look for some
-        let hers: Vec<u8> = whole.bounces().iter().flat_map(|b| &b.of).map(|o| o.0).collect();
-        let offered = (900..9000).map(|i| i * PLACE_MS).filter(|t| hers.iter().any(|h| whole.bounce(*h, f64::from(*t)).is_some()));
-        // and a free hit lasts for less than half a second
-        let free: Vec<(Ms, Ms)> = whole.said().iter().flat_map(|t| &t.free).flat_map(|o| &o.open).map(|o| (o.t, (o.t + o.t1) / 2)).collect();
-        let free = free.iter().step_by((free.len() / MOMENTS as usize).max(1)).map(|(from, t)| {
-            if between {
-                *t
-            } else {
-                (t / PLACE_MS * PLACE_MS).max(from.next_multiple_of(PLACE_MS))
-            }
-        });
-        let times: Vec<Ms> = even.chain(offered.step_by(7).take(MOMENTS as usize)).chain(free).collect();
-        for t in times {
-            let mut then = open(&until(&all, t));
-            let then_ways = views(&then);
-            for me in 0..PLAYERS as u8 {
-                for ((what, a), (_, b)) in said(&mut whole, &ways, me, t).into_iter().zip(said(&mut then, &then_ways, me, t)) {
-                    let on = t % PLACE_MS == 0;
-                    let (c, most) = count.entry((on, what)).or_default();
-                    c[1] += 1;
-                    c[2] += usize::from(!["None", "[]"].contains(&a.as_str()));
-                    if a != b {
-                        c[0] += 1;
-                        let far = apart(&a, &b);
-                        c[3] += usize::from(far.is_none());
-                        *most = far.map_or(*most, |f| [most[0].max(f[0]), most[1].max(f[1])]);
-                        if c[0] <= 3 && on || far.is_none() && c[3] <= 3 {
-                            println!("{what}, player {me} at {t} in {}\n  whole: {a:.600}\n  then:  {b:.600}", file.rsplit('/').next().unwrap_or(""));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    for ((on, what), ([off, n, some, kind], [bright, place])) in &count {
-        let when = if *on { "on a sample" } else { "between two" };
-        println!(
-            "{when}: {what}: {off} of {n} moments differ, {some} with something to say; {kind} in more than numbers, else brightness by up to {bright:.3}, places by up to {place:.1}"
-        );
-    }
+    let files: Vec<String> = std::env::args().skip(1).filter(|a| a != "--between").collect();
+    let sums = files.par_iter().map(|path| {
+        let (file, mut r) = (std::fs::read(path).unwrap(), Replay::default());
+        r.push(&file).unwrap();
+        look(path.rsplit('/').next().unwrap_or(""), &file, &r, between)
+    });
+    let mut all = Sum::default();
+    sums.collect::<Vec<_>>().into_iter().for_each(|s| all.add(s));
+    print!("{}", all.tell().0);
 }

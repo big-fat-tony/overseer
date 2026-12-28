@@ -261,6 +261,9 @@ pub struct Tracker {
     camps: Vec<CampDef>,
     /// per camp: relative label (own_red, enemy_gromp, scuttle_top)
     rel: Vec<String>,
+    /// how readily he goes from one place to another (`Priors::move_rate`), by `rate_index`: asked for
+    /// millions of times, so not looked up by name each time
+    rates: Vec<Vec<f64>>,
     respawn: Vec<f64>,
     cs: Vec<f64>,
     clear_s: Vec<f64>,
@@ -325,6 +328,16 @@ impl Tracker {
                 Some(s) if s == team => format!("own_{}", c.kind),
                 Some(_) => format!("enemy_{}", c.kind),
             })
+            .collect::<Vec<String>>();
+        let places: Vec<&str> = rel
+            .iter()
+            .map(String::as_str)
+            .chain(LANES.iter().map(|l| l.0))
+            .chain(["base"])
+            .collect();
+        let rates = places
+            .iter()
+            .map(|from| places.iter().map(|to| pri.move_rate(from, to)).collect())
             .collect();
         let respawn = camps.iter().map(|c| pri.respawn(&c.kind)).collect();
         let cs = camps.iter().map(|c| pri.cs(&c.kind) as f64).collect();
@@ -358,6 +371,7 @@ impl Tracker {
             setup,
             camps,
             rel,
+            rates,
             respawn,
             cs,
             clear_s,
@@ -447,11 +461,12 @@ impl Tracker {
         }
     }
 
-    fn rel_label(&self, to: Target) -> &str {
-        match to {
-            Target::Camp(c) => &self.rel[c],
-            Target::Lane(l) => LANES[l].0,
-            Target::Base => "base",
+    /// Where a target is in `rates`: the camps, the lanes, the base.
+    fn rate_index(&self, t: Target) -> usize {
+        match t {
+            Target::Camp(c) => c,
+            Target::Lane(l) => self.camps.len() + l,
+            Target::Base => self.camps.len() + LANES.len(),
         }
     }
 
@@ -486,9 +501,9 @@ impl Tracker {
 
     /// His options from `from` at `t` (when his current act ends), with their weights.
     fn options(&self, p: &Particle, from: P2, t: f64) -> Vec<(Target, f64)> {
-        let last = self.rel_label(p.last).to_string();
+        let rates = &self.rates[self.rate_index(p.last)];
         let mut out = Vec::with_capacity(self.camps.len() + 4);
-        let prior = |to: &str| self.pri.move_rate(&last, to);
+        let prior = |to: Target| rates[self.rate_index(to)];
         for c in 0..self.camps.len() {
             let to = Target::Camp(c);
             if p.last == to {
@@ -505,7 +520,7 @@ impl Tracker {
             if wait > patience {
                 continue; // not up in time: he wouldn't go there
             }
-            let mut w = prior(&self.rel[c]) * (-self.travel(from, to) / 60.0).exp();
+            let mut w = prior(to) * (-self.travel(from, to) / 60.0).exp();
             if wait > 0.0 {
                 w *= (-wait / 6.0).exp();
             }
@@ -517,7 +532,7 @@ impl Tracker {
             out.push((to, w));
         }
         let out_for = t - p.left_base;
-        for (l, (name, _)) in LANES.iter().enumerate() {
+        for l in 0..LANES.len() {
             let to = Target::Lane(l);
             if p.last == to {
                 continue;
@@ -525,13 +540,13 @@ impl Tracker {
             // before his first clear is done, a "lane" is mostly the walk out of base; later the replays'
             // move rates overstate lanes a little (0.5 matches the training junglers' camp up-time)
             let early = if t < 120.0 { 0.2 } else { 0.5 };
-            let w = prior(name) * early * (-self.travel(from, to) / 60.0).exp();
+            let w = prior(to) * early * (-self.travel(from, to) / 60.0).exp();
             out.push((to, w));
         }
         if p.last != Target::Base {
             // recall grows likelier the longer he's out, and with the gold from his farm
             let hazard = ((out_for - 60.0) / 300.0).clamp(0.5, 1.5);
-            out.push((Target::Base, prior("base") * hazard));
+            out.push((Target::Base, prior(Target::Base) * hazard));
         }
         if out.is_empty() {
             out.push((Target::Base, 1.0));
@@ -1419,7 +1434,7 @@ mod tests {
             .unwrap_or(0.0)
     }
 
-    /// Ekko's first clear in 8080358014 (blue side), from the decoded replay: (camp, first hit, clear)
+    /// Ekko's first clear in one game (blue side), from the decoded replay: (camp, first hit, clear)
     const EKKO: [(&str, f64, f64); 6] = [
         ("b_blue", 57.1, 82.4),
         ("b_gromp", 80.6, 104.8),
@@ -1428,6 +1443,22 @@ mod tests {
         ("b_red", 145.2, 167.3),
         ("b_krugs", 167.6, 185.7),
     ];
+
+    #[test]
+    fn the_kept_rates_are_those_of_the_priors() {
+        let tr = tracker(200);
+        let all = (0..tr.camps.len())
+            .map(|c| (Target::Camp(c), tr.rel[c].as_str()))
+            .chain((0..LANES.len()).map(|l| (Target::Lane(l), LANES[l].0)))
+            .chain([(Target::Base, "base")]);
+        let all: Vec<_> = all.collect();
+        for (from, a) in &all {
+            for (to, b) in &all {
+                let kept = tr.rates[tr.rate_index(*from)][tr.rate_index(*to)];
+                assert_eq!(kept, tr.pri.move_rate(a, b), "{a} {b}");
+            }
+        }
+    }
 
     #[test]
     fn before_the_first_spawn_every_camp_is_a_known_timer() {

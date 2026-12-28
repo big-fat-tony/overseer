@@ -1,0 +1,31 @@
+//! What the followed team knows of whoever is not on its side: nothing that is drawn may point to one it does not see.
+use crate::Options;
+use ovr_player::format::{Ms, Team, Who, PLAYERS};
+use ovr_player::Replay;
+
+/// The last moment up to `t` at which the followed team saw `who`; None: not in this part of the game. Buildings never hide.
+pub fn last_seen(r: &Replay, o: &Options, who: Who, t: f64) -> Option<f64> {
+    let Some(view) = o.view else { return Some(t) };
+    let ms = t.max(0.) as Ms;
+    let last = |spans: &[(Ms, Ms)]| spans.iter().filter(|s| s.0 <= ms).map(|s| if ms < s.1 { t } else { s.1 as f64 }).reduce(f64::max);
+    if who >= PLAYERS as Who {
+        return match r.unit_body(who, t) {
+            Some(b) if b.u.team != view => last(&b.u.seen[usize::from(view == Team::Red)]),
+            _ => Some(t),
+        };
+    }
+    let side = if who < 5 { Team::Blue } else { Team::Red };
+    let dead = || r.tables().and_then(|x| x.players.get(who as usize)).is_some_and(|p| p.dead.iter().any(|d| d.0 <= ms && d.1.is_none_or(|b| ms < b)));
+    if side == view || dead() {
+        return Some(t);
+    }
+    let b = r.champion_body(who as u8, t)?;
+    last(&b.c.seen)
+}
+pub fn seen(r: &Replay, o: &Options, who: Who, t: f64) -> bool {
+    last_seen(r, o, who, t) == Some(t)
+}
+/// Where `who` is as far as the followed team knows.
+pub fn known_place(r: &Replay, o: &Options, who: Who, t: f64) -> Option<[f64; 2]> {
+    r.place_of(who, last_seen(r, o, who, t)?)
+}

@@ -6,12 +6,15 @@ mod borne;
 mod champion;
 pub mod clips;
 mod course;
+pub mod effects;
+pub mod eye;
+mod fog;
 mod shapes;
 mod spells;
 mod step;
-pub mod throws;
 #[cfg(test)]
 mod tests;
+pub mod throws;
 mod unit;
 
 pub use spells::{ended, missile_at, outside, shown, straight, Flight, Shown};

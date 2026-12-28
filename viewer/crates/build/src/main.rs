@@ -1,5 +1,6 @@
 //! `cargo run --release -p ovr-build [OUT]`: compiles ovr-web to WebAssembly and writes its JavaScript glue, by default to viewer/web/pkg.
 //! The same as `wasm-bindgen --target web`, but its version comes from Cargo.lock and nothing has to be installed.
+//! `--count` after OUT: a page that counts the memory in use, to measure with.
 use anyhow::{ensure, Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -7,8 +8,9 @@ use std::process::Command;
 fn main() -> Result<()> {
     let viewer = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).context("no viewer folder")?;
     let out = std::env::args().nth(1).map_or(viewer.join("web/pkg"), PathBuf::from);
+    let count: &[&str] = if std::env::args().any(|a| a == "--count") { &["--features", "count"] } else { &[] };
     let cargo = std::env::var("CARGO").unwrap_or("cargo".into());
-    let ok = Command::new(cargo).current_dir(viewer).args(["build", "--release", "-p", "ovr-web", "--target", "wasm32-unknown-unknown"]).status()?.success();
+    let ok = Command::new(cargo).current_dir(viewer).args(["build", "--release", "-p", "ovr-web", "--target", "wasm32-unknown-unknown"]).args(count).status()?.success();
     ensure!(ok, "ovr-web does not build");
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or(viewer.join("target"), PathBuf::from);
     let wasm = target.join("wasm32-unknown-unknown/release/ovr_web.wasm");

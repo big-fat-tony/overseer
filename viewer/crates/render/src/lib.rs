@@ -13,10 +13,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
 
+mod effects;
 pub mod eye;
 mod pictures;
 mod pipes;
 mod shapes;
+#[doc(hidden)]
+pub mod sprites;
 use eye::View;
 use pictures::{Job, Picture};
 use pipes::{Kind, Pipes};
@@ -193,6 +196,7 @@ pub struct Renderer {
     bodies: Vec<Body>,
     names: HashMap<String, usize>,
     jobs: std::collections::VecDeque<Job>,
+    sparks: effects::Sparks,
     stood: Vec<Stood>,
     stats: Stats,
     made: usize,
@@ -367,6 +371,7 @@ impl Renderer {
             bodies: vec![],
             names: HashMap::new(),
             jobs: Default::default(),
+            sparks: effects::Sparks::new(&device, pipes.frame_layout(), format, samples),
             stood: vec![],
             stats: Stats::default(),
             made: 0,
@@ -427,11 +432,20 @@ impl Renderer {
         self.set_land(Land { terrain: t, finer: vec![] });
     }
     /// The map with small pictures; [`Self::lacking`] says which finer ones to bring next.
-    pub fn set_land(&mut self, Land { terrain: mut t, finer }: Land) {
+    pub fn set_land(&mut self, mut land: Land) {
+        let [v, i] = [std::mem::take(&mut land.terrain.vertices), std::mem::take(&mut land.terrain.indices)];
+        self.set_land_from(land, [v.len(), i.len()], &|what, from, to| to.copy_from_slice(&[&v, &i][what][from..][..to.len()]));
+    }
+    /// The same with its vertices (0) and indices (1) lying elsewhere: so many bytes of each, and `copy` brings those from a place on.
+    pub fn set_land_from(&mut self, Land { terrain: mut t, finer }: Land, bytes: [usize; 2], copy: &dyn Fn(usize, usize, &mut [u8])) {
         self.jobs.retain(|j| j.owner != LAND);
         let pieces: Vec<_> = std::mem::take(&mut t.pieces).into_iter().filter(|p| (p.material as usize) < t.materials.len()).collect();
         let paint = self.paint(LAND, &t.materials, std::mem::take(&mut t.textures), &finer, 1.);
-        let mesh = self.mesh(&t.vertices, &t.indices, TERRAIN_STRIDE, paint);
+        self.made += bytes[0] + bytes[1];
+        let one = |what: usize, n: usize, usage| filled(&self.device, n, usage, &|from, to| copy(what, from, to));
+        // (a draw needs whole vertices)
+        let vertices = one(0, bytes[0] / TERRAIN_STRIDE * TERRAIN_STRIDE, wgpu::BufferUsages::VERTEX);
+        let mesh = Mesh { vertices, indices: one(1, bytes[1], wgpu::BufferUsages::INDEX), paint };
         self.things = t
             .things
             .iter()
@@ -522,6 +536,21 @@ impl Renderer {
             self.bodies.push(body);
             self.names.insert(name.into(), i);
         }
+    }
+    /// The effects of one file of the pack: "jinx_4".
+    pub fn add_effects(&mut self, name: &str, e: ovr_scene::effects::Effects) {
+        self.sparks.add(name, e);
+    }
+    /// Pictures of effects: they have to be there before the files that name them.
+    pub fn add_effect_pictures(&mut self, s: ovr_scene::effects::Sheets) {
+        self.sparks.add_sheets(s);
+    }
+    /// Leaves out the files of effects that `keep` does not want.
+    pub fn keep_effects(&mut self, keep: impl Fn(&str) -> bool) {
+        self.sparks.keep(keep);
+    }
+    pub fn effects(&self, name: &str) -> Option<&ovr_scene::effects::Effects> {
+        self.sparks.file(name)
     }
     /// Leaves out the models that `keep` does not want.
     pub fn keep_models(&mut self, keep: impl Fn(&str) -> bool) {
@@ -631,7 +660,11 @@ impl Renderer {
             let paint = if owner == LAND { &mut self.land.as_mut().unwrap().mesh.paint } else { &mut self.bodies[owner].mesh.paint };
             new.into_iter().for_each(|(i, g)| paint.all[i].group = g);
         }
-        self.jobs.iter().map(|j| j.left()).sum()
+        self.waiting()
+    }
+    /// Bytes of textures that are still to go up.
+    pub fn waiting(&self) -> usize {
+        self.jobs.iter().map(Job::left).sum()
     }
 
     /// The square of the map that `set_vision` covers: its south west corner and its side.
@@ -699,7 +732,7 @@ impl Renderer {
         }
         let waiting = self.load_some(self.options.upload);
         let v = self.view(eye);
-        let mut stats = Stats { waiting, memory: self.made + self.pictures(), ..Default::default() };
+        let mut stats = Stats { waiting, memory: self.made + self.pictures() + self.sparks.memory(), ..Default::default() };
 
         let (batches, edges) = self.stand(stage, &v, &mut stats);
         let mut corners = vec![];
@@ -707,6 +740,8 @@ impl Renderer {
         let low = corners.len() as u32;
         stage.shapes.iter().filter(|d| !shapes::on_ground(&d.shape)).for_each(|d| shapes::add(d, &self.ground, &v, &mut corners));
         fill(&self.device, &self.queue, &mut self.corners, &corners);
+        self.sparks.prepare(&self.device, &self.queue, stage, &v, &self.ground);
+        stats.waiting += self.sparks.waiting;
         self.tell(stage, eye, &v);
 
         let (picture, shown) = match &self.surface {
@@ -768,6 +803,7 @@ impl Renderer {
                     pass.draw(r, 0..1);
                 }
             };
+            self.sparks.draw(&mut pass, false, &mut stats);
             draw_corners(&mut pass, 0..low, &mut stats);
             batches.iter().filter(|b| !b.ghost).for_each(|b| self.draw_batch(&mut pass, b, true, &mut stats));
             // first only how far away they are, so that the inside of a ghost doesn't show through
@@ -787,6 +823,7 @@ impl Renderer {
                 self.use_land(&mut pass, land);
                 high.into_iter().for_each(|i| self.draw_pieces(&mut pass, land, i..i + 1, &mut stats));
             }
+            self.sparks.draw(&mut pass, true, &mut stats);
             draw_corners(&mut pass, low..corners.len() as u32, &mut stats);
         }
         self.queue.submit([enc.finish()]);
@@ -999,11 +1036,31 @@ fn shadow_view(at: Vec3, distance: f32, down: Vec3, side: f32) -> (Mat4, f32) {
 fn buffer(device: &wgpu::Device, size: usize, usage: wgpu::BufferUsages) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor { label: None, size: size as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
 }
+/// A buffer whose content comes in pieces (`copy`: from which byte on, into what), so that not all of it is in memory once more on its way.
+fn filled(device: &wgpu::Device, size: usize, usage: wgpu::BufferUsages, copy: &dyn Fn(usize, &mut [u8])) -> wgpu::Buffer {
+    const PIECE: usize = 1 << 20;
+    // (the card counts whole words)
+    let whole = size.next_multiple_of(4);
+    let b = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: whole as u64, usage, mapped_at_creation: whole > 0 });
+    let mut piece = vec![0; whole.min(PIECE)];
+    for from in (0..whole).step_by(PIECE) {
+        let to = whole.min(from + PIECE);
+        let piece = &mut piece[..to - from];
+        piece.fill(0);
+        copy(from, &mut piece[..size.min(to) - from]);
+        let mut there = b.get_mapped_range_mut(from as u64..to as u64).expect("it was made to be written to");
+        there.slice(..).copy_from_slice(piece);
+    }
+    if whole > 0 {
+        b.unmap();
+    }
+    b
+}
 /// Writes it all, into a larger buffer if this one is too small.
 fn fill<T: bytemuck::Pod>(device: &wgpu::Device, queue: &wgpu::Queue, b: &mut wgpu::Buffer, data: &[T]) {
     let data: &[u8] = bytemuck::cast_slice(data);
     if data.len() as u64 > b.size() {
-        *b = buffer(device, data.len().next_power_of_two(), wgpu::BufferUsages::VERTEX);
+        *b = buffer(device, data.len().next_power_of_two(), b.usage());
     }
     if !data.is_empty() {
         queue.write_buffer(b, 0, data);

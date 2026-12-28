@@ -59,20 +59,27 @@ pub struct ManifestEntry {
     pub time: String,
 }
 
-/// The last download request, by game id and who made it.
-static LAST_REQUEST: Mutex<Option<(i64, &str, std::time::Instant)>> = Mutex::new(None);
+/// The last download request, by game id and who made it: the recorder and the replays service
+/// share one, so that they don't both ask for the same replay.
+#[derive(Default)]
+pub struct Requests(Mutex<Option<(i64, &'static str, Instant)>>);
 
-/// Whether `who` should ask the client to download this replay: not when someone else in
-/// overseer (the recorder, or the replays service) did in the last minute.
-pub fn claim_request(game_id: i64, who: &'static str) -> bool {
-    let mut last = LAST_REQUEST.lock_or_recover();
-    let taken = last.is_some_and(|(id, by, at)| {
-        id == game_id && by != who && at.elapsed() < Duration::from_secs(60)
-    });
-    if !taken {
-        *last = Some((game_id, who, std::time::Instant::now()));
+/// The one of the running app.
+pub static REQUESTS: Requests = Requests(Mutex::new(None));
+
+impl Requests {
+    /// Whether `who` should ask the client to download this replay: not when someone else in
+    /// overseer (the recorder, or the replays service) did in the last minute.
+    pub fn claim(&self, game_id: i64, who: &'static str) -> bool {
+        let mut last = self.0.lock_or_recover();
+        let taken = last.is_some_and(|(id, by, at)| {
+            id == game_id && by != who && at.elapsed() < Duration::from_secs(60)
+        });
+        if !taken {
+            *last = Some((game_id, who, Instant::now()));
+        }
+        !taken
     }
-    !taken
 }
 
 /// The game id of the game in progress or just ended: the end-of-game stats first, then the
@@ -98,12 +105,13 @@ pub async fn game_id_now(lcu: &dyn LcuApiPort) -> Option<i64> {
 /// Returns where the replay was put.
 pub async fn fetch_and_link(
     lcu: &dyn LcuApiPort,
+    requests: &Requests,
     video: &Path,
     game_id: i64,
     queue_id: Option<i64>,
     timing: Timing,
 ) -> Result<PathBuf> {
-    let downloaded = download(lcu, game_id, queue_id, timing).await?;
+    let downloaded = download(lcu, requests, game_id, queue_id, timing).await?;
     link(video, game_id, &downloaded)
 }
 
@@ -111,6 +119,7 @@ pub async fn fetch_and_link(
 /// client's replays folder.
 pub async fn download(
     lcu: &dyn LcuApiPort,
+    requests: &Requests,
     game_id: i64,
     queue_id: Option<i64>,
     timing: Timing,
@@ -128,7 +137,7 @@ pub async fn download(
         match state.as_deref() {
             Some("watch") => break,
             Some("download") | Some("retryDownload") | Some("error")
-                if claim_request(game_id, "recorder") =>
+                if requests.claim(game_id, "recorder") =>
             {
                 if requested >= timing.attempts {
                     bail!("the replay of game {game_id} did not download after {requested} tries");
@@ -269,7 +278,8 @@ mod tests {
     use std::sync::Mutex;
 
     /// A League client whose replay goes through `states`, one per look; the download request
-    /// writes the file into `folder`.
+    /// writes the file into `folder`. The tests stop tokio's clock: the limits are counted in
+    /// looks at the state, however slow the machine is.
     struct FakeClient {
         states: Mutex<VecDeque<Option<&'static str>>>,
         folder: PathBuf,
@@ -367,13 +377,13 @@ mod tests {
         video
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn unknown_game_is_registered_downloaded_and_linked() {
         let dir = temp_dir("flow");
         let replays = dir.join("Replays");
         std::fs::create_dir_all(&replays).unwrap();
         let video = recording(&dir);
-        let id = 7_612_345_678;
+        let id = 1_000_000_001;
         let lcu = FakeClient::new(
             &replays,
             id,
@@ -386,7 +396,7 @@ mod tests {
             ],
         );
 
-        let rofl = fetch_and_link(&lcu, &video, id, Some(420), quick(3))
+        let rofl = fetch_and_link(&lcu, &Requests::default(), &video, id, Some(420), quick(3))
             .await
             .unwrap();
 
@@ -418,11 +428,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_failed_download_is_retried_then_given_up() {
         let dir = temp_dir("retry");
         let lcu = FakeClient::new(&dir, 5, &[Some("download"), Some("error")]);
-        let err = download(&lcu, 5, None, quick(3)).await.unwrap_err();
+        let err = download(&lcu, &Requests::default(), 5, None, quick(3))
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("3 tries"), "{err:#}");
         assert_eq!(lcu.posts().len(), 3);
         assert!(lcu
@@ -432,16 +444,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_incompatible_replay_is_not_requested() {
         let dir = temp_dir("incompatible");
         let lcu = FakeClient::new(&dir, 5, &[Some("incompatible")]);
-        assert!(download(&lcu, 5, None, quick(3)).await.is_err());
+        assert!(download(&lcu, &Requests::default(), 5, None, quick(3))
+            .await
+            .is_err());
         assert!(lcu.posts().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn waits_no_longer_than_the_timeout() {
         let dir = temp_dir("timeout");
         let lcu = FakeClient::new(&dir, 5, &[Some("missingOrExpired")]);
@@ -449,12 +463,25 @@ mod tests {
             timeout: Duration::from_millis(30),
             ..quick(3)
         };
-        let err = download(&lcu, 5, None, timing).await.unwrap_err();
+        let err = download(&lcu, &Requests::default(), 5, None, timing)
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("missingOrExpired"), "{err:#}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
+    async fn the_recorder_leaves_a_replay_to_the_service_for_a_minute() {
+        let requests = Requests::default();
+        assert!(requests.claim(5, "replays"));
+        assert!(!requests.claim(5, "recorder"));
+        assert!(requests.claim(5, "replays"), "whoever asked may ask again");
+        sleep(Duration::from_secs(61)).await;
+        assert!(requests.claim(5, "recorder"));
+        assert!(requests.claim(6, "replays"), "another game");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn game_id_from_end_of_game_stats_then_session() {
         let dir = temp_dir("id");
         let mut lcu = FakeClient::new(&dir, 5, &[None]);

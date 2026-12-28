@@ -207,6 +207,11 @@ export function reviewOverlay(path) {
     return invoke("review_overlay", { path });
 }
 
+/** Whether the models of the live overlay are on this computer; they are not part of Overseer. */
+export function liveOverlayReady() {
+    return invoke("live_overlay_ready");
+}
+
 /** Start the live overlay analysis of a recording from `start` seconds; its lines come as `live-overlay` events tagged with `run`. */
 export function liveOverlayStart(path, start, run = 0) {
     return invoke("live_overlay_start", { path, start, run });

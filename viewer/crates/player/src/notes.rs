@@ -103,13 +103,56 @@ pub fn times(text: &str) -> Vec<Ms> {
     }
     out
 }
+/// The countdown to a monster everybody waits for: the line, what stands before the time under it, and its kind. Its time is worked out again below.
+#[rustfmt::skip]
+const COUNTDOWN: [(&str, &str, &str); 4] = [
+    ("The dragon comes soon", "It comes at ", "dragon"),
+    ("The grubs come soon", "They come at ", "grub"),
+    ("The herald comes soon", "It comes at ", "herald"),
+    ("Baron comes soon", "It comes at ", "baron"),
+];
+/// When the next `kind` comes, as both teams can count at `t`: its fixed first time, or its last kill until then and the time it is away. Kills are
+/// announced to everybody. None: no more of them come.
+fn due(events: &[Event], kind: &str, t: Ms) -> Option<Ms> {
+    let killed = |e: &&Event| e.t <= t && matches!(&e.what, What::Epic { name, .. } if name.starts_with(kind));
+    let (first, away) = match kind {
+        "dragon" => (293_500, Some(293_500)),
+        "grub" => (473_300, None),
+        "herald" => (896_800, None),
+        "baron" => (1_180_000, Some(340_000)),
+        _ => return None,
+    };
+    let Some(last) = events.iter().filter(killed).map(|e| e.t).max() else { return Some(first) };
+    // (from the fourth dragon of a team on it is the elder, who is away a minute longer)
+    let of = |side| events.iter().filter(killed).filter(|e| matches!(&e.what, What::Epic { team, .. } if *team == Some(side))).count();
+    let elder = kind == "dragon" && of(Team::Blue).max(of(Team::Red)) >= 4;
+    Some(last + away? + if elder { 60_000 } else { 0 })
+}
+/// Is the time of the countdown in `text`, under the line `now` from `t` on, the one that follows from what is known at `t`? None: no countdown in it.
+fn counts_down(events: &[Event], now: &str, text: &str, t: Ms) -> Option<bool> {
+    COUNTDOWN.iter().any(|c| text.contains(c.1)).then(|| {
+        let known = |c: &&(&str, &str, &str)| {
+            let says = text.strip_prefix(c.1).map(times);
+            due(events, c.2, t).is_some_and(|d| d > t && says == Some(vec![d / 1000 * 1000]))
+        };
+        COUNTDOWN.iter().find(|c| c.0 == now).filter(known).is_some()
+    })
+}
 /// The coach's words that name a moment before the clock shows it, each with the time it comes up at. Also how many name one at all.
-pub fn told_early(c: &Coach, spans: &[Span]) -> (usize, Vec<(Ms, String)>) {
-    let plan = c.plan.iter().flat_map(|a| [Some(&a.now), Some(&a.why), a.did.as_ref(), a.next.as_ref().map(|n| &n.1)].into_iter().flatten().map(|w| (a.t, w)));
-    let notes = c.moments.iter().flat_map(|m| [Some(&m.name), Some(&m.detail), m.ask.as_ref()].into_iter().flatten().map(|w| (m.t1, w)));
-    let spans = spans.iter().map(|s| (s.t1, &s.detail));
-    let all: Vec<_> = plan.chain(notes).chain(c.draws.iter().map(|d| (d.t, &d.text))).chain(spans).filter(|x| !times(x.1).is_empty()).collect();
-    (all.len(), all.iter().filter(|(t, w)| times(w).iter().any(|x| x / 1000 > t / 1000)).map(|(t, w)| (*t, w.to_string())).collect())
+/// `events`: those of the game; a countdown must be what follows from them.
+pub fn told_early(c: &Coach, spans: &[Span], events: &[Event]) -> (usize, Vec<(Ms, String)>) {
+    let plan = c.plan.iter().flat_map(|a| {
+        let words = [Some((&a.now, "")), Some((&a.why, a.now.as_str())), a.did.as_ref().map(|w| (w, "")), a.next.as_ref().map(|n| (&n.1, ""))];
+        words.into_iter().flatten().map(|(w, under)| (a.t, w, under))
+    });
+    let notes = c.moments.iter().flat_map(|m| [Some(&m.name), Some(&m.detail), m.ask.as_ref()].into_iter().flatten().map(|w| (m.t1, w, "")));
+    let spans = spans.iter().map(|s| (s.t1, &s.detail, ""));
+    let all: Vec<_> = plan.chain(notes).chain(c.draws.iter().map(|d| (d.t, &d.text, ""))).chain(spans).filter(|x| !times(x.1).is_empty()).collect();
+    let early = |(t, w, under): &&(Ms, &String, &str)| match counts_down(events, under, w, *t) {
+        Some(right) => !right,
+        None => times(w).iter().any(|x| x / 1000 > t / 1000),
+    };
+    (all.len(), all.iter().filter(early).map(|(t, w, _)| (*t, w.to_string())).collect())
 }
 /// Games written by older versions told some things too early.
 pub(crate) fn set_right(mut c: Coach) -> Coach {
@@ -225,6 +268,30 @@ mod tests {
         assert!(times("Seen: down for sure, back at about 6:05. The first one back is top side krugs at about 4:11, so wait. It is 3:2, 1:300").is_empty());
     }
     #[test]
+    fn a_countdown_is_what_both_teams_can_count() {
+        let kill = |t, name: &str, team| Event { t, at: None, what: What::Epic { name: name.into(), team: Some(team), killer: None } };
+        let early = |now: &str, why: &str, t, events: &[Event]| {
+            let row = Advice { t, t1: t + 5000, now: now.into(), why: why.into(), next: None, mark: Mark::None, did: None };
+            told_early(&Coach { plan: vec![row], ..Default::default() }, &[], events).1.len()
+        };
+        let grubs = |why, t| early("The grubs come soon", why, t, &[]);
+        assert_eq!((grubs("They come at 7:53", 420_000), grubs("They come at 7:53, and no ward of yours is there", 420_000)), (0, 0), "the right time");
+        assert_eq!((grubs("They come at 7:54", 420_000), grubs("They come at 7:52", 420_000)), (1, 1), "a second off");
+        assert_eq!((grubs("They come at 7:53", 480_000), grubs("At 7:53", 420_000)), (1, 1), "it has come; a time with nothing before it");
+        let dragon = |why, t, of: &[Event]| early("The dragon comes soon", why, t, of);
+        let one = [kill(400_000, "dragon_fire", Team::Blue)];
+        assert_eq!((dragon("It comes at 11:33", 650_000, &one), dragon("It comes at 11:33", 390_000, &one)), (0, 1), "a kill after the moment");
+        let four = [1, 2, 3, 4].map(|i| kill(i * 400_000, "dragon_air", Team::Red));
+        let split = [1, 2, 3, 4].map(|i| kill(i * 400_000, "dragon_air", if i < 4 { Team::Red } else { Team::Blue }));
+        assert_eq!((dragon("It comes at 32:33", 1_900_000, &four), dragon("It comes at 32:33", 1_900_000, &split)), (0, 1), "the elder is away longer");
+        assert_eq!(dragon("It comes at 31:33", 1_850_000, &split), 0);
+        assert_eq!(early("Baron comes soon", "It comes at 29:00", 1_700_000, &[kill(1_400_000, "baron", Team::Red)]), 0);
+        assert_eq!(early("The herald comes soon", "It comes at 14:56", 880_000, &[]), 0);
+        assert_eq!((early("Group up", "It comes at 14:56", 880_000, &[]), early("Baron comes soon", "It comes at 14:56", 880_000, &[])), (1, 1), "another line");
+        assert_eq!(early("It comes at 14:56", "", 880_000, &[]), 1);
+        assert_eq!(dragon("It comes at 4:53 and you die at 5:10", 250_000, &[]), 1, "a second time beside it");
+    }
+    #[test]
     fn nothing_is_told_before_it_happened() {
         let note = |t1, detail: &str| Moment { t: 250_000, t1, name: "n".into(), detail: detail.into(), ask: None, mark: Mark::None, tool: "review".into() };
         let row = |t, t1, did: Option<&str>| Advice { t, t1, now: "Go in".into(), why: String::new(), next: None, mark: Mark::Bad, did: did.map(String::from) };
@@ -233,7 +300,7 @@ mod tests {
             moments: vec![note(255_000, "You died at 4:16.")],
             draws: vec![],
         };
-        let early = |c: &Coach| told_early(c, &[]);
+        let early = |c: &Coach| told_early(c, &[], &[]);
         assert_eq!((early(&old).0, early(&old).1.len()), (2, 2));
         let new = set_right(old);
         assert_eq!(early(&new), (2, vec![]));

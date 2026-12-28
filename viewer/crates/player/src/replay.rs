@@ -1,8 +1,9 @@
 //! The game in memory, filled as the file arrives, and questions about a moment.
-use crate::now::*;
 use crate::body::{swings, Swing};
+use crate::now::*;
 use ovr_format::*;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 pub(crate) type Rows = Vec<(Ms, i32)>;
 /// The value that holds at `t`; None before the first.
@@ -13,7 +14,9 @@ fn during(v: &[(Ms, Ms)], t: Ms) -> bool {
     v.iter().any(|s| s.0 <= t && t < s.1)
 }
 
-/// A segment with its rows unpacked.
+/// Steps of PLACE_MS in a segment.
+pub(crate) const STEPS: usize = (SEGMENT_MS / PLACE_MS) as usize;
+/// A segment with its rows unpacked; in `s` itself these are empty then, see [`unpacked`].
 pub(crate) struct Part {
     pub s: Segment,
     pub champions: Vec<ChampionRows>,
@@ -86,6 +89,17 @@ impl UnitRows {
         UnitRows { walked: walked.collect(), swings: swings(&u.starts.rows(), &u.slots, &u.windups, &strikes), strikes }
     }
 }
+/// What the rows were made of is not kept beside them.
+fn unpacked(s: &mut Segment) {
+    for c in &mut s.champions {
+        c.places = Places::default();
+        [&mut c.look, &mut c.attack_speed, &mut c.hp, &mut c.hp_max, &mut c.mana, &mut c.mana_max, &mut c.shield].into_iter().for_each(|x| *x = Steps::default());
+    }
+    for u in &mut s.units {
+        (u.hp, u.hp_max, u.strikes, u.starts) = Default::default();
+        (u.slots, u.windups) = Default::default();
+    }
+}
 /// Units walked on a leg until `t`.
 pub(crate) fn on_foot(l: &Leg, t: f64) -> f64 {
     (l.speed as f64 * (t - l.t as f64).max(0.) / 1000.).min(l.path.windows(2).map(|w| far(w[0], w[1])).sum())
@@ -122,7 +136,7 @@ pub struct Replay {
     pub(crate) soldiers: Option<Soldiers>,
     bounces: Option<Bounces>,
     pub(crate) aims: Aims,
-    pub(crate) parts: BTreeMap<u32, Part>,
+    pub(crate) parts: BTreeMap<u32, Arc<Part>>,
     /// The big monster of every camp that a champion killed: when it came, when it died, by whom, and where it stood.
     pub(crate) big: HashMap<Who, (Ms, Ms, u8, Point)>,
 }
@@ -131,50 +145,64 @@ impl Replay {
     pub fn push(&mut self, b: &[u8]) -> Result<(), Error> {
         self.reader.push(b);
         while let Some(s) = self.reader.next()? {
-            match s {
-                Section::Meta(m) => self.meta = Some(m),
-                Section::Tables(t) => {
-                    self.tables = Some(TableRows {
-                        level: t.players.iter().map(|p| p.level.rows()).collect(),
-                        gold: t.players.iter().map(|p| p.gold.rows()).collect(),
-                        hp: t.buildings.iter().map(|b| b.hp.rows()).collect(),
-                        strikes: t.buildings.iter().map(|b| b.strikes.rows()).collect(),
-                        swings: t.buildings.iter().map(|b| swings(&b.starts.rows(), &[], &b.windups, &b.strikes.rows())).collect(),
-                        t,
-                    })
-                }
-                Section::Coach(c) => self.coach = crate::notes::set_right(c),
-                Section::Shown(s) => self.shown = Some(s),
-                Section::Helpers(h) => self.helpers = Some(h),
-                Section::Fights(f) => self.fights = Some(f),
-                Section::Followed(f) => self.followed.put(f),
-                Section::Rest(x) => self.rest = x.into(),
-                Section::Spoken(mut x) => {
-                    x.of.iter_mut().for_each(|n| n.coach = crate::notes::set_right(std::mem::take(&mut n.coach)));
-                    self.spoken = x;
-                }
-                Section::Ranks(x) => self.ranks = x,
-                Section::Purses(x) => self.purses = x.of.iter().map(Steps::rows).collect(),
-                Section::Told(x) => self.told = Some(x),
-                Section::Ranges(r) => self.ranges = Some(r.into()),
-                Section::Aims(a) => self.aims = a,
-                Section::Soldiers(s) => self.soldiers = Some(s),
-                Section::Bounces(b) => self.bounces = Some(b),
-                Section::Segment(s) => {
-                    let champions = s.champions.iter().map(ChampionRows::of).collect();
-                    let units = s.units.iter().map(|u| [u.hp.rows(), u.hp_max.rows()]).collect();
-                    let bodies = s.units.iter().map(UnitRows::of).collect();
-                    let unit = s.units.iter().enumerate().map(|(i, u)| (u.id, i)).collect();
-                    for u in s.units.iter().filter(|u| u.kind == UnitKind::Monster) {
-                        if let (Some(gone), Some(by), Some(at)) = (u.gone, u.killer.filter(|k| *k < PLAYERS as Who), u.legs.first().and_then(|l| l.path.first())) {
-                            self.big.entry(u.id).or_insert((u.born, gone, by as u8, *at));
-                        }
-                    }
-                    self.parts.insert(s.t0 / SEGMENT_MS, Part { s, champions, units, bodies, unit });
-                }
-            }
+            self.take(s);
         }
         Ok(())
+    }
+    /// The next section of the file.
+    pub fn take(&mut self, s: Section) {
+        match s {
+            Section::Meta(m) => self.meta = Some(m),
+            Section::Tables(t) => {
+                self.tables = Some(TableRows {
+                    level: t.players.iter().map(|p| p.level.rows()).collect(),
+                    gold: t.players.iter().map(|p| p.gold.rows()).collect(),
+                    hp: t.buildings.iter().map(|b| b.hp.rows()).collect(),
+                    strikes: t.buildings.iter().map(|b| b.strikes.rows()).collect(),
+                    swings: t.buildings.iter().map(|b| swings(&b.starts.rows(), &[], &b.windups, &b.strikes.rows())).collect(),
+                    t,
+                })
+            }
+            Section::Coach(c) => self.coach = crate::notes::set_right(c),
+            Section::Shown(s) => self.shown = Some(s),
+            Section::Helpers(h) => self.helpers = Some(h),
+            Section::Fights(f) => self.fights = Some(f),
+            Section::Followed(f) => self.followed.put(f),
+            Section::Rest(x) => self.rest = x.into(),
+            Section::Spoken(mut x) => {
+                x.of.iter_mut().for_each(|n| n.coach = crate::notes::set_right(std::mem::take(&mut n.coach)));
+                self.spoken = x;
+            }
+            Section::Ranks(x) => self.ranks = x,
+            Section::Purses(x) => self.purses = x.of.iter().map(Steps::rows).collect(),
+            Section::Told(x) => self.told = Some(x),
+            Section::Ranges(r) => self.ranges = Some(r.into()),
+            Section::Aims(a) => self.aims = a,
+            Section::Soldiers(s) => self.soldiers = Some(s),
+            Section::Bounces(b) => self.bounces = Some(b),
+            Section::Segment(mut s) => {
+                let champions = s.champions.iter().map(ChampionRows::of).collect();
+                let units = s.units.iter().map(|u| [u.hp.rows(), u.hp_max.rows()]).collect();
+                let bodies = s.units.iter().map(UnitRows::of).collect();
+                let unit = s.units.iter().enumerate().map(|(i, u)| (u.id, i)).collect();
+                unpacked(&mut s);
+                self.put(s.t0 / SEGMENT_MS, Arc::new(Part { s, champions, units, bodies, unit }));
+            }
+        }
+    }
+    /// The segment of that time as `of` has it, without a second copy: for two games that are the same there.
+    pub fn share(&mut self, of: &Replay, t: Ms) {
+        if let Some(p) = of.parts.get(&(t / SEGMENT_MS)) {
+            self.put(t / SEGMENT_MS, p.clone());
+        }
+    }
+    fn put(&mut self, k: u32, p: Arc<Part>) {
+        for u in p.s.units.iter().filter(|u| u.kind == UnitKind::Monster) {
+            if let (Some(gone), Some(by), Some(at)) = (u.gone, u.killer.filter(|k| *k < PLAYERS as Who), u.legs.first().and_then(|l| l.path.first())) {
+                self.big.entry(u.id).or_insert((u.born, gone, by as u8, *at));
+            }
+        }
+        self.parts.insert(k, p);
     }
     /// Call when the last byte is in: a file that stops in the middle of a section was cut off.
     pub fn finish(&self) -> Result<(), Error> {
@@ -244,7 +272,7 @@ impl Replay {
     /// The segment of that time; the very end belongs to the last one.
     pub(crate) fn part(&self, t: Ms) -> Option<&Part> {
         let last = self.end().saturating_sub(1) / SEGMENT_MS;
-        self.parts.get(&(t / SEGMENT_MS).min(last))
+        self.parts.get(&(t / SEGMENT_MS).min(last)).map(|p| &**p)
     }
 
     /// Whether the file says what a camera should show; it may still be on its way.
@@ -253,8 +281,11 @@ impl Replay {
     }
     /// Where a champion was at step `i` of PLACE_MS from the start of the game. None: not loaded, or not known.
     pub(crate) fn step(&self, h: u8, i: usize) -> Option<Point> {
-        const STEPS: usize = (SEGMENT_MS / PLACE_MS) as usize;
-        self.parts.get(&((i / STEPS) as u32))?.champions.get(h as usize)?.places.get(i % STEPS).copied()
+        self.places(h, i / STEPS).get(i % STEPS).copied()
+    }
+    /// All of them of one segment.
+    pub(crate) fn places(&self, h: u8, segment: usize) -> &[Point] {
+        self.parts.get(&(segment as u32)).and_then(|p| p.champions.get(h as usize)).map_or(&[], |c| &c.places)
     }
     pub(crate) fn champion_part(&self, h: u8, t: Ms) -> Option<&Champion> {
         self.part(t)?.s.champions.get(h as usize)
@@ -321,6 +352,21 @@ impl Replay {
         let ms = t.max(0.) as Ms;
         self.part(ms).into_iter().flat_map(move |p| p.s.projectiles.iter().filter_map(move |s| Some(ShotNow { shot: s, at: fly(s, t)? })))
     }
+    /// The shots that fly at `t` or did within the last `back` milliseconds, each once.
+    pub fn recent_shots(&self, t: f64, back: Ms) -> Vec<&Projectile> {
+        let ms = t.max(0.) as Ms;
+        let old = ms.saturating_sub(back);
+        let mut v: Vec<&Projectile> = vec![];
+        for p in [old, ms].into_iter().take(if old / SEGMENT_MS == ms / SEGMENT_MS { 1 } else { 2 }).filter_map(|t| self.part(t)) {
+            // (one over the border of two segments is in both)
+            for s in p.s.projectiles.iter().filter(|s| s.t <= ms && s.end.is_none_or(|e| e > old) && (s.end.is_some() || fly(s, old.max(s.t) as f64).is_some())) {
+                if !v.iter().any(|x| x.t == s.t && x.by == s.by && x.to == s.to && x.spell == s.spell) {
+                    v.push(s);
+                }
+            }
+        }
+        v
+    }
     /// What was shot from `since` to `t`, also what is gone by now.
     pub fn shots_since(&self, since: f64, t: f64) -> impl Iterator<Item = &Projectile> {
         self.part(t.max(0.) as Ms).into_iter().flat_map(move |p| p.s.projectiles.iter().filter(move |s| s.t as f64 >= since && s.t as f64 <= t))
@@ -364,7 +410,13 @@ impl Replay {
     pub fn score(&self, h: u8, t: Ms) -> Score {
         let Some(x) = &self.tables else { return Score::default() };
         let Some(p) = x.t.players.get(h as usize) else { return Score::default() };
-        let mut s = Score { assists: (!self.lacks_part("deaths", "assists")).then_some(0), gold: held(&x.gold[h as usize], t), purse: self.purses.get(h as usize).and_then(|p| held(p, t)), level: self.level(h as usize, t), ..Default::default() };
+        let mut s = Score {
+            assists: (!self.lacks_part("deaths", "assists")).then_some(0),
+            gold: held(&x.gold[h as usize], t),
+            purse: self.purses.get(h as usize).and_then(|p| held(p, t)),
+            level: self.level(h as usize, t),
+            ..Default::default()
+        };
         for e in x.t.events.iter().take_while(|e| e.t <= t) {
             if let What::Kill { victim, killer, assists } = &e.what {
                 s.kills += (*killer == Some(h)) as u32;
@@ -439,7 +491,11 @@ impl Replay {
     }
     /// Camps that are gone, and when each comes back.
     pub fn gone(&self, t: Ms) -> impl Iterator<Item = (&Camp, Ms)> {
-        self.shown().into_iter().flat_map(|s| &s.camps).filter(move |c| c.cleared.is_some_and(|x| x <= t)).filter_map(move |c| Some((c, c.next.filter(|n| *n > t)?)))
+        self.shown()
+            .into_iter()
+            .flat_map(|s| &s.camps)
+            .filter(move |c| c.cleared.is_some_and(|x| x <= t))
+            .filter_map(move |c| Some((c, c.next.filter(|n| *n > t)?)))
     }
     /// What `h` carries from monsters, and how long it still lasts.
     pub fn boons(&self, h: u8, t: Ms) -> impl Iterator<Item = (Boon, Ms)> + '_ {
@@ -556,8 +612,11 @@ mod tests {
                 ..Default::default()
             };
             let leg = |t, speed, path: &[Point]| Leg { t, speed, path: path.to_vec(), dash: false };
-            let units =
-                if k == 0 { vec![unit(1007, 100, Some(5000), vec![leg(1000, 100, &[[0, 0], [100, 0], [100, 100]]), leg(4000, 100, &[[9, 9]])])] } else { vec![] };
+            let units = if k == 0 {
+                vec![unit(1007, 100, Some(5000), vec![leg(1000, 100, &[[0, 0], [100, 0], [100, 100]]), leg(4000, 100, &[[9, 9]])])]
+            } else {
+                vec![]
+            };
             let shot = |t, speed, end| Projectile { by: 0, slot: 0, t, from: [0, 0], to: [1000, 0], speed, end, spell: String::new() };
             Segment {
                 t0: k as Ms * SEGMENT_MS,
@@ -568,7 +627,15 @@ mod tests {
             }
         };
         let players = vec![
-            PlayerTable { level: Steps::new([(0, 1), (5000, 2)]), dead: vec![(31_000, Some(41_000)), (50_000, None)], minions: vec![10, 20], monsters: vec![(5, 200), (6, 100), (7, 100)], items: vec![(1, 0, Some(1055), 1), (9, 0, None, 0), (9, 6, Some(3340), 1)], cooldowns: vec![(100, 0, 8100)], ..Default::default() },
+            PlayerTable {
+                level: Steps::new([(0, 1), (5000, 2)]),
+                dead: vec![(31_000, Some(41_000)), (50_000, None)],
+                minions: vec![10, 20],
+                monsters: vec![(5, 200), (6, 100), (7, 100)],
+                items: vec![(1, 0, Some(1055), 1), (9, 0, None, 0), (9, 6, Some(3340), 1)],
+                cooldowns: vec![(100, 0, 8100)],
+                ..Default::default()
+            },
             PlayerTable::default(),
         ];
         let events = vec![Event { t: 31_000, at: None, what: What::Kill { victim: 0, killer: Some(1), assists: vec![1] } }];
@@ -597,7 +664,14 @@ mod tests {
             bounties: vec![(31_000, 0, 150)],
             ..Default::default()
         };
-        let head = write(&meta, &Tables { players: players.clone(), buildings: buildings.clone(), events: events.clone(), items: vec![] }, Some(&coach), Some(&shown), &[seg(0)]).len();
+        let head = write(
+            &meta,
+            &Tables { players: players.clone(), buildings: buildings.clone(), events: events.clone(), items: vec![] },
+            Some(&coach),
+            Some(&shown),
+            &[seg(0)],
+        )
+        .len();
         (write(&meta, &Tables { players, buildings, events, items: vec![] }, Some(&coach), Some(&shown), &[seg(0), seg(1)]), head)
     }
     fn open() -> Replay {
@@ -648,7 +722,10 @@ mod tests {
     fn units_walk_their_orders() {
         let r = open();
         let u = |t: f64| r.units(t).map(|u| u.at).next();
-        assert_eq!([u(99.), u(100.), u(1500.), u(2500.), u(3500.), u(4500.), u(5000.)], [None, Some([0., 0.]), Some([50., 0.]), Some([100., 50.]), Some([100., 100.]), Some([9., 9.]), None]);
+        assert_eq!(
+            [u(99.), u(100.), u(1500.), u(2500.), u(3500.), u(4500.), u(5000.)],
+            [None, Some([0., 0.]), Some([50., 0.]), Some([100., 50.]), Some([100., 100.]), Some([9., 9.]), None]
+        );
         let seen = |t: f64| r.units(t).next().unwrap().seen;
         assert_eq!((seen(150.), seen(250.)), ([true, true], [true, false]));
     }
@@ -698,5 +775,15 @@ mod tests {
         assert!(r.finish().is_err());
         r.push(&b[first..]).unwrap();
         assert_eq!((r.loaded(), r.finish()), (55_000, Ok(())));
+    }
+    #[test]
+    fn nobody_is_held_for_longer_than_it_lasts() {
+        let stun = Champion { places: Places::new(&[[5, 5]; 301]), control: vec![(1000, 2500, "stun".into()), (2000, 3000, "slow".into())], ..Default::default() };
+        let meta = Meta { end: 30_000, players: vec![Player::default()], ..Default::default() };
+        let tables = Tables { players: vec![PlayerTable::default()], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&meta, &tables, None, None, &[Segment { champions: vec![stun], ..Default::default() }])).unwrap();
+        let at = |t: f64| r.champions(t)[0].control.join(", ");
+        assert_eq!([999., 1000., 2499., 2500., 2999., 3000.].map(at), ["", "stun", "stun, slow", "slow", "slow", ""]);
     }
 }

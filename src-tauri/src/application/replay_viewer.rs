@@ -25,7 +25,7 @@ use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Manager, State, UriSchemeContext, UriSchemeResponder, Wry};
 use tauri_plugin_store::Store;
 
-use crate::application::features::replays::decode::{Decode, DecodeHost, Decoder};
+use crate::application::features::replays::decode::{opens, Decode, DecodeHost, Decoder};
 use crate::application::features::replays::service::{
     complete_replay_version, Fetch, ReplayService,
 };
@@ -501,9 +501,14 @@ pub enum Prepared {
     NoClient,
     OtherServer {
         server: Option<String>,
+        /// The game is here in a format the viewer doesn't read any more.
+        outdated: bool,
     },
     /// There is no replay to be had any more.
-    Gone,
+    Gone {
+        /// As above.
+        outdated: bool,
+    },
     /// The replay is here, but not the program that decodes it.
     NoDecoder,
     Failed {
@@ -512,7 +517,8 @@ pub enum Prepared {
 }
 
 /// Makes a game ready for the viewer. The page asks again and again until it is, and each time
-/// gets how far it is. `again`: also what failed before.
+/// gets how far it is. `again`, once for each time the user wants another try: also what failed
+/// before, and a game whose file turns out to be damaged. One that can be read stays as it is.
 #[tauri::command]
 pub async fn viewer_prepare(
     app: AppHandle,
@@ -524,8 +530,9 @@ pub async fn viewer_prepare(
     let decoder = app.state::<Arc<Decoder>>().inner().clone();
     let replays = app.state::<Arc<ReplayService>>().inner().clone();
     let store = app.state::<Arc<MatchStatsStore>>().inner().clone();
+    let file = decoder.file(game_id);
     let here = {
-        let (decoder, store) = (decoder.clone(), store.clone());
+        let store = store.clone();
         tauri::async_runtime::spawn_blocking(move || here(&files, &decoder, &store, game_id, again))
             .await
             .map_err(|e| e.to_string())?
@@ -535,11 +542,13 @@ pub async fn viewer_prepare(
     }
     let played_at = store.played_at(game_id).ok().flatten();
     let fetch = replays.fetch(game_id, played_at, again).await;
+    // (there is one, and it wasn't ready)
+    let outdated = file.is_file();
     Ok(match fetch.map_err(|e| format!("{e:#}"))? {
         Fetch::NoClient => Prepared::NoClient,
-        Fetch::OtherServer(server) => Prepared::OtherServer { server },
+        Fetch::OtherServer(server) => Prepared::OtherServer { server, outdated },
         Fetch::Playing => Prepared::Playing,
-        Fetch::Gone => Prepared::Gone,
+        Fetch::Gone => Prepared::Gone { outdated },
         Fetch::Held { until, limited } => Prepared::Held { until, limited },
         Fetch::Busy(n) => Prepared::Downloading {
             part: n as f32 / 100.,
@@ -547,6 +556,21 @@ pub async fn viewer_prepare(
         // decoded from the next time on
         Fetch::Done => Prepared::InLine,
     })
+}
+
+/// What the page is told about a game, or None: it is to be decoded (again). `opens`: whether its
+/// file is there and can be read, by its beginning or (true) the whole of it. A file in a format
+/// the viewer doesn't know counts as not there. What was asked for once is under way or has failed,
+/// so that nothing is decoded over and over.
+fn step(state: Option<Decode>, opens: impl Fn(bool) -> bool, again: bool) -> Option<Prepared> {
+    match state {
+        Some(Decode::Running { part, what }) => Some(Prepared::Decoding { part, what }),
+        Some(Decode::Waiting { for_game: true }) => Some(Prepared::Playing),
+        Some(Decode::Waiting { .. }) => Some(Prepared::InLine),
+        Some(Decode::Failed(_)) if opens(true) => Some(Prepared::Ready),
+        Some(Decode::Failed(why)) => (!again).then_some(Prepared::Failed { why }),
+        None => opens(again).then_some(Prepared::Ready),
+    }
 }
 
 /// What can be said without the League client; None: the replay is still to be downloaded.
@@ -557,15 +581,14 @@ fn here(
     id: i64,
     again: bool,
 ) -> Option<Prepared> {
-    if decoder.file(id).is_file() {
-        return Some(Prepared::Ready);
-    }
-    match decoder.state(id) {
-        Some(Decode::Running { part, what }) => return Some(Prepared::Decoding { part, what }),
-        Some(Decode::Waiting { for_game: true }) => return Some(Prepared::Playing),
-        Some(Decode::Waiting { .. }) => return Some(Prepared::InLine),
-        Some(Decode::Failed(why)) if !again => return Some(Prepared::Failed { why }),
-        _ => {}
+    let file = decoder.file(id);
+    let said = step(
+        decoder.state(id),
+        |whole| opens(&file, whole).is_ok(),
+        again,
+    );
+    if said.is_some() {
+        return said;
     }
     let known = store.replay(id).ok().flatten().and_then(|r| r.path);
     let replay = known
@@ -687,6 +710,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_game_is_decoded_again_when_its_file_cant_be_read_and_only_once() {
+        let good = |_: bool| true;
+        let unknown_format = |_: bool| false;
+        let damaged = |whole: bool| !whole;
+        // one that reads fine is left alone, whatever is asked
+        assert_eq!(step(None, good, false), Some(Prepared::Ready));
+        assert_eq!(step(None, good, true), Some(Prepared::Ready));
+        // a format that isn't known, or no file: decoded
+        assert_eq!(step(None, unknown_format, false), None);
+        // damage shows when the user wants another try
+        assert_eq!(step(None, damaged, false), Some(Prepared::Ready));
+        assert_eq!(step(None, damaged, true), None);
+        // from then on the page hears how it goes, and nothing is asked for twice
+        for file in [unknown_format, damaged] {
+            let waiting = Some(Decode::Waiting { for_game: false });
+            assert_eq!(step(waiting, file, false), Some(Prepared::InLine));
+            let why = || "no".to_string();
+            assert_eq!(
+                step(Some(Decode::Failed(why())), file, false),
+                Some(Prepared::Failed { why: why() })
+            );
+            assert_eq!(step(Some(Decode::Failed(why())), file, true), None);
+        }
+    }
+
+    /// What `wordsFor` (src/lib/review/prepare.js) reads; its tests have the same.
+    #[test]
+    fn the_page_hears_of_an_old_format() {
+        let said = |p| serde_json::to_value(p).unwrap();
+        let gone = serde_json::json!({ "state": "gone", "outdated": true });
+        assert_eq!(said(Prepared::Gone { outdated: true }), gone);
+        let other = Prepared::OtherServer {
+            server: None,
+            outdated: true,
+        };
+        let json = serde_json::json!({ "state": "otherServer", "server": null, "outdated": true });
+        assert_eq!(said(other), json);
     }
 
     #[test]

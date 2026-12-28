@@ -140,7 +140,7 @@ mod tests {
         let n = |t: Ms| r.camp_counts(0, t).iter().map(|c| (c.player, c.n, c.known)).collect::<Vec<_>>();
         assert_eq!(n(500), [(1, 0, 500)], "never seen");
         assert_eq!((n(4400)[1], n(5000)[1], n(12_000)[1]), ((6, 0, 4400), (6, 1, 5000), (6, 1, 6000)));
-        assert_eq!(r.camps_taken(6, 12_000), 2);
+        assert_eq!([8999, 9000, 12_000].map(|t| r.camps_taken(6, t)), [1, 2, 2], "one that is taken later does not count yet");
     }
     #[test]
     fn a_cast_nobody_saw_is_not_known() {

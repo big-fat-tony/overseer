@@ -109,6 +109,23 @@ impl Default for MinimapSettings {
     }
 }
 
+/// The portrait CNN that was trained last: `cls_<number of the game it learned from>.onnx`, and those
+/// numbers go up with time.
+fn portraits(runs: &Path) -> std::path::PathBuf {
+    let files = std::fs::read_dir(runs).into_iter().flatten().flatten();
+    let number = |name: &str| -> Option<u64> {
+        name.strip_prefix("cls_")?
+            .strip_suffix(".onnx")?
+            .parse()
+            .ok()
+    };
+    let newest = files
+        .filter_map(|f| f.file_name().into_string().ok())
+        .filter_map(|name| Some((number(&name)?, name)))
+        .max();
+    runs.join(newest.map_or("cls.onnx".into(), |(_, name)| name))
+}
+
 /// The detector's files: the icon YOLO, the portrait CNN (its champion list in the JSON beside it), and
 /// tools/minimap/calib.json.
 #[derive(Clone, Debug)]
@@ -133,7 +150,7 @@ impl MinimapModels {
             .into_iter()
             .find(|p| p.exists())
             .unwrap_or_else(|| mm.join("runs/icons_all/weights/best.onnx")),
-            portraits: mm.join("runs/cls_8080396888.onnx"),
+            portraits: portraits(&mm.join("runs")),
             calib: mm.join("calib.json"),
         }
     }
@@ -453,6 +470,24 @@ mod tests {
         let c = Calib::default();
         let (x, y) = c.to_world(c.ax * 7000.0 + c.bx, c.ay * 3000.0 + c.by);
         assert!((x - 7000.0).abs() < 1e-6 && (y - 3000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_portraits_trained_last_are_taken() {
+        let dir = std::env::temp_dir().join(format!("overseer-portraits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(portraits(&dir), dir.join("cls.onnx"), "none there");
+        for name in [
+            "cls_1000000001.onnx",
+            "cls_1000000002.onnx",
+            "cls_1000000002.json",
+            "cls_1000000003.pt",
+            "cls_old.onnx",
+        ] {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+        assert_eq!(portraits(&dir), dir.join("cls_1000000002.onnx"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 

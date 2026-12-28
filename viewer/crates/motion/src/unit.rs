@@ -14,7 +14,7 @@ const FADE: f64 = 700.;
 /// A building this near to a thing of the map is that thing.
 const SAME: f64 = 400.;
 
-fn model(o: &Options, name: &str) -> String {
+pub(crate) fn model(o: &Options, name: &str) -> String {
     o.index.unit(name).map_or_else(|| format!("unit/{name}"), String::from)
 }
 /// The game's name of a unit's model, lower case.

@@ -89,7 +89,7 @@ impl<'a> Of<'a> {
         let of = |t: Ms| self.r.champion_body(self.by, t as f64).map_or(&[][..], |b| &b.c.dashes);
         let mut all: Vec<_> = [first, first + RISES + FALLS].into_iter().flat_map(of).filter(|d| !d.2 && d.0 >= first).map(|d| (d.0, d.1)).collect();
         all.sort_unstable();
-        let (from, mut down) = *all.first().filter(|d| a.course == Course::Comes && d.0 <= first + RISES)?;
+        let (from, mut down) = *all.first().filter(|d| a.kind == Kind::Around && a.course == Course::Comes && d.0 <= first + RISES)?;
         for d in &all {
             if d.0 <= down + ONE {
                 down = down.max(d.1);
@@ -176,11 +176,12 @@ impl<'a> Of<'a> {
         all
     }
     /// Some ends hit only when something else is so: he runs into a wall, or a thing of his that lands there strikes with him. The replay does not say
-    /// that, only the damage does: when `c` hurt a champion within `radius` of `at`, around `end`, whom its way `way` does not reach.
-    pub fn proven(&self, c: &Cast, way: Option<&Ground>, at: impl Fn(f64) -> Option<At>, radius: f32, end: f64) -> Option<(Ground, f64)> {
+    /// that, only the damage does: when `c` hurt a champion within `radius` of `at`, from the beginning of `when` to its end, whom its way `way` does
+    /// not reach. (He stops at whom he runs into, wherever he was going.)
+    pub fn proven(&self, c: &Cast, way: Option<&Ground>, at: impl Fn(f64) -> Option<At>, radius: f32, when: (f64, f64)) -> Option<(Ground, f64)> {
         let root = self.spell(&c.spell).map(|s| s.root.as_str()).filter(|r| !r.is_empty())?;
         let mine = |h: &&ovr_player::format::Dealt| h.to < PLAYERS as u32 && h.spell.as_deref().and_then(|n| self.spell(n)).is_some_and(|s| s.root == root);
-        self.r.dealt(self.by, (end - AT_END).max(c.t as f64), end + AT_END).filter(mine).find_map(|h| {
+        self.r.dealt(self.by, (when.0 - AT_END).max(c.t as f64), when.1 + AT_END).filter(mine).find_map(|h| {
             let (t, g) = (h.t as f64, Ground::Round { at: at(h.t as f64)?, radius });
             let it = self.r.place_of(h.to, t).filter(|_| self.sees(h.to, t))?;
             (g.outside(it) <= wide(h.to) && way.is_none_or(|w| w.outside(it) > wide(h.to))).then_some((g, t))

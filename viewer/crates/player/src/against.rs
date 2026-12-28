@@ -22,13 +22,15 @@ pub enum Box {
     Quiet,
 }
 
-const BOX: [(&str, Box); 30] = [
+/// (The coach's list has to be the same: a private test holds both against one file.)
+pub const BOX: [(&str, Box); 39] = [
     ("Go in", Box::Go),
     ("Start the trade", Box::Go),
     ("Follow up", Box::Go),
     ("Fight back", Box::Caught),
     ("Good moment to trade", Box::Go),
     ("You have time to push or trade", Box::Go),
+    ("You have time to push", Box::Farm),
     ("Stay behind your minions", Box::Hold),
     ("Get behind your minions", Box::Hold),
     ("Give them room for now", Box::Hold),
@@ -53,9 +55,17 @@ const BOX: [(&str, Box); 30] = [
     ("Take a tower or an objective", Box::Quiet),
     ("Wait for your team", Box::Hold),
     ("Good moment for Baron", Box::Quiet),
+    ("The dragon comes soon", Box::Quiet),
+    ("The grubs come soon", Box::Quiet),
+    ("The herald comes soon", Box::Quiet),
+    ("Baron comes soon", Box::Quiet),
+    ("Take your next camp", Box::Quiet),
+    ("Take the wave in top lane", Box::Farm),
+    ("Take the wave in mid lane", Box::Farm),
+    ("Take the wave in bot lane", Box::Farm),
 ];
 /// The box plays the wave because a fight would be lost: that is a word against going in too.
-const LOSE: [&str; 2] = ["You'd likely lose", "They win a fight"];
+pub const LOSE: [&str; 2] = ["You'd likely lose", "They win a fight"];
 
 /// None: a line this check does not know.
 pub fn says(a: &Advice) -> Option<Box> {
@@ -372,5 +382,90 @@ mod tests {
     fn what_it_does_not_know_it_says() {
         let c = Coach { plan: vec![line(0, 1000, "Dance", "")], moments: vec![note(0, 1000, "Danced", "")], draws: vec![] };
         assert_eq!(check(&c.plan, &c.moments).unknown, ["Dance", "Danced"]);
+    }
+
+    /// One line of the box for each thing it can want, in the order of `Box`.
+    const LINES: [(&str, Box); 7] = [
+        ("Go in", Box::Go),
+        ("Keep your distance", Box::Hold),
+        ("Back off", Box::Out),
+        ("Go home", Box::Home),
+        ("Fight back", Box::Caught),
+        ("Play the wave", Box::Farm),
+        ("You are dead", Box::Quiet),
+    ];
+    /// The lines that a note of this name, about ten seconds, is against when they stand all the time.
+    fn against(name: &str, mark: Mark) -> Vec<Box> {
+        let of = |now: &str| found(vec![line(0, 10_000, now, "")], vec![Moment { mark, ..note(0, 9000, name, "") }]);
+        LINES.iter().filter(|l| !of(l.0).is_empty()).map(|l| l.1).collect()
+    }
+    #[test]
+    fn blame_for_not_going_in() {
+        assert_eq!(against("Should have gone in", Mark::Bad), [Box::Hold, Box::Out, Box::Home, Box::Farm]);
+    }
+    #[test]
+    fn praise_for_going_in() {
+        assert_eq!(against("Good moment, you went in", Mark::Good), [Box::Hold, Box::Out, Box::Home]);
+    }
+    #[test]
+    fn a_chance_named_without_blame() {
+        assert_eq!(against("Level first, not used", Mark::Unsure), [Box::Hold, Box::Out, Box::Home]);
+    }
+    #[test]
+    fn a_shot_left_out_or_taken() {
+        assert_eq!(against("Free hit missed", Mark::Bad), [Box::Out, Box::Home]);
+        assert_eq!(against("Free hit taken", Mark::Good), [Box::Out, Box::Home]);
+        assert!(against("Free hit taken", Mark::Unsure).is_empty(), "told without praise");
+    }
+    #[test]
+    fn a_word_to_leave() {
+        assert_eq!(against("Should have backed off", Mark::Bad), [Box::Go, Box::Caught]);
+    }
+    #[test]
+    fn a_word_about_going_home() {
+        assert_eq!(against("Went home low", Mark::Good), [Box::Go]);
+        assert_eq!(against("Left a frozen wave", Mark::Bad), [Box::Home]);
+    }
+    #[test]
+    fn who_was_caught_later_could_still_leave_before() {
+        let caught = |t| found(vec![line(t, 10_000, "Fight back", "")], vec![note(1000, 6000, "Should have backed off", "")]).len();
+        assert_eq!([caught(1000), caught(1400), caught(1500)], [1, 1, 0]);
+    }
+    #[test]
+    fn a_short_overlap_is_none_unless_it_is_half() {
+        let over = |ms: Ms, long: Ms| found(vec![line(0, 1000 + ms, "Back off", "")], vec![note(1000, 1000 + long, "Good moment, you went in", "")]).len();
+        assert_eq!([over(1900, 6000), over(2000, 6000), over(900, 2000), over(1000, 2000)], [0, 1, 0, 1]);
+    }
+    #[test]
+    fn a_note_speaks_of_its_own_moment() {
+        // (name, words, the second it speaks of)
+        for (name, words, at) in [
+            ("Caught out", "", 0),
+            ("Went in too early", "", 2000),
+            ("Waited too long", "Watch Leona's E. The last one was used at 0:07: go then.", 7000),
+            ("Good chance taken", "You went in at 0:05: you dealt 3 damage.", 5000),
+            ("Could you win this fight?", "When it began at 0:06 you were 1 against 2. They were more: wait for your team.", 6000),
+        ] {
+            let wrong = if matches!(name, "Waited too long" | "Good chance taken") { "Back off" } else { "Go in" };
+            let hit = |t| !found(vec![line(t, t + 2000, wrong, "")], vec![note(0, 20_000, name, words)]).is_empty();
+            assert!(hit(at), "{name}: at its moment");
+            assert!(!hit(at + 4000), "{name}: long after it");
+        }
+    }
+    #[test]
+    fn what_the_words_of_a_note_change() {
+        let go = |name: &str, words: &str| found(vec![line(0, 20_000, "Go in", "")], vec![note(0, 9000, name, words)]).len();
+        assert_eq!([go("Could you win this fight?", "You were low: go home."), go("Could you win this fight?", "")], [1, 0]);
+        assert_eq!([go("Where was their jungler?", "Theirs was closer: stay back."), go("Where was their jungler?", "")], [1, 0]);
+        assert_eq!([go("Catch missed, you held back", "Holding back is safe."), go("Catch missed, you held back", "")], [1, 0]);
+        assert_eq!([go("Fight near their jungler only", ""), go("Fight near their jungler only", "You can follow, but be ready.")], [1, 0]);
+    }
+    #[test]
+    fn every_name_stands_in_one_list() {
+        let mut all: Vec<&str> = NOTES.iter().map(|n| n.0).chain(REST).collect();
+        let n = all.len();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), n);
     }
 }

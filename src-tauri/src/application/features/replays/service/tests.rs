@@ -2,7 +2,7 @@ use super::*;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const ID: i64 = 8_087_953_312;
+const ID: i64 = 1_000_000_001;
 /// When the games of the client's match history started.
 const CREATED: i64 = 900_000_000_000;
 
@@ -145,6 +145,11 @@ impl Drop for Rig {
     }
 }
 
+/// Of this test alone: the app's own would be shared by all tests of the program.
+fn requests() -> &'static Requests {
+    Box::leak(Box::default())
+}
+
 impl Rig {
     fn new(name: &str) -> Self {
         let folder =
@@ -162,7 +167,12 @@ impl Rig {
             posts: Mutex::new(Vec::new()),
         });
         let store = Arc::new(MatchStatsStore::in_memory().unwrap());
-        let service = ReplayService::new(client.clone(), store.clone(), Box::new(host.clone()));
+        let service = ReplayService::new(
+            client.clone(),
+            store.clone(),
+            Box::new(host.clone()),
+            requests(),
+        );
         Self {
             host,
             client,
@@ -178,6 +188,7 @@ impl Rig {
             self.client.clone(),
             self.store.clone(),
             Box::new(self.host.clone()),
+            requests(),
         );
     }
 
@@ -187,6 +198,15 @@ impl Rig {
         while self.now < end {
             self.now += POLL;
             self.service.tick(self.now).await.unwrap();
+        }
+    }
+
+    /// As `ReplayService::run` does it: ten seconds after a round with something to do, else thirty.
+    async fn pass_as_the_app(&mut self, ms: i64) {
+        let end = self.now + ms;
+        while self.now < end {
+            let busy = self.service.tick(self.now).await.unwrap();
+            self.now += if busy { POLL } else { 30 * SECOND };
         }
     }
 
@@ -275,7 +295,7 @@ async fn a_blocked_folder_holds_up_every_download_and_is_told_once() {
     // after 15, 30, 60 and then every 120 minutes, whatever the number of games
     t.pass(HOUR).await;
     assert_eq!(t.client.downloads(), 3);
-    t.pass(24 * HOUR).await;
+    t.pass_as_the_app(24 * HOUR).await;
     let day = t.client.downloads();
     assert!((13..=17).contains(&day), "{day}");
 
@@ -453,6 +473,7 @@ async fn nothing_happens_when_turned_off() {
         t.client.clone(),
         t.store.clone(),
         Box::new(host(t.client.folder.join("own"), false)),
+        requests(),
     );
     *t.client.history.lock().unwrap() = vec![(ID, "16.24.846.9498")];
     off.note_game(ID, 420, t.now).await.unwrap();
@@ -484,6 +505,7 @@ fn live() -> (Arc<MatchStatsStore>, Arc<ReplayService>) {
         Arc::new(api),
         store.clone(),
         Box::new(host(std::env::temp_dir(), true)),
+        requests(),
     );
     (store, service)
 }

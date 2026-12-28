@@ -1,7 +1,7 @@
 //! The 3D picture: draws a moment with the bars over it. Models and map come from a pack of files where the page has one; whatever it lacks, or
 //! everything without one, is `ovr_own`.
 use crate::dom::*;
-use crate::eye::Camera3;
+use ovr_motion::eye::Camera3;
 use crate::helpers::{self, Desk, Ground, Now, Paper, Switches};
 use ovr_player::calm::{busy, Rank};
 use ovr_player::places::Places;
@@ -16,7 +16,7 @@ use ovr_render::{Options, Renderer, Target};
 use ovr_scene::sight::{Cover, Watcher};
 use ovr_scene::stage::{Drawn, Eye, Shape as Solid, Stage};
 use ovr_own::figures::{self, Building as Own};
-use ovr_scene::land::{Land, THINGS};
+use ovr_scene::land::{Afar, Land, THINGS};
 use ovr_scene::{Index, Thing, Timings};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -50,6 +50,8 @@ pub struct Numbers<'a> {
 const TEND_MS: f64 = 3.;
 /// Bytes that go to the graphics card with a frame while somebody watches: models, and pictures with what they leave.
 const UPLOAD: usize = 2 << 20;
+/// With so many bytes waiting the card has enough to do for the next frames.
+const ENOUGH: usize = 4 * UPLOAD;
 /// So long the picture of a viewer that was closed is kept for the next one.
 const PARKED_MS: i32 = 180_000;
 /// What the names of our own models begin with.
@@ -101,6 +103,7 @@ pub struct World {
     own_map: bool,
     /// Files the pack could not give, and what stands in for each; None: nothing does.
     own: HashMap<String, Option<String>>,
+    pub sparks: crate::sparks::Sparks,
     failed: HashSet<String>,
     /// Files that could not be had, for the user.
     pub lost: Vec<String>,
@@ -154,11 +157,17 @@ impl World {
         timings.characters.sort_by(|a, b| a.name.cmp(&b.name));
         let renderer = card.await?;
         let index = there.as_ref().map_or_else(Rc::default, Pack::index);
-        let mut w = World { canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), dark: None, things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
-        let land = land.unwrap_or_else(|| Land { terrain: ovr_own::rift::terrain(), finer: vec![] });
+        let mut w = World { sparks: crate::sparks::Sparks::new(there.as_ref().map(Pack::address)), canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), dark: None, things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
+        let (land, file) = match land {
+            Some((x, file)) => (x.land, Some((file, [x.vertices, x.indices]))),
+            None => (Land { terrain: ovr_own::rift::terrain(), finer: vec![] }, None),
+        };
         w.things = land.terrain.things.clone();
         w.cover = Cover::new(&land.terrain.ground);
-        w.renderer.set_land(land);
+        match file {
+            Some((file, at)) => w.renderer.set_land_from(land, at.clone().map(|a| a.len()), &|what, from, to| file.copy(at[what].start + from, to)),
+            None => w.renderer.set_land(land),
+        }
         mark("taken", "ground");
         for m in w.renderer.thing_models() {
             w.want(&m, load::LATER);
@@ -220,7 +229,13 @@ impl World {
             }
         }
         let (began, mut sent) = (now(), 0);
+        let mut later = vec![];
         while let Some((rank, name, x)) = p.next() {
+            // (what the card cannot take yet stays packed, outside of WebAssembly)
+            if matches!(&x, Ok(x) if x.is_finer(&name)) && self.renderer.waiting() > ENOUGH {
+                later.push((rank, name, x));
+                continue;
+            }
             // the first picture has everybody who is there by then; later ones go on moving
             let hurry = self.fresh && rank < load::VIEW;
             match x {
@@ -262,6 +277,7 @@ impl World {
                 break;
             }
         }
+        later.into_iter().for_each(|x| p.back(x));
         if !self.fresh {
             self.renderer.upload_at_most(UPLOAD.saturating_sub(sent).max(UPLOAD / 8));
         }
@@ -284,6 +300,8 @@ impl World {
         if std::mem::replace(&mut self.loading, more) || more {
             self.places.arriving(t);
         }
+        // (the models first)
+        let more = self.sparks.tend(&mut self.renderer, r, more, numbers.helpers.on("effects")) || more;
         self.darken(r, t, sight);
         self.time_units(r, t);
         let (renderer, own) = (&self.renderer, &self.own);
@@ -305,6 +323,9 @@ impl World {
         let mut stage = ovr_motion::stage(r, t, &how);
         let champions = r.champions(t);
         let busy = numbers.me.map_or(0., |me| busy(&champions, me));
+        if eye.distance < 7000. {
+            self.sparks.add(&self.renderer, r, t, &how, numbers.me, busy, &mut stage);
+        }
         let mut ground = Ground::default();
         let draws = numbers.me.into_iter().flat_map(|me| r.draws(Some(me), t as Ms));
         ground.at(Rank::Danger).extend(draws.filter_map(|d| coach_shape(d, coach_is_red(r, numbers.me))));
@@ -510,7 +531,7 @@ impl World {
         // whom a tower shoots at
         let ms = t as Ms;
         for b in r.buildings(t as Ms).filter(|b| b.standing) {
-            let Some(x) = b.target.and_then(|t| champions.iter().find(|c| c.player as Who == t && !c.dead && r.seen_by(sight.team(), c, ms))) else { continue };
+            let Some(x) = r.shot_at(&b, champions, sight.team(), ms) else { continue };
             let [bx, bz] = b.building.at.map(f32::from);
             let [cx, cz] = x.at.map(|v| v as f32);
             let ends = [[bx, self.renderer.ground(bx, bz) + 480., bz], [cx, self.renderer.ground(cx, cz) + 90., cz]].map(|p| view.pixel(p.into()).map(|p| p.map(|v| v as f64 / ratio)));
@@ -518,7 +539,7 @@ impl World {
                 over::line(c, a, b, "rgba(255,110,80,0.75)", 2.5 * k);
             }
         }
-        for g in r.pings(t, PING_MS).filter(|g| match sight { Sight::Team(team) => team == player_team(g.by), _ => true }) {
+        for g in r.pings_for(sight.team(), t, PING_MS) {
             let [x, z] = g.at.map(f32::from);
             let Some(p) = view.pixel([x, self.renderer.ground(x, z), z].into()).map(|p| p.map(|v| v as f64 / ratio)) else { continue };
             let past = ((t - g.t as f64) / PING_MS as f64).clamp(0., 1.);
@@ -560,24 +581,16 @@ impl World {
             (p[0] > -60. && p[1] > -60. && p[0] < w + 60. && p[1] < h + 60.).then_some(p)
         };
         let of = |p: Who| champions.iter().find(|c| c.player as Who == p);
-        // with one team's eyes only what that team is part of
-        let theirs = |p: Who| (p as usize) < PLAYERS && team.is_none_or(|t| t == player_team(p as u8));
         let mut list: Vec<Float> = vec![];
 
-        for hit in r.hits(t, HIT_MS) {
-            let mine = |p: Who| n.me.map(Who::from) == Some(p);
-            let wanted = match n.damage {
-                Whose::Nobody => false,
-                Whose::Own => mine(hit.by) || mine(hit.to),
-                Whose::All => theirs(hit.by) || theirs(hit.to),
-            };
-            if !wanted {
-                continue;
-            }
-            // (on one out of sight it would show where they went)
-            if team.is_some() && !self.stage.actors.iter().any(|a| a.id == hit.to) {
-                continue;
-            }
+        let mine = |p: Who| n.me.map(Who::from) == Some(p);
+        let of_whom = match n.damage {
+            Whose::Nobody => None,
+            Whose::Own => n.me.map(Some),
+            Whose::All => Some(None),
+        };
+        let hits = of_whom.into_iter().flat_map(|me| r.numbers(t, HIT_MS, team, me, |w| self.stage.actors.iter().any(|a| a.id == w)));
+        for hit in hits {
             let at = if (hit.to as usize) < PLAYERS { of(hit.to).map(|c| (c.at, 190.)) } else { r.whereabouts(hit.to, t).map(|p| (p, 110.)) };
             let Some(p) = at.and_then(|(p, up)| pixel(p, up)) else { continue };
             let (up, alpha) = risen((t - hit.t as f64) / HIT_MS as f64);
@@ -593,15 +606,11 @@ impl World {
             let text = if taken { format!("-{}", hit.amount) } else { hit.amount.to_string() };
             list.push(Float { id: ("hit", hit.t, hit.by, hit.to, hit.amount as i64), rise: (44. - up) * k, at: [p[0] + side * k, p[1] - up * k], text, colour, size: if hit.crit { 24. } else { 16. } * k, alpha });
         }
-        for c in champions.iter().filter(|c| !c.dead) {
-            let Some((since, level)) = r.level_since(c.player, t as Ms).filter(|l| l.1 > 1 && t - (l.0 as f64) < LEVEL_MS as f64) else { continue };
-            // (whom the team doesn't see is not there)
-            if !self.stage.actors.iter().any(|a| a.id == c.player as u32) {
-                continue;
-            }
-            if let Some(p) = pixel(c.at, 330.) {
+        // (whom the team doesn't see is not there)
+        for (who, since, level) in r.levels(champions, t, LEVEL_MS, |w| self.stage.actors.iter().any(|a| a.id == w)) {
+            if let Some(p) = of(who.into()).and_then(|c| pixel(c.at, 330.)) {
                 let (up, alpha) = risen((t - since as f64) / LEVEL_MS as f64);
-                list.push(Float { id: ("level", since, c.player.into(), 0, level.into()), rise: (44. - up) * k, at: [p[0], p[1] - (40. + up) * k], text: format!("Level {level}"), colour: "#8fe3ff", size: 17. * k, alpha });
+                list.push(Float { id: ("level", since, who.into(), 0, level.into()), rise: (44. - up) * k, at: [p[0], p[1] - (40. + up) * k], text: format!("Level {level}"), colour: "#8fe3ff", size: 17. * k, alpha });
             }
         }
         let who = match n.gold {
@@ -609,13 +618,13 @@ impl World {
             Whose::Own => n.me.map_or(0..0, |p| p..p + 1),
             Whose::All => 0..PLAYERS as u8,
         };
-        for p in who.filter(|p| theirs(*p as Who)) {
+        for p in who {
             // (those before them too: one that is over must not pull down the next)
-            let all = r.gold(p, t, GOLD_MS + 400);
+            let all = r.gold_for(team, p, t, GOLD_MS + 400);
             for (i, g) in all.iter().enumerate().filter(|(_, g)| t - (g.t as f64) < GOLD_MS as f64) {
                 let up = if (g.on as usize) < PLAYERS { 300. } else { 230. };
-                // (paid for something without a place: over the one who gets it)
-                let Some(at) = r.whereabouts(g.on, g.t as f64).or_else(|| of(p as Who).map(|c| c.at)).and_then(|at| pixel(at, up)) else { continue };
+                // (paid for something without a place, or out of sight: over the one who gets it)
+                let Some(at) = r.paid_at(team, g).or_else(|| of(p as Who).map(|c| c.at)).and_then(|at| pixel(at, up)) else { continue };
                 let (rise, alpha) = risen((t - g.t as f64) / GOLD_MS as f64);
                 let below = all[..i].iter().filter(|x| x.on == g.on && g.t - x.t < 400).count() as f64;
                 let gold = (g.tenths as f64 / 10.).round();

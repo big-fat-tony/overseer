@@ -6,6 +6,9 @@
 //! (the number of the champion the user played, for what is only worked out for one player) and writes `FOLDER/<game id>.ovr`. Lines `progress <0 to 1> <what it does>` say how far it
 //! is; when it fails, the last line it wrote as an error says why.
 //!
+//! FOLDER is an empty one beside the decoded games. The game takes its place among them, and that of
+//! an older file of it, only when it is whole and the viewer can read it.
+//!
 //! One game at a time, at low priority, and never while a game is being played: a decode that is
 //! running when one starts is stopped and done again later.
 
@@ -15,6 +18,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ovr_format::{Reader, Section};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::Notify;
@@ -72,6 +76,40 @@ fn progress(line: &str) -> Option<(f32, String)> {
     let (part, what) = line.strip_prefix("progress ")?.split_once(' ')?;
     let part: f32 = part.parse().ok()?;
     Some((part.clamp(0., 1.), what.trim().to_string()))
+}
+
+/// Whether the viewer reads this decoded game, or why not. Its beginning tells the format; `whole`:
+/// the rest is read too.
+pub fn opens(file: &Path, whole: bool) -> Result<(), String> {
+    use std::io::Read;
+    let piece = if whole { 1 << 20 } else { 8 << 10 };
+    let mut file = std::fs::File::open(file).map_err(|e| e.to_string())?;
+    let (mut reader, mut meta) = (Reader::default(), false);
+    loop {
+        let mut bytes = vec![];
+        let more = (&mut file).take(piece).read_to_end(&mut bytes);
+        if more.map_err(|e| e.to_string())? == 0 {
+            break;
+        }
+        reader.push(&bytes);
+        while let Some(section) = reader.next().map_err(|e| e.to_string())? {
+            meta |= matches!(section, Section::Meta(_));
+            if meta && !whole {
+                return Ok(());
+            }
+        }
+    }
+    if meta && reader.rest() == 0 {
+        Ok(())
+    } else {
+        Err("the file is cut off".into())
+    }
+}
+
+/// Puts a new game in the place of the old one. One that can't be read leaves the old one there.
+fn swap(new: &Path, old: &Path) -> Result<(), String> {
+    opens(new, true).map_err(|e| format!("the decoder's file can't be opened: {e}"))?;
+    std::fs::rename(new, old).map_err(|e| format!("the game can't be saved: {e}"))
 }
 
 enum End {
@@ -184,12 +222,39 @@ impl Decoder {
     }
 
     async fn decode(self: &Arc<Self>, tool: &Path, id: i64, file: &Path, asked: bool) -> End {
+        let beside = self.host.games().join(format!("new-{id}"));
+        // (one that was stopped in the middle may have left something)
+        let _ = std::fs::remove_dir_all(&beside);
+        if let Err(e) = std::fs::create_dir_all(&beside) {
+            return End::Failed(format!("the game can't be saved: {e}"));
+        }
+        let mut end = self.decode_to(&beside, tool, id, file, asked).await;
+        if matches!(end, End::Done) {
+            let (new, old) = (beside.join(format!("{id}.ovr")), self.file(id));
+            let swapped = tokio::task::spawn_blocking(move || swap(&new, &old)).await;
+            if let Err(why) = swapped.unwrap_or_else(|e| Err(e.to_string())) {
+                end = End::Failed(why);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&beside);
+        end
+    }
+
+    async fn decode_to(
+        self: &Arc<Self>,
+        out: &Path,
+        tool: &Path,
+        id: i64,
+        file: &Path,
+        asked: bool,
+    ) -> End {
+        let made = out.join(format!("{id}.ovr"));
         let mut command = Command::new(tool);
         command
             .arg("replay")
             .arg(file)
             .arg("--out")
-            .arg(self.host.games())
+            .arg(out)
             .arg("--progress");
         if let Some(champion) = self.host.champion(id) {
             command.arg("--me").arg(champion.to_string());
@@ -239,7 +304,7 @@ impl Decoder {
         };
         let said = said.await.unwrap_or_default();
         match status {
-            Ok(s) if s.success() && self.file(id).is_file() => End::Done,
+            Ok(s) if s.success() && made.is_file() => End::Done,
             Ok(_) => {
                 let last = said.lines().rev().find(|l| !l.trim().is_empty());
                 End::Failed(last.unwrap_or("it did not say why").trim().to_string())
@@ -306,6 +371,37 @@ mod tests {
         assert_eq!(progress("progress soon"), None);
     }
 
+    /// A whole decoded game, and the same in the format before.
+    fn game() -> (Vec<u8>, Vec<u8>) {
+        let new = ovr_format::write(&Default::default(), &Default::default(), None, None, &[]);
+        let mut old = new.clone();
+        old[4..6].copy_from_slice(&(ovr_format::VERSION - 1).to_le_bytes());
+        (new, old)
+    }
+
+    #[test]
+    fn a_new_file_takes_the_place_of_the_old_one_only_when_it_can_be_read() {
+        let dir = std::env::temp_dir().join(format!("overseer-swap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (new, old) = (dir.join("new.ovr"), dir.join("1.ovr"));
+        let (good, before) = game();
+        std::fs::write(&old, &before).unwrap();
+        assert!(opens(&old, false).unwrap_err().contains("version"));
+        for bad in [&before[..], &good[..good.len() - 1], b"x", b""] {
+            std::fs::write(&new, bad).unwrap();
+            assert!(swap(&new, &old).is_err());
+            assert_eq!(std::fs::read(&old).unwrap(), before, "the old one stays");
+        }
+        std::fs::write(&new, &good).unwrap();
+        assert_eq!(swap(&new, &old), Ok(()));
+        assert_eq!((opens(&old, false), opens(&old, true)), (Ok(()), Ok(())));
+        // the beginning alone doesn't show that the end is missing
+        std::fs::write(&old, &good[..good.len() - 1]).unwrap();
+        assert_eq!(opens(&old, false), Ok(()));
+        assert!(opens(&old, true).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     struct Fake {
         folder: PathBuf,
         new: Vec<(i64, PathBuf)>,
@@ -329,7 +425,8 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    // (paused: the looks below are not counted against a slow machine)
+    #[tokio::test(start_paused = true)]
     async fn asked_for_first_then_new_ones_that_are_not_decoded() {
         let dir = std::env::temp_dir().join(format!("overseer-decode-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

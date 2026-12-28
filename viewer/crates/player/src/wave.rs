@@ -4,10 +4,13 @@
 //! minions out of sight could make it another word, it is not known.
 use crate::farm::is_lane_minion;
 use crate::more::{foes, team_of};
+use crate::now::ChampionNow;
 use crate::replay::on_legs;
 use crate::Replay;
 use ovr_format::*;
+use std::cell::OnceCell;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// Where the two long lanes turn.
 const TOP_CORNER: P = [1700., 12_900.];
@@ -119,6 +122,51 @@ pub struct Second {
     by: [bool; 2],
 }
 
+/// What there is at a second, for all lanes and both sides.
+struct Look<'a> {
+    s: u32,
+    placed: Vec<Placed<'a>>,
+    /// The champions, once somebody asked for them.
+    there: OnceCell<Vec<ChampionNow<'a>>>,
+}
+struct Placed<'a> {
+    u: &'a Unit,
+    /// Dead by then.
+    gone: Option<Ms>,
+    lane: Lane,
+    along: Along,
+}
+/// The seconds of a game, each worked out once: for checks that ask for the waves of many players and moments.
+pub struct Lanes<'a> {
+    r: &'a Replay,
+    ways: Option<Ways>,
+    /// By second: for blue's side and for red's, by place in LANES.
+    seconds: Vec<OnceLock<[[Second; 3]; 2]>>,
+}
+impl Lanes<'_> {
+    pub fn of(r: &Replay) -> Lanes<'_> {
+        Lanes { r, ways: r.ways(), seconds: (0..=r.end() / 1000).map(|_| OnceLock::new()).collect() }
+    }
+    fn second(&self, me: u8, ways: &Ways, lane: Lane, s: u32) -> Second {
+        let work_out = || {
+            let look = self.r.look(ways, s);
+            [true, false].map(|blue| LANES.map(|l| self.r.second_of(blue, l, ways, &look, false)))
+        };
+        let i = LANES.iter().position(|l| *l == lane).unwrap_or(0);
+        self.seconds.get(s as usize).map_or_else(work_out, |x| *x.get_or_init(work_out))[(me >= 5) as usize][i]
+    }
+    /// What `Replay::wave` says.
+    pub fn wave(&self, me: u8, t: f64) -> Option<Wave> {
+        let ways = self.ways.as_ref()?;
+        self.r.wave_by(ways, me, t, |lane, s| self.second(me, ways, lane, s))
+    }
+    /// What `Replay::wave_again` says, with what it remembers.
+    pub fn wave_again(&self, memo: &mut Memo, me: u8, t: f64) -> Option<Wave> {
+        let ways = self.ways.as_ref()?;
+        self.r.wave_again_by(memo, ways, me, t, |lane, s| self.second(me, ways, lane, s))
+    }
+}
+
 /// The seconds worked out so far, for one side of one game. A second costs a look at every minion near it, and each line looks back on up to 90 of them.
 #[derive(Default)]
 pub struct Memo {
@@ -134,9 +182,17 @@ fn far(a: P, b: P) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
+/// (units along a lane, distance from it)
+type Along = (f64, f64);
+const NOWHERE: Along = (0., f64::INFINITY);
+/// Units, far more than the last digits of a distance on the map.
+const ROUNDING: f64 = 1e-3;
+
 /// A lane as a line from blue's inhibitor turret over the two outer ones to red's.
 pub struct Way {
     at: Vec<P>,
+    /// How long each piece of it is.
+    long: Vec<f64>,
     /// Units along it to blue's outer turret, and from there to red's.
     first: f64,
     pub len: f64,
@@ -144,15 +200,20 @@ pub struct Way {
     outer: [Who; 2],
 }
 impl Way {
-    /// (units along it, distance from it)
-    fn along(&self, p: P) -> (f64, f64) {
-        let (mut best, mut start) = ((0., f64::INFINITY), 0.);
-        for w in self.at.windows(2) {
-            let (a, b, l) = (w[0], w[1], far(w[0], w[1]));
+    /// (units along it, distance from it), if that is less than this one's.
+    fn along(&self, p: P, than: Along) -> Along {
+        let (mut best, mut start) = (than, 0.);
+        for (w, l) in self.at.windows(2).zip(&self.long) {
+            let (a, b) = (w[0], w[1]);
             let u = (((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / (l * l)).clamp(0., 1.);
-            let off = far(p, [a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])]);
-            if off < best.1 {
-                best = (start + u * l, off);
+            let q = [a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])];
+            // (squares tell enough of what is clearly further off; the exact distance is slow)
+            let (rough, most) = ((p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]), best.1 + ROUNDING);
+            if rough <= most * most {
+                let off = far(p, q);
+                if off < best.1 {
+                    best = (start + u * l, off);
+                }
             }
             start += l;
         }
@@ -160,7 +221,9 @@ impl Way {
     }
     /// Units from the outer turret of that side towards the other one; None: not in this lane.
     pub fn from(&self, p: P, blue: bool) -> Option<f64> {
-        let (u, off) = self.along(p);
+        self.units(self.along(p, NOWHERE), blue)
+    }
+    fn units(&self, (u, off): Along, blue: bool) -> Option<f64> {
         (off < OFF).then_some(if blue { u - self.first } else { self.len - (u - self.first) })
     }
     /// The way to the other side at that place of the lane.
@@ -188,7 +251,19 @@ impl Ways {
     }
     /// The lane whose line is nearest.
     pub fn nearest(&self, p: P) -> Lane {
-        self.0.iter().map(|(l, w)| (w.along(p).1, *l)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(Lane::Base, |x| x.1)
+        self.find(p).0
+    }
+    /// That lane, and where in it.
+    fn find(&self, p: P) -> (Lane, Along) {
+        self.0.iter().fold((self.0[0].0, NOWHERE), |best, (l, w)| {
+            let x = w.along(p, best.1);
+            // (of two as near the first)
+            if x.1 < best.1 .1 {
+                (*l, x)
+            } else {
+                best
+            }
+        })
     }
 }
 
@@ -324,8 +399,8 @@ impl Replay {
         let mut at = vec![from.1, blue.1];
         at.extend(corner);
         at.extend([red.1, to.1]);
-        let len = at[1..at.len() - 1].windows(2).map(|w| far(w[0], w[1])).sum();
-        Some(Way { first: far(at[0], at[1]), len, outer: [blue.0, red.0], at })
+        let long: Vec<f64> = at.windows(2).map(|w| far(w[0], w[1])).collect();
+        Some(Way { first: long[0], len: long[1..long.len() - 1].iter().sum(), outer: [blue.0, red.0], at, long })
     }
     /// The lane somebody stands in; None: dead, in a base or in the jungle.
     pub fn stands_in(&self, ways: &Ways, h: u8, t: f64) -> Option<Lane> {
@@ -334,48 +409,61 @@ impl Replay {
         let w = ways.get(lane);
         w.from(at, true).filter(|u| -BEHIND < *u && *u < w.len + BEHIND).map(|_| lane)
     }
-    /// Seconds from and to which something is said of a lane.
+    /// Seconds from and to which something is said of a lane: until the first outer turret of it has fallen, not up to a second before.
     pub fn laning(&self, lane: Lane) -> (u32, u32) {
         let falls = |e: &&Event| matches!(e.what, What::Building { kind: BuildingKind::Outer, lane: l, .. } if l == lane);
-        let first = self.tables().and_then(|x| x.events.iter().find(falls)).map_or(TO, |e| e.t / 1000);
+        let first = self.tables().and_then(|x| x.events.iter().find(falls)).map_or(TO, |e| e.t.div_ceil(1000));
         (FROM, first.min(TO).min(self.end() / 1000))
     }
     /// One second of a lane for the side of `me`. `all`: with their minions and champions nobody of the team sees, for checks.
     pub fn second(&self, me: u8, lane: Lane, ways: &Ways, s: u32, all: bool) -> Second {
-        let w = ways.get(lane);
-        let (t, mine, blue) = (s * 1000, team_of(me), me < 5);
-        let eye = !blue as usize;
+        self.second_of(me < 5, lane, ways, &self.look(ways, s), all)
+    }
+    fn look(&self, ways: &Ways, s: u32) -> Look<'_> {
+        Look { s, placed: self.placed(ways, s), there: OnceCell::new() }
+    }
+    /// The minions there are at that second, or were a moment ago, and where in which lane.
+    fn placed(&self, ways: &Ways, s: u32) -> Vec<Placed<'_>> {
+        let t = s * 1000;
+        let mut out = vec![];
         // (some of the dead are only in the part before)
-        let (mut here, mut kills, mut unsure): (Vec<Minion>, _, Vec<Ms>) = (vec![], [0; 2], vec![]);
-        let mut names = [vec![], vec![]];
         let parts = [t.saturating_sub(SEGMENT_MS), t].map(|t| t / SEGMENT_MS);
         for (i, p) in parts.iter().enumerate().filter(|(i, k)| *i == 1 || **k != parts[1]).filter_map(|(i, k)| Some((i, self.parts.get(k)?))) {
             for u in p.s.units.iter().filter(|u| is_lane_minion(u.kind) && u.team != Team::Neutral && u.born < t) {
-                if i == 0 && self.parts.get(&parts[1]).is_some_and(|q| q.unit.contains_key(&u.id)) {
-                    continue;
-                }
                 let gone = u.gone.filter(|g| *g <= t);
                 if gone.is_some_and(|g| g + UNSURE_MS < t) || gone.is_none() && i == 0 {
                     continue;
                 }
-                let at = on_legs(&u.legs, gone.unwrap_or(t) as f64);
-                if ways.nearest(at) != lane {
+                if i == 0 && self.parts.get(&parts[1]).is_some_and(|q| q.unit.contains_key(&u.id)) {
                     continue;
                 }
-                let ours = u.team == mine;
-                names[!ours as usize].push(u.id);
-                let seen = |t: Ms| ours || all || u.seen[eye].iter().any(|x| x.0 <= t && t < x.1);
-                if let Some(g) = gone {
-                    if g + BACK * 1000 > t && u.killer.is_some_and(|k| k < PLAYERS as Who && team_of(k as u8) != u.team) {
-                        kills[ours as usize] += 1;
-                    }
-                    // (the look ends with the minion)
-                    if !seen(g.saturating_sub(200)) && !seen(g) && !u.killer.is_some_and(|k| k < PLAYERS as Who) {
-                        unsure.push(u.born);
-                    }
-                } else {
-                    here.push((ours, w.from(at, blue).unwrap_or(f64::NAN), u.born, seen(t)));
+                let (lane, along) = ways.find(on_legs(&u.legs, gone.unwrap_or(t) as f64));
+                out.push(Placed { u, gone, lane, along });
+            }
+        }
+        out
+    }
+    /// It depends on the side and not on the player.
+    fn second_of<'a>(&'a self, blue: bool, lane: Lane, ways: &Ways, look: &Look<'a>, all: bool) -> Second {
+        let w = ways.get(lane);
+        let (t, mine) = (look.s * 1000, if blue { Team::Blue } else { Team::Red });
+        let eye = !blue as usize;
+        let (mut here, mut kills, mut unsure): (Vec<Minion>, _, Vec<Ms>) = (vec![], [0; 2], vec![]);
+        let mut names = [vec![], vec![]];
+        for Placed { u, gone, along, .. } in look.placed.iter().filter(|p| p.lane == lane) {
+            let ours = u.team == mine;
+            names[!ours as usize].push(u.id);
+            let seen = |t: Ms| ours || all || u.seen[eye].iter().any(|x| x.0 <= t && t < x.1);
+            if let Some(g) = *gone {
+                if g + BACK * 1000 > t && u.killer.is_some_and(|k| k < PLAYERS as Who && team_of(k as u8) != u.team) {
+                    kills[ours as usize] += 1;
                 }
+                // (the look ends with the minion)
+                if !seen(g.saturating_sub(200)) && !seen(g) && !u.killer.is_some_and(|k| k < PLAYERS as Who) {
+                    unsure.push(u.born);
+                }
+            } else {
+                here.push((ours, w.units(*along, blue).unwrap_or(f64::NAN), u.born, seen(t)));
             }
         }
         let known = || here.iter().filter(|m| m.3 && !m.1.is_nan());
@@ -392,7 +480,8 @@ impl Replay {
             known().any(|m| m.0 == ours && if ours { m.1 > w.len - TURRET } else { m.1 < TURRET })
                 && aimed(turret(w.outer[(ours == blue) as usize]), t, |x| names[!ours as usize].contains(&x))
         };
-        let champions = self.champions(t as f64);
+        // (where the waves do not meet nobody is by them)
+        let champions = if meet.is_some() { &look.there.get_or_init(|| self.champions(t as f64))[..] } else { &[] };
         let by = |ours: bool| {
             let mut side =
                 champions.iter().filter(|c| !c.dead && if ours { team_of(c.player) == mine } else { team_of(c.player) != mine && (c.seen_by_enemy || all) });
@@ -436,8 +525,11 @@ impl Replay {
     }
     /// What to say of a lane for `me`, wherever they are; `all` as in `second`. None: nothing to say, or the lane phase is over.
     pub fn wave_in(&self, ways: &Ways, me: u8, lane: Lane, t: f64, all: bool) -> Option<Wave> {
+        self.wave_with(ways, me, lane, t, |lane, s| self.second(me, lane, ways, s, all))
+    }
+    fn wave_with(&self, ways: &Ways, me: u8, lane: Lane, t: f64, second: impl Fn(Lane, u32) -> Second) -> Option<Wave> {
         let seconds = self.looks_back(lane, (t.max(0.) / 1000.) as u32)?;
-        let v: Vec<Second> = seconds.clone().map(|s| self.second(me, lane, ways, s, all)).collect();
+        let v: Vec<Second> = seconds.clone().map(|s| second(lane, s)).collect();
         self.wave_of(ways, me, lane, *seconds.start(), &v)
     }
     /// The seconds a line is made from; always from the same one on, so that a jump shows what playing shows.
@@ -467,29 +559,35 @@ impl Replay {
     /// The same for the lane `me` stands in.
     pub fn wave(&self, me: u8, t: f64) -> Option<Wave> {
         let ways = self.ways()?;
+        self.wave_by(&ways, me, t, |lane, s| self.second(me, lane, &ways, s, false))
+    }
+    fn wave_by(&self, ways: &Ways, me: u8, t: f64, second: impl Fn(Lane, u32) -> Second) -> Option<Wave> {
         // (by whole seconds, as everything here)
-        self.wave_in(&ways, me, self.stands_in(&ways, me, (t / 1000.).floor() * 1000.)?, t, false)
+        self.wave_with(ways, me, self.stands_in(ways, me, (t / 1000.).floor() * 1000.)?, t, second)
     }
     /// The same answer as `wave`, for somebody who asks again and again.
     pub fn wave_again(&self, memo: &mut Memo, me: u8, t: f64) -> Option<Wave> {
+        let ways = self.ways()?;
+        self.wave_again_by(memo, &ways, me, t, |lane, s| self.second(me, lane, &ways, s, false))
+    }
+    fn wave_again_by(&self, memo: &mut Memo, ways: &Ways, me: u8, t: f64, second: impl Fn(Lane, u32) -> Second) -> Option<Wave> {
         let of = (self.meta()?.game.clone(), self.loaded(), me < 5);
         if memo.of.as_ref() != Some(&of) {
             *memo = Memo { of: Some(of), ..Default::default() };
         }
-        let ways = self.ways()?;
         let s = (t.max(0.) / 1000.) as u32;
-        let stands = self.stands_in(&ways, me, (t / 1000.).floor() * 1000.);
+        let stands = self.stands_in(ways, me, (t / 1000.).floor() * 1000.);
         let now = stands.and_then(|lane| {
             let seconds = self.looks_back(lane, s)?;
             let i = LANES.iter().position(|l| *l == lane)?;
-            let v: Vec<Second> = seconds.clone().map(|s| *memo.seconds.entry((i, s)).or_insert_with(|| self.second(me, lane, &ways, s, false))).collect();
-            self.wave_of(&ways, me, lane, *seconds.start(), &v)
+            let v: Vec<Second> = seconds.clone().map(|s| *memo.seconds.entry((i, s)).or_insert_with(|| second(lane, s))).collect();
+            self.wave_of(ways, me, lane, *seconds.start(), &v)
         });
         let others = LANES.iter().enumerate().filter(|(_, l)| Some(**l) != stands).filter_map(|(i, l)| Some((i, *l, self.looks_back(*l, s)?)));
         let missing: Vec<_> =
             others.flat_map(|(i, l, r)| r.map(move |s| (i, l, s))).filter(|(i, _, s)| !memo.seconds.contains_key(&(*i, *s))).take(AHEAD).collect();
         for (i, lane, s) in missing {
-            memo.seconds.insert((i, s), self.second(me, lane, &ways, s, false));
+            memo.seconds.insert((i, s), second(lane, s));
         }
         now
     }
@@ -503,6 +601,9 @@ mod tests {
     /// Two minutes of a middle lane that runs straight to the right, the outer turrets at 3000 and 7000. (blue, place, seen by the other side)
     /// `aims`: red's outer turret at the first minion, blue's at the first of red's. Blue's middle laner stands at `me`.
     fn game(minions: &[(bool, i16, bool)], aims: bool, me: Option<i16>, fallen: Option<Ms>) -> Replay {
+        with(minions, aims, me, fallen, |_| ())
+    }
+    fn with(minions: &[(bool, i16, bool)], aims: bool, me: Option<i16>, fallen: Option<Ms>, change: impl Fn(&mut Vec<Unit>)) -> Replay {
         let all = vec![(0, 200_000)];
         let id = |i: usize| 0x4000_0000 + i as Who;
         let first = |blue: bool| minions.iter().position(|m| m.0 == blue).filter(|_| aims).map(id);
@@ -536,7 +637,7 @@ mod tests {
                 buildings.push(turret((n * 10 + i) as Who, team, kind, lane, [x, y], at.filter(|_| mid)));
             }
         }
-        let units: Vec<Unit> = minions
+        let mut units: Vec<Unit> = minions
             .iter()
             .enumerate()
             .map(|(i, (blue, x, seen))| Unit {
@@ -559,6 +660,7 @@ mod tests {
                 seen: if *seen { [all.clone(), all.clone()] } else { [vec![], vec![]] },
             })
             .collect();
+        change(&mut units);
         let part = |k: Ms| {
             let mut champions = vec![Champion::default(); 10];
             champions[2].places = Places::new(&me.map_or(vec![], |x| vec![[x, 5000]; 301]));
@@ -587,6 +689,33 @@ mod tests {
         assert_eq!(game(&[], false, Some(900), None).wave(2, 110_000.), None, "in the base");
     }
     #[test]
+    fn the_nearest_lane_is_the_one_the_exact_distances_say() {
+        let ways = game(&[], false, None, None).ways().unwrap();
+        // every piece of every lane by itself, as slow as can be
+        let slow = |w: &Way, p: P| {
+            let (mut best, mut start) = (NOWHERE, 0.);
+            for x in w.at.windows(2) {
+                let (a, b, l) = (x[0], x[1], far(x[0], x[1]));
+                let u = (((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / (l * l)).clamp(0., 1.);
+                let off = far(p, [a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])]);
+                if off < best.1 {
+                    best = (start + u * l, off);
+                }
+                start += l;
+            }
+            best
+        };
+        let mut found = [0; 3];
+        // (a grid with many places as far from two lanes)
+        for p in (0..150).flat_map(|x| (0..150).map(move |y| [f64::from(x) * 100., f64::from(y) * 100. + f64::from(x % 3) * 0.1])) {
+            let all: Vec<Along> = ways.0.iter().map(|(_, w)| slow(w, p)).collect();
+            let i = (0..3).min_by(|a, b| all[*a].1.total_cmp(&all[*b].1)).unwrap();
+            assert_eq!(ways.find(p), (LANES[i], all[i]), "{p:?}");
+            found[i] += 1;
+        }
+        assert!(found.iter().all(|n| *n > 1000), "{found:?}");
+    }
+    #[test]
     fn two_more_push_and_the_other_side_hears_the_opposite() {
         let r = game(&[(true, 4900, true), (true, 4900, true), (true, 4800, true), (false, 5100, true)], false, Some(4000), None);
         assert_eq!(says(&r, 2), Some(("Slow push", Some([1., 0.]))));
@@ -603,6 +732,39 @@ mod tests {
             assert_eq!(r.wave_again(&mut memo, me, s as f64 * 1000.), r.wave(me, s as f64 * 1000.), "{me} at {s}");
         }
         assert!(r.wave_again(&mut memo, 2, 110_000.).is_some());
+        // and from seconds that are worked out once for all of them
+        let (lanes, mut memo) = (Lanes::of(&r), Memo::default());
+        for (me, s) in (80..119).flat_map(|s| (0..10).map(move |me| (me, s))) {
+            let (t, plain) = (f64::from(s) * 1000., r.wave(me, f64::from(s) * 1000.));
+            assert_eq!((lanes.wave(me, t), lanes.wave_again(&mut memo, me, t)), (plain, plain), "{me} at {s}");
+        }
+    }
+    #[test]
+    fn a_second_is_the_same_whenever_and_for_whomever_it_is_worked_out() {
+        let r = game(&[(true, 4900, true), (true, 4800, true), (false, 5100, true), (false, 5200, false)], true, Some(4000), None);
+        let ways = r.ways().unwrap();
+        let every: Vec<(u32, Lane, u8)> = (60..119).flat_map(|s| LANES.into_iter().flat_map(move |l| [2, 7].map(|me| (s, l, me)))).collect();
+        // one table from the first second on, one from the last one back, one from somewhere in between
+        let tables = [0, 1, 2].map(|way| {
+            let (lanes, mut order) = (Lanes::of(&r), every.clone());
+            match way {
+                0 => {}
+                1 => order.reverse(),
+                _ => order.rotate_left(100),
+            }
+            for (s, l, me) in order {
+                lanes.second(me, &ways, l, s);
+            }
+            lanes
+        });
+        for (s, l, me) in every {
+            let plain = r.second(me, l, &ways, s, false);
+            assert_eq!(plain, r.second(me, l, &ways, s, false), "worked out twice");
+            assert_eq!(plain, r.second(me - 2, l, &ways, s, false), "for another one of the team");
+            assert!(tables.iter().all(|t| t.second(me, &ways, l, s) == plain), "{me} in {l:?} at {s}");
+        }
+        // (the two sides do not see the same)
+        assert_ne!(r.second(2, Lane::Mid, &ways, 110, false), r.second(7, Lane::Mid, &ways, 110, false));
     }
     #[test]
     fn what_nobody_sees_is_not_known() {
@@ -613,6 +775,24 @@ mod tests {
         assert_eq!(says(&game(&v(true), false, None, None), 7).unwrap().0, "Neutral", "they know their own");
         // the front of theirs out of sight: no fight as far as anyone knows
         assert_eq!(says(&game(&[(true, 4900, true), (false, 5100, false)], false, None, None), 2), None);
+    }
+    #[test]
+    fn a_wave_of_later_is_not_known() {
+        // the last two of red's come, die or go out of sight at that moment; blue has two more without them
+        let v = [(true, 4900, true), (true, 4900, true), (true, 4800, true), (false, 5100, true), (false, 5200, true), (false, 5200, true)];
+        let at = |x: Ms, t: f64, change: fn(&mut Unit, Ms)| {
+            let r = with(&v, false, None, None, |units| units[4..].iter_mut().for_each(|u| change(u, x)));
+            r.wave_in(&r.ways().unwrap(), 2, Lane::Mid, t, false).map(|w| w.line.name)
+        };
+        type Way = (fn(&mut Unit, Ms), &'static str, &'static str);
+        let ways: [Way; 3] = [
+            (|u, x| u.born = x, "Slow push", "Neutral"),
+            (|u, x| u.gone = Some(x), "Neutral", "Slow push"),
+            (|u, x| u.seen = [vec![(0, x)], vec![(0, x)]], "Neutral", "Not known"),
+        ];
+        for (i, (change, before, after)) in ways.into_iter().enumerate() {
+            assert_eq!([at(100_100, 100_000., change), at(100_100, 118_000., change)], [Some(before), Some(after)], "{i}");
+        }
     }
     #[test]
     fn a_crash_is_when_the_turret_aims() {
@@ -636,6 +816,16 @@ mod tests {
         let v = [(true, 4900, true), (false, 5100, true)];
         assert_eq!(says(&game(&v, false, None, Some(100_000)), 2), None);
         assert_eq!(says(&game(&v, false, None, Some(115_000)), 2), Some(("Neutral", None)));
+    }
+    #[test]
+    fn until_the_turret_falls_and_not_up_to_a_second_less() {
+        let v = [(true, 4900, true), (false, 5100, true)];
+        let at = |falls, t| {
+            let r = game(&v, false, None, Some(falls));
+            r.wave_in(&r.ways().unwrap(), 2, Lane::Mid, t, false).is_some()
+        };
+        assert_eq!([at(110_500, 110_000.), at(110_500, 110_499.), at(110_500, 111_000.)], [true, true, false], "within a second");
+        assert_eq!([at(110_000, 109_999.), at(110_000, 110_000.)], [true, false], "on a second");
     }
     #[test]
     fn a_turret_aims_until_it_turns_away() {

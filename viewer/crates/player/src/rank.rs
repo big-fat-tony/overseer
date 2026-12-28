@@ -178,4 +178,52 @@ mod tests {
         assert_eq!(["IRON", "Silver", "GOLD", "EMERALD", "DIAMOND", "MASTER", "CHALLENGER"].map(rank_of), [0, 0, 1, 3, 3, 4, 5].map(Some));
         assert_eq!(["", "NONE", "UNRANKED"].map(rank_of), [None; 3]);
     }
+    /// What somebody of this rank has of one invented moment: the line in the box, how many of the notes and of the drawings. The file has one of each for
+    /// every rank, the note and drawing number i from rank i on; whoever is below Emerald has a plan of their own.
+    fn told(rank: u8) -> (Option<String>, usize, usize) {
+        let say = |now: String| Advice { t: 0, t1: 9000, now, why: String::new(), next: None, mark: Mark::None, did: None };
+        let note = |t1| Moment { t: 0, t1, name: "n".into(), detail: String::new(), ask: None, mark: Mark::None, tool: "review".into() };
+        let draw = || Draw { t: 0, t1: 9000, shape: Shape::Say, tone: Tone::Go, text: "x".into() };
+        let coach = Coach { plan: vec![say("whole".into())], moments: (1..=6).map(note).collect(), draws: (0..6).map(|_| draw()).collect() };
+        let of = ForRank {
+            player: 3,
+            role: "top".into(),
+            first: 0,
+            plans: (0..3).map(|i| vec![say(format!("plan {i}"))]).collect(),
+            moments: (0..6).collect(),
+            draws: (0..6).collect(),
+        };
+        let meta = Meta { end: 10_000, pov: Some(3), ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&with_ranks(write(&meta, &Tables::default(), Some(&coach), None, &[]), &Ranks { of: vec![of] })).unwrap();
+        r.for_my_rank(true, Some(rank));
+        (r.advice(None, 5000).map(|a| a.now.clone()), r.notes_in_order(None).len(), r.draws(None, 5000).count())
+    }
+    fn is(plan: &str, n: usize) -> (Option<String>, usize, usize) {
+        (Some(plan.into()), n, n)
+    }
+    #[test]
+    fn iron_to_silver_hear_the_basics() {
+        assert_eq!(told(0), is("plan 0", 1));
+    }
+    #[test]
+    fn gold_hears_one_thing_more() {
+        assert_eq!(told(1), is("plan 1", 2));
+    }
+    #[test]
+    fn platinum_hears_two_things_more() {
+        assert_eq!(told(2), is("plan 2", 3));
+    }
+    #[test]
+    fn emerald_and_diamond_have_the_whole_plan() {
+        assert_eq!(told(3), is("whole", 4));
+    }
+    #[test]
+    fn master_has_all_but_the_last() {
+        assert_eq!(told(4), is("whole", 5));
+    }
+    #[test]
+    fn grandmaster_and_up_have_everything() {
+        assert_eq!(told(5), is("whole", 6));
+    }
 }

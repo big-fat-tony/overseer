@@ -10,8 +10,9 @@
 //! ```
 //! Times are seconds of game time, players 0-9.
 mod book;
+#[cfg(feature = "count")]
+mod count;
 mod dom;
-mod eye;
 mod helpers;
 mod hud;
 mod icons;
@@ -19,14 +20,15 @@ mod load;
 mod paint;
 mod over;
 mod panel;
+mod sparks;
 mod pictures;
 mod tip;
 mod world;
 
 use dom::*;
-use eye::Camera3;
 use load::Pack;
 use ovr_player::format::{BuildingKind, Ms, Team, UnitKind, Who};
+use ovr_motion::eye::{self, Camera3};
 use ovr_player::aim::{self, from_distance};
 use ovr_player::room::{hidden, Room};
 use ovr_player::{Camera, Clock, Replay};
@@ -608,7 +610,7 @@ impl App {
         let all = self.replay.champions(t);
         let face = if small { painter.canvas.client_width() as f64 * 0.042 } else { Painter::radius(camera) };
         let mut champions = all.iter().filter(|c| paint::visible(&v, c) && !(small && c.dead)).map(|c| (far(c.at), Over::Who(c.player as Who)));
-        let mut units = self.replay.units(t).filter(|u| painter.shown(&v, u) && (!small || u.unit.kind != UnitKind::Other)).map(|u| (far(u.at), Over::Who(u.unit.id)));
+        let mut units = self.replay.units_for(v.sight.team(), t).filter(|u| !small || u.unit.kind != UnitKind::Other).map(|u| (far(u.at), Over::Who(u.unit.id)));
         let mut buildings = self.replay.buildings(t as Ms).enumerate().filter(|b| b.1.building.kind != BuildingKind::Fountain).map(|(i, b)| (far(b.building.at.map(f64::from)), Over::Building(i)));
         near(&mut champions, face + 1.).or_else(|| near(&mut units, 6.)).or_else(|| near(&mut buildings, 9.))
     }
@@ -679,6 +681,11 @@ fn style_page() -> Result<(), JsValue> {
 }
 fn option(o: &JsValue, k: &str) -> Option<JsValue> {
     js_sys::Reflect::get(o, &k.into()).ok().filter(|v| !v.is_undefined() && !v.is_null())
+}
+/// So large the memory of WebAssembly has grown.
+fn wasm_bytes() -> f64 {
+    let m: Result<js_sys::WebAssembly::Memory, _> = wasm_bindgen::memory().dyn_into();
+    m.ok().and_then(|m| m.buffer().dyn_into::<js_sys::ArrayBuffer>().ok()).map_or(0., |b| f64::from(b.byte_length()))
 }
 /// On which team's side a page wants to see.
 fn sight(s: &str) -> Sight {
@@ -886,7 +893,8 @@ impl Viewer {
         });
         made.into_iter().flatten().collect()
     }
-    /// About the 3D picture, for tests: null, or {backend, draws, triangles, actors, memory, waiting, lost, decide, draw}.
+    /// About the 3D picture, for tests: null, or {backend, draws, triangles, actors, memory, waiting, lost, decide, draw}. `memory`: on the graphics card;
+    /// `wasm`: of WebAssembly, in bytes, which never shrinks; `used` and `most`: of it in use now and at most since asked last (`ovr-build --count`).
     pub fn stats(&self) -> JsValue {
         let made = self.with(|a| {
             let w = a.world.as_ref()?;
@@ -894,9 +902,22 @@ impl Viewer {
             let lost: js_sys::Array = w.lost.iter().map(|l| JsValue::from(l.as_str())).collect();
             let error = w.renderer.error().map_or(JsValue::NULL, |e| e.into());
             let n = |x: f64| JsValue::from(x);
-            Some(object(&[("backend", w.renderer.backend().into()), ("draws", n(s.draws as f64)), ("triangles", n(s.triangles as f64)), ("actors", n(s.actors as f64)), ("memory", n(s.memory as f64)), ("waiting", n(s.waiting as f64)), ("lost", lost.into()), ("covered", w.covered.get().iter().map(|x| JsValue::from(*x)).collect::<js_sys::Array>().into()), ("error", error), ("decide", n(w.ms[0])), ("draw", n(w.ms[1]))]))
+            #[cfg(feature = "count")]
+            let [used, most] = count::used().map(|x| n(x as f64));
+            #[cfg(not(feature = "count"))]
+            let [used, most] = [JsValue::NULL; 2];
+            Some(object(&[("backend", w.renderer.backend().into()), ("draws", n(s.draws as f64)), ("triangles", n(s.triangles as f64)), ("actors", n(s.actors as f64)), ("memory", n(s.memory as f64)), ("wasm", n(wasm_bytes())), ("used", used), ("most", most), ("waiting", n((s.waiting + w.sparks.to_come()) as f64)), ("lost", lost.into()), ("covered", w.covered.get().iter().map(|x| JsValue::from(*x)).collect::<js_sys::Array>().into()), ("error", error), ("decide", n(w.ms[0])), ("draw", n(w.ms[1]))]))
         });
         made.flatten().unwrap_or(JsValue::NULL)
+    }
+    /// For tests: shots as plain streaks, or with their effects, whatever the switch says.
+    pub fn streaks(&self, on: bool) {
+        self.with(|a| {
+            if let Some(w) = &mut a.world {
+                w.sparks.test = Some(!on);
+            }
+            a.touch();
+        });
     }
     /// For tests: draws the moment and says of everything written over the picture what it is and where, and whether anything else covers it:
     /// [kind, left, top, right, bottom, covered]. Kinds: "words", "plate", "bar", "panel" (the last two are only what others can cover).

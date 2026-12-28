@@ -8,7 +8,7 @@
     import { emit, listen } from "@tauri-apps/api/event"
     import { getCurrentWindow } from "@tauri-apps/api/window"
     import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink, ListVideo, NotebookText, Layers, Radius, Zap, TriangleAlert, Trees, Waves, List, Crosshair, Radar, Tag, Target, Hourglass, Anchor, Gauge, Tent, Swords, Users, PawPrint, Eye, Dog, Sprout, Castle, Rocket, Sparkles, MapPin, Map as MapIcon, Shapes } from "@lucide/svelte"
-    import { allowVideo, hudCardsFor, youtubeVideoSource, liveOverlayStart, liveOverlaySend, liveOverlayStop } from "$lib/commands.js"
+    import { allowVideo, hudCardsFor, youtubeVideoSource, liveOverlayReady, liveOverlayStart, liveOverlaySend, liveOverlayStop } from "$lib/commands.js"
     import ReviewOverlay from "$lib/components/ReviewOverlay.svelte"
     import { LAYERS, loadLayers, saveLayers, available } from "$lib/videos/overlay.js"
     import { createLive, applyMessage, liveOverlay, needsRestart, statusText, ratesText, liveWanted, loadLiveAuto, saveLiveAuto } from "$lib/videos/live.js"
@@ -71,7 +71,10 @@
     /** @type {(() => void) | null} */
     let unlisten = null
     let playheadSent = 0
-    $: canLive = !!src && !fromYouTube
+    /** the models are on this computer; without them (every installed Overseer) the overlay isn't offered */
+    let liveReady = false
+    liveOverlayReady().then((r) => (liveReady = r), () => {})
+    $: canLive = liveReady && !!src && !fromYouTube
     $: liveStatus = liveRunning || live.error ? statusText(live) : ""
     // another video in this player: the last one's analysis stops and is cleared
     let livePath = path
@@ -781,7 +784,7 @@
         margin-bottom: var(--sp-1);
         font-weight: 600;
     }
-    .layer:not(.master) span {
+    .layer:not(.master, .live) span {
         grid-column: 2 / 4;
     }
     .layer.live {

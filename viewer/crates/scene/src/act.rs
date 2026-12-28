@@ -192,7 +192,7 @@ impl Model {
         let sub = |c: u32| self.partial(c, w, deep + 1);
         match &c.play {
             Play::One { animation, mask } => {
-                !mask.is_empty() || self.animations.get(*animation as usize).is_some_and(|a| a.adds || a.tracks.len() * 4 < self.skeleton.bones.len() * 3)
+                !mask.is_empty() || self.animations.get(*animation as usize).is_some_and(|a| a.adds || a.moves() * 4 < self.skeleton.bones.len() * 3)
             }
             Play::Sequence(v) => v.iter().any(|&c| sub(c)),
             Play::Choice(v) => choice(v, w.seed ^ c.id).is_some_and(sub),
@@ -325,7 +325,7 @@ mod tests {
     /// Moves both bones to `x`, one second long, there from the first frame on; `ramp`: from 0 to x.
     fn anim(x: f32, ramp: bool) -> Animation {
         let at = if ramp { (0..11).map(|i| [x * i as f32 / 10., 0., 0.]).collect() } else { vec![[x, 0., 0.]] };
-        Animation { frames: 11, rate: 10., adds: false, tracks: (0..2).map(|bone| Track { bone, at: at.clone(), ..Default::default() }).collect() }
+        Animation { frames: 11, rate: 10., adds: false, tracks: (0..2).map(|bone| Track { bone, at: at.clone(), ..Default::default() }).collect(), ..Default::default() }
     }
     fn clip(name: &str, play: Play, loops: bool) -> Clip {
         Clip { id: name_hash(name), name: Some(name.into()), play, loops, parts: vec![] }

@@ -209,6 +209,9 @@ impl Pipes {
             material,
         }
     }
+    pub fn frame_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.frame
+    }
     pub fn land(&self, k: Kind) -> &wgpu::RenderPipeline {
         &self.land[k.0 as usize]
     }

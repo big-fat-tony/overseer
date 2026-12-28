@@ -1,4 +1,5 @@
-//! Where the 3D picture is seen from: the game's own angle to begin with, free to pan, zoom and turn.
+//! Where the 3D picture is seen from: the game's own angle to begin with, free to pan, zoom and turn. (Here and not in the page, so that its tests
+//! run without a browser.)
 use ovr_scene::stage::Eye;
 
 /// The game's camera.

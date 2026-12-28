@@ -9,6 +9,7 @@ use std::borrow::Cow;
 
 pub mod act;
 pub mod bits;
+pub mod effects;
 pub mod land;
 pub mod sight;
 mod pose;
@@ -18,13 +19,20 @@ pub use pose::*;
 pub use timings::*;
 
 /// The file of the timings, with their version in the name: a pack can hold those of an older viewer beside it, and neither has to wait for the other.
-pub const TIMINGS: &str = "timings-8";
+pub const TIMINGS: &str = "timings-9";
 /// The version before is read too, where a pack has only that ([`Timings::read`]): the viewer is often newer than the pack for a while.
-pub const TIMINGS_BEFORE: &str = "timings-7";
+pub const TIMINGS_BEFORE: &str = "timings-8";
 /// The same of one patch: the file for "16.22", or for "16.22.8469498".
 pub fn timings_of(patch: &str) -> String {
+    of_patch(TIMINGS, patch)
+}
+/// And of the version before.
+pub fn timings_before_of(patch: &str) -> String {
+    of_patch(TIMINGS_BEFORE, patch)
+}
+fn of_patch(timings: &str, patch: &str) -> String {
     // (no dot: servers of packs take only small letters, digits, - and _ in a name)
-    format!("{TIMINGS}-{}", short(patch).replace('.', "-"))
+    format!("{timings}-{}", short(patch).replace('.', "-"))
 }
 /// "16.22" of "16.22.8469498".
 pub fn short(patch: &str) -> &str {
@@ -42,7 +50,7 @@ impl Stored for Index {}
 /// The patch, with which every file begins.
 impl Stored for String {}
 impl Stored for Timings {
-    const VERSION: u32 = 8;
+    const VERSION: u32 = 9;
 }
 const MAGIC: [u8; 4] = *b"OVA1";
 

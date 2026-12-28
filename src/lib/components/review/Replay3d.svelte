@@ -6,7 +6,7 @@
     import { convertFileSrc } from "@tauri-apps/api/core"
     import { open } from "@tauri-apps/plugin-dialog"
     import { viewerState, viewerPrepare, viewerChoose, viewerLinkVideo, listMatchStats, listChampions, youtubeRecordings, myTier } from "$lib/commands.js"
-    import { viewerOptions, wordsFor } from "$lib/review/prepare.js"
+    import { askAgainIn, viewerOptions, wordsFor } from "$lib/review/prepare.js"
     import { lanes } from "$lib/review/library.js"
     import { recordingFor, videoTime } from "$lib/videos/match.js"
     import { playedAt } from "$lib/videos/filter.js"
@@ -27,6 +27,8 @@
     let gone = false
     /** Why there is nothing to see. */
     let trouble = ""
+    /** The game's file is what is wrong: decoding it again may help. */
+    let badFile = false
     /** What is being done until the game is ready. @type {any} */
     let step = null
     let ready = false
@@ -76,8 +78,8 @@
         }
         if (gone) return
         if (step.state === "ready") return show()
-        // (what has failed stays so until the user wants another try)
-        if (!["gone", "failed"].includes(step.state)) timer = setTimeout(prepare, words?.busy ? 700 : 3000)
+        const wait = askAgainIn(step)
+        if (wait) timer = setTimeout(prepare, wait)
     }
     $: words = step && step.state !== "ready" ? wordsFor(step) : null
 
@@ -101,8 +103,20 @@
             if (me >= 0) viewer.follow(me)
         } catch (e) {
             // (a page that was left while it loaded has nothing to say)
-            if (!gone) trouble = viewer ? "This game could not be opened. Decode it again with this version of the viewer." : "The 3D viewer is not part of this build."
+            if (gone) return
+            badFile = !!viewer
+            trouble = viewer ? "This game could not be opened. Its file may be damaged." : "The 3D viewer is not part of this build."
         }
+    }
+
+    /** Another try with a game that did not open. A file that is whole stays as it is. */
+    function decodeAgain() {
+        viewer?.destroy()
+        viewer = null
+        ready = badFile = false
+        trouble = ""
+        step = null
+        prepare(true)
     }
 
     const norm = (/** @type {any} */ s) => String(s ?? "").replace(/[^a-z]/gi, "").toLowerCase()
@@ -194,6 +208,7 @@
             <div class="empty-icon"><TriangleAlert size={24} aria-hidden="true" /></div>
             <h2>Nothing to show</h2>
             <p>{trouble}</p>
+            {#if badFile}<button class="btn" on:click={decodeAgain}><RotateCw size={16} aria-hidden="true" />Decode it again</button>{/if}
         </div>
     {:else if words}
         <div class="empty" role="status">

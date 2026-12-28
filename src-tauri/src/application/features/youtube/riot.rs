@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(platforms_near("KR"), ["KR", "JP1"]);
         assert_eq!(region("KR"), "asia");
         assert_eq!(region("OC1"), "sea");
-        assert_eq!(match_id("euw1", 8078018491), "EUW1_8078018491");
+        assert_eq!(match_id("euw1", 1000000001), "EUW1_1000000001");
     }
 
     /// Finds a real game from a wrong server guess: OVERSEER_NEAR_TEST="<platform>|<game id>".

@@ -3,6 +3,8 @@
 //!
 //! Fails if one of them is a file of the game, was made from one, or is a replay or a decoded one: by its ending, by how it begins, and for
 //! programs and archives without compression by what lies inside.
+//!
+//! `repo` also refuses numbers of real matches, in the current files only (what is staged on top of the last commit): see `matches`.
 use anyhow::{bail, ensure, Context, Result};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -11,8 +13,8 @@ use std::process::{Command, Stdio};
 /// Endings of the game's files, of replays, of what the decoder writes and of what is made from them.
 const ENDINGS: [&str; 19] =
     ["ova", "ovr", "ovmap", "rofl", "wad", "client", "skn", "skl", "anm", "scb", "sco", "mapgeo", "materials", "aimesh_ngrid", "bnk", "wpk", "dds", "tex", "npz"];
-/// Folders of the viewer that live in the private repository (README, "Private files").
-const PRIVATE: [&str; 4] = ["viewer/crates/cook/", "viewer/crates/export/", "viewer/crates/bring/", "viewer/DESIGN.md"];
+/// What lives in the private repository, from the top of this one (README, "Private files"): folders of the viewer, and the scripts nightlies are made with.
+const PRIVATE: [&str; 7] = ["release/", "viewer/release/", "viewer/crates/cook/", "viewer/crates/export/", "viewer/crates/bring/", "viewer/crates/checks/", "viewer/DESIGN.md"];
 /// How such files begin, whatever they are called.
 const BEGINS: [(&[u8], &str); 13] = [
     (b"OVA1", "a model made from the game"),
@@ -58,6 +60,90 @@ fn wrong(name: &str, b: &[u8]) -> Option<String> {
     inside(b).map(|w| format!("has {w} inside"))
 }
 
+/// Match numbers that may stay: file, number, and why it is harmless. (This file itself may hold what is listed here.)
+const HARMLESS: &[(&str, &str, &str)] = &[];
+const THIS: &str = "viewer/crates/clean/src/main.rs";
+/// What Riot puts before a match number: the server it was played on.
+const SERVERS: [&str; 18] = ["BR1", "EUN1", "EUW1", "JP1", "KR", "LA1", "LA2", "ME1", "NA1", "OC1", "PBE1", "PH2", "RU", "SG2", "TH2", "TR1", "TW2", "VN2"];
+/// For tests and examples: 1000000001 and so on are never taken for a real match.
+const INVENTED: std::ops::RangeInclusive<u64> = 1_000_000_000..=1_000_000_999;
+
+/// Whether these digits, with what stands before and behind them, are the number of a match:
+/// - after a server (`EUW1_` or `EUW1-`): 8 to 11 digits;
+/// - alone, also written as 1_234_567_890: ten digits, and more than 32 bits hold. That is where the numbers of the large servers are, and
+///   seconds since 1970 (ten digits too) and 32-bit hashes and seeds are not. Not the digits behind a decimal point, not a part of a hash
+///   (16 or more hexadecimal digits in a row), and no round sizes (whole millions or MiB).
+///
+/// It misses: numbers of up to 4,294,967,295 without a server (all of Nordic & East, Brazil and other small servers), numbers written with
+/// commas or spaces, put together by code, or inside compressed files, pictures, base64 or two-byte text, and one in a round million.
+/// Commit messages and older commits are not looked at.
+fn is_match(before: &[u8], digits: &[u8], behind: &[u8]) -> bool {
+    let Some(n) = std::str::from_utf8(digits).ok().and_then(|d| d.replace('_', "").parse::<u64>().ok()) else { return false };
+    if INVENTED.contains(&n) {
+        return false;
+    }
+    let plain = !digits.contains(&b'_');
+    if let Some((b'_' | b'-', name)) = before.split_last().map(|(l, r)| (*l, r)).filter(|_| plain && (8..=11).contains(&digits.len())) {
+        let from = name.iter().rposition(|b| !b.is_ascii_alphanumeric()).map_or(0, |p| p + 1);
+        if SERVERS.iter().any(|s| name[from..].eq_ignore_ascii_case(s.as_bytes())) {
+            return true;
+        }
+    }
+    let grouped = digits.len() == 13 && digits.iter().enumerate().all(|(i, b)| (*b == b'_') == (i % 4 == 1));
+    if !(grouped || plain && digits.len() == 10) || digits[0] == b'0' || n <= u32::MAX.into() {
+        return false;
+    }
+    let fraction = matches!(before, [.., d, b'.'] if d.is_ascii_digit());
+    let hex = |b: &&u8| b.is_ascii_hexdigit();
+    let hash = plain && digits.len() + before.iter().rev().take_while(hex).count() + behind.iter().take_while(hex).count() >= 16;
+    !fraction && !hash && !n.is_multiple_of(1_000_000) && !n.is_multiple_of(1 << 20)
+}
+/// The lines (from 1) with match numbers in them, but for those that are listed as harmless.
+fn matches(name: &str, b: &[u8], harmless: &[(&str, &str, &str)]) -> Vec<usize> {
+    const NEAR: usize = 64;
+    let (mut at, mut line, mut seen, mut found) = (0, 1, 0, vec![]);
+    while at < b.len() {
+        if !b[at].is_ascii_digit() {
+            at += 1;
+            continue;
+        }
+        // a run of digits, single `_` between them included
+        let mut end = at + 1;
+        while end < b.len() && (b[end].is_ascii_digit() || b[end] == b'_' && b.get(end + 1).is_some_and(u8::is_ascii_digit)) {
+            end += 1;
+        }
+        let run = &b[at..end];
+        // `8_1234567890`: not grouped by thousands, so each part stands for itself
+        let groups = run.iter().filter(|c| **c == b'_').count();
+        let whole = groups == 0 || run.split(|c| *c == b'_').skip(1).all(|p| p.len() == 3);
+        let mut from = at;
+        for part in run.split(|c| *c == b'_' && !whole) {
+            let to = from + part.len();
+            // (only what is long enough is worth a closer look)
+            if part.len() >= 8 && is_match(&b[from.saturating_sub(NEAR)..from], part, &b[to..b.len().min(to + NEAR)]) {
+                let number: Vec<u8> = part.iter().copied().filter(|c| *c != b'_').collect();
+                if !harmless.iter().any(|h| h.1.as_bytes() == number && [h.0, THIS].contains(&name)) {
+                    line += b[seen..from].iter().filter(|c| **c == b'\n').count();
+                    seen = from;
+                    found.push(line);
+                }
+            }
+            from = to + 1;
+        }
+        at = end;
+    }
+    found.dedup();
+    found
+}
+/// What is wrong with a current file. The number itself is not said: the logs of CI are public.
+fn numbers(name: &str, b: &[u8]) -> Vec<String> {
+    let mut bad: Vec<String> = matches(name, b, HARMLESS).iter().map(|l| format!("{name}: a match number in line {l}")).collect();
+    if !matches(name, name.as_bytes(), HARMLESS).is_empty() {
+        bad.push(format!("{name}: a match number in its name"));
+    }
+    bad
+}
+
 fn git(args: &[&str]) -> Result<Vec<u8>> {
     let o = Command::new("git").args(args).stderr(Stdio::inherit()).output().context("git")?;
     ensure!(o.status.success(), "git {} failed", args.join(" "));
@@ -82,31 +168,51 @@ fn repo(base: Option<&str>) -> Result<(usize, Vec<String>)> {
     let mut files: Vec<(&str, &str)> = list.lines().filter_map(|l| l.split_once(' ')).filter(|f| !f.1.is_empty() && f.0.bytes().any(|b| b != b'0')).collect();
     files.sort();
     files.dedup();
+    let (mut n, mut bad) = (0, vec![]);
+    blobs(&files, |id, name, b| {
+        n += 1;
+        bad.extend(wrong(name, b).map(|w| format!("{name} ({}): {w}", &id[..10])));
+    })?;
+    // the current files, all of them, whatever BASE is; under every name: above, git names files with the same content only once
+    let tree = String::from_utf8_lossy(&git(&["ls-tree", "-r", "-z", staged.trim()])?).into_owned();
+    let now: Vec<(&str, &str)> = tree.split('\0').filter_map(|l| l.split_once('\t')).filter_map(|(head, name)| Some((head.split(' ').nth(2)?, name))).collect();
+    blobs(&now, |id, name, b| {
+        bad.extend(wrong(name, b).map(|w| format!("{name} ({}): {w}", &id[..10])));
+        bad.extend(numbers(name, b));
+    })?;
+    bad.sort();
+    bad.dedup();
+    Ok((n, bad))
+}
+/// Hands over the content of each of these files (id and name), as git has it.
+fn blobs(files: &[(&str, &str)], mut each: impl FnMut(&str, &str, &[u8])) -> Result<()> {
     let mut cat = Command::new("git").args(["cat-file", "--batch"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let mut ask = cat.stdin.take().context("no pipe")?;
     let ids: Vec<String> = files.iter().map(|f| f.0.to_string()).collect();
     let writer = std::thread::spawn(move || ids.iter().try_for_each(|i| writeln!(ask, "{i}")));
     let mut out = std::io::BufReader::new(cat.stdout.take().context("no pipe")?);
-    let (mut n, mut bad) = (0, vec![]);
-    for (id, name) in &files {
+    for (id, name) in files {
         let mut head = vec![];
         let mut one = [0];
         while out.read(&mut one)? == 1 && one[0] != b'\n' {
             head.push(one[0]);
         }
         let head = String::from_utf8(head)?;
+        // (a commit of another repository is not here)
+        if head.ends_with(" missing") {
+            continue;
+        }
         let [_, kind, size] = head.split(' ').collect::<Vec<_>>()[..] else { bail!("git cat-file: {head}") };
         let mut b = vec![0; size.parse::<usize>()? + 1];
         out.read_exact(&mut b)?;
         if kind == "blob" {
-            n += 1;
             b.pop();
-            bad.extend(wrong(name, &b).map(|w| format!("{name} ({}): {w}", &id[..10])));
+            each(id, name, &b);
         }
     }
     writer.join().expect("the pipe")?;
     ensure!(cat.wait()?.success(), "git cat-file failed");
-    Ok((n, bad))
+    Ok(())
 }
 
 fn walk(p: &Path, all: &mut Vec<PathBuf>) -> Result<()> {
@@ -156,8 +262,8 @@ fn main() -> Result<()> {
         _ => bail!("ovr-clean repo [BASE] | release FOLDER..."),
     };
     bad.iter().for_each(|b| eprintln!("{b}"));
-    ensure!(bad.is_empty(), "{} of {n} files must not be published", bad.len());
-    println!("{n} files, none from the game and no replay");
+    ensure!(bad.is_empty(), "{} findings in {n} files: this must not be published", bad.len());
+    println!("{n} files, none from the game, no replay and no match number");
     Ok(())
 }
 
@@ -170,15 +276,74 @@ mod tests {
         for name in ["a/x.ova", "8.OVR", "g.rofl", "Ashe.wad.client", "ashe.skn", "labels.npz"] {
             assert!(wrong(name, b"").is_some(), "{name}");
         }
-        for name in ["viewer/crates/cook/src/main.rs", "viewer/crates/export/Cargo.toml", "viewer/crates/bring/src/main.rs", "viewer/DESIGN.md"] {
+        for name in ["viewer/crates/cook/src/main.rs", "viewer/crates/export/Cargo.toml", "viewer/crates/bring/src/main.rs", "viewer/crates/checks/Cargo.toml", "viewer/DESIGN.md"] {
             assert!(wrong(name, b"").is_some(), "{name}");
         }
-        assert_eq!(wrong("docs/DESIGN.md", b""), None);
+        for name in ["release/job.sh", "release/mac71/public/make.sh", "viewer/release/RUST.md"] {
+            assert!(wrong(name, b"").is_some(), "{name}");
+        }
+        for name in ["docs/DESIGN.md", ".github/release.sh", ".github/workflows/release.yml", "src-tauri/target/release/overseer.exe", "viewer/release.md"] {
+            assert_eq!(wrong(name, b""), None, "{name}");
+        }
         for b in [&b"OVA1\x05\0\0\0..."[..], b"RIOT\0\0...", b"RW\x03\x04", b"OVRP\x04\0", b"DDS |", b"PROP\x03"] {
             assert!(wrong("harmless.txt", b).is_some(), "{b:?}");
         }
         let hidden = [&[7; 5000][..], b"OVA1\x05\0\0\0", &[1; 50]].concat();
         assert!(wrong("overseer.exe", &hidden).unwrap().contains("inside"));
+    }
+    /// The next number after what 32 bits hold: like one of a large server, and nobody's (these tests are looked at too).
+    const REAL: u64 = u32::MAX as u64 + 654_321;
+    fn finds(text: &str) -> bool {
+        !matches("a.json", text.as_bytes(), &[]).is_empty()
+    }
+    #[test]
+    fn refuses_match_numbers_with_and_without_a_server() {
+        for text in [
+            format!("{REAL}"),
+            format!("[\"{REAL}\"]"),
+            format!("cls_{REAL}.onnx"),
+            format!("game {REAL}: 5"),
+            format!("{REAL}i64"),
+            format!("clip_12_{REAL}_{REAL}"),
+            format!("EUW1_{REAL}"),
+            format!("x/kr-{REAL}.rofl"),
+            "EUN1_".to_owned() + "39876543" + "21",
+            "oc1_".to_owned() + "6543" + "21987",
+        ] {
+            assert!(finds(&text), "{text}");
+        }
+        let d = REAL.to_string();
+        assert!(finds(&format!("const ID: i64 = {}_{}_{}_{};", &d[..1], &d[1..4], &d[4..7], &d[7..])));
+    }
+    #[test]
+    fn lets_other_numbers_through() {
+        for text in [
+            format!("ab12cd{REAL}ef34ab"),
+            format!("sha256 {REAL}{REAL}"),
+            format!("0.{REAL}"),
+            format!("{REAL}123"),
+            "1766912400".into(),
+            "1766912400123".into(),
+            "t: 1_766_912_400_123".into(),
+            "2_166_136_261 4294967295".into(),
+            "5_000_000_000 5368709120 8589934592".into(),
+            "0123456789".into(),
+            "XEUW1_12345678 EUW1_1234567".into(),
+            "1000000001 EUW1_1000000001 1_000_000_002".into(),
+        ] {
+            assert!(!finds(&text), "{text}");
+        }
+    }
+    #[test]
+    fn says_the_line_and_knows_the_harmless_ones() {
+        let (number, text) = (REAL.to_string(), format!("a\n\n{REAL} {REAL}\nb {REAL}"));
+        let ok = [("a.json", number.as_str(), "a size")];
+        assert_eq!(matches("a.json", text.as_bytes(), &[]), [3, 4]);
+        assert!(matches("a.json", text.as_bytes(), &ok).is_empty());
+        assert!(matches(THIS, text.as_bytes(), &ok).is_empty());
+        assert_eq!(matches("b.json", text.as_bytes(), &ok), [3, 4]);
+        assert_eq!(numbers(&format!("runs/{REAL}.json"), b"").len(), 1);
+        assert!(!numbers("a.json", text.as_bytes())[0].contains(&number));
     }
     #[test]
     fn lets_the_viewer_itself_through() {

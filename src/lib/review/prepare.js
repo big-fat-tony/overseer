@@ -51,12 +51,20 @@ export function wordsFor(/** @type {any} */ p, /** @type {number} */ now = Date.
         case "noClient":
             return { title: "Open the League client", text: "This game's replay isn't on this computer yet. Sign in to the account you played it on, and it downloads by itself.", busy: false, wait: true }
         case "otherServer":
+            if (p.outdated && !p.server) {
+                return {
+                    title: "This game has to be decoded again",
+                    text: "Its 3D file is in an old format, and this League account doesn't know the game. If you played it on another account, sign in to that one. Otherwise its replay is too old: Riot keeps replays for a short time, and only for the current patch.",
+                    busy: false, wait: true,
+                }
+            }
             return {
                 title: "Sign in to the other account",
                 text: `This game was played on ${p.server ? SERVERS[p.server] ?? p.server : "another server or account"}. Sign in to that account in the League client, and the replay downloads by itself.`,
                 busy: false, wait: true,
             }
         case "gone":
+            if (p.outdated) return { title: "This game can't be decoded again", text: "Its 3D file is in an old format, and Riot no longer has the replay: replays are kept for a short time, and only for the current patch. It can't be watched in 3D any more.", busy: false, again: true }
             return { title: "This replay is gone", text: "Riot no longer has it: replays are kept for a short time, and only for the current patch. It can't be watched in 3D any more.", busy: false, again: true }
         case "noDecoder":
             return { title: "The decoder is missing", text: "The replay is here, but the program that turns it into a 3D game is not on this computer. It isn't part of Overseer.", busy: false, setup: true }
@@ -65,4 +73,10 @@ export function wordsFor(/** @type {any} */ p, /** @type {number} */ now = Date.
         default:
             return { title: "Looking for the replay", text: "", busy: true, part: 0 }
     }
+}
+
+/** After how many milliseconds the page asks again; 0: not, what has failed stays so until the user wants another try. */
+export function askAgainIn(/** @type {any} */ p) {
+    if (["ready", "gone", "failed"].includes(p.state)) return 0
+    return wordsFor(p).busy ? 700 : 3000
 }

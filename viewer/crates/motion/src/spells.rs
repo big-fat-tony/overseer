@@ -8,6 +8,7 @@
 //! without one goes from the caster through the aim as far as its range (or to the hit that ended it, if its kind ends there); a recall that was broken off would have taken 8 seconds.
 use crate::borne::HANGS;
 use crate::course::{bow, on_bow};
+use crate::fog::known_place;
 use crate::{far, Options};
 use ovr_player::dodge::Straight;
 use ovr_player::format::{Cast, Ms, Projectile, Team, Who, AROUND_MS, FLOWN_MS, PLAYERS, SEGMENT_MS, SLOT_OTHER};
@@ -328,11 +329,11 @@ impl<'a> Of<'a> {
             (!shown || s.area.course == Course::Comes || lost()).then(|| (c, s.slot.or(whole.map(|w| w.slot)).unwrap_or(c.slot)))
         })
     }
-    /// The leap of `c`: from where to where, and when. The first towards the aim: some step back before.
-    fn leap(&self, c: &Cast, go: f64) -> Option<(At, At, f64, f64)> {
+    /// The leap of `c`: from where to where, and when. The first towards the aim: some step back before. `early`: so long before the cast it may begin.
+    fn leap(&self, c: &Cast, go: f64, early: f64) -> Option<(At, At, f64, f64)> {
         let to_aim = |(t0, t1, thrown): &(Ms, Ms, bool)| {
             let (t0, t1) = (*t0 as f64, *t1 as f64);
-            if *thrown || t0 + LATE < c.t as f64 || t0 > go + LEAPS {
+            if *thrown || t0 + early < c.t as f64 || t0 > go + LEAPS {
                 return None;
             }
             let (from, to) = (self.place(t0)?, self.place(t1)?);
@@ -387,6 +388,12 @@ impl<'a> Of<'a> {
     pub fn goes(&self, a: &Area, c: &Cast) -> f64 {
         c.t as f64 + if a.at_once { 0. } else { c.windup as f64 }
     }
+    /// When he used the spell of `c` again while it still flew, from `go` until `ends`.
+    fn sets_off(&self, c: &Cast, go: f64, ends: f64) -> Option<f64> {
+        let root = self.spell(&c.spell).map(|s| s.root.as_str()).filter(|r| !r.is_empty())?;
+        let again = |n: &&Cast| (go..ends).contains(&(n.t as f64)) && n.t > c.t && !n.stopped && self.spell(&n.spell).is_some_and(|s| s.root == root);
+        self.casts(ends).filter(again).map(|n| n.t as f64).reduce(f64::min)
+    }
     /// The missiles that leave when `c` goes off, with half their width.
     pub fn launched(&self, c: &Cast, root: &str) -> Vec<(&'a Projectile, f32)> {
         let go = c.t + c.windup as Ms;
@@ -415,6 +422,8 @@ impl<'a> Of<'a> {
 
 /// So long after its cast goes off, in milliseconds, a leap belongs to it.
 const LEAPS: f64 = 300.;
+/// So long before its cast is told may a leap have begun that stops at whom it meets.
+const UNDER_WAY: f64 = 450.;
 /// The two are not from the same tick always.
 pub(crate) const LATE: f64 = 30.;
 /// Does the data say how large it is?
@@ -434,16 +443,30 @@ fn leapt(f: &Of, a: &Area, c: &Cast, rank: usize) -> Option<Leapt> {
     if a.kind != Kind::Dash || !has_shape(a) {
         return None;
     }
-    let (from, to, t0, t1) = if a.charged { f.rush(c) } else { f.leap(c, f.goes(a, c)) }?;
+    let leaps = |early| f.leap(c, f.goes(a, c), early);
+    // (some casts are told only when he is on his way)
+    let on_its_way = || (a.course == Course::Struck).then(|| leaps(UNDER_WAY)).flatten();
+    let Some((from, to, t0, t1)) = (if a.charged { f.rush(c) } else { leaps(LATE).or_else(on_its_way) }) else {
+        // (somebody stood in his way at once: no leap, only what it did)
+        let go = f.goes(a, c);
+        let radius = ranked(&a.half, rank).into_iter().chain(ranked(&a.radius, rank)).reduce(f32::max).filter(|_| !a.charged)?;
+        return f.proven(c, None, |t| f.place(t), radius, (go, go)).map(|(g, hit)| (None, Some((g, hit, hit)), go, go));
+    };
     // (what leaps reaches as far ahead and back as to its sides)
     let way = ranked(&a.half, rank).map(|half| Ground::Lane { from: ahead(from, to, -half as f64), to: ahead(from, to, far(from, to) + half as f64), half });
     let end = ranked(&a.radius, rank).and_then(|radius| match a.course {
-        Course::Struck => f.proven(c, way.as_ref(), |t| f.place(t), radius, t1).map(|(g, hit)| (g, hit, hit)),
+        Course::Struck => f.proven(c, way.as_ref(), |t| f.place(t), radius, (t0, t1)).map(|(g, hit)| (g, hit, hit)),
         _ => Some((Ground::Round { at: to, radius }, t0, t1)),
     });
     Some((way, end, t0, t1))
 }
 
+/// What strikes at one place first and then along the leap that follows: that way, and when it begins and ends.
+fn follows(f: &Of, a: &Area, c: &Cast, rank: usize) -> Option<(Ground, f64, f64)> {
+    let half = ranked(&a.half, rank).filter(|_| a.kind == Kind::Circle && a.course == Course::Comes)?;
+    let (from, to, t0, t1) = f.rush(c)?;
+    Some((Ground::Lane { from, to: ahead(from, to, far(from, to) + half as f64), half }, t0, t1))
+}
 /// All that a cast covers at `t`: more than one ground for what goes off from several places, or hits on its way too.
 pub(crate) fn grounds(f: &Of, a: &Area, c: &Cast, rank: usize, t: f64, go: f64) -> Vec<Ground> {
     if a.course == Course::Walked {
@@ -456,7 +479,7 @@ pub(crate) fn grounds(f: &Of, a: &Area, c: &Cast, rank: usize, t: f64, go: f64) 
             let late = if a.kind == Kind::Cone { NEAR } else { FLASH };
             return f.blows(a, c, rank, t).into_iter().filter(|b| (-NEAR..=late).contains(&(t - b.2))).map(|b| b.0).collect();
         }
-        Course::Comes => return f.comes(a, c).and_then(|x| f.below(a, x, rank, t)).into_iter().collect(),
+        Course::Comes if a.kind == Kind::Around => return f.comes(a, c).and_then(|x| f.below(a, x, rank, t)).into_iter().collect(),
         Course::Sent => {
             let lane = |(from, to, _): (At, At, f64)| Some(Ground::Lane { from, to, half: ranked(&a.half, rank)? });
             return f.sent(a, c, t).into_iter().filter_map(lane).collect();
@@ -530,7 +553,10 @@ fn ground(f: &Of, a: &Area, c: &Cast, rank: usize, t: f64, go: f64) -> Option<Gr
                 None if a.pet.is_some() => f.stood(a, c)?,
                 None => from,
             };
-            Some(Ground::Lane { from, to: range.map_or(to, |r| ahead(from, to, if a.course == Course::Both { 2. * r } else { r } as f64)), half: half? })
+            let long = |r: f32| ahead(from, to, if a.course == Course::Both { 2. * r } else { r } as f64);
+            // (one that begins behind him)
+            let back = if a.ahead < 0. { ahead(from, to, a.ahead as f64) } else { from };
+            Some(Ground::Lane { from: back, to: range.map_or(to, long), half: ranked(&a.half, rank)? })
         }
         Kind::Cone => {
             let to = aim?;
@@ -556,6 +582,8 @@ pub struct Flight<'a> {
     pub to: At,
     pub half: f32,
     pub area: &'a Area,
+    /// When he set it off on its way, by using the spell again.
+    pub set_off: Option<f64>,
 }
 /// `to` turned around `from`, by radians to the right.
 fn aside(from: At, to: At, by: f64) -> At {
@@ -601,14 +629,19 @@ fn flight<'a>(f: &Of, a: &'a Area, c: &Cast, rank: usize) -> Option<Flight<'a>> 
     let Ground::Lane { from, to, half } = ground(f, a, c, rank, go, go)? else { return None };
     // no range: it flies on
     let to = if a.range.is_empty() { ahead(from, to, a.gains.map_or(speed, |g| g.1.max(speed)) as f64 * FLOWN_MS as f64 / 1000.) } else { to };
-    Some(Flight { go, from, to, half, area: a })
+    let x = Flight { go, from, to, half, area: a, set_off: None };
+    let bursts = !a.radius.is_empty() && matches!(a.stops, Stops::Unknown | Stops::Never);
+    Some(Flight { set_off: if bursts { f.sets_off(c, go, x.ends()) } else { None }, ..x })
 }
 /// The hit that ended a shot, if it was before `t`: when, and how far along its way.
 fn stopped(f: &Of, x: &Flight, of: &Spell, t: f64) -> Option<(f64, f64)> {
     let units = match x.area.stops {
         Stops::AtFirst => true,
         Stops::AtChampion => false,
-        Stops::Unknown | Stops::Never => return None,
+        Stops::Unknown | Stops::Never => {
+            let at = x.set_off.filter(|e| *e <= t)?;
+            return Some((at, x.area.flown(((at - x.go) / 1000.) as f32)? as f64));
+        }
     };
     f.r.dealt(f.by, x.go, t).find_map(|h| {
         // (what hit something else than a champion has no name)
@@ -628,18 +661,26 @@ fn stopped(f: &Of, x: &Flight, of: &Spell, t: f64) -> Option<(f64, f64)> {
 }
 /// The ground of a shot until `t`: its way, and where it burst.
 fn flown(f: &Of, x: &Flight, of: &Spell, rank: usize, t: f64) -> Vec<Ground> {
+    // (its damage may be told a tick before the cast that set it off)
+    let t = x.set_off.filter(|e| t + LATE >= *e).map_or(t, |e| e.max(t));
     let end = stopped(f, x, of, t).map(|e| ahead(x.from, x.to, e.1));
     let burst = end.map(|at| Ground::Round { at, radius: ranked(&x.area.radius, rank).unwrap_or(x.half.max(FEET)) });
     burst.into_iter().chain([Ground::Lane { from: x.from, to: end.unwrap_or(x.to), half: x.half }]).collect()
 }
 /// What the missile `x` of `c` hits where it ends, and when.
-fn bursts(f: &Of, a: &Area, c: &Cast, x: &Projectile, rank: usize) -> Option<(Ground, f64)> {
+fn bursts(f: &Of, a: &Area, c: &Cast, x: &Projectile, rank: usize) -> Option<(Vec<Ground>, f64)> {
     let (at, radius) = (burst_at(x), ranked(f.bursts(a, x), rank)?);
     let end = x.end.map_or(f.goes(a, c), f64::from);
     if a.course == Course::Struck {
-        f.proven(c, None, |_| Some(at), radius, end)
+        f.proven(c, None, |_| Some(at), radius, (end, end)).map(|(g, hit)| (vec![g], hit))
+    } else if a.course == Course::Both {
+        // a cross: along its way and across it
+        let (from, half) = (x.from.map(f64::from), ranked(&a.half, rank)?);
+        let arms = |to: At| Ground::Lane { from: ahead(at, to, -radius as f64), to: ahead(at, to, radius as f64), half };
+        let on = ahead(from, at, far(from, at) + 1.);
+        Some((vec![arms(on), arms(aside(at, on, std::f64::consts::FRAC_PI_2))], end))
     } else {
-        Some((Ground::Round { at, radius }, end))
+        Some((vec![Ground::Round { at, radius }], end))
     }
 }
 /// When the area `g` of `c` hits, and whether something flies there that is not among the replay's projectiles.
@@ -698,7 +739,8 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
         if a.course == Course::Struck && !f.blows(a, c, rank, h.t).iter().any(|b| (b.2 - h.t).abs() <= NEAR) {
             return false;
         }
-        let of = grounds(f, a, c, rank, h.t, go);
+        let mut of = grounds(f, a, c, rank, h.t, go);
+        of.extend(follows(f, a, c, rank).filter(|x| (x.1 - LATE..=x.2 + NEAR).contains(&h.t)).map(|x| x.0));
         of.iter().take(if a.bend.is_some() { 1 } else { of.len() }).any(|g| g.outside(h.at) <= wide(h.who))
     };
     let (inside, outside): (Vec<Hit>, Vec<Hit>) = came.struck.iter().partition(|h| stands && within(h));
@@ -734,6 +776,14 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
         f.trail(a, c, t).iter().for_each(|g| p.whole(g, t, start, last.unwrap_or(-FLASH), f64::MAX));
         return;
     }
+    let follows = follows(f, a, c, rank);
+    if let Some((way, t0, t1)) = follows.as_ref().filter(|x| t >= x.1) {
+        // (it flashes with each of its hits)
+        let mut hurt = came.struck.iter().map(|h| h.t).filter(|h| (t0 - LATE..=t1 + NEAR).contains(h));
+        let hits = hurt.clone().rfind(|h| *h <= t).or_else(|| hurt.next()).unwrap_or(*t1);
+        p.whole(way, t, *t0, hits, 0.);
+        return;
+    }
     if let Some((x, g)) = f.comes(a, c).and_then(|x| Some((x, f.below(a, x, rank, t.min(x.2 + HANGS))?))) {
         // (how long he hangs in the air is not always the same: it is over as somebody is hurt)
         let hits = came.struck.iter().map(|h| h.t).find(|h| a.delay.is_some() && (h - x.2).abs() <= HANGS).unwrap_or(x.2);
@@ -756,7 +806,7 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
             }
             // it bursts where it ends
             if let Some((burst, hits)) = bursts(f, a, c, x, rank).filter(|b| t >= b.1) {
-                p.whole(&burst, t, start, hits, 0.);
+                burst.iter().for_each(|g| p.whole(g, t, start, hits, 0.));
             }
         }
         return;
@@ -894,10 +944,9 @@ pub fn straight(r: &Replay, timings: &ovr_scene::Timings, m: &Projectile) -> Opt
     let (half, area) = line_of(r, timings, m)?;
     // (where nobody knows when it ended, it may be gone already)
     m.end?;
-    // (one that arrives has the speed that takes it there, as in `way`)
-    let long = far(m.from.map(f64::from), m.to.map(f64::from)).max(1.);
-    let even = m.end.is_some_and(|e| (m.speed as f64 * (e as f64 - m.t as f64) / 1000. / long - 1.).abs() < 0.02);
-    Some(Straight { half: half as f64, gains: area.gains.filter(|_| !even).map(|g| (g.0 as f64, g.1 as f64)) })
+    // (not the replay's speed: of one that arrives that is what took it there, which nobody knows before)
+    let speed = area.speed.filter(|v| *v > 0.)?.into();
+    Some(Straight { half: half as f64, speed, gains: area.gains.map(|g| (g.0 as f64, g.1 as f64)) })
 }
 /// Half the width of such a missile, and what else is known of it.
 pub(crate) fn line_of<'a>(r: &Replay, timings: &'a ovr_scene::Timings, m: &Projectile) -> Option<(f32, &'a Area)> {
@@ -1027,8 +1076,11 @@ pub fn outside(r: &Replay, o: &Options, c: &Cast, t: f64, p: At) -> Option<f64> 
         let old = f.long_casts(t).into_iter().rev().filter(|b| b.t < c.t && !b.stopped && same(&b.spell));
         old.filter_map(|b| one(&f, b, t, p).filter(|_| f.spell(&b.spell).is_some_and(|s| f.goes_on(&s.area, b)))).next()
     };
+    // (and what still flew, that he sets off now)
+    let now = |b: &Cast| f.spell(&b.spell).and_then(|s| flight(&f, &s.area, b, rank(&f, b, t))).is_some_and(|x| x.set_off == Some(c.t as f64));
+    let flew = f.parts(t).map(|x| x.0).chain(f.casts(t)).filter(|b| b.t < c.t && same(&b.spell) && now(b)).filter_map(|b| one(&f, b, t, p));
     let fallen = f.fallen(t, |x| same(&x.name)).into_iter().map(|x| Ground::Round { at: x.0, radius: x.1 }.outside(p));
-    one(&f, c, t, p).into_iter().chain(parts).chain(set_off).chain(fallen).reduce(f64::min).or_else(before)
+    one(&f, c, t, p).into_iter().chain(parts).chain(set_off).chain(flew).chain(fallen).reduce(f64::min).or_else(before)
 }
 fn one(f: &Of, c: &Cast, t: f64, p: At) -> Option<f64> {
     let s = f.spell(&c.spell)?;
@@ -1048,7 +1100,7 @@ fn one(f: &Of, c: &Cast, t: f64, p: At) -> Option<f64> {
         let one = |(x, half): &(&Projectile, f32)| {
             let (from, to) = (x.from.map(f64::from), x.to.map(f64::from));
             let lane = Ground::Lane { from, to, half: *half }.outside(p);
-            bursts(f, a, c, x, rank).map_or(lane, |b| lane.min(b.0.outside(p)))
+            bursts(f, a, c, x, rank).map_or(lane, |b| b.0.iter().map(|g| g.outside(p)).fold(lane, f64::min))
         };
         return shots.iter().filter(|x| x.1 > 0.).map(one).reduce(f64::min);
     }
@@ -1056,7 +1108,8 @@ fn one(f: &Of, c: &Cast, t: f64, p: At) -> Option<f64> {
         return flown(f, &x, s, rank, t).iter().map(|g| g.outside(p)).reduce(f64::min);
     }
     let go = f.thrown(a, c, t).map_or(f.goes(a, c), |x| x.0.u.born as f64);
-    grounds(f, a, c, rank, t, go).iter().map(|g| g.outside(p)).reduce(f64::min)
+    let next = follows(f, a, c, rank).filter(|x| t + LATE >= x.1).map(|x| x.0);
+    grounds(f, a, c, rank, t, go).iter().chain(&next).map(|g| g.outside(p)).reduce(f64::min)
 }
 
 /// What is drawn for a cast, to check it with hits.
@@ -1079,7 +1132,7 @@ pub fn shown<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<Shown<'a>> 
     {
         return None;
     }
-    if a.course == Course::Comes {
+    if a.course == Course::Comes && a.kind == Kind::Around {
         return f.comes(a, c).map(|x| Shown::At(x.2));
     }
     let rank = rank(&f, c, go);
@@ -1087,6 +1140,87 @@ pub fn shown<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<Shown<'a>> 
         return Some(Shown::Flies(x));
     }
     Some(Shown::At(lands(&f, a, grounds(&f, a, c, rank, go, go).first()?, &shots, go).0))
+}
+/// Was it broken off, as far as is known at `t`?
+pub fn broken(c: &Cast, t: f64) -> bool {
+    c.stopped && c.until.is_none_or(|u| u as f64 <= t)
+}
+
+/// Where a cast lands: the middle of its round area, or where one that reaches out begins; from when it can be seen, and when it hits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Landing {
+    pub at: [f64; 2],
+    /// Where it points to; for a round one away from who cast it.
+    pub way: [f64; 2],
+    pub begins: f64,
+    pub hits: f64,
+}
+/// As far as it is known at `t`: one that is set off by using it again has no landing before that.
+pub fn landing(r: &Replay, o: &Options, c: &Cast, t: f64) -> Option<Landing> {
+    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view };
+    let s = f.spell(&c.spell)?;
+    let a = f.form(s, c);
+    if broken(c, t) || f.waits(a) {
+        return None;
+    }
+    let rank = rank(&f, c, t);
+    let from = f.place(c.t as f64)?;
+    let lies = |g: &Ground, begins: f64, hits: f64| {
+        let (at, to) = match *g {
+            Ground::Round { at, .. } => (at, ahead(from, at, far(from, at) + 1.)),
+            Ground::Lane { from, to, .. } => (from, to),
+            Ground::Slice { at, turn, .. } => (at, [at[0] + (turn as f64).sin(), at[1] + (turn as f64).cos()]),
+            Ground::Strip { .. } => return None,
+        };
+        Some(Landing { at, way: [to[0] - at[0], to[1] - at[1]], begins, hits })
+    };
+    if let Some((_, end, ..)) = leapt(&f, a, c, rank) {
+        return end.and_then(|(g, begins, hits)| lies(&g, begins, hits));
+    }
+    if matches!(a.course, Course::Struck | Course::Strikes) {
+        return f.blows(a, c, rank, t).iter().find_map(|(g, begins, hits)| lies(g, *begins, *hits));
+    }
+    if a.course == Course::Comes && a.kind == Kind::Around {
+        let x = f.comes(a, c)?;
+        return lies(&f.below(a, x, rank, t.min(x.2))?, x.0, x.2);
+    }
+    // (a cross bursts where its missile ends; what is aimed first and leapt after lands where it is aimed)
+    let crosses = a.course == Course::Both && !a.radius.is_empty();
+    if !(matches!(a.course, Course::Stays | Course::Comes) || crosses) {
+        return None;
+    }
+    let go = if a.charged { f.let_go(a, c, t).or(c.until.map(f64::from).filter(|u| *u <= t))? } else { f.goes(a, c) };
+    let shots = f.launched(c, &s.root);
+    if a.kind == Kind::Line && shots.iter().any(|x| x.1 > 0.) {
+        let ends = shots.iter().find_map(|x| bursts(&f, a, c, x.0, rank).map(|b| (burst_at(x.0), b.1)));
+        return ends.and_then(|(at, hits)| lies(&Ground::Round { at, radius: 0. }, hits, hits));
+    }
+    if let Some(x) = flight(&f, a, c, rank) {
+        let (hits, way) = stopped(&f, &x, s, t).filter(|_| !a.radius.is_empty())?;
+        return lies(&Ground::Round { at: ahead(x.from, x.to, way), radius: 0. }, hits, hits);
+    }
+    let (hits, _) = lands(&f, a, grounds(&f, a, c, rank, go, go).first()?, &shots, go);
+    // (it goes with him until it hits)
+    let all = grounds(&f, a, c, rank, t.min(hits), go);
+    let toggles = a.lasts.is_some() && f.spells().iter().any(|x| x.root == s.root && x.name.ends_with("toggle"));
+    if !toggles {
+        return lies(all.first()?, c.t.into(), hits);
+    }
+    let ends = go + a.lasts.unwrap_or(0.) as f64 * 1000.;
+    lies(all.first()?, hits, burst(&f, c, t).filter(|b| *b > hits).unwrap_or(ends))
+}
+/// When a cast at somebody reaches them.
+pub fn reaches(r: &Replay, o: &Options, c: &Cast, who: Who) -> Option<f64> {
+    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view };
+    let Some(s) = f.spell(&c.spell) else { return Some(c.t as f64 + c.windup as f64) };
+    let a = f.form(s, c);
+    let go = f.goes(a, c);
+    let wait = a.delay.unwrap_or(0.) as f64 * 1000.;
+    if let Some(end) = f.launched(c, &s.root).iter().filter_map(|x| x.0.end).max() {
+        return Some(end as f64 + wait);
+    }
+    let long = far(f.place(go)?, known_place(r, o, who, go)?);
+    Some(go + wait + a.takes(long as f32).map_or(0., |s| s as f64 * 1000.))
 }
 
 /// `shown`: is this champion in the picture?

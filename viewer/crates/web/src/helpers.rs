@@ -5,6 +5,7 @@ pub mod desk;
 mod dodge;
 mod farm;
 mod fight;
+mod looks;
 mod more;
 mod ranges;
 mod told;
@@ -40,7 +41,7 @@ pub const FOR_RANK: &str = "rank";
 const COACH: [Helper; 1] = [Helper { id: FOR_RANK, group: "Coach", name: "Only advice for my rank", tip: "One new thing a rank, on top of those before: the coach leaves out what comes later. Choose your rank below, or go by the one Overseer knows", on: false }];
 /// All of them in the order of the menu.
 fn all() -> impl Iterator<Item = &'static Helper> {
-    [ranges::LIST, farm::LIST, wave::LIST, dodge::LIST, fight::LIST, told::LIST, more::LIST, bounce::LIST, &VIEW, &COACH].into_iter().flatten()
+    [ranges::LIST, farm::LIST, wave::LIST, dodge::LIST, fight::LIST, told::LIST, more::LIST, bounce::LIST, looks::LIST, &VIEW, &COACH].into_iter().flatten()
 }
 /// It stands over the coach's list, not in the menu.
 pub const ALL_NOTES: Helper = Helper {

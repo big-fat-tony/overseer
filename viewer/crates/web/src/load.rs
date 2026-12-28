@@ -2,7 +2,7 @@
 //! to be taken over. See `World::tend`.
 use crate::dom::{now, window};
 use ovr_scene::bits::Unpacking;
-use ovr_scene::land::{LAND, Land, finer_file};
+use ovr_scene::land::{Afar, LAND, Opened, finer_file, open, open_finer};
 use ovr_scene::{Index, Model, Stored, TIMINGS, TIMINGS_BEFORE, Texture, Thing, Timings, from_bytes};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -52,6 +52,16 @@ async fn buffer(url: &str) -> Result<js_sys::Uint8Array, String> {
     let b = JsFuture::from(r.array_buffer().map_err(words)?).await.map_err(words)?;
     Ok(js_sys::Uint8Array::new(&b))
 }
+/// A file in the browser's memory, which takes it back when nobody needs it any more.
+pub struct Outside(js_sys::Uint8Array);
+impl Afar for Outside {
+    fn size(&self) -> usize {
+        self.0.length() as usize
+    }
+    fn copy(&self, from: usize, to: &mut [u8]) {
+        self.0.subarray(from as u32, (from + to.len()) as u32).copy_to(to);
+    }
+}
 pub async fn fetch(url: &str) -> Result<Vec<u8>, String> {
     Ok(buffer(url).await?.to_vec())
 }
@@ -71,7 +81,7 @@ pub fn ahead<T: 'static>(f: impl Future<Output = T> + 'static) -> impl Future<Ou
 }
 
 pub enum Came {
-    Packed(js_sys::Uint8Array),
+    Packed(Outside),
     /// A part of the model is unpacked.
     Begun(Unpacking),
     Model(Box<Model>),
@@ -79,15 +89,19 @@ pub enum Came {
     Finer(usize, Texture),
 }
 impl Came {
+    /// Finer levels of the map, still packed.
+    pub fn is_finer(&self, name: &str) -> bool {
+        matches!(self, Came::Packed(_)) && finer_number(name).is_some()
+    }
     /// Unpacks for as long as `more` says so.
     pub fn unpack(self, name: &str, more: impl FnMut() -> bool) -> Result<Came, String> {
         let begun = match self {
             Came::Packed(b) => match finer_number(name) {
                 Some(n) => {
                     mark("unpacked", name);
-                    return Ok(Came::Finer(n, from_bytes(&b.to_vec())?));
+                    return Ok(Came::Finer(n, open_finer(&b)?));
                 }
-                None => Unpacking::new(b.to_vec())?,
+                None => Unpacking::new(b.0.to_vec())?,
             },
             Came::Begun(u) => u,
             done => return Ok(done),
@@ -186,29 +200,34 @@ impl Pack {
     }
     /// Those of the patch of an older game.
     pub async fn timings_of(self, patch: &str) -> Result<Timings, String> {
-        let url = format!("{}/{}.ova", self.0.borrow().address, ovr_scene::timings_of(patch));
-        let mut t = Timings::read(&fetch(&url).await?)?;
+        let of = |name: String| format!("{}/{name}.ova", self.0.borrow().address);
+        let (now, before) = (of(ovr_scene::timings_of(patch)), of(ovr_scene::timings_before_of(patch)));
+        // (as with those of today: the pack may be older than the viewer)
+        let mut t = match fetch(&now).await.and_then(|b| Timings::read(&b)) {
+            Ok(t) => t,
+            Err(e) => fetch(&before).await.and_then(|b| Timings::read(&b)).map_err(|_| e)?,
+        };
         t.characters.sort_by(|a, b| a.name.cmp(&b.name));
         if t.are_of(patch) { Ok(t) } else { Err(format!("it is of patch {}", t.patch)) }
     }
-    /// The ground, with small pictures if the pack has it so; else all of it at once, as older packs do.
-    pub async fn land(self) -> Result<Land, String> {
+    /// The ground, with small pictures if the pack has it so; else all of it at once, as older packs do. And the file, where most of it still is.
+    pub async fn land(self) -> Result<(Opened, Outside), String> {
         for name in [LAND, "terrain"] {
             mark("asked", name);
             let url = format!("{}/{name}.ova", self.0.borrow().address);
-            let b = match fetch(&url).await {
+            let b = match buffer(&url).await {
                 Err(_) if name == LAND => continue,
                 b => b,
             };
             self.0.borrow_mut().map_came = true;
             self.send();
-            let b = b.map_err(|e| format!("{name}: {e}"))?;
+            let file = Outside(b.map_err(|e| format!("{name}: {e}"))?);
             mark("came", name);
-            let x = if name == LAND { from_bytes(&b) } else { from_bytes(&b).map(|terrain| Land { terrain, finer: vec![] }) };
+            let x = open(&file, name != LAND);
             mark("unpacked", name);
             match x {
                 Err(_) if name == LAND => continue,
-                x => return x.map_err(|e| format!("{name}: {e}")),
+                x => return x.map(|x| (x, file)).map_err(|e| format!("{name}: {e}")),
             }
         }
         unreachable!("the last one returns")
@@ -272,7 +291,7 @@ impl Pack {
             spawn_local(async move {
                 let b = buffer(&url).await;
                 mark("came", &name);
-                let mut x = b.map(Came::Packed);
+                let mut x = b.map(|b| Came::Packed(Outside(b)));
                 if pack.0.borrow().idle {
                     x = x.and_then(|x| x.unpack(&name, || true));
                 }

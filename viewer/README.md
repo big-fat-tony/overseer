@@ -58,3 +58,6 @@ from League's files, lives in a private repository, which uses the crates here t
 
 `.ova`, `.ovr` and `.rofl` files never belong in this repository. `cargo run -p ovr-clean -- repo` looks through every commit, and
 `cargo run -p ovr-clean -- release <folder>...` through what is about to ship; CI and the release workflow run both.
+
+Numbers of real matches don't belong here either: the first command refuses them in the current files. Tests and examples use 1000000001 and so
+on; a number that only looks like one is listed as `HARMLESS` in `crates/clean/src/main.rs`, with its file and why.

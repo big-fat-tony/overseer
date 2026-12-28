@@ -145,7 +145,7 @@ impl Replay {
             };
             inside.filter_map(fate).collect()
         };
-        self.parts.values().flat_map(of).collect()
+        self.parts.values().flat_map(|p| of(p)).collect()
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,6 +208,10 @@ pub fn why(g: &Gone) -> String {
         None => format!("Missed: {}", g.why),
     }
 }
+/// Whether the lane goes on: a minute after its last minion the count says nothing about now.
+pub fn in_lane(f: &Farm, t: f64) -> bool {
+    f.gone.last().is_some_and(|g| t < (g.t + 60_000) as f64)
+}
 /// Up to a moment: got, missed without a try, tried too late.
 pub fn tally(f: &Farm, t: f64) -> [usize; 3] {
     let mut n = [0; 3];
@@ -241,6 +245,12 @@ mod tests {
             ],
             ..Default::default()
         }
+    }
+    #[test]
+    fn the_count_goes_when_the_lane_is_over() {
+        let f = farm();
+        assert_eq!([0., 63_999., 64_000.].map(|t| in_lane(&f, t)), [true, true, false]);
+        assert!(!in_lane(&Farm::default(), 0.));
     }
     #[test]
     fn the_clock_fills_until_the_attack_begins() {

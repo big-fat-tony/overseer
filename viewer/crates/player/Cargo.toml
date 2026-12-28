@@ -7,3 +7,6 @@ license.workspace = true
 
 [dependencies]
 ovr-format = { workspace = true }
+
+[dev-dependencies]
+rayon = "1"

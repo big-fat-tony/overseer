@@ -229,7 +229,7 @@ fn timers(n: &Now, c: &Ctx, camera: &Camera) -> Vec<Room> {
         let ([x, y], w) = (camera.to_screen(x.at.map(f64::from)), width(c, &clock_left(next as f64 - n.t), 9.5) / 2. + 1.);
         [x - w, y - 5., x + w, y + 5.]
     };
-    let all: Vec<Room> = n.replay.gone(n.ms()).map(|(x, next)| room(x, next)).collect();
+    let all: Vec<Room> = n.replay.gone_for(n.replay.looking(), n.ms()).map(|(x, next)| room(x, next)).collect();
     all.iter().for_each(|r| mark(Kind::Small("time"), || *r));
     all
 }

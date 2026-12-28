@@ -3,6 +3,8 @@ name: Release
 # Two channels, one build:
 # - nightly: every push to main. Version <next patch>-nightly.<run number>, published as the
 #   rolling "nightly" pre-release; apps on the Nightly update channel pick it up.
+#   Only after the tests (ci.yml, called here) passed for the same commit. They run beside the
+#   build, which publishes nothing; the job "nightly" needs both.
 # - stable: "Run workflow" (or `gh workflow run release.yml`), optionally with a version;
 #   default is the next patch after the latest stable release. Publishes release v<version>
 #   (GitHub creates the tag) and points the stable updater at it.
@@ -17,19 +19,35 @@ on:
         required: false
         default: ""
 
+# Stable releases wait for each other. Of nightlies, a newer push stops the build (below) and the tests
+# (ci.yml) of the older one, and with them its publishing; but publishing that has begun is finished:
+# if the newer commit then fails its tests, the nightly release must not be left half replaced.
 concurrency:
-  group: release-${{ github.event_name }}
-  # a newer push replaces a nightly still building; a stable release always finishes
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  group: release-${{ github.event_name }}${{ github.event_name == 'push' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
-  release:
-    name: build and publish
+  # No secrets are passed on, and the token can only read.
+  tests:
+    name: tests
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: build
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    concurrency:
+      group: release-build-${{ github.event_name }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     environment: build release
     runs-on: windows-latest
-    permissions:
-      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      sums: ${{ steps.files.outputs.sums }}
 
     steps:
       # all of the history, for the check of private files
@@ -134,7 +152,6 @@ jobs:
         working-directory: ./src-tauri/target/release/
         run: |
           $ver = "${{ steps.version.outputs.version }}"
-          # inside the workspace: the gist action only takes paths relative to it
           $out = New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE/publish"
 
           $setup = Get-ChildItem -File bundle/nsis/*-setup.exe | Select-Object -First 1
@@ -160,48 +177,134 @@ jobs:
           $assets | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } |
             Set-Content "$out/Overseer_${ver}_SHA256SUMS.txt" -Encoding utf8NoBOM
           Get-ChildItem $out | Format-Table Name, Length
-          "dir=$out" >> $env:GITHUB_OUTPUT
+          "sums=$((Get-FileHash "$out/Overseer_${ver}_SHA256SUMS.txt" -Algorithm SHA256).Hash.ToLower())" >> $env:GITHUB_OUTPUT
 
-      # The rolling "nightly" tag follows main; the release keeps its id and gets new files.
+      # Only after both checks of private files: anybody signed in to GitHub can download it.
+      - name: Hand over to publishing
+        uses: actions/upload-artifact@v4
+        with:
+          name: publish
+          path: publish/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  # `if` names no status function (always, !cancelled ...): it is skipped unless both jobs it needs succeeded.
+  nightly:
+    name: publish nightly
+    needs: [tests, build]
+    if: github.event_name == 'push' && needs.tests.result == 'success' && needs.build.result == 'success'
+    concurrency:
+      group: publish-nightly
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: nightly
+      VERSION: ${{ needs.build.outputs.version }}
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: publish
+          path: publish
+
+      - name: The files are the ones that were built
+        shell: bash
+        working-directory: publish
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          list=$(ls ./*_SHA256SUMS.txt)
+          echo "$SUMS  $list" | sha256sum -c -
+          tr -d '\r' < "$list" | sha256sum -c -
+
+      # The rolling "nightly" release keeps its id. It holds a whole installer and the latest.json for it at every
+      # moment: first the new files come, and only then the old ones go (release.sh says how).
+      - name: Upload the new files
+        run: bash .github/release.sh upload publish
+
       - name: Move the nightly tag
-        if: steps.version.outputs.channel == 'nightly'
+        env:
+          NOTES: |
+            Nightly build **${{ needs.build.outputs.version }}** of ${{ github.sha }}.
+            Built from every push to main that passes the tests; not for general use. Apps on the Nightly update channel install it automatically.
         run: |
           git tag -f nightly ${{ github.sha }}
           git push -f origin refs/tags/nightly
+          gh release edit nightly --target ${{ github.sha }} --title Nightly --prerelease --notes "$NOTES"
 
-      - name: Publish nightly
-        if: steps.version.outputs.channel == 'nightly'
-        uses: ncipollo/release-action@v1
+      - name: Remove the files of the version before
+        run: bash .github/release.sh tidy publish
+
+      - name: The release is whole
+        run: bash .github/release.sh check publish
+
+  stable:
+    name: publish stable release
+    needs: build
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
         with:
-          tag: nightly
-          name: Nightly
-          commit: ${{ github.sha }}
-          prerelease: true
-          makeLatest: false
-          allowUpdates: true
-          removeArtifacts: true
-          artifacts: ${{ steps.files.outputs.dir }}/*
-          body: |
-            Nightly build **${{ steps.version.outputs.version }}** of ${{ github.sha }}.
-            Built from every push to main; not for general use. Apps on the Nightly update channel install it automatically.
+          name: publish
+          path: publish
+
+      - name: The files are the ones that were built
+        shell: bash
+        working-directory: publish
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          list=$(ls ./*_SHA256SUMS.txt)
+          echo "$SUMS  $list" | sha256sum -c -
+          tr -d '\r' < "$list" | sha256sum -c -
+
+      # Asked here too: the build's token cannot see drafts.
+      - name: The version is still free
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --json tagName; then echo "Release $TAG already exists"; exit 1; fi
 
       - name: Publish stable release
-        if: steps.version.outputs.channel == 'stable'
         uses: ncipollo/release-action@v1
         with:
-          tag: ${{ steps.version.outputs.tag }}
+          tag: ${{ needs.build.outputs.tag }}
           commit: ${{ github.sha }}
           prerelease: false
           makeLatest: true
           generateReleaseNotes: true
-          artifacts: ${{ steps.files.outputs.dir }}/*
+          artifacts: publish/*
           body: |
             Windows-x64 installer and portable version.
             The portable version requires a WebView2 runtime.
 
+      - name: The release is whole
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bash .github/release.sh check publish
+
       # Installed apps up to 0.2.x read the stable manifest from this gist.
       - name: Point the stable updater at it
-        if: steps.version.outputs.channel == 'stable'
         uses: exuanbo/actions-deploy-gist@v1
         with:
           token: ${{ secrets.GIST_TOKEN }}

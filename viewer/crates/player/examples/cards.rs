@@ -1,5 +1,6 @@
 //! Whether what the coach's card says is still true while it stands there: seconds in which it is not, and the longest of them.
 //! cargo run --release -p ovr-player --example cards -- GAME.ovr ... [-f 0-9]
+//! `one` looks at one game and `Sum` adds them up: ovr-checks (private) asks all its checks of a game that is loaded once.
 use ovr_player::{format::*, Replay};
 use std::collections::BTreeMap;
 
@@ -7,6 +8,70 @@ const STEP: Ms = 500;
 /// How many steps, in which games, and each stretch: steps, game, when, words.
 type Wrong = (u32, Vec<String>, Vec<(u32, String, Ms, String)>);
 
+#[derive(Default)]
+pub struct Sum {
+    /// What is wrong.
+    all: BTreeMap<&'static str, Wrong>,
+    steps: u32,
+    said: BTreeMap<&'static str, u32>,
+}
+pub fn one(r: &Replay, follow: Option<u8>) -> Sum {
+    let mut n = Sum::default();
+    let Some(me) = follow.or(r.meta().and_then(|m| m.pov)) else { return n };
+    let game = r.meta().map_or(String::new(), |m| m.game.clone());
+    let mut run: BTreeMap<&str, (u32, Ms, String)> = BTreeMap::new();
+    for t in (0..r.end()).step_by(STEP as usize) {
+        let now = r.advice(follow, t).map(|a| (a.now.clone(), a.why.clone()));
+        let wrong = now.as_ref().map_or(vec![], |(now, why)| {
+            n.steps += 1;
+            look(r, me, t, now, why, &mut n.said)
+        });
+        for w in &wrong {
+            let x = n.all.entry(w).or_default();
+            x.0 += 1;
+            if !x.1.contains(&game) {
+                x.1.push(game.clone());
+            }
+            let words = now.as_ref().map_or(String::new(), |x| format!("{} | {}", x.0, x.1));
+            run.entry(w).or_insert((0, t, words)).0 += 1;
+        }
+        let over: Vec<_> = run.keys().copied().filter(|k| !wrong.contains(k)).collect();
+        for k in over {
+            if let Some((long, from, words)) = run.remove(k) {
+                n.all.entry(k).or_default().2.push((long, game.clone(), from, words));
+            }
+        }
+    }
+    n
+}
+impl Sum {
+    pub fn add(&mut self, o: Sum) {
+        self.steps += o.steps;
+        for (k, (n, games, runs)) in o.all {
+            let x = self.all.entry(k).or_default();
+            x.0 += n;
+            x.1.extend(games);
+            x.2.extend(runs);
+        }
+        o.said.into_iter().for_each(|(k, n)| *self.said.entry(k).or_insert(0) += n);
+    }
+    pub fn tell(&self) -> (String, bool) {
+        let Sum { all, steps, said } = self;
+        let mut out = format!("{} s with a card\n", steps * STEP / 1000);
+        for (k, n) in said {
+            out += &format!("said for {} s: {k}\n", n * STEP / 1000);
+        }
+        for (k, (n, games, runs)) in all {
+            let mut runs: Vec<_> = runs.iter().collect();
+            runs.sort_by_key(|r| std::cmp::Reverse(r.0));
+            out += &format!("{} s in {} games, {} stretches: {k}\n", n * STEP / 1000, games.len(), runs.len());
+            for (n, game, t, words) in runs.iter().take(8) {
+                out += &format!("    {game} {}:{:02} for {:.1} s: {words}\n", t / 60_000, t / 1000 % 60, f64::from(n * STEP) / 1000.);
+            }
+        }
+        (out, true)
+    }
+}
 fn main() {
     let (mut files, mut follow) = (vec![], None);
     let mut args = std::env::args().skip(1);
@@ -16,51 +81,14 @@ fn main() {
             _ => files.push(a),
         }
     }
-    // what is wrong
-    let mut all: BTreeMap<&str, Wrong> = BTreeMap::new();
-    let (mut steps, mut said) = (0, BTreeMap::<&str, u32>::new());
+    let mut all = Sum::default();
     for file in files {
         let mut r = Replay::default();
-        if r.push(&std::fs::read(&file).expect(&file)).is_err() {
-            continue;
-        }
-        let Some(me) = follow.or(r.meta().and_then(|m| m.pov)) else { continue };
-        let game = r.meta().map_or(String::new(), |m| m.game.clone());
-        let mut run: BTreeMap<&str, (u32, Ms, String)> = BTreeMap::new();
-        for t in (0..r.end()).step_by(STEP as usize) {
-            let now = r.advice(follow, t).map(|a| (a.now.clone(), a.why.clone()));
-            let wrong = now.as_ref().map_or(vec![], |(now, why)| {
-                steps += 1;
-                look(&r, me, t, now, why, &mut said)
-            });
-            for w in &wrong {
-                let x = all.entry(w).or_default();
-                x.0 += 1;
-                if !x.1.contains(&game) {
-                    x.1.push(game.clone());
-                }
-                let words = now.as_ref().map_or(String::new(), |n| format!("{} | {}", n.0, n.1));
-                run.entry(w).or_insert((0, t, words)).0 += 1;
-            }
-            let over: Vec<_> = run.keys().copied().filter(|k| !wrong.contains(k)).collect();
-            for k in over {
-                if let Some((n, from, words)) = run.remove(k) {
-                    all.entry(k).or_default().2.push((n, game.clone(), from, words));
-                }
-            }
+        if r.push(&std::fs::read(&file).expect(&file)).is_ok() {
+            all.add(one(&r, follow));
         }
     }
-    println!("{} s with a card", steps * STEP / 1000);
-    for (k, n) in &said {
-        println!("said for {} s: {k}", n * STEP / 1000);
-    }
-    for (k, (n, games, mut runs)) in all {
-        runs.sort_by_key(|r| std::cmp::Reverse(r.0));
-        println!("{} s in {} games, {} stretches: {k}", n * STEP / 1000, games.len(), runs.len());
-        for (n, game, t, words) in runs.iter().take(8) {
-            println!("    {game} {}:{:02} for {:.1} s: {words}", t / 60_000, t / 1000 % 60, f64::from(n * STEP) / 1000.);
-        }
-    }
+    print!("{}", all.tell().0);
 }
 fn look(r: &Replay, me: u8, t: Ms, now: &str, why: &str, said: &mut BTreeMap<&'static str, u32>) -> Vec<&'static str> {
     let mut out = vec![];

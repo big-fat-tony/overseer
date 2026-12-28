@@ -15,6 +15,9 @@ const OVER: Ms = 20_000;
 /// Champions with two sets of clips: (name, buff while it is in the shape its clips are named for without anything before them, what the names
 /// of the other set begin with).
 const SHAPES: [(&str, &str, &str); 1] = [("jayce", "jayceismelee", "ranged_")];
+/// Champions with another body: (name, buff while they have it, whose model it is).
+const BODIES: [(&str, &str, &str); 3] =
+    [("elise", "eliser", "elisespider"), ("gnar", "gnartransform", "gnarbig"), ("shyvana", "shyvanartransform", "shyvanadragon")];
 
 /// What a champion does. The same thing at two moments is equal.
 #[derive(Clone, Copy)]
@@ -173,8 +176,16 @@ pub(crate) fn model(o: &Options, name: &str, skin: u16) -> String {
     o.index.champion(name, skin as u32).map_or_else(|| format!("champion/{name}_{skin}"), String::from)
 }
 
+fn has(b: &ChampionBody, buff: &str, t: f64) -> bool {
+    b.c.forms.iter().any(|f| f.2 == buff && f.0 as f64 <= t && t < f.1 as f64)
+}
+/// Whose body a champion has at `t`, if not its own.
+fn body(b: &ChampionBody, name: &str, t: f64) -> Option<&'static str> {
+    BODIES.iter().find(|x| x.0 == name && has(b, x.1, t)).map(|x| x.2)
+}
+
 fn clips<'a>(o: &Options<'a>, name: &str, file: &str, b: &ChampionBody, t: f64) -> Clips<'a> {
-    let shape = SHAPES.iter().find(|s| s.0 == name).filter(|s| !b.c.forms.iter().any(|f| f.2 == s.1 && f.0 as f64 <= t && t < f.1 as f64));
+    let shape = SHAPES.iter().find(|s| s.0 == name).filter(|s| !has(b, s.1, t));
     Clips { t: o.timings.of(name), model: (o.model)(file), shape: shape.map_or("", |s| s.2) }
 }
 
@@ -368,10 +379,13 @@ pub fn champions(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
             continue;
         }
         let name = p.champion.to_lowercase();
-        let file = model(o, &name, p.skin.unwrap_or(0));
         // frozen: the clip and the turn of that moment stay
         let frozen = b.c.frozen.iter().find(|f| f.0 <= ms && ms < f.1);
         let tc = frozen.map_or(t, |f| f.0 as f64);
+        let (name, file) = match body(&b, &name, tc) {
+            Some(other) => (other.to_string(), crate::unit::model(o, other)),
+            None => (name.clone(), model(o, &name, p.skin.unwrap_or(0))),
+        };
         let k = clips(o, &name, &file, &b, tc);
         let gaits = Gaits::default();
         let walk = Walk::new(r, h as u8, &k, &gaits, tc);

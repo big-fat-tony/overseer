@@ -14,7 +14,7 @@ mod types;
 pub use aims::*;
 pub use bounce::*;
 pub use fight::*;
-pub use file::{with_aims, with_bounces, with_fights, with_followed, with_helpers, with_purses, with_ranges, with_ranks, with_rest, with_soldiers, with_spoken, with_told, write, Error, Reader, Section, MAGIC, VERSION};
+pub use file::{stored, with, with_aims, with_bounces, with_fights, with_followed, with_helpers, with_purses, with_ranges, with_ranks, with_rest, with_soldiers, with_spoken, with_told, write, Error, Reader, Section, MAGIC, VERSION};
 pub use plan::{afterwards, set_right};
 pub use purse::*;
 pub use ranks::*;

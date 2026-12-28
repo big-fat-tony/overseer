@@ -180,6 +180,7 @@ async fn fetch_replay(
     log::info!("replay: waiting for the replay of game {game_id}");
     match replay::fetch_and_link(
         lcu.as_ref(),
+        &replay::REQUESTS,
         &video,
         game_id,
         queue_id,

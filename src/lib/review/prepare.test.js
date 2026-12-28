@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { replayAsked, replayUrl, viewerOptions, wordsFor } from "./prepare.js"
+import { askAgainIn, replayAsked, replayUrl, viewerOptions, wordsFor } from "./prepare.js"
 
 describe("replayUrl", () => {
     it("always leads somewhere", () => {
@@ -44,6 +44,14 @@ describe("wordsFor", () => {
             expect([w.busy, w.wait, w.again, w.setup].filter(Boolean), state).toHaveLength(1)
         }
     })
+    it("says of a game in an old format that its replay is too old", () => {
+        for (const p of [{ state: "gone", outdated: true }, { state: "otherServer", server: null, outdated: true }]) {
+            expect(wordsFor(p).text).toContain("old format")
+            expect(wordsFor(p).text).toContain("only for the current patch")
+        }
+        expect(wordsFor({ state: "gone", outdated: false }).text).not.toContain("old format")
+        expect(wordsFor({ state: "otherServer", server: "EUN1", outdated: true }).text).toContain("EU Nordic & East")
+    })
     it("goes forward from download to decoded", () => {
         const at = (/** @type {string} */ state, /** @type {number} */ part) => wordsFor({ state, part }).part ?? -1
         expect(at("downloading", 1)).toBeLessThanOrEqual(at("inLine", 0))
@@ -57,5 +65,14 @@ describe("wordsFor", () => {
     it("names the server it knows", () => {
         expect(wordsFor({ state: "otherServer", server: "EUN1" }).text).toContain("EU Nordic & East")
         expect(wordsFor({ state: "otherServer", server: null }).text).toContain("another server or account")
+    })
+})
+
+describe("askAgainIn", () => {
+    it("asks often while work goes on, seldom while it waits, and not when it is over", () => {
+        const after = (/** @type {string[]} */ ...states) => states.map((state) => askAgainIn({ state, what: "", until: 0 }))
+        expect(after("downloading", "inLine", "decoding")).toEqual([700, 700, 700])
+        expect(after("held", "playing", "noClient", "otherServer", "noDecoder")).toEqual([3000, 3000, 3000, 3000, 3000])
+        expect(after("ready", "gone", "failed")).toEqual([0, 0, 0])
     })
 })

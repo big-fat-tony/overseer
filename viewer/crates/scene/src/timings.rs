@@ -10,19 +10,14 @@ pub struct Timings {
     pub characters: Vec<Timing>,
 }
 impl Timings {
-    /// A file of this version, or of the one before; what that lacks stays empty.
+    /// A file of this version, or of the one before. From 8 to 9 no type is another one, and all that 8 says means the same. The other way it does not,
+    /// so a viewer of 8 must not get a file of 9: [`Course::Both`] where a missile bursts is a cross, [`Course::Comes`] a circle and the leap after it,
+    /// `ahead` of a line may be behind the caster. If a type is another one with the next version, the older one has to stay here until the one after that.
     pub fn read(b: &[u8]) -> Result<Timings, String> {
         from_bytes(b).or_else(|e| {
             let from = check(b, Timings::VERSION - 1).map_err(|_| e)?;
-            postcard::from_bytes(&b[from]).map(Timings::of_before).map_err(|e| e.to_string())
+            postcard::from_bytes(&b[from]).map_err(|e| e.to_string())
         })
-    }
-    /// From 7 to 8: three more courses, at the end of [`Course`], and a circle `ahead` lay there however far the aim was, with any `range`.
-    /// With the next version this changes: if a type is another one then, the older one has to stay here until the version after that.
-    fn of_before(mut self) -> Timings {
-        let areas = self.characters.iter_mut().flat_map(|c| &mut c.spells).map(|s| &mut s.area);
-        areas.filter(|a| a.kind == Kind::Circle && a.ahead > 0.).for_each(|a| a.range.clear());
-        self
     }
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -262,6 +257,7 @@ fn a_game_of_another_patch_gets_no_areas() {
     let s = &t.without_areas().characters[0].spells[0];
     assert_eq!((&s.area, s.clip.as_str()), (&Area::default(), "Spell1"));
     assert_eq!((crate::timings_of("16.24.8469498"), crate::timings_of("16.22")), (format!("{}-16-24", crate::TIMINGS), format!("{}-16-22", crate::TIMINGS)));
+    assert_eq!(crate::timings_before_of("16.22.1"), format!("{}-16-22", crate::TIMINGS_BEFORE));
     // a server of packs may refuse other letters
     assert!(crate::timings_of("16.22").bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
 }
@@ -276,7 +272,7 @@ fn the_version_before_is_read_too() {
     let mut b = crate::to_bytes(&of(&[&far, &near]));
     assert_eq!(Timings::read(&b), Ok(of(&[&far, &near])));
     b[4] -= 1;
-    assert_eq!(Timings::read(&b), Ok(of(&[&Area { range: vec![], ..far }, &near])), "it lay there wherever he aimed");
+    assert_eq!(Timings::read(&b), Ok(of(&[&far, &near])));
     b[4] -= 1;
     assert!(Timings::read(&b).unwrap_err().contains("another version"));
     assert!(Timings::read(b"half").is_err());

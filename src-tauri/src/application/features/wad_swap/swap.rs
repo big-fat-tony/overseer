@@ -99,7 +99,7 @@ fn write_built(orig: &Path, dst: &Path, chunks: &[(u64, Vec<u8>)]) -> Result<()>
             f.seek(SeekFrom::Start(*off))?;
             f.write_all(data)?;
         }
-        f.sync_all()?;
+        super::on_disk(&f)?;
         drop(f);
         fs::rename(&tmp, dst).with_context(|| format!("putting {} in place", dst.display()))?;
         Ok(())
@@ -135,7 +135,7 @@ fn copy_whole(src: &Path, dst: &Path) -> Result<()> {
     // The copy keeps the source's time (Windows' copy does already): its stamp is the source's
     let copy = fs::OpenOptions::new().write(true).open(&tmp)?;
     copy.set_modified(fs::metadata(src)?.modified()?)?;
-    copy.sync_all()?;
+    super::on_disk(&copy)?;
     drop(copy);
     if let Err(e) = fs::rename(&tmp, dst) {
         let _ = fs::remove_file(&tmp);
@@ -183,7 +183,7 @@ impl Swapper {
         let tmp = with_suffix(&self.state_path, ".tmp");
         fs::write(&tmp, serde_json::to_vec_pretty(state)?)?;
         // flushed through a writable handle: Windows refuses to flush a read-only one
-        fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()?;
+        super::on_disk(&fs::OpenOptions::new().write(true).open(&tmp)?)?;
         fs::rename(&tmp, &self.state_path)?;
         Ok(())
     }

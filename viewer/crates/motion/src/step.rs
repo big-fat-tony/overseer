@@ -116,12 +116,18 @@ fn threats<'a>(r: &'a Replay, timings: &'a Timings, me: u8, my: At, t: f64) -> V
     let mut out = vec![];
     let Some(meta) = r.meta() else { return out };
     let foe = |p: u8| (p < 5) != (me < 5);
-    for x in r.shots(t).filter(|x| foe(x.shot.by) && dodge::in_sight(r, x.shot, x.at, my, t)) {
+    for x in r.shots(t).filter(|x| foe(x.shot.by)) {
         let m = x.shot;
         let Some((half, a)) = line_of(r, timings, m).filter(|_| harms(&m.spell)) else { continue };
         // (the speed in the file is that of all its way where it came to its end: nobody knows that yet)
         let Some(speed) = a.speed.filter(|v| *v > 0.).map(f64::from) else { continue };
-        let what = What::Flies { from: m.from.map(f64::from), to: m.to.map(f64::from), half: half as f64, leaves: m.t as f64, speed, gains: a.gains };
+        // (nor where that speed has it by now, so not `x.at`)
+        let (from, to) = (m.from.map(f64::from), m.to.map(f64::from));
+        let now = towards(from, to, a.flown(((t - m.t as f64) / 1000.) as f32).unwrap_or(0.).max(0.) as f64);
+        if !dodge::in_sight(r, m, now, my, t) {
+            continue;
+        }
+        let what = What::Flies { from, to, half: half as f64, leaves: m.t as f64, speed, gains: a.gains };
         out.push(Threat { by: m.by, spell: &m.spell, what });
     }
     for by in (0..PLAYERS as u8).filter(|p| foe(*p)) {
@@ -287,7 +293,19 @@ mod tests {
     /// Player 0 walks `v` units a tenth of a second to the east until `stops` and is at 0 0 at one second. Player 5, far in the south, has shot a line at
     /// 800 ms or casts a circle on 0 0 that lands at 1900 ms.
     fn at(v: [i16; 2], stops: usize, circle: bool, change: impl Fn(&mut Segment)) -> Option<Step<'static>> {
-        let line = Area { kind: Kind::Line, half: vec![70.], range: vec![2000.], speed: Some(1000.), flies: true, ..Default::default() };
+        let (r, timings) = game(v, stops, circle, None, change);
+        step(r, timings, 0, 1049., &|_, _| true)
+    }
+    /// The same with walls, and with another line shot at the same moment from `from` to `to`.
+    fn two(from: Point, to: Point, open: &dyn Fn(At, At) -> bool) -> Option<Step<'static>> {
+        let (r, timings) = game([0, 0], 300, false, None, |s| {
+            let shot = Projectile { from, to, ..s.projectiles[0].clone() };
+            s.projectiles.push(shot);
+        });
+        step(r, timings, 0, 1049., open)
+    }
+    fn game(v: [i16; 2], stops: usize, circle: bool, gains: Option<(f32, f32)>, change: impl Fn(&mut Segment)) -> (&'static Replay, &'static Timings) {
+        let line = Area { kind: Kind::Line, half: vec![70.], range: vec![2000.], speed: Some(1000.), gains, flies: true, ..Default::default() };
         let round = Area { kind: Kind::Circle, radius: vec![200.], range: vec![2000.], delay: Some(0.8), ..Default::default() };
         let spell = |name: &str, area| Spell { name: name.into(), root: name.into(), area, ..Default::default() };
         let foe = Timing { name: "foe".into(), spells: vec![spell("line", line), spell("round", round)], ..Default::default() };
@@ -311,7 +329,34 @@ mod tests {
         let meta = Meta { end: SEGMENT_MS, players: ["Me", "A", "B", "C", "D", "Foe"].map(player).to_vec(), ..Default::default() };
         let mut r = Replay::default();
         r.push(&write(&meta, &Tables::default(), None, None, &[s])).unwrap();
-        step(Box::leak(Box::new(r)), timings, 0, 1049., &|_, _| true)
+        (Box::leak(Box::new(r)), timings)
+    }
+    /// Milliseconds until the shot touches player 0, as the clock says.
+    fn clock(gains: Option<(f32, f32)>, change: impl Fn(&mut Segment)) -> Option<f64> {
+        let (r, timings) = game([0, 0], 300, false, gains, change);
+        dodge::loose(r, None, 0, 1049., &|p| crate::straight(r, timings, p)).map(|x| x.1.round())
+    }
+    #[test]
+    fn the_clock_of_a_shot_knows_nothing_of_how_it_ends() {
+        // one that arrives has in the file the speed that took it there; one that is stopped has the one it left with
+        for gains in [None, Some((-500., 400.)), Some((500., 2000.))] {
+            let ends = |end: Ms, speed| clock(gains, |s| (s.projectiles[0].end, s.projectiles[0].speed) = (Some(end), speed));
+            let stopped = ends(1500, 1000);
+            assert!(stopped.is_some());
+            assert_eq!([ends(2800, 1000), ends(4800, 500), ends(1800, 2000)], [stopped; 3], "{gains:?}");
+        }
+        assert_eq!(clock(None, |s| s.projectiles[0].end = Some(1500)), Some(616.), "865 units at 1000 a second, 249 ms on its way");
+        // (nor is it seen sooner or later: from far away by somebody unseen)
+        let shown = |far: i16, speed: u16| {
+            let change = |s: &mut Segment| {
+                s.champions[5].seen.clear();
+                (s.projectiles[0].from, s.projectiles[0].speed, s.projectiles[0].end) = ([0, -far], speed, Some(9000));
+            };
+            clock(None, change).is_some()
+        };
+        let edge = dodge::SIGHT as i16;
+        assert_eq!([100, 1000, 3000].map(|v| shown(edge + 100, v)), [true; 3], "near enough to be seen");
+        assert_eq!([100, 1000, 3000].map(|v| shown(edge + 400, v)), [false; 3], "not yet");
     }
     #[test]
     fn whoever_would_be_hit_gets_the_way_out() {
@@ -342,6 +387,74 @@ mod tests {
         assert_eq!(at([40, 0], 10, false, |_| ()), None, "they stop there, but not yet");
         let c = at([0, 0], 300, true, |_| ());
         assert_eq!(at([0, 0], 300, true, |s| (s.casts[0].stopped, s.casts[0].until) = (true, Some(1090))), c, "broken off later");
+    }
+    #[test]
+    fn a_shot_of_somebody_unseen_is_where_its_own_speed_takes_it() {
+        // 200 ms on its way, at 1000 a second by the game's data; the file says how fast it was over all of its way, which it slows down or speeds up on
+        let shown = |far: i16, speed: u16| {
+            let change = |s: &mut Segment| {
+                s.champions[5].seen.clear();
+                (s.projectiles[0].from, s.projectiles[0].speed) = ([0, -far], speed);
+            };
+            at([0, 0], 300, false, change).is_some()
+        };
+        let edge = dodge::SIGHT as i16;
+        assert_eq!([100, 1000, 3000].map(|v| shown(edge + 100, v)), [true; 3], "near enough to be seen");
+        assert_eq!([100, 1000, 3000].map(|v| shown(edge + 400, v)), [false; 3], "not yet");
+    }
+    #[test]
+    fn the_way_out_of_one_is_not_into_the_other() {
+        let open = |_: At, _: At| true;
+        // one line up x = 0, and one beside it: 150 to that side is out of the first and in the second
+        let away = |x: i16| two([x, -1000], [x, 1000], &open).unwrap().to[0];
+        assert!(away(200) <= -150. && away(-200) >= 150., "{} {}", away(200), away(-200));
+        // one across it: out of both is into a corner
+        let s = two([-1400, 0], [1000, 0], &open).unwrap();
+        assert!(s.to[0].abs() >= 150. && s.to[1].abs() >= 150., "{s:?}");
+        // the one that is there first is named
+        let s = two([0, -1400], [0, 1000], &open).unwrap();
+        assert!((s.hits - 1665.).abs() < 25., "{s:?}");
+    }
+    #[test]
+    fn without_a_way_out_of_both_out_of_the_first() {
+        // walls on both sides of a lane just wide enough to leave the first one, which the other covers; it comes later
+        let open = |_: At, b: At| b[0].abs() < 180. && b[1].abs() < 60.;
+        let late = |x: i16| two([x, -1400], [x, 1000], &open);
+        let s = late(140).unwrap();
+        assert!(s.to[0] <= -150., "the side the other one leaves free: {s:?}");
+        let (r, timings) = game([0, 0], 300, false, None, |s| {
+            for x in [-140, 140] {
+                let shot = Projectile { from: [x, -1400], to: [x, 1000], ..s.projectiles[0].clone() };
+                s.projectiles.push(shot);
+            }
+        });
+        let s = step(r, timings, 0, 1049., &open).unwrap();
+        assert!(s.to[0].abs() >= 150. && (s.hits - 1665.).abs() < 25., "{s:?}");
+    }
+    #[test]
+    fn nobody_is_sent_through_a_wall() {
+        let walled = |circle, open: &dyn Fn(At, At) -> bool| {
+            let (r, timings) = game([0, 0], 300, circle, None, |_| ());
+            step(r, timings, 0, 1049., open)
+        };
+        for circle in [false, true] {
+            // a wall to the east, one to the west, and one all around
+            assert!(walled(circle, &|_, b| b[0] < 100.).unwrap().to[0] < 100.);
+            assert!(walled(circle, &|_, b| b[0] > -100.).unwrap().to[0] > -100.);
+            assert_eq!(walled(circle, &|_, b| b[0].hypot(b[1]) < 100.), None);
+        }
+        // (also where the first place out of the line is just inside it)
+        assert!(walled(false, &|_, b| b[0] < 152.).unwrap().to[0] < 152.);
+        // a thin one is not walked through either: behind it there is room
+        assert!(walled(false, &|_, b| !(100. ..130.).contains(&b[0])).unwrap().to[0] < 100.);
+    }
+    #[test]
+    fn who_walks_against_a_wall_stops_there() {
+        // to the east out of the line, or held up by a wall while still in it
+        let (r, timings) = game([40, 0], 300, false, None, |_| ());
+        assert_eq!(step(r, timings, 0, 1049., &|_, _| true), None);
+        let s = step(r, timings, 0, 1049., &|_, b| b[0] < 60.).unwrap();
+        assert!(s.to[0] <= -150., "{s:?}");
     }
     #[test]
     fn no_way_no_arrow() {

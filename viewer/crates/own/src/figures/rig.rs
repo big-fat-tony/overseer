@@ -118,7 +118,7 @@ impl Rig {
                 let turns: Vec<[i16; 4]> = turns.iter().map(|t| turn(*t).map(|x| (x * 32767.).round() as i16)).collect();
                 Track { bone: b as u16, turn: short(turns), at: short(at.iter().map(|x| add(*x, rest[b])).collect()), scale: short(size) }
             };
-            Animation { frames: m.frames.len() as u32, rate: RATE, adds: false, tracks: (0..self.bones.len()).map(track).collect() }
+            Animation { frames: m.frames.len() as u32, rate: RATE, adds: false, tracks: (0..self.bones.len()).map(track).collect(), ..Default::default() }
         };
         (self.moves.iter().enumerate().map(clip).collect(), self.moves.iter().map(animation).collect())
     }

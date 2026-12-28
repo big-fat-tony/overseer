@@ -1,7 +1,7 @@
 //! The automatic camera: follows a champion as a good player would hold the view, from what `format::Aims` says there is to show. The whole way is
 //! worked out once for a player and a screen and then asked for by time alone, so that a jump shows what playing shows, at any speed and backwards.
 use crate::more::team_of;
-use crate::replay::held;
+use crate::replay::STEPS;
 use crate::Replay;
 use ovr_format::*;
 use std::collections::BTreeMap;
@@ -65,7 +65,12 @@ impl Limits {
         // (with some room between the champion's feet and what covers the lower edge)
         let free = |room: f64| south((1. - 2. * s.covered - room).max(0.));
         // On a wider picture the champion does not go farther out: there is more to see on both sides, and the eyes stay where they are.
-        Limits { own: [OWN[0] * narrow, OWN[1], OWN[2].min(free(0.12))], others: [OTHERS[0] * wide, OTHERS[1], OTHERS[2].min(free(0.04))], edge: EDGE * wide, narrow }
+        Limits {
+            own: [OWN[0] * narrow, OWN[1], OWN[2].min(free(0.12))],
+            others: [OTHERS[0] * wide, OTHERS[1], OTHERS[2].min(free(0.04))],
+            edge: EDGE * wide,
+            narrow,
+        }
     }
     /// The middle of the view, moved so that the champion stays on screen.
     fn keep(&self, at: P, me: P) -> P {
@@ -111,16 +116,73 @@ impl Replay {
         self.tables().and_then(|t| t.players.get(player as usize)).map_or(&[][..], |p| &p.dead)
     }
 }
+/// How many steps a way has.
+fn steps(r: &Replay) -> usize {
+    (r.loaded() / PLACE_MS) as usize + 1
+}
 /// The place of somebody back alive follows up to so many steps late: until then it is still that of the body.
 const LATE: usize = 3;
 impl Replay {
     /// Dead at step `i`, or back but not yet moved from where the body was.
     fn down(&self, player: u8, i: usize) -> bool {
         let (dead, t) = (self.dead(player), i as Ms * PLACE_MS);
-        lies(dead, t) || dead.iter().filter_map(|d| d.1).map(|b| b.div_ceil(PLACE_MS) as usize).any(|b| {
-            let place = |i: usize| self.step(player, i).map(|p| p.map(f64::from));
-            (b.max(1)..b + LATE).contains(&i) && place(b - 1).zip(place(i)).is_some_and(|(body, now)| far(body, now) < JUMP)
-        })
+        lies(dead, t)
+            || dead.iter().filter_map(|d| d.1).map(|b| b.div_ceil(PLACE_MS) as usize).any(|b| {
+                let place = |i: usize| self.step(player, i).map(|p| p.map(f64::from));
+                (b.max(1)..b + LATE).contains(&i) && place(b - 1).zip(place(i)).is_some_and(|(body, now)| far(body, now) < JUMP)
+            })
+    }
+}
+impl Replay {
+    /// `down` for all steps before `n`.
+    fn downs(&self, player: u8, n: usize) -> Vec<bool> {
+        let mut out = vec![false; n];
+        let step = |t: Ms| (t.div_ceil(PLACE_MS) as usize).min(n);
+        for d in self.dead(player) {
+            let (from, to) = (step(d.0), d.1.map_or(n, step));
+            out[from..to.max(from)].fill(true);
+        }
+        for b in self.dead(player).iter().filter_map(|d| d.1) {
+            (step(b)..(step(b) + LATE).min(n)).for_each(|i| out[i] = self.down(player, i));
+        }
+        out
+    }
+}
+/// The places of a champion, asked for step by step.
+struct Walked<'a> {
+    r: &'a Replay,
+    h: u8,
+    part: usize,
+    places: &'a [Point],
+}
+impl<'a> Walked<'a> {
+    fn of(r: &'a Replay, h: u8) -> Walked<'a> {
+        Walked { r, h, part: usize::MAX, places: &[] }
+    }
+    /// What `Replay::step` says.
+    fn step(&mut self, i: usize) -> Option<P> {
+        if i / STEPS != self.part {
+            self.part = i / STEPS;
+            self.places = self.r.places(self.h, self.part);
+        }
+        self.places.get(i % STEPS).map(|p| p.map(f64::from))
+    }
+}
+/// Rows asked for by time, never backwards.
+struct Onward {
+    rows: Vec<(Ms, i32)>,
+    next: usize,
+}
+impl Onward {
+    fn of(s: &Steps) -> Onward {
+        Onward { rows: s.rows(), next: 0 }
+    }
+    /// What `held` says.
+    fn at(&mut self, t: Ms) -> Option<i32> {
+        while self.rows.get(self.next).is_some_and(|r| r.0 <= t) {
+            self.next += 1;
+        }
+        Some(self.rows[self.next.checked_sub(1)?].1)
     }
 }
 /// What there is to show at one step.
@@ -205,45 +267,55 @@ impl Path {
     /// The same with the camera on the body while the player is dead.
     fn alive(r: &Replay, player: u8, screen: &Screen) -> Option<Path> {
         let aim = r.aims.of.iter().find(|a| a.player == player)?;
-        let [x, y, as_was, hold, rest] = [&aim.x, &aim.y, &aim.as_was, &aim.hold, &aim.rest].map(Steps::rows);
+        let [mut x, mut y, mut as_was, mut hold, mut rest] = [&aim.x, &aim.y, &aim.as_was, &aim.hold, &aim.rest].map(Onward::of);
+        let mut all: [Walked; PLAYERS] = std::array::from_fn(|h| Walked::of(r, h as u8));
+        let downs = r.downs(player, steps(r));
+        let mut shown = 0;
         Some(Path::walk(r, screen, |i, t| {
-            let Some(at) = r.step(player, i).map(|p| p.map(f64::from)).filter(|_| !r.down(player, i)) else { return Sample::Body };
-            let list = aim.show.partition_point(|s| s.0 <= t).checked_sub(1).map_or(&[][..], |k| &aim.show[k].1);
+            let Some(at) = all.get_mut(usize::from(player)).and_then(|w| w.step(i)).filter(|_| !downs[i]) else { return Sample::Body };
+            while aim.show.get(shown).is_some_and(|s| s.0 <= t) {
+                shown += 1;
+            }
+            let list = shown.checked_sub(1).map_or(&[][..], |k| &aim.show[k].1);
             let place = |(p, most): &(u8, Option<u16>)| {
-                let p = r.step(*p, i)?.map(f64::from);
+                let p = all.get_mut(usize::from(*p))?.step(i)?;
                 Some(most.map_or(p, |m| toward(at, p, f64::from(m))))
             };
-            let wish = held(&x, t).zip(held(&y, t)).filter(|_| held(&as_was, t) != Some(1));
+            let wish = x.at(t).zip(y.at(t)).filter(|_| as_was.at(t) != Some(1));
             Sample::There {
                 at,
                 off: wish.map(|(x, y)| [f64::from(x), f64::from(y)]),
                 show: if wish.is_some() { list.iter().filter_map(place).collect() } else { vec![] },
-                hold: held(&hold, t) == Some(1),
-                rest: held(&rest, t).map_or(0., f64::from),
+                hold: hold.at(t) == Some(1),
+                rest: rest.at(t).map_or(0., f64::from),
             }
         }))
     }
     /// An enemy with the eyes of `team`: in the middle, moved for the own champions around, and it stays at the last look while nobody sees them.
     fn watched(r: &Replay, player: u8, team: Team, screen: &Screen) -> Path {
-        let mates: Vec<u8> = (0..PLAYERS as u8).filter(|p| team_of(*p) == team).collect();
+        let n = steps(r);
+        // (dead alone: a mate who is back counts from where the file has it)
+        let dead = |p: u8| (0..n).map(|i| lies(r.dead(p), i as Ms * PLACE_MS)).collect::<Vec<_>>();
+        let mut mates: Vec<(Walked, Vec<bool>)> = (0..PLAYERS as u8).filter(|p| team_of(*p) == team).map(|p| (Walked::of(r, p), dead(p))).collect();
+        let (mut own, downs) = (Walked::of(r, player), r.downs(player, n));
         Path::walk(r, screen, |i, t| {
             if r.known_at(Some(team), player, t) < t {
                 return Sample::Unseen;
             }
-            let Some(at) = r.step(player, i).map(|p| p.map(f64::from)).filter(|_| !r.down(player, i)) else { return Sample::Body };
-            let mut near: Vec<P> = mates.iter().filter(|m| !lies(r.dead(**m), t)).filter_map(|m| Some(r.step(*m, i)?.map(f64::from))).filter(|p| far(*p, at) < AROUND).collect();
+            let Some(at) = own.step(i).filter(|_| !downs[i]) else { return Sample::Body };
+            let mut near: Vec<P> = mates.iter_mut().filter(|m| !m.1[i]).filter_map(|m| m.0.step(i)).filter(|p| far(*p, at) < AROUND).collect();
             near.sort_by(|a, b| far(*a, at).total_cmp(&far(*b, at)));
             Sample::There { at, off: Some([0.; 2]), show: near, hold: false, rest: REST }
         })
     }
-    fn walk(r: &Replay, screen: &Screen, sample: impl Fn(usize, Ms) -> Sample) -> Path {
+    fn walk(r: &Replay, screen: &Screen, mut sample: impl FnMut(usize, Ms) -> Sample) -> Path {
         let limits = Limits::of(screen);
         let mut out = Path::default();
         // where it is and how fast it moves; the offset from the champion it holds, and whether it is on its way there
         let (mut at, mut v): (Option<P>, P) = (None, [0.; 2]);
         let (mut goal, mut moving) = ([0.; 2], false);
         let (mut before, mut lost): (Option<P>, bool) = (None, false);
-        for i in 0..=(r.loaded() / PLACE_MS) as usize {
+        for i in 0..steps(r) {
             let new = sample(i, i as Ms * PLACE_MS);
             let Sample::There { at: here, off, show, hold: busy, rest } = new else {
                 // stays where the champion died, or was seen last
@@ -334,7 +406,17 @@ mod tests {
                     let p: Vec<Point> = (0..=300).map(|i| f(f64::from(k * 300 + i) / 10.)).collect();
                     Champion { places: Places::new(&p), ..Default::default() }
                 };
-                let champions = (0..10).map(|h| if h == 0 { of(&me) } else if h == 5 { of(&foe) } else { Champion::default() }).collect();
+                let champions = (0..10)
+                    .map(|h| {
+                        if h == 0 {
+                            of(&me)
+                        } else if h == 5 {
+                            of(&foe)
+                        } else {
+                            Champion::default()
+                        }
+                    })
+                    .collect();
                 Segment { t0: k * SEGMENT_MS, champions, ..Default::default() }
             })
             .collect();
@@ -382,7 +464,10 @@ mod tests {
         let (p, other) = (way(&r), Path::of(&r, 5, None, &Screen::default()).unwrap());
         assert_eq!((p.at(39_000.), p.at(42_900.)), ([2000., 2000.], [2000., 2000.]), "a moment on the body");
         assert!(p.cuts(42_900., 43_000.) && !p.cuts(43_000., 60_000.) && p.at(50_000.) == other.at(50_000.));
-        assert!((p.at(65_000.)[0] - 9000.).abs() < 1. && (9000. ..9250.).contains(&p.at(70_200.)[0]) && (p.at(75_000.)[0] - 9500.).abs() < 1., "near by it glides");
+        assert!(
+            (p.at(65_000.)[0] - 9000.).abs() < 1. && (9000. ..9250.).contains(&p.at(70_200.)[0]) && (p.at(75_000.)[0] - 9500.).abs() < 1.,
+            "near by it glides"
+        );
         assert_eq!(p.at(80_300.), [2000., 2000.], "back with the champion");
         assert!(p.cuts(80_200., 80_300.));
     }
@@ -395,6 +480,18 @@ mod tests {
         let jumps: Vec<i32> = (600..900).filter(|i| p.cuts(f64::from(i - 1) * STEP, f64::from(*i) * STEP)).collect();
         assert_eq!(jumps, [630, 802], "there and back, nothing new just before");
         assert_eq!([p.at(80_100.), p.at(80_200.)], [[9000., 9000.], [400., 400.]]);
+    }
+    #[test]
+    fn step_by_step_it_is_what_is_said_of_one_moment() {
+        let walk = |t: f64| if t < 80.15 { [(60. * t) as i16, 2000] } else { [400, 400] };
+        let dead = vec![(20_050, Some(20_050)), (30_000, Some(30_100)), (60_010, Some(80_000)), (110_000, None)];
+        let r = game(walk, away, wish(0, 0), dead);
+        let (n, mut w) = (steps(&r) + 400, Walked::of(&r, 0));
+        assert_eq!(r.downs(0, n), (0..n).map(|i| r.down(0, i)).collect::<Vec<_>>());
+        assert!((0..n).all(|i| w.step(i) == r.step(0, i).map(|p| p.map(f64::from))));
+        let s = Steps::new([(100, 5), (250, 7), (300, 5), (30_000, 9)]);
+        let (rows, mut o) = (s.rows(), Onward::of(&s));
+        assert!((0..400).map(|i| i * 100).all(|t| o.at(t) == crate::replay::held(&rows, t)));
     }
     #[test]
     fn while_dead_it_does_not_jump_twice_at_once() {
@@ -459,9 +556,10 @@ mod tests {
         if dead {
             t.t.players[5].dead = vec![(80_000, Some(90_000))];
         }
-        for (k, p) in r.parts.iter_mut() {
+        for (k, p) in r.parts.iter_mut().filter_map(|(k, p)| Some((k, std::sync::Arc::get_mut(p)?))) {
             let s = k * SEGMENT_MS;
-            p.s.champions[5].seen = [(0, 40_000), (60_000, 120_000)].into_iter().map(|x: (Ms, Ms)| (x.0.max(s), x.1.min(s + SEGMENT_MS))).filter(|x| x.0 < x.1).collect();
+            p.s.champions[5].seen =
+                [(0, 40_000), (60_000, 120_000)].into_iter().map(|x: (Ms, Ms)| (x.0.max(s), x.1.min(s + SEGMENT_MS))).filter(|x| x.0 < x.1).collect();
         }
         Path::of(&r, 5, Some(Team::Blue), &Screen::default()).unwrap()
     }

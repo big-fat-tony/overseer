@@ -1,0 +1,537 @@
+//! Effects as triangles: where every sprite is at a moment, worked out from the time alone. See `ovr_scene::effects`.
+use crate::eye::View;
+use glam::{EulerRot, Mat3, Quat, Vec2, Vec3};
+use ovr_scene::effects::*;
+use ovr_scene::Ground;
+
+/// No more triangles than these in one picture; what comes later is left out.
+pub const MOST: usize = 4_500;
+/// Points of a ribbon.
+const POINTS: usize = 40;
+/// Longest side of a triangle that lies on the ground.
+const STEP: f32 = 110.;
+/// So much nearer to the eye than they are: what lies on the ground, and what flies.
+const NEARER: [u8; 2] = [60, 12];
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Corner {
+    pub at: [f32; 3],
+    pub uv: [f32; 2],
+    pub second: [f32; 2],
+    pub colour: [u8; 4],
+    /// Layers of the pictures; bits: 1 adds, 2 solid, 4 the second erodes, 8 there is no second, 16 the picture ends at its edge, 32 the second
+    /// one does; nothing.
+    pub what: [u8; 4],
+    /// Of 255: how much is gone, how soft its edge is, how much nearer; nothing.
+    pub more: [u8; 4],
+}
+/// Triangles that share their corners.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Heap {
+    pub corners: Vec<Corner>,
+    pub order: Vec<u32>,
+}
+impl Heap {
+    /// `all`: a, b, c, d; the triangles a b c and c b d.
+    fn quad(&mut self, all: [Corner; 4]) {
+        let n = self.corners.len() as u32;
+        self.corners.extend(all);
+        self.order.extend([0, 1, 2, 2, 1, 3].map(|i| n + i));
+    }
+    pub fn triangles(&self) -> usize {
+        self.order.len() / 3
+    }
+}
+/// What does not change for the sprites of an emitter.
+struct With<'a> {
+    e: &'a Emitter,
+    p: &'a Played,
+    view: &'a View,
+    ground: &'a Ground,
+    what: [u8; 4],
+    /// Its axes on the map.
+    axes: Mat3,
+}
+struct Sprite {
+    at: Vec3,
+    /// How it moves, on the map.
+    goes: Vec3,
+    turn: Mat3,
+    roll: f32,
+    size: Vec3,
+    colour: [f32; 4],
+    /// 0-1 of its life; seconds.
+    x: f32,
+    age: f32,
+    seed: u32,
+}
+
+/// Where a sprite is in its pictures, and its colour.
+struct Paint {
+    turn: Vec2,
+    scale: Vec2,
+    from: Vec2,
+    /// Which part of the picture, and how many there are across and down.
+    cell: Option<[Vec2; 2]>,
+    scale2: Vec2,
+    from2: Vec2,
+    colour: [u8; 4],
+    what: [u8; 4],
+    more: [u8; 4],
+}
+impl Paint {
+    fn corner(&self, at: Vec3, uv: Vec2) -> Corner {
+        let middle = Vec2::splat(0.5);
+        let mut a = self.turn.rotate(uv - middle) * self.scale + middle + self.from;
+        if let Some([cell, all]) = self.cell {
+            // (half a pixel inside, else its neighbour shows)
+            let edge = all / SIDE as f32 * 0.5;
+            a = (cell + a.clamp(edge, 1. - edge)) / all;
+        }
+        let b = (uv - middle) * self.scale2 + middle + self.from2;
+        Corner { at: at.into(), uv: a.into(), second: b.into(), colour: self.colour, what: self.what, more: self.more }
+    }
+}
+
+/// 0-1, always the same for the same numbers.
+fn chance(seed: u32, n: u32) -> f32 {
+    let mut x = seed ^ n.wrapping_mul(0x9e37_79b9);
+    x = (x ^ (x >> 16)).wrapping_mul(0x85eb_ca6b);
+    x = (x ^ (x >> 13)).wrapping_mul(0xc2b2_ae35);
+    ((x ^ (x >> 16)) >> 8) as f32 / (1u32 << 24) as f32
+}
+fn mixed(seed: u32, n: u32) -> u32 {
+    let x = (seed ^ n.wrapping_mul(0x9e37_79b9)).wrapping_mul(0x85eb_ca6b);
+    x ^ (x >> 15)
+}
+/// Number, birth: the sprites of an emitter that may still be there `t` seconds after the effect began. `ended`: when it was ended.
+pub fn births(e: &Emitter, seed: u32, t: f32, ended: f32) -> Vec<(u32, f32)> {
+    let usual = |x: f32| e.rate.at(x, [1.], |_| chance(seed, 1))[0];
+    let until = (e.start + e.lasts.min(1e9)).min(ended);
+    if t < e.start || e.start > ended {
+        return vec![];
+    }
+    if e.burst {
+        return (0..(usual(0.).round() as u32).clamp(1, 200)).map(|k| (k, e.start)).collect();
+    }
+    let longest = e.life.most(1, 1.);
+    // one that lives as long as the effect does is there once
+    if longest <= 0. {
+        return vec![(0, e.start)];
+    }
+    let to = t.min(until);
+    if e.rate.times.len() < 2 || e.lasts > 1e6 {
+        let every = 1. / usual(0.).max(1e-3);
+        let first = ((t - longest - e.start) / every).ceil().max(0.) as u32;
+        return (first..).map(|k| (k, e.start + k as f32 * every)).take_while(|b| b.1 <= to).take(200).collect();
+    }
+    let (mut v, mut b, mut k) = (vec![], e.start, 0);
+    while b <= to && k < 1000 {
+        let rate = usual((b - e.start) / e.lasts.max(1e-3));
+        if rate < 0.5 {
+            b += 0.05;
+            continue;
+        }
+        if b + longest >= t {
+            v.push((k, b));
+        }
+        b += 1. / rate;
+        k += 1;
+    }
+    v
+}
+/// How far something has gone that loses `drag` of its speed a second.
+fn way(speed: Vec3, gains: Vec3, drag: Vec3, t: f32) -> Vec3 {
+    let one = |v: f32, a: f32, d: f32| if d > 1e-3 { (v - a / d) * (1. - (-d * t).exp()) / d + a / d * t } else { v * t + a * t * t / 2. };
+    Vec3::new(one(speed.x, gains.x, drag.x), one(speed.y, gains.y, drag.y), one(speed.z, gains.z, drag.z))
+}
+fn pace(speed: Vec3, gains: Vec3, drag: Vec3, t: f32) -> Vec3 {
+    let one = |v: f32, a: f32, d: f32| if d > 1e-3 { (v - a / d) * (-d * t).exp() + a / d } else { v + a * t };
+    Vec3::new(one(speed.x, gains.x, drag.x), one(speed.y, gains.y, drag.y), one(speed.z, gains.z, drag.z))
+}
+/// Where in its picture a place of a flat sprite is; x, y: -1 to 1.
+fn lying(x: f32, y: f32) -> Vec2 {
+    Vec2::new(y + 1., 1. - x) / 2.
+}
+fn turned(degrees: [f32; 3]) -> Mat3 {
+    let [x, y, z] = degrees.map(f32::to_radians);
+    Mat3::from_quat(Quat::from_euler(EulerRot::YXZ, y, x, z))
+}
+/// Axes with z along a way and y as far up as that goes.
+fn heading(z: Vec3) -> Mat3 {
+    let x = Vec3::Y.cross(z).try_normalize().unwrap_or(Vec3::X);
+    Mat3::from_cols(x, z.cross(x), z)
+}
+/// The axes of an effect on the map.
+fn axes(p: &Played) -> Mat3 {
+    let ahead = Vec3::new(p.ahead[0], 0., p.ahead[1]).try_normalize().unwrap_or(Vec3::Z);
+    if p.flies {
+        // as steep as it flies
+        let way = (Vec3::from(p.at) - Vec3::from(p.from)).try_normalize().filter(|w| w.dot(ahead) > 0.2).unwrap_or(ahead);
+        let side = way.cross(Vec3::Y).normalize_or(Vec3::NEG_X);
+        Mat3::from_cols(side, way, side.cross(way))
+    } else {
+        Mat3::from_cols(Vec3::Y.cross(ahead), Vec3::Y, ahead)
+    }
+}
+
+impl With<'_> {
+    fn sprite(&self, k: u32, born: f32, ended: f32, seed: u32) -> Option<Sprite> {
+        let (e, p) = (self.e, self.p);
+        let seed = mixed(seed, k + 1);
+        let life = e.life.at(((born - e.start) / e.lasts.max(1e-3)).min(1.), [1.], |_| chance(seed, 2))[0];
+        let age = p.age - born;
+        let over = p.age - ended;
+        if age < 0. || (life > 0. && age >= life) || over > 0. && over >= e.stays {
+            return None;
+        }
+        // what lives as long as the effect does goes through its colours in that time
+        let x = if life > 0. { age / life } else { (age % 1.).clamp(0., 1.) };
+        let y = ((born - e.start) / e.lasts.max(1e-3)).min(1.);
+        let of = |v: &Value, n: u32, usual: [f32; 3]| Vec3::from(v.at(y, usual, |i| chance(seed, n + i as u32)));
+        let (mut from, mut speed) = (of(&e.offset, 10, [0.; 3]), of(&e.speed, 13, [0.; 3]));
+        let by = |n: u32| chance(seed, n);
+        match &e.spread {
+            Spread::Point => {}
+            Spread::Box(half) => from += Vec3::from(*half) * (Vec3::new(by(20), by(21), by(22)) * 2. - 1.),
+            Spread::Round(radius, high) => {
+                let (s, c) = (by(20) * std::f32::consts::TAU).sin_cos();
+                from += Vec3::new(s * radius, (by(21) - 0.5) * high, c * radius) * Vec3::new(by(22).sqrt(), 1., by(22).sqrt());
+            }
+            Spread::Turned(all) => {
+                for (i, (axis, angle)) in all.iter().enumerate() {
+                    let a = angle.at(y, [0.], |_| by(23 + i as u32))[0].to_radians();
+                    let q = Quat::from_axis_angle(Vec3::from(*axis).normalize_or(Vec3::Y), a);
+                    (from, speed) = (q * from, q * speed);
+                }
+            }
+        }
+        let (gains, drag) = (of(&e.gains, 30, [0.; 3]), of(&e.drag, 33, [0.; 3]));
+        let (mut local, mut goes) = (from + way(speed, gains, drag, age), pace(speed, gains, drag, age));
+        let orbit = of(&e.orbit, 36, [0.; 3]) * age;
+        if orbit != Vec3::ZERO {
+            let q = Quat::from_euler(EulerRot::YXZ, orbit.y, orbit.x, orbit.z);
+            (local, goes) = (q * local, q * goes);
+        }
+        local += of(&e.place, 39, [0.; 3]);
+        let bound = e.bound.at(y, [0.], |_| 0.5)[0].clamp(0., 1.);
+        let base = self.origin(born).lerp(self.origin(p.age), bound);
+        let axes = self.axes;
+        let pull = Vec3::from(e.pull);
+        // (what has no speed of its own on a missile lies as the missile does)
+        let moves = goes.length_squared() > 1e-6;
+        let way_of = |goes: Vec3| (axes * goes).try_normalize().unwrap_or(if p.flies { axes.y_axis } else { axes.z_axis });
+        let turn = of(&e.turn, 42, [0.; 3]) + of(&e.spin, 45, [0.; 3]) * age;
+        let mut size = of(&e.size, 48, [1.; 3]) * Vec3::from(e.grows.at(x, [1.; 3], |i| chance(seed, 51 + i as u32)));
+        if e.even {
+            size = Vec3::splat(size.x);
+        }
+        let (tint, fades) = (e.tint.at(y, [1.; 4], |i| chance(seed, 54 + i as u32)), e.fades.at(x, [1.; 4], |i| chance(seed, 58 + i as u32)));
+        let mut colour: [f32; 4] = std::array::from_fn(|i| (tint[i] * fades[i]).max(0.));
+        if over > 0. {
+            colour[3] *= 1. - over / e.stays.max(1e-3);
+        }
+        colour[3] = colour[3].min(1.) * p.strength;
+        (colour[3] > 0.004 && size.x != 0.).then(|| Sprite {
+            at: base + axes * local * p.scale + way(Vec3::ZERO, pull, drag, age),
+            goes: axes * goes + pace(Vec3::ZERO, pull, drag, age),
+            turn: if e.heads && (moves || !p.flies) { heading(way_of(goes)) } else { self.axes } * turned(turn.into()),
+            roll: turn.x.to_radians(),
+            size: size * p.scale,
+            colour,
+            x,
+            age,
+            seed,
+        })
+    }
+    /// Where the effect was so many seconds after it began.
+    fn origin(&self, t: f32) -> Vec3 {
+        let moved = (self.p.age - self.p.over.unwrap_or(0.)).max(1e-3);
+        Vec3::from(self.p.from).lerp(self.p.at.into(), (t / moved).clamp(0., 1.))
+    }
+    /// What all corners of a sprite share, worked out once.
+    fn paint(&self, s: &Sprite) -> Paint {
+        let e = self.e;
+        let v = |v: &Value, n: u32, usual: f32| Vec2::from(v.at(0., [usual; 2], |i| chance(s.seed, n + i as u32)));
+        let turn = e.uv_turn.at(0., [0.], |_| chance(s.seed, 72))[0].to_radians();
+        let cell = e.frames.map(|f| {
+            let count = f.count.max(1) as u32;
+            let first = if f.any { (chance(s.seed, 66) * count as f32) as u32 } else { 0 };
+            let gone = if f.rate < 0. { s.x * count as f32 } else { f.rate * s.age } as u32;
+            let n = f.first as u32 + (first + gone) % count;
+            let (across, down) = (f.across.max(1) as u32, f.down.max(1) as u32);
+            [Vec2::new((n % across) as f32, (n / across % down) as f32), Vec2::new(across as f32, down as f32)]
+        });
+        Paint {
+            turn: Vec2::from_angle(turn),
+            scale: v(&e.uv_scale, 73, 1.),
+            from: v(&e.uv_from, 62, 0.) + v(&e.uv_goes, 64, 0.) * s.age,
+            cell,
+            scale2: v(&e.second_scale, 75, 1.),
+            from2: v(&e.second_from, 67, 0.) + v(&e.second_goes, 69, 0.) * s.age,
+            colour: s.colour.map(|c| (c.clamp(0., 1.) * 255.) as u8),
+            what: self.what,
+            more: [
+                (e.gone.at(s.x, [0.], |_| chance(s.seed, 71))[0].clamp(0., 1.) * 255.) as u8,
+                (e.feather.clamp(0., 1.) * 255.) as u8,
+                NEARER[usize::from(!e.lies)],
+                0,
+            ],
+        }
+    }
+    fn quad(&self, s: &Sprite, middle: Vec3, right: Vec3, up: Vec3, out: &mut Heap) {
+        let paint = self.paint(s);
+        let c = |x: f32, y: f32| paint.corner(middle + right * x + up * y, Vec2::new(x + 1., 1. - y) / 2.);
+        out.quad([c(-1., 1.), c(1., 1.), c(-1., -1.), c(1., -1.)]);
+    }
+    /// One that lies in its axes: the right of its picture goes along y, the top along x.
+    fn sheet(&self, s: &Sprite, right: Vec3, up: Vec3, out: &mut Heap) {
+        let paint = self.paint(s);
+        let c = |x: f32, y: f32| paint.corner(s.at + right * x + up * y, lying(x, y));
+        out.quad([c(-1., 1.), c(1., 1.), c(-1., -1.), c(1., -1.)]);
+    }
+    /// The same, following the ground.
+    fn cloth(&self, s: &Sprite, right: Vec3, up: Vec3, out: &mut Heap) {
+        let n = ((right.length().max(up.length()) * 2. / STEP).ceil() as usize).clamp(1, 7);
+        let paint = self.paint(s);
+        let high = (s.at.y - self.ground.at(s.at.x, s.at.z)).clamp(3., 20.);
+        let c = |i: usize, j: usize| {
+            let (x, y) = (i as f32 / n as f32 * 2. - 1., 1. - j as f32 / n as f32 * 2.);
+            let mut at = s.at + right * x + up * y;
+            at.y = self.ground.at(at.x, at.z) + high;
+            paint.corner(at, lying(x, y))
+        };
+        let first = out.corners.len() as u32;
+        let row = n as u32 + 1;
+        out.corners.extend((0..=n).flat_map(|i| (0..=n).map(move |j| (i, j))).map(|(i, j)| c(i, j)));
+        for i in 0..n as u32 {
+            for j in 0..n as u32 {
+                let a = first + i * row + j;
+                out.order.extend([a, a + row, a + 1, a + 1, a + row, a + row + 1]);
+            }
+        }
+    }
+    /// A quad around a line, its broad side to the eye.
+    fn around(&self, s: &Sprite, middle: Vec3, along: Vec3, wide: f32, out: &mut Heap) {
+        let side = along.cross(self.view.from - middle).try_normalize().unwrap_or(self.view.right);
+        self.quad(s, middle, -side * wide, along, out);
+    }
+    /// Pieces between points, each with its width and how far along the picture it is. The width of the picture of a trail goes along the way, that
+    /// of a beam across it.
+    fn ribbon(&self, points: &[(Sprite, f32)], out: &mut Heap) {
+        let trail = matches!(self.e.form, Form::Trail(_));
+        let uv = |side: f32, along: f32| if trail { Vec2::new(along, side) } else { Vec2::new(side, along) };
+        let side = |i: usize| {
+            let (a, b) = (points[i.saturating_sub(1)].0.at, points[(i + 1).min(points.len() - 1)].0.at);
+            (b - a).cross(self.view.from - points[i].0.at).normalize_or_zero()
+        };
+        let row = |i: usize| {
+            let (s, v) = &points[i];
+            let w = side(i) * s.size.x;
+            let paint = self.paint(s);
+            [paint.corner(s.at - w, uv(0., *v)), paint.corner(s.at + w, uv(1., *v))]
+        };
+        let first = out.corners.len() as u32;
+        out.corners.extend((0..points.len()).flat_map(row));
+        out.order.extend((1..points.len() as u32).flat_map(|i| [0, 1, 2, 2, 1, 3].map(|k| first + (i - 1) * 2 + k)));
+    }
+    fn draw(&self, s: Sprite, meshes: &[Shell], out: &mut Heap) {
+        let v = self.view;
+        match self.e.form {
+            Form::Face => {
+                let (sin, cos) = s.roll.sin_cos();
+                let (right, up) = (v.right * cos + v.up * sin, v.up * cos - v.right * sin);
+                self.quad(&s, s.at, right * s.size.x, up * s.size.y, out);
+            }
+            Form::Along(k) => {
+                let way = s.goes.try_normalize().or_else(|| self.p.flies.then(|| axes(self.p).y_axis)).unwrap_or(s.turn.y_axis);
+                let long = if k > 0. { s.size.y * (k * s.goes.length()).max(1.) } else { s.size.y };
+                self.around(&s, s.at, way * long, s.size.x, out);
+            }
+            Form::Flat => {
+                let (right, up) = (s.turn.x_axis * s.size.x, s.turn.y_axis * s.size.y);
+                if self.e.lies && s.turn.z_axis.y.abs() > 0.8 {
+                    self.cloth(&s, right, up, out);
+                } else {
+                    self.sheet(&s, right, up, out);
+                }
+            }
+            Form::Ray => {
+                let z = s.turn.z_axis;
+                self.around(&s, s.at + z * (s.size.z + s.size.y / 2.), z * s.size.y / 2., s.size.x, out);
+            }
+            Form::Mesh(i) => {
+                let Some(m) = meshes.get(i as usize) else { return };
+                self.mesh(&s, m, |p| s.at + s.turn * (p * s.size), out);
+            }
+            Form::Chain(i) => {
+                let Some(m) = meshes.get(i as usize) else { return };
+                let (a, b) = (Vec3::from(self.p.tied), s.at);
+                let (low, high) = m.at.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min((*p).into()), h.max((*p).into())));
+                let axis = (high - low).max_position();
+                let way = (b - a).normalize_or(Vec3::Z);
+                let side = way.cross(Vec3::Y).normalize_or(Vec3::X);
+                let up = side.cross(way);
+                let at = |p: Vec3| {
+                    let k = (p[axis] - low[axis]) / (high[axis] - low[axis]).max(1e-3);
+                    a.lerp(b, k) + (side * p[(axis + 1) % 3] + up * p[(axis + 2) % 3]) * s.size.x
+                };
+                self.mesh(&s, m, at, out);
+            }
+            Form::Beam(tile) => {
+                let (a, b) = (Vec3::from(self.p.tied), s.at);
+                let long = if tile > 1. { a.distance(b) / tile } else { 1. };
+                let end = |at: Vec3, v: f32| (Sprite { at, ..Sprite { ..s } }, v);
+                self.ribbon(&[end(b, 0.), end(a, long)], out);
+            }
+            Form::Trail(_) => {}
+        }
+    }
+    fn mesh(&self, s: &Sprite, m: &Shell, place: impl Fn(Vec3) -> Vec3, out: &mut Heap) {
+        let paint = self.paint(s);
+        let first = out.corners.len();
+        out.corners.extend(m.at.iter().zip(&m.uv).map(|(p, uv)| paint.corner(place((*p).into()), (*uv).into())));
+        let all = &out.corners[first..];
+        let faces = m.corners.as_chunks::<3>().0.iter().filter(|f| f.iter().all(|i| (*i as usize) < all.len()));
+        let order = |f: &[u16; 3]| f.map(|i| first as u32 + i as u32);
+        if self.e.mix == Mix::Adds {
+            return out.order.extend(faces.flat_map(order));
+        }
+        // nothing here is told how far away it is: the farthest first
+        let far: Vec<f32> = all.iter().map(|c| Vec3::from(c.at).dot(self.view.ahead)).collect();
+        let mut faces: Vec<(f32, &[u16; 3])> = faces.map(|f| (f.iter().map(|i| far[*i as usize]).sum(), f)).collect();
+        faces.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+        out.order.extend(faces.iter().flat_map(|f| order(f.1)));
+    }
+}
+/// `layer`: where a picture of the file is; None: nowhere, then what needs it is left out.
+pub fn add(p: &Played, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>, view: &View, ground: &Ground, out: &mut [Heap; 2]) {
+    let Some(effect) = file.effects.get(p.effect as usize) else { return };
+    let ended = p.over.map_or(f32::MAX, |o| p.age - o);
+    for (i, e) in effect.emitters.iter().enumerate() {
+        if out[0].triangles() + out[1].triangles() > MOST {
+            return;
+        }
+        let seed = mixed(p.seed, i as u32 + 1);
+        let births = births(e, seed, p.age, ended);
+        if births.is_empty() {
+            continue;
+        }
+        let Some(own) = layer(e.picture) else { continue };
+        let second = e.second.and_then(|(n, how)| Some((layer(n)?, how)));
+        let mut bits = 0;
+        for (bit, on) in [
+            (1, e.mix == Mix::Adds),
+            (2, e.mix == Mix::Solid),
+            (4, second.is_some_and(|s| s.1 == Second::Erodes)),
+            (8, second.is_none()),
+            (16, e.clamp),
+            (32, e.second_clamp),
+        ] {
+            bits |= if on { bit } else { 0 };
+        }
+        let turned = if e.upright { Mat3::IDENTITY } else { axes(p) };
+        let w = With { e, p, view, ground, what: [own, second.map_or(0, |s| s.0), bits, 0], axes: turned };
+        let to = &mut out[usize::from(!e.lies)];
+        let sprites = births.iter().filter_map(|(k, b)| w.sprite(*k, *b, ended, seed));
+        if let Form::Trail(tile) = e.form {
+            let all: Vec<Sprite> = sprites.collect();
+            let skip = all.len().div_ceil(POINTS).max(1);
+            let mut points: Vec<(Sprite, f32)> = vec![];
+            let last = all.len().saturating_sub(1);
+            for (_, s) in all.into_iter().enumerate().filter(|(n, _)| (last - n).is_multiple_of(skip)) {
+                let gone = points.last().map_or(0., |(l, v)| v + l.at.distance(s.at));
+                points.push((s, gone));
+            }
+            if points.len() < 2 {
+                continue;
+            }
+            // the picture begins at its head
+            let whole = points.last().map_or(1., |p| p.1).max(1e-3);
+            points.iter_mut().for_each(|p| p.1 = (whole - p.1) / if tile > 1. { tile } else { whole });
+            w.ribbon(&points, to);
+        } else {
+            sprites.for_each(|s| w.draw(s, &file.meshes, to));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn played(age: f32, over: Option<f32>) -> Played {
+        Played {
+            file: String::new(),
+            effect: 0,
+            seed: 7,
+            age,
+            over,
+            from: [0., 100., 0.],
+            at: [0., 100., 1000.],
+            ahead: [0., 1.],
+            flies: true,
+            tied: [0.; 3],
+            strength: 1.,
+            scale: 1.,
+        }
+    }
+    fn drawn(e: Emitter, p: &Played) -> Vec<Corner> {
+        let ground = Ground { low: [0.; 2], cell: 1000., width: 2, height: 2, heights: vec![0.; 4], cells: vec![] };
+        let file = Effects { effects: vec![Effect { emitters: vec![e], lasts: 9., fades: 1., faint: false }], ..Default::default() };
+        let mut out = [Heap::default(), Heap::default()];
+        add(p, &file, &mut |_| Some(0), &View::new(&crate::eye::usual([0.; 3]), (100, 100)), &ground, &mut out);
+        out.iter().flat_map(|h| h.order.iter().map(|i| h.corners[*i as usize])).collect()
+    }
+    fn dots() -> Emitter {
+        Emitter { lasts: f32::MAX, rate: Value::still(&[10.]), life: Value::still(&[0.35]), size: Value::still(&[10.; 3]), ..Default::default() }
+    }
+    #[test]
+    fn what_is_not_bound_stays_behind() {
+        let v = drawn(dots(), &played(1., None));
+        // born at 0.7 (or just before), 0.8, 0.9 and 1.0 of the way
+        assert_eq!(v.len(), 4 * 6);
+        let middle = |c: &[Corner]| c.iter().map(|c| c.at[2]).sum::<f32>() / 6.;
+        let at: Vec<f32> = v.chunks(6).map(middle).collect();
+        assert!((at[0] - 700.).abs() < 1. && (at[3] - 1000.).abs() < 1., "{at:?}");
+        let v = drawn(Emitter { bound: Value::still(&[1.]), ..dots() }, &played(1., None));
+        assert!(v.chunks(6).all(|c| (middle(c) - 1000.).abs() < 1.));
+    }
+    #[test]
+    fn ends_with_what_it_belongs_to() {
+        let p = played(1.2, Some(0.2));
+        assert!(drawn(dots(), &p).is_empty());
+        let v = drawn(Emitter { stays: 9., ..dots() }, &p);
+        assert!(v.len() == 2 * 6 && v[0].colour[3] < 255);
+    }
+    #[test]
+    fn a_ribbon_lies_along_the_way() {
+        let v = drawn(Emitter { form: Form::Trail(0.), ..dots() }, &played(1., None));
+        assert_eq!(v.len(), 3 * 6);
+        assert!(v.iter().all(|c| (690. ..1001.).contains(&c.at[2])) && v[0].uv[0] == 1. && v.last().unwrap().uv[0] == 0.);
+    }
+    #[test]
+    fn a_comet_flies_with_its_head_ahead() {
+        // its head is at the top of the picture, and it is turned by a quarter: that lies along z, where this one flies
+        let one = Emitter { form: Form::Flat, bound: Value::still(&[1.]), size: Value::still(&[60., 25., 1.]), turn: Value::still(&[0., 0., 90.]), ..dots() };
+        for heads in [false, true] {
+            let v = drawn(Emitter { heads, ..one.clone() }, &played(1., None));
+            let of = |top: bool| v.iter().filter(|c| (c.uv[1] < 0.5) == top).map(|c| c.at[2]).collect::<Vec<_>>();
+            assert!(of(true).iter().all(|z| (z - 1060.).abs() < 1.) && of(false).iter().all(|z| (z - 940.).abs() < 1.));
+        }
+    }
+    #[test]
+    fn drag_and_the_same_again() {
+        let far = way(Vec3::X * 100., Vec3::ZERO, Vec3::splat(2.), 50.).x;
+        assert!((far - 50.).abs() < 1e-3 && way(Vec3::X, Vec3::X * 2., Vec3::ZERO, 3.).x == 12.);
+        assert!((0..500).map(|n| chance(3, n)).all(|c| (0. ..1.).contains(&c)));
+        assert_eq!(drawn(dots(), &played(0.63, None)), drawn(dots(), &played(0.63, None)));
+    }
+    #[test]
+    fn a_rate_that_changes() {
+        let e = Emitter { lasts: 2., rate: Value { times: vec![0., 1.], numbers: vec![10., 0.], chance: vec![] }, life: Value::still(&[9.]), ..dots() };
+        let n = births(&e, 1, 5., f32::MAX).len();
+        assert!((8..16).contains(&n), "{n}");
+        assert!(births(&e, 1, 1., f32::MAX).len() < n);
+    }
+}

@@ -1,8 +1,9 @@
 name: CI
 
+# A push to main is tested by release.yml, which calls this file and publishes the nightly only
+# if every job here succeeded. (No `push` here too: the tests would run twice.)
 on:
-  push:
-    branches: [ "main" ]
+  workflow_call:
   pull_request:
     branches: [ "main" ]
 

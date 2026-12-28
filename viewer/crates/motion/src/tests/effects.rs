@@ -1,0 +1,264 @@
+use super::*;
+use crate::effects::{effects, Looks};
+use ovr_scene::effects::{Effect, Effects, On, Use};
+
+fn looks() -> Effects {
+    let one = |what: &str, on, effect| Use { what: name_hash(what), on, effect, start: 0., goes: false, at: [0., 50., 0.] };
+    let lasts = |lasts, fades| Effect { emitters: vec![], lasts, fades, faint: false };
+    let mut uses = vec![one("a", On::Flies, 0), one("a", On::Hits, 1), one("testq", On::Casts, 1)];
+    uses.sort_by_key(|u| (u.what, u.on));
+    Effects { effects: vec![lasts(f32::MAX, 0.5), lasts(0.4, 0.)], uses, ..Default::default() }
+}
+#[test]
+fn a_hit_does_not_follow_into_the_fog() {
+    let (r, timings, index, e) = (game(), timings(), Index::default(), looks());
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+    // the turret hits champion 0 at 30.0 s, who walks on
+    let hit = |seen: bool| {
+        let mut s = stage(&r, 30_300., &o);
+        s.actors.retain(|a| seen || a.id != 0);
+        effects(&r, 30_300., &o, &Looks { file: &|n| (n == "turret").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().find(|p| !p.flies).expect("the hit").at
+    };
+    let was = r.place_of(0, 30_000.).unwrap()[0] as f32;
+    assert!(hit(true)[0] > was + 50. && (hit(false)[0] - was).abs() < 1., "{:?} {:?} {was}", hit(true), hit(false));
+}
+#[test]
+fn a_shot_gets_its_own_look() {
+    let (r, timings, index, e) = (game(), timings(), Index::default(), looks());
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+    let at = |t: f64, name: &str| {
+        let mut s = stage(&r, t, &o);
+        effects(&r, t, &o, &Looks { file: &|n| (n == name).then_some(&e), me: Some(1), others: 0.5 }, &mut s);
+        s
+    };
+    // it flies from 1.4 to 1.9 s, at the one who is followed
+    let s = at(1650., "test_3");
+    let p = &s.effects[0];
+    assert_eq!((s.effects.len(), s.shapes.len(), p.effect, p.over, p.strength), (1, 0, 0, None, 1.));
+    assert!((p.at[2] - 400.).abs() < 2. && (p.age - 0.25).abs() < 1e-3 && p.ahead[1] > 0.);
+    // what is left of it, and the hit
+    let s = at(2000., "test_0");
+    assert_eq!(s.effects.iter().map(|p| (p.effect, p.flies)).collect::<Vec<_>>(), [(0, true), (1, false)]);
+    assert!((s.effects[1].age - 0.1).abs() < 1e-3 && s.effects[1].at == [0., 100., 800.]);
+    assert!(at(2600., "test_3").effects.is_empty());
+    // no file: the streak stays
+    let s = at(1650., "nobody");
+    assert_eq!((s.effects.len(), s.shapes.len()), (0, 1));
+    // one that is easily missed keeps it too
+    let mut e = looks();
+    e.effects[0].faint = true;
+    let mut s = stage(&r, 1650., &o);
+    effects(&r, 1650., &o, &Looks { file: &|n| (n == "test_3").then_some(&e), me: Some(1), others: 0.5 }, &mut s);
+    assert_eq!((s.effects.len(), s.shapes.len()), (1, 1));
+    // the cast goes with its caster, and is over when it is
+    let s = at(4100., "test_3");
+    assert_eq!((s.effects.len(), s.effects[0].at, s.effects[0].strength), (1, [0., 50., 0.], 0.5));
+    assert!(at(4500., "test_3").effects.is_empty());
+}
+/// Champion 0 shoots at 1.0 s at champion 5, who walks east; it arrives at 2.0 s, but his team lost sight of him at 1.5 s (or not).
+#[test]
+fn nothing_points_to_who_is_in_the_fog() {
+    let make = |until: Ms| {
+        let champion = |i: usize| Champion {
+            places: Places::new(&(0..=N).map(|n| if i == 5 { [n as i16 * 40, 800] } else { [0, 0] }).collect::<Vec<_>>()),
+            attacks: if i == 0 {
+                vec![Attack { t: 600, target: Some(5), fired: Some(1000), hit: Some(2000), stopped: None, slot: None, spell: None }]
+            } else {
+                vec![]
+            },
+            seen: if i == 5 { vec![(0, until)] } else { vec![] },
+            ..Default::default()
+        };
+        let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
+        let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&meta, &tables, None, None, &[Segment { champions: (0..10).map(champion).collect(), ..Default::default() }])).unwrap();
+        r.finish().unwrap();
+        r
+    };
+    fn at<'a>(r: &'a Replay, t: f64, o: &Options<'a>, look: Option<&'a Effects>) -> Stage {
+        let mut s = stage(r, t, o);
+        if look.is_some() {
+            effects(r, t, o, &Looks { file: &|n| look.filter(|_| n == "test_0"), me: None, others: 1. }, &mut s);
+        }
+        s
+    }
+    let (open, fog) = (make(29_000), make(1500));
+    let (timings, index, e) = (timings(), Index::default(), looks());
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: Some(Team::Blue), follow: None, bare: &[] };
+    let was = fog.place_of(5, 1500.).unwrap()[0] as f32;
+    assert!(open.place_of(5, 1900.).unwrap()[0] as f32 > was + 50.);
+    // nine tenths of the way to where he was seen last: the streak, and the look of it
+    let streak = |r| at(r, 1900., &o, None).shapes.iter().find_map(|d| if let Shape::Bolt { at, .. } = d.shape { Some(at[0]) } else { None }).unwrap();
+    let look = |r| at(r, 1900., &o, Some(&e)).effects[0].at[0];
+    for x in [streak(&fog), look(&fog)] {
+        assert!((x - 0.9 * was).abs() < 1., "{x} {was}");
+    }
+    assert!(streak(&open) > 0.9 * was + 30. && look(&open) > 0.9 * was + 30.);
+    // the hit shows only where it could be seen
+    let hits = |r| at(r, 2100., &o, Some(&e)).effects.iter().filter(|p| !p.flies).count();
+    assert_eq!((hits(&open), hits(&fog)), (1, 0));
+}
+/// Champion 5 and a red minion walk east and are seen by blue until 1.5 s; champion 0's spell hit him at 1.4 s.
+#[test]
+fn no_ring_for_whom_the_team_does_not_see_and_his_place_is_that_of_the_last_look() {
+    let walks = |i: usize| if i == 5 { (0..=N).map(|n| [n as i16 * 40, 800]).collect::<Vec<_>>() } else { vec![[0, 0]; N + 1] };
+    let champion = |i: usize| Champion {
+        places: Places::new(&walks(i)),
+        dealt: if i == 0 { vec![Dealt { t: 1400, to: 5, spell: Some("S".into()) }] } else { vec![] },
+        seen: if i == 5 { vec![(0, 1500)] } else { vec![] },
+        ..Default::default()
+    };
+    let minion = Unit {
+        id: 0x4000_1000,
+        kind: UnitKind::Caster,
+        team: Team::Red,
+        name: None,
+        owner: None,
+        born: 100,
+        gone: None,
+        killer: None,
+        legs: vec![Leg { t: 100, speed: 400, path: vec![[0, 3000], [9000, 3000]], dash: false }],
+        hp: Steps::default(),
+        hp_max: Steps::default(),
+        strikes: Marks::default(),
+        starts: Marks::default(),
+        slots: vec![],
+        windups: vec![],
+        walked: 0,
+        seen: [vec![(100, 1500)], vec![]],
+    };
+    let cast = Cast { by: 0, slot: 0, t: 1000, aim: Some([0, 800]), target: None, stopped: false, spell: "S".into(), windup: 0, total: 0, until: None };
+    let part = Segment { champions: (0..10).map(champion).collect(), units: vec![minion], casts: vec![cast], ..Default::default() };
+    let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
+    let mut r = Replay::default();
+    r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 10], ..Default::default() }, None, None, &[part])).unwrap();
+    r.finish().unwrap();
+    let spell = Spell {
+        name: "s".into(),
+        root: "s".into(),
+        slot: Some(0),
+        area: Area { kind: Kind::Line, half: vec![60.], ..Default::default() },
+        ..Default::default()
+    };
+    let timings = Timings { patch: String::new(), characters: vec![Timing { name: "test".into(), spells: vec![spell], ..Default::default() }] };
+    let index = Index::default();
+    let o = |view| Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] };
+    let ring = |view| {
+        let s = stage(&r, 1600., &o(view));
+        s.shapes.iter().find_map(|d| if let Shape::Disc { at, radius: 95., .. } = d.shape { Some(at[0]) } else { None })
+    };
+    assert_eq!([ring(None), ring(Some(Team::Blue))], [Some(640.), None], "blue does not see that he was hit");
+    let unit = |view| crate::fog::known_place(&r, &o(view), 0x4000_1000, 2000.).unwrap()[0].round();
+    assert_eq!([unit(None), unit(Some(Team::Blue)), unit(Some(Team::Red))], [760., 560., 760.]);
+}
+/// Champion 0 casts "S" at 1.0 s, 200 ms wound up, at a red minion that stands; blue loses sight of it at 1.5 s.
+fn at_a_minion(area: Area, aim: Option<Point>, target: Option<Who>, dealt: Vec<Dealt>) -> (Replay, Timings) {
+    let champion = |i: usize| Champion {
+        places: Places::new(&vec![if i == 5 { [9000, 9000] } else { [0, 0] }; N + 1]),
+        dealt: if i == 0 { dealt.clone() } else { vec![] },
+        attacks: if i == 0 {
+            // (a blow without a shot, and one of which no hit is known)
+            let one = |t, hit| Attack { t, target: Some(0x4000_1000), fired: Some(t + 300), hit, stopped: None, slot: None, spell: None };
+            vec![one(5000, Some(5300)), one(7000, None)]
+        } else {
+            vec![]
+        },
+        ..Default::default()
+    };
+    let minion = Unit {
+        id: 0x4000_1000,
+        kind: UnitKind::Caster,
+        team: Team::Red,
+        name: None,
+        owner: None,
+        born: 100,
+        gone: None,
+        killer: None,
+        legs: vec![Leg { t: 100, speed: 0, path: vec![[0, 400]], dash: false }],
+        hp: Steps::default(),
+        hp_max: Steps::default(),
+        strikes: Marks::default(),
+        starts: Marks::default(),
+        slots: vec![],
+        windups: vec![],
+        walked: 0,
+        seen: [vec![(100, 1500), (4000, 9000)], vec![]],
+    };
+    let cast = Cast { by: 0, slot: 0, t: 1000, aim, target, stopped: false, spell: "S".into(), windup: 200, total: 400, until: None };
+    let part = Segment { champions: (0..10).map(champion).collect(), units: vec![minion], casts: vec![cast], ..Default::default() };
+    let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
+    let mut r = Replay::default();
+    r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 10], ..Default::default() }, None, None, &[part])).unwrap();
+    r.finish().unwrap();
+    let spell = Spell { name: "s".into(), root: "s".into(), slot: Some(0), area, ..Default::default() };
+    let attacks = vec![Strike { spell: "a".into(), clip: String::new(), cast: 0.3, total: 1.2, missile: None }];
+    (r, Timings { patch: String::new(), characters: vec![Timing { name: "test".into(), attacks, spells: vec![spell], ..Default::default() }] })
+}
+fn on_spell(on: On) -> Effects {
+    let mut e = looks();
+    e.uses = ["a", "s"].map(|n| Use { what: name_hash(n), on, effect: 1, start: 0., goes: true, at: [0.; 3] }).to_vec();
+    e.uses.sort_by_key(|u| (u.what, u.on));
+    e
+}
+fn ages(r: &Replay, timings: &Timings, e: &Effects, view: Option<Team>, t: f64) -> Vec<([f32; 3], f32)> {
+    let index = Index::default();
+    let o = Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] };
+    let mut s = stage(r, t, &o);
+    effects(r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(e), me: None, others: 1. }, &mut s);
+    s.effects.iter().map(|p| (p.at, (p.age * 100.).round() / 100.)).collect()
+}
+#[test]
+fn a_hit_shows_on_a_minion() {
+    let e = on_spell(On::Hits);
+    let there = |age| vec![([0., 100., 400.], age)];
+    // aimed at it
+    let (r, k) = at_a_minion(Area::default(), None, Some(0x4000_1000), vec![]);
+    assert_eq!([1150., 1300., 1700.].map(|t| ages(&r, &k, &e, None, t)), [vec![], there(0.1), vec![]]);
+    // it is in the area as it is hurt, or not; what another moment brings is not from the spell
+    let round = |radius| Area { kind: Kind::Circle, radius: vec![radius], range: vec![900.], ..Default::default() };
+    let hurt = |t| vec![Dealt { t, to: 0x4000_1000, spell: None }];
+    let at = |radius, t| {
+        let (r, k) = at_a_minion(round(radius), Some([0, 600]), None, hurt(t));
+        ages(&r, &k, &e, None, t as f64 + 100.)
+    };
+    assert_eq!([at(200., 1200), at(100., 1200), at(200., 1600)], [there(0.1), vec![], vec![]]);
+    // a blow of an attack, once
+    let (r, k) = at_a_minion(Area::default(), None, None, vec![Dealt { t: 5300, to: 0x4000_1000, spell: None }]);
+    assert_eq!((ages(&r, &k, &e, None, 5400.), ages(&r, &k, &e, None, 7400.)), (there(0.1), vec![]));
+}
+#[test]
+fn a_hit_on_a_minion_out_of_sight_does_not_show() {
+    let e = on_spell(On::Hits);
+    let slow = Area { delay: Some(0.4), ..Default::default() };
+    let (r, k) = at_a_minion(slow, None, Some(0x4000_1000), vec![]);
+    // it arrives at 1.6 s
+    let n = |view| ages(&r, &k, &e, view, 1700.).len();
+    // (the red team sees its minion, but not who cast it)
+    assert_eq!((n(None), n(Some(Team::Blue)), n(Some(Team::Red))), (1, 0, 0));
+}
+#[test]
+fn an_area_shows_as_it_lands() {
+    let area = Area { kind: Kind::Circle, radius: vec![200.], range: vec![900.], delay: Some(0.5), ..Default::default() };
+    let (r, k) = at_a_minion(area, Some([0, 600]), None, vec![]);
+    let at = |on, t| ages(&r, &k, &on_spell(on), None, t);
+    assert_eq!((at(On::Lands, 1600.), at(On::Lands, 1800.)), (vec![], vec![([0., 0., 600.], 0.1)]));
+    // the same if he leaps after it
+    let leaps = Area { kind: Kind::Circle, radius: vec![200.], range: vec![900.], delay: Some(0.5), course: Course::Comes, half: vec![100.], ..Default::default() };
+    let (q, l) = at_a_minion(leaps, Some([0, 600]), None, vec![]);
+    assert_eq!(ages(&q, &l, &on_spell(On::Lands), None, 1800.), [([0., 0., 600.], 0.1)]);
+    // what marks it is there before
+    assert_eq!((at(On::Marks, 1300.), at(On::Marks, 1800.)), (vec![([0., 0., 600.], 0.3)], vec![]));
+    // with the swing of an attack, a little before its blow
+    assert_eq!([5100., 5280.].map(|t| at(On::Casts, t).len()), [0, 1]);
+}
+#[test]
+fn a_cast_is_whole_until_it_is_broken_off() {
+    let cast = |stopped, until| Cast { by: 0, slot: 0, t: 1000, aim: None, target: None, stopped, spell: "S".into(), windup: 200, total: 400, until };
+    let at = |c: Cast| [1100., 1300.].map(|t| crate::spells::broken(&c, t));
+    assert_eq!(at(cast(true, Some(1200))), [false, true]);
+    // when is not known
+    assert_eq!(at(cast(true, None)), [true, true]);
+    assert_eq!(at(cast(false, Some(1200))), [false, false]);
+}

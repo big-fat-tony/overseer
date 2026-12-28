@@ -199,7 +199,7 @@ impl Painter {
             self.draws(v)?;
         }
         // small things first, so that nothing important is under them
-        let mut units: Vec<UnitNow> = v.replay.units(v.t).filter(|u| self.shown(v, u)).collect();
+        let mut units: Vec<UnitNow> = v.replay.units_for(v.sight.team(), v.t).filter(|u| self.on_screen(v.camera.to_screen(u.at), 60.)).collect();
         units.sort_by_key(|u| order(u.unit.kind));
         for u in &units {
             self.unit(v, u)?;
@@ -216,8 +216,8 @@ impl Painter {
         for x in &l {
             self.champion(v, x)?;
         }
-        // when the camps come back; a team would know it only of those it saw fall, which the replay does not say
-        for (c, next) in v.replay.gone(v.t as Ms).filter(|_| !matches!(v.sight, Sight::Team(_))) {
+        // when the camps come back
+        for (c, next) in v.replay.gone_for(v.sight.team(), v.t as Ms) {
             let left = ovr_player::words::clock_left(next as f64 - v.t);
             self.words(&left, v.camera.to_screen(c.at.map(f64::from)), if self.mini { 9.5 } else { 12. }, "#f0dc9a")?;
         }
@@ -254,14 +254,6 @@ impl Painter {
                 Ok(())
             }
         }
-    }
-    pub fn shown(&self, v: &View, u: &UnitNow) -> bool {
-        let on = match v.sight {
-            Sight::All => true,
-            Sight::Team(Team::Blue) => u.seen[0],
-            Sight::Team(_) => u.seen[1],
-        };
-        on && self.on_screen(v.camera.to_screen(u.at), 60.)
     }
     fn on_screen(&self, p: [f64; 2], edge: f64) -> bool {
         p[0] > -edge && p[1] > -edge && p[0] < self.size.0 + edge && p[1] < self.size.1 + edge
@@ -361,7 +353,7 @@ impl Painter {
                 if s > 0.07 {
                     self.bar([p[0], p[1] - r - 8.], (220. * s).clamp(24., 70.), 4., b.hp, x.hp_max, 0, colour)?;
                 }
-                let aim = b.target.and_then(|t| champions.iter().find(|c| c.player as Who == t && !c.dead && visible(v, c)));
+                let aim = v.replay.shot_at(&b, champions, v.sight.team(), v.t as Ms);
                 if let Some(q) = aim.map(|c| v.camera.to_screen(c.at)) {
                     self.c.begin_path();
                     self.c.move_to(p[0], p[1]);
@@ -547,11 +539,7 @@ impl Painter {
         Ok(())
     }
     fn pings(&self, v: &View) -> Result<(), JsValue> {
-        for g in v.replay.pings(v.t, PING_MS) {
-            // a team hears only its own pings
-            if v.sight == Sight::Team(Team::Blue) && g.by >= 5 || v.sight == Sight::Team(Team::Red) && g.by < 5 {
-                continue;
-            }
+        for g in v.replay.pings_for(v.sight.team(), v.t, PING_MS) {
             let p = v.camera.to_screen(g.at.map(f64::from));
             let k = (v.t - g.t as f64) / PING_MS as f64;
             self.c.set_global_alpha((1. - k).clamp(0., 1.));

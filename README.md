@@ -94,15 +94,17 @@ cd src-tauri && cargo test
 - `src-tauri/`: Rust back end. `domain/` holds the feature and event model and ports,
   `application/features/` one module per feature, `adapters/` the LCU, Live Client, Data
   Dragon and recorder integrations.
-- `.github/workflows/ci.yml`: lint and tests on every push and pull request.
+- `.github/workflows/ci.yml`: lint and tests on every pull request, and for every nightly.
 - `.github/workflows/release.yml`: builds and publishes nightlies and releases (below).
 
 ### Releasing
 
 - **Nightly**: automatic. Every push to `main` (except Markdown-only changes) builds
   `<next patch>-nightly.<run>`, replaces the files of the `nightly` pre-release and its
-  `latest.json`, which apps on the Nightly channel update from. A newer push cancels a nightly
-  still building.
+  `latest.json`, which apps on the Nightly channel update from. The lint and tests run beside the
+  build, and nothing is published unless they pass. A newer push cancels a nightly still building.
+  Publishing (`.github/release.sh`) removes the old files only once the new ones are there. If it fails,
+  *Re-run failed jobs* within a day repeats it without a new build.
 - **Stable**: Actions → Release → *Run workflow* on `main`, or
 
   ```sh

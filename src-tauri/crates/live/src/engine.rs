@@ -134,27 +134,55 @@ fn default_jungle_warn() -> String {
     "fewer".into()
 }
 
+/// Where an installed app may have files of its own: beside the program, and its data folder.
+fn installed() -> Vec<PathBuf> {
+    let program = std::env::current_exe().ok();
+    let beside = program.and_then(|p| Some(p.parent()?.to_path_buf()));
+    let data = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("bigfatlp.overseer"));
+    beside.into_iter().chain(data).collect()
+}
+
+/// The folder that was chosen, else the first `name` in `roots` that has `needs` in it, else the
+/// one in the source tree (only there on the computer the app was built on).
+fn place(
+    chosen: Option<PathBuf>,
+    roots: &[PathBuf],
+    (name, needs): (&str, &str),
+    source: PathBuf,
+) -> PathBuf {
+    let here = || {
+        let mut folders = roots.iter().map(|r| r.join(name));
+        folders.find(|f| f.join(needs).is_dir())
+    };
+    chosen.or_else(here).unwrap_or(source)
+}
+
 /// The app's own live files: `live.config.json` and `assets/` (digit, popup and stun templates,
-/// the minion-type table). `OVERSEER_LIVE_DIR`, else this crate's folder in the source tree.
+/// the minion-type table). `OVERSEER_LIVE_DIR`, else `live/` of the installed app, else this
+/// crate's folder in the source tree.
 pub fn live_dir() -> PathBuf {
-    std::env::var_os("OVERSEER_LIVE_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+    let chosen = std::env::var_os("OVERSEER_LIVE_DIR").map(PathBuf::from);
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    place(chosen, &installed(), ("live", "assets"), source)
 }
 
 /// The training repo's folder with the models (overseer-training, at `tools/` in the source
-/// tree): `OVERSEER_TOOLS_DIR`, else the tools folder of the source tree this app was built from.
+/// tree): `OVERSEER_TOOLS_DIR`, else `tools/` of the installed app, else the tools folder of the
+/// source tree this app was built from.
 pub fn default_tools() -> PathBuf {
-    std::env::var_os("OVERSEER_TOOLS_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../..")
-                .join("tools")
-        })
+    let chosen = std::env::var_os("OVERSEER_TOOLS_DIR").map(PathBuf::from);
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .join("tools");
+    place(chosen, &installed(), ("tools", "vision/models"), source)
 }
 
 impl Config {
+    /// Whether the champion detector is on this computer: nothing runs without it.
+    pub fn ready(&self) -> bool {
+        self.champions_model.is_file() || self.champions_fallback.is_file()
+    }
+
     pub fn in_tools(tools: &Path) -> Self {
         let mm = MinimapModels::in_tools(tools);
         let vision = tools.join("vision");
@@ -2028,6 +2056,30 @@ mod parity {
             until - start,
             t1.elapsed().as_secs_f64()
         );
+    }
+
+    #[test]
+    fn an_installed_app_looks_beside_itself_and_in_its_data_folder_first() {
+        let dir = std::env::temp_dir().join(format!("overseer-place-{}", std::process::id()));
+        let roots = [dir.join("program"), dir.join("data")];
+        let look = |chosen: Option<PathBuf>| {
+            place(chosen, &roots, ("tools", "vision/models"), "source".into())
+        };
+        assert_eq!(look(None), PathBuf::from("source"));
+        // an empty folder of that name is not it
+        std::fs::create_dir_all(roots[0].join("tools")).unwrap();
+        std::fs::create_dir_all(roots[1].join("tools/vision/models")).unwrap();
+        assert_eq!(look(None), roots[1].join("tools"));
+        std::fs::create_dir_all(roots[0].join("tools/vision/models")).unwrap();
+        assert_eq!(look(None), roots[0].join("tools"));
+        assert_eq!(look(Some("chosen".into())), PathBuf::from("chosen"));
+
+        // the overlay is offered only with a model to run
+        assert!(!Config::in_tools(&look(None)).ready());
+        let model = roots[0].join("tools/vision/models/champ_det_v2.onnx");
+        std::fs::write(model, b"").unwrap();
+        assert!(Config::in_tools(&look(None)).ready());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

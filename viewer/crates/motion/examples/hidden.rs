@@ -4,6 +4,8 @@
 use ovr_player::format::*;
 use ovr_player::{Replay, UnitNow};
 use ovr_scene::{Index, Timings};
+use rayon::prelude::*;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// Parts of the game before the moment that what is said may look back to.
@@ -35,33 +37,35 @@ struct Game {
     shown: Option<Shown>,
     parts: Vec<Segment>,
     purses: Purses,
-    more: Vec<u8>,
+    more: Vec<Section>,
     aims: Aims,
 }
 impl Game {
     fn read(b: &[u8]) -> Game {
-        let (mut reader, mut g) = (Reader::default(), Game { meta: Meta::default(), tables: Tables::default(), shown: None, parts: vec![], purses: Purses::default(), more: vec![], aims: Aims::default() });
+        let (mut reader, mut g) = (
+            Reader::default(),
+            Game {
+                meta: Meta::default(),
+                tables: Tables::default(),
+                shown: None,
+                parts: vec![],
+                purses: Purses::default(),
+                more: vec![],
+                aims: Aims::default(),
+            },
+        );
         reader.push(b);
         while let Ok(Some(s)) = reader.next() {
-            let f = std::mem::take(&mut g.more);
-            g.more = match s {
-                Section::Meta(m) => (g.meta = m, f).1,
-                Section::Tables(t) => (g.tables = t, f).1,
-                Section::Shown(s) => (g.shown = Some(s), f).1,
-                Section::Segment(s) => (g.parts.push(s), f).1,
-                Section::Purses(p) => (g.purses = p, f).1,
-                Section::Helpers(h) => with_helpers(f, &h),
-                Section::Followed(h) => with_followed(f, &[h]),
-                Section::Fights(x) => with_fights(f, &x),
-                Section::Rest(x) => with_rest(f, &x),
-                Section::Told(x) => with_told(f, &x),
-                Section::Bounces(x) => with_bounces(f, &x),
-                Section::Ranges(x) => with_ranges(f, &x),
-                Section::Soldiers(x) => with_soldiers(f, &x),
-                Section::Ranks(x) => with_ranks(f, &x),
-                Section::Aims(x) => (g.aims = x, f).1,
-                Section::Coach(_) | Section::Spoken(_) => f,
-            };
+            match s {
+                Section::Meta(m) => g.meta = m,
+                Section::Tables(t) => g.tables = t,
+                Section::Shown(s) => g.shown = Some(s),
+                Section::Segment(s) => g.parts.push(s),
+                Section::Purses(p) => g.purses = p,
+                Section::Aims(x) => g.aims = x,
+                Section::Coach(_) | Section::Spoken(_) => {}
+                s => g.more.push(s),
+            }
         }
         g
     }
@@ -74,20 +78,31 @@ impl Game {
         }
         a
     }
-    fn open(&self, tables: &Tables, purses: &Purses, parts: &[Segment], aims: &Aims) -> Replay {
-        let mut f = with_purses(write(&self.meta, tables, None, self.shown.as_ref(), parts), purses);
-        f.extend(&self.more);
-        let f = if aims.of.is_empty() { f } else { with_aims(f, aims) };
-        let mut r = Replay::default();
-        r.push(&f).unwrap();
-        r
+    /// `r`: the game as it is, for the parts that are as they were.
+    fn open(&self, r: &Replay, tables: &Tables, purses: &Purses, parts: &[Cow<Segment>], aims: &Aims) -> Replay {
+        let mut new = Replay::default();
+        new.take(Section::Meta(self.meta.clone()));
+        new.take(Section::Tables(tables.clone()));
+        self.shown.iter().for_each(|s| new.take(Section::Shown(s.clone())));
+        for p in parts {
+            match p {
+                Cow::Borrowed(p) => new.share(r, p.t0),
+                Cow::Owned(p) => new.take(Section::Segment(p.clone())),
+            }
+        }
+        new.take(Section::Purses(purses.clone()));
+        self.more.iter().for_each(|s| new.take(s.clone()));
+        if !aims.of.is_empty() {
+            new.take(Section::Aims(aims.clone()));
+        }
+        new
     }
-    fn around(&self, t: Ms) -> Vec<Segment> {
-        self.parts.iter().filter(|p| p.t0 <= t && p.t0 + BACK * SEGMENT_MS >= t / SEGMENT_MS * SEGMENT_MS).cloned().collect()
+    fn around(&self, t: Ms) -> Vec<Cow<'_, Segment>> {
+        self.parts.iter().filter(|p| p.t0 <= t && p.t0 + BACK * SEGMENT_MS >= t / SEGMENT_MS * SEGMENT_MS).map(Cow::Borrowed).collect()
     }
 }
 /// The champions `team` does not see at `t` do something else since. Gives how many there are.
-fn champions(team: Team, t: Ms, tables: &mut Tables, parts: &mut [Segment]) -> usize {
+fn champions(team: Team, t: Ms, tables: &mut Tables, parts: &mut [Cow<Segment>]) -> usize {
     let mut n = 0;
     for h in (0..PLAYERS).filter(|h| foe(team, *h)) {
         let since = last(parts.iter().map(|p| &p.champions[h].seen), t).unwrap_or(parts[0].t0);
@@ -112,13 +127,14 @@ fn champions(team: Team, t: Ms, tables: &mut Tables, parts: &mut [Segment]) -> u
         let at = p.cooldowns.partition_point(|c| c.0 <= t);
         (0..6).for_each(|k| p.cooldowns.insert(at, (t, k, t + 60_000)));
         for s in parts.iter_mut().filter(|s| s.t0 + SEGMENT_MS > since) {
-            let c = &mut s.champions[h];
             let part = (since.max(s.t0), t);
             // (what a part begins with is of its first moment)
             let hp = if since < s.t0 { (s.t0, t) } else { all };
             if dead {
                 continue;
             }
+            let s = s.to_mut();
+            let c = &mut s.champions[h];
             for x in [&mut c.hp, &mut c.mana] {
                 steps(x, hp, |v| v / 3);
             }
@@ -152,7 +168,7 @@ fn champions(team: Team, t: Ms, tables: &mut Tables, parts: &mut [Segment]) -> u
     n
 }
 /// The units and monsters `team` does not see stand elsewhere with another health since.
-fn units(team: Team, t: Ms, camps: bool, parts: &mut [Segment]) -> usize {
+fn units(team: Team, t: Ms, camps: bool, parts: &mut [Cow<Segment>]) -> usize {
     let mut seen = BTreeMap::<Who, Ms>::new();
     for u in parts.iter().flat_map(|p| &p.units).filter(|u| u.team != team) {
         let x = seen.entry(u.id).or_insert(u.born);
@@ -161,7 +177,13 @@ fn units(team: Team, t: Ms, camps: bool, parts: &mut [Segment]) -> usize {
     let mut n = 0;
     for s in parts {
         let end = s.t0 + SEGMENT_MS;
-        for u in s.units.iter_mut().filter(|u| u.team != team && u.born <= t && u.gone.is_none_or(|g| t < g)) {
+        let other = |u: &Unit| u.team != team && u.born <= t && u.gone.is_none_or(|g| t < g);
+        // (the same questions as below: a part where nothing changes stays as it is)
+        if !s.units.iter().any(|u| other(u) && seen[&u.id] + 2 * PLACE_MS < t && end > seen[&u.id]) {
+            continue;
+        }
+        let t0 = s.t0;
+        for u in s.to_mut().units.iter_mut().filter(|u| other(u)) {
             let since = seen[&u.id];
             if since + 2 * PLACE_MS >= t || end <= since {
                 continue;
@@ -174,7 +196,7 @@ fn units(team: Team, t: Ms, camps: bool, parts: &mut [Segment]) -> usize {
                 }
                 continue;
             }
-            let hp = if since < s.t0 { (s.t0.max(u.born), t) } else { (since, t) };
+            let hp = if since < t0 { (t0.max(u.born), t) } else { (since, t) };
             steps(&mut u.hp, hp, |v| v / 3);
             let to = u.legs.last().and_then(|l| l.path.last()).map_or([5000; 2], |p| p.map(|x| if x > 7400 { x - 1500 } else { x + 1500 }));
             u.legs.retain(|l| l.t <= since);
@@ -197,6 +219,7 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
     let mine: Vec<u8> = (0..PLAYERS as u8).filter(|h| !foe(team, *h as usize)).collect();
     let theirs = || (0..PLAYERS as u8).filter(|h| foe(team, *h as usize));
     let each = |f: &dyn Fn(u8) -> String| mine.iter().map(|h| f(*h)).collect::<Vec<_>>().join("\n");
+    let lanes = ovr_player::wave::Lanes::of(r);
     let index = Index::default();
     let o = ovr_motion::Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: eyes, follow: None, bare: &[] };
     let s = ovr_motion::stage(r, at, &o);
@@ -217,7 +240,13 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
     // all the page asks for about one player, but for the words the coach wrote before (`Replay::coach`)
     let about = |me: u8| {
         let drawn = (r.own_circle(&all, me, t), r.more_circles(&all, me, t), r.circles(&all, me, t, true), r.circles(&all, me, t, false), r.duel(&all, me, t));
-        let words = (r.steady_fight(Some(me), t), r.stretches_until(me, t), r.ultimate(me, t), r.wave(me, at), r.hooks(me, at, &|c| ovr_motion::throws::throws(timings, c), &|_, _| false));
+        let words = (
+            r.steady_fight(Some(me), t),
+            r.stretches_until(me, t),
+            r.ultimate(me, t),
+            lanes.wave(me, at),
+            r.hooks(me, at, &|c| ovr_motion::throws::throws(timings, c), &|_, _| false),
+        );
         format!("{drawn:?} {words:?} {:?} {:?} {:?}", r.takes(me, at), r.all_lost(me, t), r.camp_counts(me, t))
     };
     let straight = |p: &Projectile| ovr_motion::straight(r, timings, p).filter(|_| r.helpers().is_some_and(|h| ovr_player::dodge::sound(h, &p.spell)));
@@ -241,7 +270,7 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
         ("whom a turret shoots at", format!("{:?}", lines(true))),
         ("whom a turret shoots at (before)", format!("{:?}", lines(false))),
         ("bounce", each(&|me| format!("{:?}", (r.bounce(me, at), r.bounced(me, at), r.bounce_word(me, at))))),
-        ("wave", each(&|me| format!("{:?}", r.wave(me, at)))),
+        ("wave", each(&|me| format!("{:?}", lanes.wave(me, at)))),
         ("hook", each(&|me| format!("{:?}", r.hooks(me, at, &|c| ovr_motion::throws::throws(timings, c), &|_, _| false)))),
         ("last seen", format!("{:?}", r.all_lost(mine[0], t))),
         (
@@ -271,76 +300,127 @@ fn cameras(r: &Replay, team: Team, t: Ms) -> Vec<(&'static str, String)> {
     let of = |theirs: bool| (0..PLAYERS as u8).filter(|h| foe(team, *h as usize) == theirs).map(|h| format!("{:?}", at(h))).collect::<Vec<_>>().join("\n");
     vec![("camera", of(false)), ("camera on an enemy", of(true))]
 }
-fn main() {
-    let number = |name: &str, usual: usize| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(usual);
-    let (moments, show) = (number("MOMENTS", 40), number("SHOW", 2));
-    let mut args = std::env::args().skip(1);
-    let timings: Timings = ovr_scene::from_bytes(&std::fs::read(args.next().expect("the timings")).unwrap()).unwrap();
-    let files: Vec<String> = args.collect();
-    // what: (kind: differ, looked at)
-    let mut count = BTreeMap::<&str, BTreeMap<&str, [usize; 3]>>::new();
-    for file in &files {
-        let g = Game::read(&std::fs::read(file).unwrap());
-        let end = g.meta.end.min(1_800_000);
-        for i in 0..moments as Ms {
-            // (not on a whole second or the border of two parts)
-            let t = (60_000 + (end - 60_000) / moments as Ms * i) / PLACE_MS * PLACE_MS + 37;
-            let parts = g.around(t);
-            let until: Vec<Segment> = g.parts.iter().filter(|p| p.t0 <= t).cloned().collect();
-            let mut whole = g.open(&g.tables, &g.purses, &parts, &g.aims);
-            for team in [Team::Blue, Team::Red] {
-                let others = g.other_aims(team);
-                whole.look_with(Some(team));
-                let truth = said(&whole, &timings, team, t);
-                for kind in ["champions", "units", "camps", "cameras"] {
-                    let camera = kind == "cameras";
-                    if camera && i % 4 != 0 {
-                        continue;
-                    }
-                    let (mut tables, mut purses, mut other) = (g.tables.clone(), g.purses.clone(), if camera { until.clone() } else { parts.clone() });
-                    let n = if camera || kind == "champions" { champions(team, t, &mut tables, &mut other) } else { units(team, t, kind == "camps", &mut other) };
-                    if camera || kind == "champions" {
-                        purses.of.iter_mut().enumerate().filter(|(h, _)| foe(team, *h)).for_each(|(_, p)| *p = Steps::new(p.rows().into_iter().map(|r| (r.0, r.1 + 700))));
-                    }
-                    if n == 0 {
-                        continue;
-                    }
-                    let mut new = g.open(&tables, &purses, &other, &others);
-                    new.look_with(Some(team));
-                    let views;
-                    let (truth, new) = if camera {
-                        views = cameras(&g.open(&g.tables, &g.purses, &until, &g.aims), team, t);
-                        (&views, cameras(&new, team, t))
-                    } else {
-                        (&truth, said(&new, &timings, team, t))
-                    };
-                    for ((what, a), (_, b)) in truth.iter().zip(new) {
-                        let c = count.entry(what).or_default().entry(kind).or_default();
-                        c[1] += 1;
-                        c[2] += usize::from(!["", "None", "[]"].contains(&a.as_str()));
-                        if *a != b {
-                            c[0] += 1;
-                            if c[0] <= show {
-                                let (x, y) = a.lines().zip(b.lines()).find(|(x, y)| x != y).unwrap_or((a, &b));
-                                // (from shortly before the first difference on)
-                                let from = x.bytes().zip(y.bytes()).take_while(|(p, q)| p == q).count().saturating_sub(60);
-                                let cut = |s: &str| s.chars().skip(from).take(260).collect::<String>();
-                                println!(
-                                    "{what} / {kind}, {team:?} at {t} in {} ({} and {} lines)\n  true:  {}\n  other: {}",
-                                    file.rsplit('/').next().unwrap_or(""),
-                                    a.lines().count(),
-                                    b.lines().count(),
-                                    cut(x),
-                                    cut(y)
-                                );
-                            }
-                        }
-                    }
-                }
+/// What came of one game, or of some.
+#[derive(Default)]
+pub struct Sum {
+    /// what: (kind: differ, looked at, with something)
+    count: BTreeMap<&'static str, BTreeMap<&'static str, [usize; 3]>>,
+    /// The first ones that differ, and which one of its kind it is.
+    first: Vec<(&'static str, &'static str, usize, String)>,
+}
+/// So many of each are written out.
+fn show() -> usize {
+    static SHOW: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *SHOW.get_or_init(|| number("SHOW", 2))
+}
+fn number(name: &str, usual: usize) -> usize {
+    std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(usual)
+}
+impl Sum {
+    fn put(&mut self, what: &'static str, kind: &'static str, a: &str, b: &str, at: impl Fn() -> String) {
+        let c = self.count.entry(what).or_default().entry(kind).or_default();
+        c[1] += 1;
+        c[2] += usize::from(!["", "None", "[]"].contains(&a));
+        if a == b {
+            return;
+        }
+        c[0] += 1;
+        if c[0] <= show() {
+            let (x, y) = a.lines().zip(b.lines()).find(|(x, y)| x != y).unwrap_or((a, b));
+            // (from shortly before the first difference on)
+            let from = x.bytes().zip(y.bytes()).take_while(|(p, q)| p == q).count().saturating_sub(60);
+            let cut = |s: &str| s.chars().skip(from).take(260).collect::<String>();
+            let lines = [a, b].map(|s| s.lines().count());
+            let text = format!("{what} / {kind}, {} ({} and {} lines)\n  true:  {}\n  other: {}\n", at(), lines[0], lines[1], cut(x), cut(y));
+            self.first.push((what, kind, c[0], text));
+        }
+    }
+    /// `o` comes after this one.
+    pub fn add(&mut self, o: Sum) {
+        for (what, kind, n, text) in o.first {
+            let n = n + self.count.get(what).and_then(|k| k.get(kind)).map_or(0, |c| c[0]);
+            if n <= show() {
+                self.first.push((what, kind, n, text));
+            }
+        }
+        for (what, kinds) in o.count {
+            for (kind, n) in kinds {
+                let c = self.count.entry(what).or_default().entry(kind).or_default();
+                (0..3).for_each(|i| c[i] += n[i]);
             }
         }
     }
-    for (what, kinds) in count {
-        println!("{what}: {}", kinds.iter().map(|(k, [off, n, some])| format!("{k} {off} of {n} ({some} with something)")).collect::<Vec<_>>().join(", "));
+    /// The words, and whether nothing differs that should not: "(before)" asks what the page told before it was mended.
+    pub fn tell(&self) -> (String, bool) {
+        let mut s: String = self.first.iter().map(|x| x.3.as_str()).collect();
+        for (what, kinds) in &self.count {
+            let kinds = kinds.iter().map(|(k, [off, n, some])| format!("{k} {off} of {n} ({some} with something)")).collect::<Vec<_>>().join(", ");
+            s += &format!("{what}: {kinds}\n");
+        }
+        (s, self.count.iter().filter(|(what, _)| !what.contains("(before)")).all(|(_, k)| k.values().all(|c| c[0] == 0)))
     }
+}
+/// One game, at so many moments.
+pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usize) -> Sum {
+    let g = Game::read(file);
+    let end = g.meta.end.min(1_800_000);
+    let moment = |i: Ms| {
+        let mut sum = Sum::default();
+        // (not on a whole second or the border of two parts)
+        let t = (60_000 + (end - 60_000) / moments as Ms * i) / PLACE_MS * PLACE_MS + 37;
+        let parts = g.around(t);
+        let until: Vec<Cow<Segment>> = g.parts.iter().filter(|p| p.t0 <= t).map(Cow::Borrowed).collect();
+        let mut whole = g.open(r, &g.tables, &g.purses, &parts, &g.aims);
+        for team in [Team::Blue, Team::Red] {
+            let others = g.other_aims(team);
+            whole.look_with(Some(team));
+            let truth = said(&whole, timings, team, t);
+            for kind in ["champions", "units", "camps", "cameras"] {
+                let camera = kind == "cameras";
+                if camera && i % 4 != 0 {
+                    continue;
+                }
+                let (mut tables, mut purses, mut other) = (g.tables.clone(), g.purses.clone(), if camera { until.clone() } else { parts.clone() });
+                let n = if camera || kind == "champions" { champions(team, t, &mut tables, &mut other) } else { units(team, t, kind == "camps", &mut other) };
+                if camera || kind == "champions" {
+                    let theirs = purses.of.iter_mut().enumerate().filter(|(h, _)| foe(team, *h));
+                    theirs.for_each(|(_, p)| *p = Steps::new(p.rows().into_iter().map(|r| (r.0, r.1 + 700))));
+                }
+                if n == 0 {
+                    continue;
+                }
+                let mut new = g.open(r, &tables, &purses, &other, &others);
+                new.look_with(Some(team));
+                let views;
+                let (truth, new) = if camera {
+                    views = cameras(&g.open(r, &g.tables, &g.purses, &until, &g.aims), team, t);
+                    (&views, cameras(&new, team, t))
+                } else {
+                    (&truth, said(&new, timings, team, t))
+                };
+                for ((what, a), (_, b)) in truth.iter().zip(&new) {
+                    sum.put(what, kind, a, b, || format!("{team:?} at {t} in {name}"));
+                }
+            }
+        }
+        sum
+    };
+    let mut all = Sum::default();
+    (0..moments as Ms).into_par_iter().map(moment).collect::<Vec<_>>().into_iter().for_each(|s| all.add(s));
+    all
+}
+#[allow(dead_code)] // (this file is also a module of others)
+fn main() {
+    let moments = number("MOMENTS", 40);
+    let mut args = std::env::args().skip(1);
+    let timings: Timings = ovr_scene::from_bytes(&std::fs::read(args.next().expect("the timings")).unwrap()).unwrap();
+    let files: Vec<String> = args.collect();
+    let sums = files.par_iter().map(|path| {
+        let (file, mut r) = (std::fs::read(path).unwrap(), Replay::default());
+        r.push(&file).unwrap();
+        one(path.rsplit('/').next().unwrap_or(""), &file, &r, &timings, moments)
+    });
+    let mut all = Sum::default();
+    sums.collect::<Vec<_>>().into_iter().for_each(|s| all.add(s));
+    print!("{}", all.tell().0);
 }

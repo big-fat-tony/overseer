@@ -10,4 +10,6 @@ ovr-player = { workspace = true }
 ovr-scene = { workspace = true }
 
 [dev-dependencies]
+rayon = "1"
+ovr-format = { workspace = true }
 ovr-map = { workspace = true }

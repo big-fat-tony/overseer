@@ -117,7 +117,7 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
         }
     }
     // (the file speaks of one lane: whoever got nothing in it was in another)
-    if n.on.on(COUNT) && f.gone.iter().any(|g| g.mark == Mark::Good) {
+    if n.on.on(COUNT) && farm::in_lane(f, n.t) && f.gone.iter().any(|g| g.mark == Mark::Good) {
         let [got, missed, late] = farm::tally(f, n.t);
         let s = format!("In lane: {got} last hits, {missed} missed, {late} late");
         if let Some([x, y, ..]) = p.desk.corner([width(p.ctx, &s, 13.) + 4., 18.]) {

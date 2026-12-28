@@ -782,9 +782,11 @@ version = "0.1.0"
 name = "ovr-motion"
 version = "0.1.0"
 dependencies = [
+ "ovr-format",
  "ovr-map",
  "ovr-player",
  "ovr-scene",
+ "rayon",
 ]
 
 [[package]]
@@ -804,6 +806,7 @@ name = "ovr-player"
 version = "0.1.0"
 dependencies = [
  "ovr-format",
+ "rayon",
 ]
 
 [[package]]
@@ -814,6 +817,8 @@ dependencies = [
  "bytemuck",
  "glam",
  "js-sys",
+ "ovr-motion",
+ "ovr-player",
  "ovr-scene",
  "wasm-bindgen",
  "wasm-bindgen-futures",

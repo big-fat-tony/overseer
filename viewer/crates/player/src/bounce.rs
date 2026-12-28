@@ -77,7 +77,7 @@ pub enum Word {
 
 impl Offer {
     fn is_straight(&self) -> bool {
-        self.target == self.champion.into()
+        self.target == u32::from(self.champion)
     }
 }
 fn far(a: P, b: P) -> f64 {

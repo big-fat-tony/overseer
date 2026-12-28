@@ -44,6 +44,15 @@ struct Line<'a> {
     line: &'a str,
 }
 
+/// Whether the models are on this computer (overseer ships none): without them the player doesn't
+/// offer the overlay. A config that can't be read is said when the analysis starts.
+#[tauri::command]
+pub async fn live_overlay_ready() -> bool {
+    let load = || Config::load(&engine::default_tools()).map(|cfg| cfg.ready());
+    let ready = tauri::async_runtime::spawn_blocking(load).await;
+    matches!(ready, Ok(Ok(true) | Err(_)))
+}
+
 /// Starts analysing `path` from `start` seconds (stopping any other session); its lines carry `run`.
 #[tauri::command]
 pub fn live_overlay_start(
@@ -56,6 +65,9 @@ pub fn live_overlay_start(
 ) -> Result<(), String> {
     yt.check_recording(&path).map_err(|e| format!("{e:#}"))?;
     let cfg = Config::load(&engine::default_tools()).map_err(|e| format!("{e:#}"))?;
+    if !cfg.ready() {
+        return Err("The live analysis needs models that are not on this computer. They are not part of Overseer.".into());
+    }
     let run = run.unwrap_or(0);
     let start = start.max(0.0);
     // replacing the last session drops it, which stops it

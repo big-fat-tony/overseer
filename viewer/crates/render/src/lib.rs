@@ -545,9 +545,9 @@ impl Renderer {
     pub fn add_effect_pictures(&mut self, s: ovr_scene::effects::Sheets) {
         self.sparks.add_sheets(s);
     }
-    /// Leaves out the files of effects that `keep` does not want.
-    pub fn keep_effects(&mut self, keep: impl Fn(&str) -> bool) {
-        self.sparks.keep(keep);
+    /// Leaves out the files of effects that `keep` does not want. `awaited`: a picture of a file that is still to be added.
+    pub fn keep_effects(&mut self, keep: impl Fn(&str) -> bool, awaited: impl Fn(u64) -> bool) {
+        self.sparks.keep(keep, awaited);
     }
     pub fn effects(&self, name: &str) -> Option<&ovr_scene::effects::Effects> {
         self.sparks.file(name)

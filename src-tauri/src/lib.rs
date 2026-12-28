@@ -30,8 +30,8 @@ use crate::application::recorder_commands::*;
 use crate::application::replay_commands::*;
 use crate::application::replay_viewer::{
     self, viewer_before, viewer_choose, viewer_decode_new, viewer_decoder_update, viewer_heads,
-    viewer_link_video, viewer_prepare, viewer_state, viewer_update_decoder, AppDecodeHost,
-    ViewerFiles,
+    viewer_link_video, viewer_mouse, viewer_prepare, viewer_state, viewer_update_decoder,
+    AppDecodeHost, ViewerFiles,
 };
 use crate::application::review_commands::*;
 use crate::application::support_pillar_commands::*;
@@ -179,18 +179,6 @@ fn setup_services(
     league_pub.subscribe(Arc::new(ReplaySubscriber(replays.clone())));
     tauri::async_runtime::spawn(replays.run());
 
-    // Off until its switch on the Game Recorder page is on; the Recorder itself may be off.
-    let mouse = MouseService::new(
-        Box::new({
-            let store = store.clone();
-            move || recorder_mouse_wanted(&store)
-        }),
-        mouse_folder(&app.path().app_data_dir()?),
-        lcu_api.clone(),
-    );
-    app.manage(mouse.clone());
-    tauri::async_runtime::spawn(mouse.run());
-
     let viewer_files =
         ViewerFiles::new(store.clone(), app.path().app_data_dir()?.join("replays-3d"));
     app.manage(viewer_files.clone());
@@ -252,6 +240,19 @@ fn setup_services(
         app.path().app_data_dir()?.join("wad-swap.json"),
         lcu_api.clone(),
     );
+
+    // Off until its switch on the Game Recorder page is on; the Recorder itself may be off.
+    let mouse = MouseService::new(
+        Box::new({
+            let store = store.clone();
+            move || recorder_mouse_wanted(&store)
+        }),
+        mouse_folder(&app.path().app_data_dir()?),
+        lcu_api.clone(),
+        wad_swap.clone(),
+    );
+    app.manage(mouse.clone());
+    tauri::async_runtime::spawn(mouse.run());
 
     let registry = FeatureRegistry::new(
         league_pub.clone(),
@@ -353,6 +354,7 @@ pub fn run() {
             viewer_state,
             viewer_heads,
             viewer_before,
+            viewer_mouse,
             viewer_choose,
             viewer_decode_new,
             viewer_decoder_update,

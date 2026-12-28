@@ -11,11 +11,13 @@ use tokio::time::{sleep, timeout};
 
 use super::files;
 use super::format::Tick;
+use super::settings;
 use super::watch::{self, Heard, Look, World};
 use crate::adapters::outbound::game_window;
 use crate::adapters::outbound::live_client_api::LiveClientApi;
 use crate::adapters::outbound::mouse::Mouse;
 use crate::application::features::recorder::session::current_game;
+use crate::application::features::wad_swap::service::{game_root, WadSwapService};
 use crate::domain::ports::LcuApiPort;
 use crate::domain::sync_ext::LockExt;
 
@@ -30,6 +32,8 @@ pub struct MouseService {
     wanted: Box<dyn Fn() -> bool + Send + Sync>,
     dir: PathBuf,
     lcu: Arc<dyn LcuApiPort>,
+    /// Knows where League is.
+    league: Arc<WadSwapService>,
     trouble: Mutex<Option<String>>,
 }
 
@@ -38,11 +42,13 @@ impl MouseService {
         wanted: Box<dyn Fn() -> bool + Send + Sync>,
         dir: PathBuf,
         lcu: Arc<dyn LcuApiPort>,
+        league: Arc<WadSwapService>,
     ) -> Arc<Self> {
         Arc::new(Self {
             wanted,
             dir,
             lcu,
+            league,
             trouble: Mutex::new(None),
         })
     }
@@ -98,6 +104,7 @@ impl MouseService {
             .spawn(move || look_on(file, zero, began, heard))
             .context("could not begin")?;
 
+        tauri::async_runtime::spawn(tell_settings(self.league.clone(), tell.clone()));
         self.listen(live, zero, &tell, || thread.is_finished())
             .await;
         let _ = tell.send(Heard::Stop);
@@ -145,6 +152,22 @@ impl MouseService {
             sleep(Duration::from_secs(1)).await;
         }
     }
+}
+
+/// Once, beside the rest: finding League may take a moment. Without the settings the recording is
+/// as good as it was.
+async fn tell_settings(league: Arc<WadSwapService>, tell: Sender<Heard>) {
+    let Some(install) = league.league_folder().await else {
+        return;
+    };
+    let _ = tokio::task::spawn_blocking(move || {
+        let all = settings::read(&game_root(&install).join("Config"));
+        log::info!("mouse recording: {} of League's settings", all.len());
+        if !all.is_empty() {
+            let _ = tell.send(Heard::Settings(all));
+        }
+    })
+    .await;
 }
 
 /// The thread's whole life.

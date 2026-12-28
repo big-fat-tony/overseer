@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::format::{self, Record};
-use super::track::Track;
 
 const DONE: &str = "mouse";
 const PART: &str = "part";
@@ -90,8 +89,10 @@ pub fn keep_left_over(dir: &Path) {
     }
 }
 
-/// The mouse of a match, if it was saved. For the 3D replay, which does not show it yet.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn read(dir: &Path, match_id: u64) -> Option<Track> {
-    Track::read(&fs::read(dir.join(format!("{match_id}.{DONE}"))).ok()?).ok()
+/// The file of a match as it is, for the 3D replay, which reads it. Empty: there is none.
+pub fn of(dir: &Path, match_id: u64) -> io::Result<Vec<u8>> {
+    match fs::read(dir.join(format!("{match_id}.{DONE}"))) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(vec![]),
+        r => r,
+    }
 }

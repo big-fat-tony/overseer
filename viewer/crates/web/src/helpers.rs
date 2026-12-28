@@ -7,6 +7,7 @@ mod farm;
 mod fight;
 mod looks;
 mod more;
+pub mod mouse;
 mod ranges;
 mod told;
 mod wave;
@@ -44,7 +45,7 @@ pub const SLOWLY: f64 = 0.5;
 const COACH: [Helper; 2] = [Helper { id: SLOW, group: "Coach", name: "Play moments slowly", tip: "A moment you go to in the coach's list plays at half speed. When it is over your own speed is back; a speed you choose meanwhile stays", on: false }, Helper { id: FOR_RANK, group: "Coach", name: "Only advice for my rank", tip: "One new thing a rank, on top of those before: the coach leaves out what comes later. Choose your rank below, or go by the one Overseer knows", on: false }];
 /// All of them in the order of the menu.
 fn all() -> impl Iterator<Item = &'static Helper> {
-    [ranges::LIST, farm::LIST, wave::LIST, dodge::LIST, fight::LIST, told::LIST, more::LIST, bounce::LIST, looks::LIST, &VIEW, &COACH].into_iter().flatten()
+    [ranges::LIST, farm::LIST, wave::LIST, dodge::LIST, fight::LIST, told::LIST, more::LIST, bounce::LIST, looks::LIST, mouse::LIST, &VIEW, &COACH].into_iter().flatten()
 }
 /// It stands over the coach's list, not in the menu.
 pub const ALL_NOTES: Helper = Helper {
@@ -234,6 +235,8 @@ pub struct Menu {
     groups: Vec<(&'static str, HtmlElement)>,
     /// The page's rank, then each to choose by hand.
     ranks: Vec<HtmlElement>,
+    /// The mouse was saved in this game.
+    pub mouse: bool,
 }
 impl Menu {
     pub fn new(parent: &Element) -> Menu {
@@ -270,7 +273,7 @@ impl Menu {
                 }
             }
         }
-        Menu { e, rows, groups, ranks }
+        Menu { e, rows, groups, ranks, mouse: false }
     }
     pub fn toggle(&self) {
         let _ = self.e.class_list().toggle("on");
@@ -283,7 +286,11 @@ impl Menu {
     }
     /// Switches this game has no use for are left out.
     pub fn show(&self, s: &Switches, r: &Replay) {
-        let there = |id: &str| if id == FOR_RANK { r.has_ranks() } else { bounce::there(id, r) };
+        let there = |id: &str| match id {
+            FOR_RANK => r.has_ranks(),
+            mouse::MOUSE => self.mouse,
+            _ => bounce::there(id, r),
+        };
         for (id, name) in &self.groups {
             let _ = name.toggle_attribute_with_force("hidden", !there(id));
         }

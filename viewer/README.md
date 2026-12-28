@@ -50,6 +50,10 @@ their jungler, enemies out of sight, camps taken, key spells, hooks in reach, an
 says are worked out by the program that decodes it, most of them for all ten players, the coach's notes for the champion given with `--me`; without
 them the rest still works. Where a helper has nothing for the followed player, it says so and why.
 
+If Overseer saved where the user's mouse was while they played, "Mouse on your screen" is there too: a small picture of their screen with the mouse in
+it. It is not on the map, since where their camera stood is not known. `crates/mouse` has the file and how it is read; the recorder in `src-tauri`
+writes it, and a test of each holds against `crates/mouse/contract/minute.mouse`.
+
 ## Private files
 
 The viewer builds and is tested with what is in this repository alone. What reads League's files or the decoder's output, and every model made

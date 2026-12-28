@@ -39,6 +39,11 @@ export function viewerBefore(gameId) {
     return invoke("viewer_before", { gameId });
 }
 
+/** Where the user's mouse was in this game, as Overseer saved it: the viewer reads it. Empty: it was not saved. */
+export async function viewerMouse(/** @type {number} */ gameId) {
+    return new Uint8Array(await invoke("viewer_mouse", { gameId }));
+}
+
 /** Makes a game ready for the 3D viewer: how far it is, or what is in the way (`state`). */
 export function viewerPrepare(gameId, again = false) {
     return invoke("viewer_prepare", { gameId, again });

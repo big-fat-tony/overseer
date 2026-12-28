@@ -1,0 +1,5 @@
+kind = "new"
+text = "The 3D replay can show your mouse as it was while you played: a small picture of your screen with the pointer in it and its way of the last half second. When another window was in front it says \"Not in the game\"."
+where = "3D replay, Helpers, Your mouse"
+test = "Play a game with \"Save where your mouse is while you play\" turned on in the Recorder's settings. Open it in 3D, turn on \"Mouse on your screen\" under Helpers and jump to a fight. Is the mouse where you remember it, at the right moment?"
+known = "The switch is only there in games you played since nightly 77 with saving turned on. It shows the place on your screen, not on the map: where your camera was is not saved. The first two seconds, and up to two after a pause, can be missing."

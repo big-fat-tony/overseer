@@ -93,6 +93,14 @@
 .ovr button.ovr-back { position: absolute; bottom: 124px; left: 50%; transform: translateX(-50%); z-index: 2; display: none; align-items: center; gap: 8px; padding: 6px 12px; background: rgba(17, 21, 27, .94); border: 1px solid var(--o-gold); border-radius: 4px; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .ovr button.ovr-back.on { display: flex; } .ovr button.ovr-back:hover { background: var(--o-3); }
 .ovr-mini { position: absolute; right: 10px; bottom: 10px; width: var(--mini); aspect-ratio: 1; border: 2px solid #4b412b; background: var(--o-bg); cursor: pointer; }
+.ovr-mouse { position: absolute; left: 10px; top: 10px; display: none; width: clamp(150px, 19cqw, 260px); padding: 4px 6px 6px; background: rgba(10, 13, 17, .88); border: 1px solid var(--o-line-2); border-radius: 4px; pointer-events: none; } .ovr-mouse.on { display: block; }
+/* (in a narrow picture the score reaches this far: below it then) */
+@container (max-width: 800px) { .ovr-mouse { top: 72px; } }
+.ovr-mouse p { margin: 0 0 4px; color: var(--o-muted); font-size: 12px; line-height: 1.3; }
+.ovr-mouse-screen { position: relative; overflow: hidden; background: #05070a; border: 1px solid #6b7686; }
+.ovr-mouse svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: hidden; }
+.ovr-mouse polyline { fill: none; stroke: var(--o-gold); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; opacity: .75; } .ovr-mouse path { fill: #fff; stroke: #000; stroke-width: 1; } .ovr-mouse path[hidden] { display: none; }
+.ovr-mouse span { position: absolute; inset: 0; display: grid; place-items: center; padding: 6px; text-align: center; font-size: 12px; font-weight: 600; } .ovr-mouse span:empty { display: none; }
 .ovr-mini canvas { width: 100%; height: 100%; display: block; touch-action: none; }
 
 .ovr-menu { position: absolute; right: 10px; bottom: 10px; z-index: 3; display: none; width: min(500px, calc(100% - 20px)); max-height: calc(100% - 20px); overflow: auto; padding: 4px 6px 8px; background: var(--o-1); border: 1px solid var(--o-line-2); border-radius: 4px; pointer-events: auto; } .ovr-menu.on { display: block; }
@@ -141,7 +149,7 @@
 .ovr-card.off, .ovr-whose { display: none; }
 .ovr-whose.on { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px; padding: 8px 12px; background: var(--o-2); border-left: 3px solid var(--o-line-2); border-radius: 4px; }
 .ovr .ovr-whose button { padding: 2px 8px; border: 1px solid var(--o-line-2); font-size: 12px; } .ovr .ovr-whose button:hover { border-color: #45546a; }
-.ovr-chips { flex: none; display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 8px; }
+.ovr-chips { flex: none; display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 8px; } .ovr-chips:first-child, .ovr-card.off:first-child + .ovr-chips, .ovr-whose:not(.on) + .ovr-chips, .ovr-whose:not(.on) + .ovr-card.off + .ovr-chips { padding-top: 8px; }
 .ovr .ovr-chips button { padding: 2px 8px; border: 1px solid var(--o-line-2); font-size: 12px; }
 .ovr .ovr-chips button:hover { border-color: #45546a; } .ovr .ovr-chips button.on { background: rgba(200, 170, 110, .12); border-color: rgba(200, 170, 110, .45); }
 .ovr-steps { flex: none; display: flex; align-items: center; gap: 2px; padding: 0 8px 6px; font-size: 12px; color: var(--o-muted); }

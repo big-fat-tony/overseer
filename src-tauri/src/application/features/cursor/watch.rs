@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 
-use super::format::{self, Gap, Record, Sample, Tick, Why, Window};
+use super::format::{self, Gap, Record, Sample, Setting, Tick, Why, Window};
 
 /// So much is lost at most if everything stops at once.
 const SAVE_MS: u32 = 5000;
@@ -33,10 +33,11 @@ pub fn place(x: i32, y: i32, window: Window) -> Look {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Heard {
     Tick(Tick),
     Match(u64),
+    Settings(Vec<(Setting, i32)>),
     Stop,
 }
 
@@ -102,6 +103,7 @@ impl Watcher {
                 self.done.push(Record::Tick(c));
             }
             Heard::Match(id) => self.done.push(Record::Match(id)),
+            Heard::Settings(all) => self.done.push(Record::Settings(all)),
             Heard::Stop => {}
         }
     }

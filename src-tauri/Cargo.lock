@@ -3116,6 +3116,7 @@ dependencies = [
  "overseer-live",
  "overseer-news",
  "ovr-format",
+ "ovr-mouse",
  "rand 0.8.5",
  "regex",
  "reqwest",
@@ -3176,6 +3177,13 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "postcard",
  "serde",
+]
+
+[[package]]
+name = "ovr-mouse"
+version = "0.1.0"
+dependencies = [
+ "xxhash-rust",
 ]
 
 [[package]]

@@ -505,8 +505,18 @@ impl App {
             world::look_ahead(pack, &self.replay, t, &self.camera3);
         }
     }
+    /// Where the user's mouse was in this game, if it was saved.
+    fn set_mouse(&mut self, saved: Option<ovr_mouse::Saved>) {
+        self.panel.mouse.set(saved);
+        self.panel.menu.mouse = self.panel.mouse.there();
+        self.panel.menu.show(&self.switches, &self.replay);
+        self.touch();
+    }
     fn paint(&mut self) {
         let t = self.clock.t();
+        if self.panel.mouse.draw(self.filled && self.switches.on(helpers::mouse::MOUSE), t) {
+            self.fixed = self.panel.rooms();
+        }
         self.go_along(t);
         let (view, glides) = self.camera3.shown(now());
         self.drawn = view;
@@ -857,6 +867,13 @@ impl Viewer {
             a.touch()
         });
     }
+    /// Where the user's mouse was in the game that is loaded: the file Overseer saved while they played (`ovr_mouse`), empty if there is none. After
+    /// `load` was called; another game forgets it. One that cannot be read only says so in its frame.
+    #[wasm_bindgen(js_name = setMouse)]
+    pub fn set_mouse(&self, file: &[u8]) {
+        let saved = ovr_mouse::Saved::read(file);
+        self.with(|a| a.set_mouse(saved));
+    }
     /// "all", "blue", "red"
     #[wasm_bindgen(js_name = setVision)]
     pub fn set_vision(&self, of: &str) {
@@ -1065,6 +1082,7 @@ impl Viewer {
             }
             (a.filled, a.waiting, a.told, a.jumped) = (false, false, 0., 0.);
             a.panel.clear();
+            a.set_mouse(None);
             a.panel.menu.close();
             a.panel.note("Loading");
             a.touch();

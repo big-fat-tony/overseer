@@ -36,7 +36,7 @@ const USUAL_GAME_DIRS: &[&str] = &[
 ];
 
 /// The folder holding `Game` for an install root: on macOS it's inside the app bundle.
-fn game_root(install: &Path) -> PathBuf {
+pub fn game_root(install: &Path) -> PathBuf {
     if install.extension().is_some_and(|e| e == "app") {
         install.join("Contents").join("LoL")
     } else {

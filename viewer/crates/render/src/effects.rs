@@ -105,11 +105,11 @@ impl Sparks {
     pub fn add_sheets(&mut self, s: Sheets) {
         self.pictures.extend(s.all.into_iter().map(|s| (s.id, s.picture)));
     }
-    /// Leaves out all other files, and the pictures that only those need.
-    pub fn keep(&mut self, keep: impl Fn(&str) -> bool) {
+    /// Leaves out all other files, and the pictures that only those need. `awaited`: a picture of a file that is still to be added.
+    pub fn keep(&mut self, keep: impl Fn(&str) -> bool, awaited: impl Fn(u64) -> bool) {
         self.files.retain(|n, _| keep(n));
         let needed: HashSet<u64> = self.files.values().flat_map(|f| &f.pictures).copied().collect();
-        self.pictures.retain(|id, _| needed.contains(id));
+        self.pictures.retain(|id, _| needed.contains(id) || awaited(*id));
     }
     pub fn file(&self, name: &str) -> Option<&Effects> {
         self.files.get(name)

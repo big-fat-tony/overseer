@@ -180,7 +180,7 @@
                            on:change={(e) => saveSetting("mouse", e.currentTarget.checked)} />
                     <span>Save where your mouse is while you play</span>
                 </label>
-                <span class="field-help">For your own replays, kept on this computer, only while the game is in front. Works with the Recorder off too.</span>
+                <span class="field-help">For your own replays, kept on this computer, only while the game is in front. Works with the Recorder off too. At the start of a recording it also saves a few settings of the game: size and side of the minimap, size of the HUD, resolution, window mode and camera settings.</span>
                 {#if mouseTrouble}
                     <div class="notice warn" role="status">
                         <TriangleAlert size={16} aria-hidden="true" />

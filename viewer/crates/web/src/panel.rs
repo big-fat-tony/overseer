@@ -3,7 +3,7 @@
 use crate::book::Book;
 use crate::dom::*;
 use crate::pictures::Picture;
-use crate::helpers::Menu;
+use crate::helpers::{mouse, Menu};
 use crate::hud::{item_picture, Hud};
 use crate::icons;
 use crate::paint::{player_team, Sight};
@@ -162,6 +162,7 @@ pub struct Panel {
     root: HtmlElement,
     pub stage: HtmlElement,
     pub menu: Menu,
+    pub mouse: mouse::Frame,
     pub side: HtmlElement,
     pub mini: HtmlElement,
     hud: Hud,
@@ -377,6 +378,7 @@ impl Panel {
         let _ = note.element().set_attribute("role", "status");
         let hud = Hud::new(&stage);
         let mini = add(&stage, "div", "ovr-mini");
+        let mouse = mouse::Frame::new(&stage);
         let about = add(&stage, "div", "ovr-about");
         let menu = Menu::new(&stage);
         let side = add(root, "div", "ovr-side");
@@ -460,7 +462,7 @@ impl Panel {
         let all = button(icons::MAP, "Whole map (M)", "all");
         button(icons::INFO, "Keys, and what this replay does not know (I)", "about");
         Panel {
-            root: root.clone(), stage, menu, side, mini, hud, track, marks, done, head, there, time, total, kills: [kb, kr], towers: [tb, tr], play, playing: None, speeds, speed, sights, all, camera, back,
+            root: root.clone(), stage, menu, mouse, side, mini, hud, track, marks, done, head, there, time, total, kills: [kb, kr], towers: [tb, tr], play, playing: None, speeds, speed, sights, all, camera, back,
             say, note, about, feed, deals: None, deals_told, camps, numbers, rows: vec![],
             now: Words::new(document().create_element("p").expect("p").unchecked_into()),
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
@@ -497,7 +499,7 @@ impl Panel {
     }
     /// Where something fixed lies over the picture, in pixels of the picture: small map, what was told, the followed champion, open menus.
     pub fn rooms(&self) -> Vec<Room> {
-        const FIXED: &str = ".ovr-top, .ovr-camps, .ovr-told, .ovr-say, .ovr-note, .ovr-hud, .ovr-hud-channel.on, .ovr-hud-boons .on, .ovr-hud-deals > div, .ovr-back.on, .ovr-mini, .ovr-menu, .ovr-about";
+        const FIXED: &str = ".ovr-top, .ovr-camps, .ovr-told, .ovr-say, .ovr-note, .ovr-hud, .ovr-hud-channel.on, .ovr-hud-boons .on, .ovr-hud-deals > div, .ovr-back.on, .ovr-mini, .ovr-mouse, .ovr-menu, .ovr-about";
         let Ok(list) = self.stage.query_selector_all(FIXED) else { return vec![] };
         let o = self.stage.get_bounding_client_rect();
         let all = (0..list.length()).filter_map(|i| Some(list.item(i)?.dyn_into::<Element>().ok()?.get_bounding_client_rect()));

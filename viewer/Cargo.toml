@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/format", "crates/player", "crates/map", "crates/web", "crates/build", "crates/scene", "crates/render", "crates/motion", "crates/own", "crates/clean"]
-default-members = ["crates/format", "crates/player", "crates/map", "crates/scene", "crates/render", "crates/motion", "crates/own", "crates/clean"]
+members = ["crates/format", "crates/player", "crates/map", "crates/web", "crates/build", "crates/scene", "crates/render", "crates/motion", "crates/own", "crates/clean", "crates/mouse"]
+default-members = ["crates/format", "crates/player", "crates/map", "crates/scene", "crates/render", "crates/motion", "crates/own", "crates/clean", "crates/mouse"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,6 +15,7 @@ ovr-player = { path = "crates/player" }
 ovr-map = { path = "crates/map" }
 ovr-scene = { path = "crates/scene" }
 ovr-motion = { path = "crates/motion" }
+ovr-mouse = { path = "crates/mouse" }
 ovr-own = { path = "crates/own" }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }

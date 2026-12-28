@@ -5,7 +5,7 @@
     import { onMount, onDestroy } from "svelte"
     import { convertFileSrc } from "@tauri-apps/api/core"
     import { open } from "@tauri-apps/plugin-dialog"
-    import { viewerState, viewerBefore, viewerPrepare, viewerChoose, viewerLinkVideo, listMatchStats, listChampions, youtubeRecordings, myTier } from "$lib/commands.js"
+    import { viewerState, viewerBefore, viewerMouse, viewerPrepare, viewerChoose, viewerLinkVideo, listMatchStats, listChampions, youtubeRecordings, myTier } from "$lib/commands.js"
     import { askAgainIn, viewerOptions, wordsFor } from "$lib/review/prepare.js"
     import { lanes } from "$lib/review/library.js"
     import { recordingFor, videoTime } from "$lib/videos/match.js"
@@ -98,6 +98,8 @@
             if (start > 0) viewer.seek(start)
             // (what to work on comes from the games before; an older viewer doesn't know it)
             viewerBefore(gameId).then((b) => !gone && viewer?.setBefore?.(b), () => {})
+            // (without the mouse the replay is as it was)
+            viewerMouse(gameId).then((m) => !gone && viewer?.setMouse?.(m), () => {})
             await lists
             if (gone) return
             played = lanes(viewer.players())

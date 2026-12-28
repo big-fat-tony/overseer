@@ -1,7 +1,7 @@
-//! A recording read back: where was the mouse at this game time?
+//! A recording read back: where was the mouse at this game time? One that is not whole is not read at all.
 
-use super::clock::{self, Stretch};
-use super::format::{self, Gap, Record, Sample, Tick, Why, Window};
+use crate::clock::{self, Stretch};
+use crate::format::{self, Gap, Record, Sample, Tick, Why, Window};
 
 /// Where the mouse was, in physical pixels from the upper left corner of the game's picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,8 +27,12 @@ pub struct Track {
 
 impl Track {
     pub fn read(file: &[u8]) -> Result<Track, &'static str> {
+        let (records, whole) = format::read(file)?;
+        if whole < file.len() {
+            return Err("damaged, or cut off");
+        }
         let mut runs: Vec<Run> = Vec::new();
-        for r in format::read(file)?.0 {
+        for r in records {
             if let Record::Run(_) = r {
                 runs.push(Run::default());
             }
@@ -36,7 +40,7 @@ impl Track {
                 continue;
             };
             match r {
-                Record::Run(_) | Record::Match(_) => {}
+                Record::Run(_) | Record::Match(_) | Record::Settings(_) => {}
                 Record::Window(t, w) => run.windows.push((t, w)),
                 Record::Tick(c) => run.ticks.push(c),
                 Record::Moves(m) if m.is_empty() => {}
@@ -50,13 +54,15 @@ impl Track {
         Ok(Track { runs })
     }
 
+    /// Width over height of the game's picture; the first one, where it changed.
+    pub fn shape(&self) -> Option<f64> {
+        let w = self.runs.iter().find_map(|r| r.windows.first())?.1;
+        (w.w > 0 && w.h > 0).then(|| f64::from(w.w) / f64::from(w.h))
+    }
+
     /// `Err`: nothing was saved then, and why; without a reason before the first and after the last.
     pub fn at(&self, game_ms: u32) -> Result<Spot, Option<Why>> {
-        let mut known = self
-            .runs
-            .iter()
-            .filter_map(|r| Some((r, clock::local(&r.clock, game_ms)?)))
-            .map(|(r, t)| r.at(t));
+        let mut known = self.runs.iter().filter_map(|r| Some((r, clock::local(&r.clock, game_ms)?))).map(|(r, t)| r.at(t));
         let Some(first) = known.next() else {
             return Err(self.between(game_ms));
         };
@@ -95,10 +101,6 @@ impl Run {
         }
         let k = (t - a.t) as f32 / (b.t - a.t).max(1) as f32;
         let window = self.windows.iter().rev().find(|w| w.0 <= t).ok_or(None)?.1;
-        Ok(Spot {
-            x: a.x as f32 + (b.x - a.x) as f32 * k,
-            y: a.y as f32 + (b.y - a.y) as f32 * k,
-            window,
-        })
+        Ok(Spot { x: a.x as f32 + (b.x - a.x) as f32 * k, y: a.y as f32 + (b.y - a.y) as f32 * k, window })
     }
 }

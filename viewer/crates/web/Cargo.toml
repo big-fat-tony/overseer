@@ -19,6 +19,7 @@ ovr-motion = { workspace = true }
 ovr-render = { path = "../render" }
 ovr-scene = { workspace = true }
 ovr-own = { workspace = true }
+ovr-mouse = { workspace = true }
 wasm-bindgen = "0.2.131"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"

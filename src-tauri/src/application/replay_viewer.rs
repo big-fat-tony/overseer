@@ -25,6 +25,7 @@ use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Manager, State, UriSchemeContext, UriSchemeResponder, Wry};
 use tauri_plugin_store::Store;
 
+use crate::application::features::cursor;
 use crate::application::features::replays::decode::{opens, Decode, DecodeHost, Decoder};
 use crate::application::features::replays::decoder_update::{
     DecoderUpdate, DecoderUpdater, Tried, UpdateHost,
@@ -486,6 +487,23 @@ pub async fn viewer_before(app: AppHandle, game_id: u64) -> Result<Vec<Counts>, 
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Where the user's mouse was in this game, as it was saved while they played: the viewer reads it.
+/// Empty: it was not saved.
+#[tauri::command]
+pub async fn viewer_mouse(app: AppHandle, game_id: u64) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        cursor::files::of(&cursor::service::folder(&data), game_id)
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| {
+                log::warn!("3D replay: the saved mouse can't be opened: {e}");
+                e.to_string()
+            })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

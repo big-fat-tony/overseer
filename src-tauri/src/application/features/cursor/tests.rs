@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 
 use super::files;
 use super::format::{self, Gap, Record, Sample, Tick, Why, Window};
-use super::track::{Spot, Track};
 use super::watch::{self, place, Heard, Look, World};
+use ovr_mouse::{Spot, Track};
 
 const FULL: Window = Window {
     x: 0,
@@ -122,6 +122,7 @@ fn every_record_comes_back() {
             to: 2,
             why: Why::Stalled,
         }),
+        Record::Settings(format::SETTINGS.map(|s| (s, i32::MAX - s as i32)).to_vec()),
     ];
     let file = [format::head(), format::block(&all)].concat();
     assert_eq!(format::read(&file).unwrap(), (all.to_vec(), file.len()));
@@ -326,10 +327,73 @@ fn one_file_per_match_also_after_a_crash_and_a_reconnect() {
         .unwrap()
         .map(|f| f.unwrap().file_name())
         .collect();
-    let track = files::read(&dir, 42).unwrap();
+    let track = Track::read(&files::of(&dir, 42).unwrap()).unwrap();
+    assert!(
+        files::of(&dir, 43).unwrap().is_empty(),
+        "not saved: no trouble"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(names, ["42.mouse"]);
     near(&track, 10_000, 1000.);
     assert_eq!(track.at(50_000), Err(Some(Why::Reconnect)));
     near(&track, 80_000, 2000.);
+}
+
+/// The contract with the 3D replay, whose tests read this very file, in the form of the first
+/// version that saved the mouse (without the game's settings): a minute with a pause, another
+/// window in front, and a mouse that left the picture. `OVERSEER_WRITE=1` writes it anew.
+#[test]
+fn the_recorder_writes_what_the_replay_reads() {
+    let look = |t: u32| match t {
+        30_000..33_000 => Look::Not(Why::OtherWindow),
+        45_000..46_000 => Look::Not(Why::Outside),
+        // round a rhombus once in four seconds
+        _ => {
+            let side = |t: u32| ((t % 4000) as i32 - 2000).abs() - 1000;
+            Look::Here(1280 + side(t) * 9 / 10, 720 + side(t + 1000) / 2, FULL)
+        }
+    };
+    // the game begins 5 s in, and stands still at 15 s for ten seconds
+    let game = |t: u32| {
+        let t = t.saturating_sub(5000);
+        Some(if t < 15_000 {
+            t
+        } else {
+            t.max(25_000) - 10_000
+        })
+    };
+    let file = play(1, 60_000, look, game);
+    let at = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../viewer/crates/mouse/contract/minute.mouse"
+    );
+    if std::env::var_os("OVERSEER_WRITE").is_some() {
+        std::fs::write(at, &file).unwrap();
+    }
+    assert!(std::fs::read(at).unwrap() == file, "{at} is another file");
+}
+
+#[test]
+fn the_games_settings_are_saved_and_change_nothing_else() {
+    let settings = vec![(format::Setting::MinimapScale, 15_000)];
+    let mut world = Play {
+        now: 0,
+        end: 20_000,
+        look: right,
+        game: Some,
+        told: VecDeque::from([Heard::Match(42), Heard::Settings(settings.clone())]),
+    };
+    let mut file = Vec::new();
+    watch::run(&mut world, 1, &mut file).unwrap();
+    let all = format::read(&file).unwrap().0;
+    assert!(all.contains(&Record::Settings(settings)));
+    let without: Vec<_> = all
+        .into_iter()
+        .filter(|r| !matches!(r, Record::Settings(_)))
+        .collect();
+    assert_eq!(
+        without,
+        format::read(&play(1, 20_000, right, Some)).unwrap().0
+    );
+    near(&Track::read(&file).unwrap(), 10_000, 1000.);
 }

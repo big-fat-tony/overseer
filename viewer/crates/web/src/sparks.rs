@@ -112,7 +112,7 @@ impl Sparks {
         if self.asked.len() > KEPT && all.iter().any(|f| !self.asked.contains(f)) {
             self.asked.retain(|f| all.contains(f));
             self.parts.retain(|p| all.contains(&p.0));
-            renderer.keep_effects(|f| all.iter().any(|a| a == f));
+            renderer.keep_effects(|f| all.iter().any(|a| a == f), |id| self.parts.iter().any(|p| p.1.pictures.contains(&id)));
             let left: HashSet<u64> =
                 all.iter().filter_map(|f| renderer.effects(f)).chain(self.parts.iter().map(|p| &p.1)).flat_map(|e| &e.sheets).copied().collect();
             self.sheets.retain(|n, _| left.contains(n));

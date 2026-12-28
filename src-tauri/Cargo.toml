@@ -81,6 +81,8 @@ overseer-news = { path = "../changes/tool" }
 zstd = "0.13"
 # 3D viewer: the head of a decoded game (patch, champions)
 ovr-format = { path = "../viewer/crates/format" }
+# where the mouse was while playing: the recorder writes it, the 3D viewer reads it
+ovr-mouse = { path = "../viewer/crates/mouse" }
 xxhash-rust = { version = "0.8", features = ["xxh3", "xxh64"] }
 regex = "1"
 

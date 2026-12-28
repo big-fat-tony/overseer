@@ -1,0 +1,5 @@
+kind = "better"
+text = "If you save your mouse: from this version on, Overseer also saves a few of the game's settings when a recording starts, also if you turned the switch on before. They are minimap size and side, HUD size, resolution, window mode and camera settings. If you don't want that, turn the switch off."
+where = "Recorder, Settings, \"Save where your mouse is while you play\""
+test = "Nothing to see yet. Play a game with the switch on: did you notice anything in the game?"
+known = "Until now it was only where your mouse is. Nothing else in League's settings is saved, and the 3D replay does not use these yet: one day they may help to tell where on the map your mouse was."

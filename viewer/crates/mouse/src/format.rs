@@ -1,12 +1,13 @@
 //! The file: `MAGIC`, a version byte, then blocks. A block is its length (u32), the low half of the
 //! XXH3 of its content (u32), and its content: records one after another, each a tag byte and
-//! numbers of seven bits a byte. A block is written at once, every few seconds, and says everything
+//! numbers of seven bits a byte (from tag 6 on with its length in between). A block is written at
+//! once, every few seconds, and says everything
 //! it needs itself. One that was cut off by a crash is not read, nor is anything after it.
 //!
 //! Local times are milliseconds since the run began (a clock that never jumps). A run is one
 //! stretch of recording; a match that Overseer or the game left and came back to has several.
 
-const MAGIC: &[u8; 8] = b"OVRMOUSE";
+pub const MAGIC: &[u8; 8] = b"OVRMOUSE";
 pub const VERSION: u8 = 1;
 /// No block is ever this long: a length above it is damage.
 const LONGEST: usize = 1 << 20;
@@ -29,18 +30,9 @@ pub enum Why {
     /// The computer had no time for it, or slept.
     Stalled,
     /// Between two runs: the game or Overseer was closed. Never written, the reader finds out.
-    #[cfg_attr(not(test), allow(dead_code))]
     Reconnect,
 }
-const WHYS: [Why; 7] = [
-    Why::OtherWindow,
-    Why::Outside,
-    Why::NoWindow,
-    Why::Pause,
-    Why::ClockLost,
-    Why::NotTold,
-    Why::Stalled,
-];
+const WHYS: [Why; 7] = [Why::OtherWindow, Why::Outside, Why::NoWindow, Why::Pause, Why::ClockLost, Why::NotTold, Why::Stalled];
 
 /// The inside of the game's window, in physical pixels of the screen (what Windows says to a
 /// program that is "per monitor aware v2", whatever the scaling).
@@ -92,7 +84,38 @@ pub enum Record {
     /// Between two of them the mouse moved evenly, or not at all.
     Moves(Vec<Sample>),
     Gap(Gap),
+    /// The game's own settings that say where the minimap and the HUD stand and how the camera is set, as they were when the run began: what was found of them, in
+    /// ten-thousandths ("0.3300" is 3300).
+    Settings(Vec<(Setting, i32)>),
 }
+
+/// The number of each is its place here; never another one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    MinimapScale,
+    /// 1: the minimap is on the left.
+    MinimapFlipped,
+    HudScale,
+    Width,
+    Height,
+    WindowMode,
+    CameraLockMode,
+    CameraMode,
+    DynamicCameraLockMode,
+}
+pub const SETTINGS: [Setting; 9] = [
+    Setting::MinimapScale,
+    Setting::MinimapFlipped,
+    Setting::HudScale,
+    Setting::Width,
+    Setting::Height,
+    Setting::WindowMode,
+    Setting::CameraLockMode,
+    Setting::CameraMode,
+    Setting::DynamicCameraLockMode,
+];
+/// Records from this tag on have their length after it, so that an Overseer that does not know one goes on after it.
+const WITH_LENGTH: u64 = 6;
 
 fn number(out: &mut Vec<u8>, mut v: u64) {
     while v > 127 {
@@ -148,6 +171,16 @@ fn record(out: &mut Vec<u8>, r: &Record) {
                 number(out, v.into());
             }
         }
+        Record::Settings(all) => {
+            let mut inside = Vec::new();
+            for (what, v) in all {
+                number(&mut inside, *what as u64);
+                signed(&mut inside, (*v).into());
+            }
+            out.push(6);
+            number(out, inside.len() as u64);
+            out.extend(inside);
+        }
     }
 }
 
@@ -159,8 +192,14 @@ pub fn head() -> Vec<u8> {
 }
 
 pub fn block(records: &[Record]) -> Vec<u8> {
+    let mut content = Vec::new();
+    records.iter().for_each(|r| record(&mut content, r));
+    framed(&content)
+}
+
+fn framed(content: &[u8]) -> Vec<u8> {
     let mut v = vec![0; 8];
-    records.iter().for_each(|r| record(&mut v, r));
+    v.extend(content);
     let (len, sum) = ((v.len() - 8) as u32, checksum(&v[8..]));
     v[..4].copy_from_slice(&len.to_le_bytes());
     v[4..8].copy_from_slice(&sum.to_le_bytes());
@@ -196,25 +235,20 @@ impl Bytes<'_> {
         let v = (v >> 1) as i64 ^ -((v & 1) as i64);
         v.checked_add(was.into())?.try_into().ok()
     }
-    fn record(&mut self) -> Option<Record> {
-        Some(match self.number()? {
+    /// `Some(None)`: of a kind that only a newer Overseer knows.
+    fn record(&mut self) -> Option<Option<Record>> {
+        let tag = self.number()?;
+        if tag >= WITH_LENGTH {
+            let len = self.number()?.try_into().ok()?;
+            let (inside, rest) = self.0.split_at_checked(len)?;
+            self.0 = rest;
+            return Some(if tag == 6 { Some(Record::Settings(Bytes(inside).settings()?)) } else { None });
+        }
+        Some(Some(match tag {
             0 => Record::Run(self.number()?),
             1 => Record::Match(self.number()?),
-            2 => Record::Window(
-                self.small()?,
-                Window {
-                    x: self.signed(0)?,
-                    y: self.signed(0)?,
-                    w: self.small()?,
-                    h: self.small()?,
-                    dpi: self.small()?,
-                },
-            ),
-            3 => Record::Tick(Tick {
-                t: self.small()?,
-                game_ms: self.small()?,
-                took: self.small()?,
-            }),
+            2 => Record::Window(self.small()?, Window { x: self.signed(0)?, y: self.signed(0)?, w: self.small()?, h: self.small()?, dpi: self.small()? }),
+            3 => Record::Tick(Tick { t: self.small()?, game_ms: self.small()?, took: self.small()? }),
             4 => {
                 let (n, mut was) = (self.number()?, Sample { t: 0, x: 0, y: 0 });
                 let mut all = Vec::new();
@@ -226,13 +260,18 @@ impl Bytes<'_> {
                 }
                 Record::Moves(all)
             }
-            5 => Record::Gap(Gap {
-                from: self.small()?,
-                to: self.small()?,
-                why: *WHYS.get(self.small()? as usize)?,
-            }),
+            5 => Record::Gap(Gap { from: self.small()?, to: self.small()?, why: *WHYS.get(self.small()? as usize)? }),
             _ => return None,
-        })
+        }))
+    }
+    fn settings(&mut self) -> Option<Vec<(Setting, i32)>> {
+        let mut all = Vec::new();
+        while !self.0.is_empty() {
+            let (what, v) = (self.number()?, self.signed(0)?);
+            // (one that is not known here is left out)
+            all.extend(usize::try_from(what).ok().and_then(|i| SETTINGS.get(i)).map(|s| (*s, v)));
+        }
+        Some(all)
     }
 }
 
@@ -250,7 +289,7 @@ pub fn read(file: &[u8]) -> Result<(Vec<Record>, usize), &'static str> {
         let (mut bytes, mut records) = (Bytes(content), Vec::new());
         while !bytes.0.is_empty() {
             match bytes.record() {
-                Some(r) => records.push(r),
+                Some(r) => records.extend(r),
                 None => return Ok((all, at)),
             }
         }
@@ -267,4 +306,26 @@ fn whole(file: &[u8], at: usize) -> Option<(&[u8], usize)> {
     let end = at + 8 + len;
     let content = file.get(at + 8..end).filter(|_| len <= LONGEST)?;
     (checksum(content) == four(at + 4)?).then_some((content, end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bytes are the contract: this is how every newer kind has to be written.
+    #[test]
+    fn a_kind_from_a_newer_overseer_is_left_out_and_nothing_else() {
+        // match 42; kind 99 of three bytes; the minimap's scale 1.5 and a setting nobody knows yet; match 43
+        let content = [1, 42, 99, 3, 200, 200, 200, 6, 6, 0, 176, 234, 1, 90, 2, 1, 43];
+        let file = [head(), framed(&content)].concat();
+        let known = vec![Record::Match(42), Record::Settings(vec![(Setting::MinimapScale, 15_000)]), Record::Match(43)];
+        assert_eq!(read(&file), Ok((known, file.len())));
+        // one that says it is longer than its block is damage
+        let file = [head(), framed(&[1, 42, 99, 3, 0])].concat();
+        assert_eq!(read(&file), Ok((vec![], head().len())));
+    }
+    #[test]
+    fn every_setting_keeps_its_number() {
+        assert!(SETTINGS.iter().enumerate().all(|(i, s)| *s as usize == i));
+    }
 }

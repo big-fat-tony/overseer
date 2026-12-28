@@ -1,0 +1,9 @@
+[package]
+name = "ovr-mouse"
+description = "Where the player's own mouse was in a game: the file Overseer saves while they play, and what to show of it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+xxhash-rust = { version = "0.8", features = ["xxh3"] }

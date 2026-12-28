@@ -9,7 +9,7 @@ use ovr_player::format::*;
 use ovr_player::{Replay, Swing};
 use ovr_scene::effects::{Effect, Effects, On, Played};
 use ovr_scene::stage::{Shape, Stage};
-use ovr_scene::{name_hash, Kind};
+use ovr_scene::{name_hash, Area, Course, Kind};
 
 type At = [f64; 2];
 /// The file of what belongs to no champion.
@@ -26,6 +26,8 @@ const SWING: f64 = 120.;
 pub const FOE: &str = "/foe";
 /// Casts are looked for this far back, twice: what the replay can be asked for at once.
 const BACK: Ms = 3000;
+/// So many times as far for what is sent across the whole map.
+const SCOUTS: Ms = 5;
 /// Damage to a minion or a monster this close to the moment a spell hits, in milliseconds, comes from the spell; the shots of it reach further.
 const CLOSE: f64 = 90.;
 /// So far off, on the map, the head of a streak may be that belongs to an effect.
@@ -140,6 +142,10 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             });
         }
         out.extend(cast.iter().filter(|c| c.by == h && there(h.into())).filter_map(|c| at_target(r, t, o, c, &files)));
+        if o.view.is_none_or(|v| v == side(h)) {
+            let old = (0..SCOUTS).filter_map(|n| Some(t - f64::from(n * BACK)).filter(|t| *t >= 0.));
+            out.extend(old.flat_map(|x| r.casts(x, BACK)).filter(|c| c.by == h).filter_map(|c| scout(r, t, o, c, &files)));
+        }
         let Some(b) = r.champion_body(h, t).filter(|_| there(h.into())) else { continue };
         for a in b.c.attacks.iter().filter(|a| a.fired.is_some_and(|f| f <= ms)) {
             let (Some(f), Some(hit), Some(u)) = (a.fired, a.hit, a.target) else { continue };
@@ -193,6 +199,25 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
         swings("turret", file.into(), b.id, r.building_swings(i), &|_| b.at.map(f64::from), TOP);
     }
     out
+}
+/// What flies to where it was sent and hits nobody, as Ashe's hawk: its record says how fast, but no width and no range, and the replay has no shot of
+/// it. Only for its own team: to the other one its way would tell more than they saw.
+fn scout(r: &Replay, t: f64, o: &Options, c: &Cast, files: &[String; 2]) -> Option<Shot> {
+    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view, lit: o.lit };
+    let harmless = |a: &Area| a.flies && a.kind == Kind::Line && a.half.is_empty() && a.radius.is_empty() && a.range.is_empty();
+    let s = f.spell(&c.spell).filter(|s| c.slot < SLOT_OTHER && !broken(c, t) && harmless(&s.area))?;
+    let (to, go) = (c.aim?.map(f64::from), f.goes(&s.area, c));
+    if t < go || !f.launched(c, &s.root).is_empty() {
+        return None;
+    }
+    let from = r.place_of(c.by.into(), go)?;
+    let end = go + s.area.takes(far(from, to) as f32)? as f64 * 1000.;
+    if t >= end + f64::from(AFTER) {
+        return None;
+    }
+    let at = ahead(from, to, s.area.flown(((t.min(end) - go) / 1000.) as f32)? as f64);
+    let (from, at) = (on(o, from, CHEST), on(o, at, CHEST));
+    Some(Shot { by: c.by.into(), spell: c.spell.to_lowercase(), files: files.clone(), start: go, end, from, at, hits: None })
 }
 /// The shot of a spell cast at somebody, for those whose shot the replay does not have, as Miss Fortune's Q or Annie's: from who cast it to where the
 /// target is known to be, as fast as its record says, just as `spells` lets the streak of such a spell fly.
@@ -367,6 +392,15 @@ fn sooner(x: &Effect, c: &Cast, s: Option<&ovr_scene::Spell>) -> f64 {
     let waits = x.emitters.iter().map(|e| e.start).filter(|s| *s >= 0.1).reduce(f32::min).unwrap_or(0.) as f64 * 1000.;
     s.filter(|s| blow(&s.area)).map_or(0., |_| (waits - c.windup as f64).max(0.))
 }
+/// After how many seconds a look begins again to go on without a gap: when the first of its parts has given off all it has. None: it goes on by itself.
+fn round(x: &Effect) -> Option<f32> {
+    x.emitters.iter().map(|e| e.start + e.lasts).reduce(f32::min).filter(|s| x.lasts <= 60. && *s >= 0.1)
+}
+/// The rounds of a look that are there, (which, how old), if the first is `age` old and another begins each `again` seconds.
+fn rounds(age: f32, lasts: f32, again: Option<f32>) -> Vec<(u32, f32)> {
+    let last = again.map_or(0, |s| (age / s).max(0.) as u32);
+    (0..=last).map(|i| (i, age - i as f32 * again.unwrap_or(0.))).filter(|x| (0. ..lasts).contains(&x.1)).collect()
+}
 /// What is seen on who casts.
 fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: f32, s: &mut Stage) {
     let Some(a) = s.actors.iter().find(|a| a.id == h as Who) else { return };
@@ -391,39 +425,50 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
         // (what is cast in a direction keeps it, however he turns after it)
         let aimed = of.and_then(|x| x.spell(&c.spell)).is_some_and(|s| matches!(s.area.kind, Kind::Line | Kind::Cone));
         let way = stood.zip(c.aim.filter(|_| aimed)).map(|(p, a)| [a[0] as f64 - p[0], a[1] as f64 - p[1]]).filter(|w| w[0].hypot(w[1]) > 1.);
+        // (what turns with him looks where he does, as its area)
+        let f = Of { r, known: of, by: h, view: o.view, lit: o.lit };
+        let sprays = f.spell(&c.spell).map(|s| &s.area).filter(|a| a.course == Course::Faced && a.lasts.is_some());
+        let way = if sprays.is_some() { f.looks(t).map(|l| [l.sin(), l.cos()]) } else { way };
         let [sin, cos] = way.map_or([sin, cos], |w| w.map(|x| (x / w[0].hypot(w[1])) as f32));
+        // (it is over with that, or as he falls)
+        let fell = r.champion_body(h, t).and_then(|b| b.fell(t as Ms)).map(f64::from).filter(|d| *d >= c.t as f64);
+        let stops = sprays.map(|a| f.over(a, c, f.goes(a, c)).min(fell.unwrap_or(f64::MAX)));
         let next = presses::next(r, e, c, t).map(|n| ((t - n) / 1000.) as f32);
         for u in e.of(looks, On::Casts) {
             let x = &e.effects[u.effect as usize];
             let began = dash.unwrap_or(c.t as f64 + if u.goes { c.windup as f64 } else { -sooner(x, c, of.and_then(|x| x.spell(&c.spell))) });
-            let age = ((t - began) / 1000.) as f32 - u.start;
+            let first = ((t - began) / 1000.) as f32 - u.start;
             // one without an end of its own is over with the cast
             let done = c.until.unwrap_or(c.t + c.total.max(c.windup) as Ms).max(c.t + (stays(c) * 1000.) as Ms) as f64;
             let over = (x.lasts > 60. || c.stopped).then_some(((t - done) / 1000.) as f32).filter(|o| *o >= 0.);
             // (the next press ends what is left of the one before)
             let over = next.filter(|n| over.is_none_or(|o| *n > o)).or(over);
-            if age < 0. || age >= x.lasts || over.is_some_and(|o| o >= x.fades || o > age) {
-                continue;
-            }
+            let again = stops.zip(round(x));
+            let over = again.map_or(over, |(s, _)| Some(((t - s) / 1000.) as f32).filter(|o| *o >= 0.));
             let at = |p: At| [p[0] as f32 + cos * u.at[0] + sin * u.at[2], floor + u.at[1], p[1] as f32 - sin * u.at[0] + cos * u.at[2]];
             let now = at(a.at.map(f64::from));
             // (who jumps away leaves it where it was; what is held goes with him)
             let left = stood.filter(|_| x.lasts <= 60. && jumps(r, h, set_out, t)).filter(|p| far(*p, a.at.map(f64::from)) >= 600.).map(at);
             let from = left.or(stood.filter(|p| far(*p, a.at.map(f64::from)) < 600.).map(at)).unwrap_or(now);
-            new.push(Played {
-                file: file.into(),
-                effect: u.effect,
-                seed: seed(h.into(), c.t.into(), what ^ u.effect),
-                age,
-                over,
-                from,
-                at: left.unwrap_or(now),
-                ahead: [sin, cos],
-                flies: false,
-                tied: left.unwrap_or(now),
-                strength,
-                scale: 1.,
-            });
+            for (i, age) in rounds(first, x.lasts, again.map(|a| a.1)) {
+                if over.is_some_and(|o| o >= x.fades || o > age) {
+                    continue;
+                }
+                new.push(Played {
+                    file: file.into(),
+                    effect: u.effect,
+                    seed: seed(h.into(), c.t.into(), what ^ u.effect ^ (i << 16)),
+                    age,
+                    over,
+                    from,
+                    at: left.unwrap_or(now),
+                    ahead: [sin, cos],
+                    flies: false,
+                    tied: left.unwrap_or(now),
+                    strength,
+                    scale: 1.,
+                });
+            }
         }
     }
     let name = r.meta().map_or(String::new(), |m| m.players[h as usize].champion.to_lowercase());

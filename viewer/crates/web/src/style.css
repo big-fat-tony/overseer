@@ -59,6 +59,8 @@
 .ovr-hud-face { position: relative; width: 74px; height: 74px; border-radius: 50%; border: 2px solid var(--o-gold); background: var(--o-3) center / 112% no-repeat; }
 .ovr-hud-face b { position: absolute; right: -4px; bottom: -4px; width: 24px; height: 24px; border-radius: 50%; background: var(--o-bg); border: 1px solid var(--o-gold); display: grid; place-items: center; font-size: 12px; }
 .ovr-hud-face i { position: absolute; inset: 0; display: grid; place-items: center; font: 700 30px/1 var(--o-display); text-shadow: 0 0 4px #000; }
+/* experience: how far to the next level */
+.ovr-hud-xp { display: none; position: absolute; left: 6px; bottom: -9px; width: 40px; height: 4px; background: rgba(255, 255, 255, .2); } .ovr-hud-xp.on { display: block; } .ovr-hud-xp u { display: block; height: 100%; background: #8b5cd6; }
 .ovr-hud-face.dead { filter: grayscale(1) brightness(.6); }
 .ovr-hud-mid { display: grid; gap: 5px; }
 .ovr-hud-keys { display: flex; gap: 5px; }
@@ -74,10 +76,10 @@
 .ovr-key.unlearned { filter: grayscale(1) brightness(.55); }
 .ovr-hud-channel { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); height: 17px; background: #11161c; border: 1px solid #000; visibility: hidden; } .ovr-hud-channel.on { visibility: visible; }
 .ovr-hud-channel i { position: absolute; left: 0; top: 0; bottom: 0; background: #3f8ca8; } .ovr-hud-channel b { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; line-height: 1; }
-.ovr-hud-boons { position: absolute; left: 0; bottom: calc(100% + 29px); display: flex; flex-wrap: wrap-reverse; gap: 6px; width: 100%; } .ovr-hud:has(.ovr-hud-deals > div) .ovr-hud-boons { width: calc(100% - 100px); }
+.ovr-hud-boons { position: absolute; left: 0; bottom: calc(100% + 29px); display: flex; gap: 6px; width: 100%; } .ovr-hud:has(.ovr-hud-deals > div) .ovr-hud-boons { width: calc(100% - 100px); }
 .ovr-hud-boons span { display: none; padding: 2px 7px; background: rgba(12, 16, 21, .85); border-left: 3px solid #d95050; font-size: 12px; font-weight: 700; pointer-events: auto; } .ovr-hud-boons .on { display: block; }
 /* effects that last: what, from whom, how many seconds are left; red: from the other team */
-.ovr-hud-boons .lasts { display: flex; align-items: center; gap: 5px; padding: 2px 7px 2px 3px; border-color: var(--o-good); white-space: nowrap; } .ovr-hud-boons .lasts.foe { border-color: var(--o-bad); } .ovr-hud-boons .lasts span { display: inline; padding: 0; background: none; border: 0; } .ovr-hud-boons .lasts small { font-size: 12px; font-weight: 400; } .ovr-hud-boons .lasts i { flex: none; width: 18px; height: 18px; background: var(--o-3) center / cover no-repeat; } .ovr-hud-boons .lasts b:not(:empty) { min-width: 14px; text-align: right; }
+.ovr-hud-boons .lasts { display: flex; align-items: center; gap: 5px; padding: 2px 7px 2px 3px; border-color: var(--o-good); white-space: nowrap; } .ovr-hud-boons .lasts.out { display: none; } .ovr-hud-boons .on { flex: none; } .ovr-hud-boons .more { order: 1; border-color: var(--o-muted); } .ovr-hud-boons .lasts.foe { border-color: var(--o-bad); } .ovr-hud-boons .lasts span { display: inline; padding: 0; background: none; border: 0; } .ovr-hud-boons .lasts small { font-size: 12px; font-weight: 400; } .ovr-hud-boons .lasts i { flex: none; width: 18px; height: 18px; background: var(--o-3) center / cover no-repeat; } .ovr-hud-boons .lasts b:not(:empty) { min-width: 14px; text-align: right; }
 .ovr-hud-boons .blue { border-color: #4f8fe8; } .ovr-hud-boons .baron { border-color: #a45ee5; } .ovr-hud-boons .elder { border-color: #e8e2d0; }
 /* what it just bought or sold, over its items */
 .ovr-hud-deals { position: absolute; right: 0; bottom: calc(100% + 6px); display: grid; gap: 4px; justify-items: end; }

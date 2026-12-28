@@ -303,6 +303,9 @@ fn champion(p: u8, r: &Replay, t: f64, team: Option<Team>, book: &Book) -> Optio
     if let Some(n) = &who.summoner {
         x.muted(n);
     }
+    if let Some([had, all]) = r.own(team, p, t as Ms).and_then(|b| b.level) {
+        x.row("Next level in", format!("{} experience", thousands(all - had)));
+    }
     let all = r.champions(t);
     let here = |c: &&ovr_player::ChampionNow| c.dead || r.seen_by(team, c, t as Ms);
     if !all.iter().any(|c| c.player == p && here(&c)) {

@@ -1,0 +1,5 @@
+kind = "new"
+text = "A thin purple line next to your level shows how far it is to the next one. Point at your picture to read how much experience is missing."
+where = "3D replay, on the bar at the bottom, when you follow yourself"
+test = "Watch the line in a lane. Does the level go up when it is full?"
+known = "Only for yourself. Older games show it once the app has made them anew."

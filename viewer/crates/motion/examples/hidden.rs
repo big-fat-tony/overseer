@@ -308,7 +308,8 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
         ("figures", s.actors.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join("\n")),
         (
             "shots with their looks",
-            ovr_motion::effects::shots(r, at, &o, &there).iter().map(|x| format!("{:?}", (x.by, &x.spell, x.start, x.end, x.from, x.at, x.hits))).collect::<Vec<_>>().join("\n"),
+            // (when it ends is drawn only once it is over: before that it is what comes later, and whom it meets may be in sight by then)
+            ovr_motion::effects::shots(r, at, &o, &there).iter().map(|x| format!("{:?}", (x.by, &x.spell, x.start, Some(x.end).filter(|e| *e <= at), x.from, x.at, x.hits))).collect::<Vec<_>>().join("\n"),
         ),
         ("spells and shots", s.shapes.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join("\n")),
         ("small map, bars", format!("{:?}", all.iter().filter(|c| r.seen_by(eyes, c, t)).map(|c| (c.at, c.hp, c.mana, c.dead, c.recall)).collect::<Vec<_>>())),

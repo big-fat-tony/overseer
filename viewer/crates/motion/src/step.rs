@@ -5,8 +5,8 @@
 //! Not in it: leaps, spells whose key is held, what comes with an attack, and ground that goes on hurting once it lies there.
 use crate::far;
 use crate::spells::{grounds, has_shape, line_of, rank, spun, At, Ground, Of, BACK, NEAR};
-use ovr_player::format::{Cast, Ms, Projectile, PLACE_MS, PLAYERS, SLOT_OTHER};
 use ovr_player::dodge::{self, Lit};
+use ovr_player::format::{holds, Cast, Ms, Projectile, PLACE_MS, PLAYERS, SLOT_OTHER};
 use ovr_player::Replay;
 use ovr_scene::{Area, Course, Kind, Stops, Timings};
 use std::cell::Cell;
@@ -27,8 +27,6 @@ const GRID: f64 = 20.;
 /// Units a second: whoever is faster does not walk, and whose speed is not known walks like this.
 const DASH: f64 = 900.;
 const USUAL: f64 = 330.;
-/// Nobody walks in these.
-const HELD: [&str; 12] = ["stun", "root", "charm", "knock up", "flee", "taunt", "suppress", "sleep", "polymorph", "knock back", "fear", "airborne"];
 
 /// Something of the enemy that is about to hit.
 #[derive(Clone, Debug)]
@@ -232,7 +230,7 @@ pub fn step<'a>(r: &'a Replay, timings: &'a Timings, me: u8, t: f64, open: &dyn 
 /// from one place to the other. Looks at the last known place, ten times a second, so that it stays the same until the next one.
 pub fn way<'a>(r: &'a Replay, timings: &'a Timings, me: u8, t: f64, open: &dyn Fn(At, At) -> bool, lit: &Lit) -> Option<Option<Step<'a>>> {
     let t = (t.max(0.) as Ms / PLACE_MS * PLACE_MS) as f64;
-    let my = r.champions(t).into_iter().find(|c| c.player == me && !c.dead && !c.control.iter().any(|x| HELD.contains(x)))?;
+    let my = r.champions(t).into_iter().find(|c| c.player == me && !c.dead && !c.control.iter().any(|x| holds(x)))?;
     let p = my.at;
     let coming = threats(r, timings, me, p, t, lit);
     if coming.is_empty() {
@@ -298,7 +296,7 @@ mod tests {
     /// Nobody sees any ground.
     const DARK: &Lit = &|_, _| false;
     use ovr_player::format::*;
-    use ovr_scene::{Spell, Timing};
+    use ovr_scene::{Kind, Spell, Timing};
 
     /// Player 0 walks `v` units a tenth of a second to the east until `stops` and is at 0 0 at one second. Player 5, far in the south, has shot a line at
     /// 800 ms or casts a circle on 0 0 that lands at 1900 ms.

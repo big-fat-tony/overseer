@@ -4,10 +4,11 @@ use crate::dom::*;
 use crate::pictures::Picture;
 use crate::paint::SLOTS;
 use ovr_player::format::*;
-use ovr_player::bar::OnBar;
+use ovr_player::bar::{fit, OnBar};
 use ovr_player::words::clock_left;
 use ovr_player::{Deal, Replay};
 use std::cell::RefCell;
+use wasm_bindgen::JsCast;
 use web_sys::HtmlElement;
 
 const BOONS: [(Boon, &str, &str, &str); 4] = [
@@ -33,6 +34,8 @@ pub struct Hud {
     face: Picture,
     face_e: HtmlElement,
     level: Words,
+    /// The way to the next level, a thin line beside it.
+    xp: (HtmlElement, HtmlElement),
     dead: Words,
     passive: Picture,
     channel: HtmlElement,
@@ -41,6 +44,10 @@ pub struct Hud {
     boons: Vec<Words>,
     /// (the effects that last there now, where)
     lasting: (RefCell<Vec<(OnBar, Words)>>, HtmlElement),
+    /// "+3": those there is no room for.
+    more: Words,
+    /// (room in the row, how wide each is): measured anew when either changes, not in every picture.
+    wide: RefCell<(f64, Vec<f64>)>,
     keys: Vec<Key>,
     hp: Bar,
     mana: Bar,
@@ -68,6 +75,14 @@ impl Bar {
         });
     }
 }
+/// "Conqueror x7"
+fn counted(x: &OnBar) -> String {
+    if x.count > 1 {
+        format!("{} x{}", x.words, x.count)
+    } else {
+        x.words.clone()
+    }
+}
 /// "Bought 2"
 fn deal_words(d: &Deal) -> String {
     let what = if d.sold { "Sold" } else { "Bought" };
@@ -85,6 +100,8 @@ impl Hud {
         let root = add(stage, "div", "ovr-hud");
         let face_e = add(&root, "div", "ovr-hud-face");
         let (level, dead) = (Words::new(add(&face_e, "b", "")), Words::new(add(&face_e, "i", "")));
+        let line = add(&face_e, "div", "ovr-hud-xp");
+        let xp = (line.clone(), add(&line, "u", ""));
         let mid = add(&root, "div", "ovr-hud-mid");
         let channel = add(&mid, "div", "ovr-hud-channel");
         let channel_done = add(&channel, "i", "");
@@ -98,6 +115,7 @@ impl Hud {
                 Words::new(e)
             })
             .collect();
+        let more = Words::new(add(&on, "span", "more"));
         let lasting = (RefCell::default(), on);
         let row = add(&mid, "div", "ovr-hud-keys");
         let passive = Picture::new(add(&row, "div", "ovr-key small"));
@@ -115,7 +133,7 @@ impl Hud {
         let kda = Words::new(add(&stats, "b", ""));
         let (cs, gold) = (Words::new(add(&stats, "div", "")), Words::new(add(&stats, "div", "")));
         let deals = (vec![], add(&root, "div", "ovr-hud-deals"));
-        Hud { deals, boons, lasting, passive, channel, channel_done, channel_words, face: Picture::new(face_e.clone()), root, face_e, level, dead, keys, hp, mana, items, kda, cs, gold }
+        Hud { deals, boons, lasting, more, wide: RefCell::default(), passive, channel, channel_done, channel_words, face: Picture::new(face_e.clone()), root, face_e, level, xp, dead, keys, hp, mana, items, kda, cs, gold }
     }
     /// What the followed one just bought or sold, the newest below.
     pub fn tell_deals(&mut self, r: &Replay, now: &[Deal], icons: &str) {
@@ -136,23 +154,30 @@ impl Hud {
     /// "Ignite from Zed 4": built anew only when one comes or goes.
     fn tell_lasting(&self, p: u8, now: Vec<OnBar>, m: &Meta, icons: &str) {
         let mut was = self.lasting.0.borrow_mut();
-        let same = |a: &OnBar, b: &OnBar| (a.words, a.by, a.foe) == (b.words, b.by, b.foe);
+        let same = |a: &OnBar, b: &OnBar| (&a.words, a.by, a.bad, a.count) == (&b.words, b.by, b.bad, b.count);
         if was.len() != now.len() || !was.iter().zip(&now).all(|(a, b)| same(&a.0, b)) {
+            self.wide.borrow_mut().1.clear();
             was.drain(..).for_each(|x| x.1.element().parent_element().into_iter().for_each(|e| e.remove()));
             for x in now {
-                let e = add(&self.lasting.1, "span", if x.foe { "on lasts foe" } else { "on lasts" });
+                let e = add(&self.lasting.1, "span", if x.bad { "on lasts foe" } else { "on lasts" });
                 if let Some(file) = x.picture.filter(|_| !m.icons.is_empty()) {
                     Picture::new(add(&e, "i", "")).set(&format!("{icons}/{}/img/spell/{file}", m.icons));
                 }
                 let who = x.by.and_then(|p| m.players.get(usize::from(p))).map(|p| p.name.as_str());
-                text(&e, "span", "", x.words);
+                text(&e, "span", "", &counted(&x));
                 let own = x.by == Some(p);
                 if let Some(who) = who.filter(|_| !own) {
                     named(&e, "small", "", &format!("from {who}"), m);
                 }
-                let what = if x.picture.is_some() { x.words } else { "A shield" };
-                let whose = if own { "their own".into() } else { format!("from {}", who.unwrap_or("somebody who was not in sight")) };
-                tip(&e, &format!("say {what}, {whose}"));
+                let what = counted(&x);
+                let whose = match who {
+                    _ if own => ", their own".into(),
+                    Some(who) => format!(", from {who}"),
+                    // (Baron and towers are nobody who hides, and what helps comes from the own team)
+                    None if x.unit || !x.bad => String::new(),
+                    None => ", from somebody who was not in sight".into(),
+                };
+                tip(&e, &format!("say {what}{whose}"));
                 let left = Words::new(add(&e, "b", ""));
                 was.push((x, left));
             }
@@ -160,6 +185,36 @@ impl Hud {
             was.iter_mut().zip(now).for_each(|(a, b)| a.0 = b);
         }
         was.iter().for_each(|(x, w)| w.set(&x.left.map_or(String::new(), |ms| clock_left(ms.into()))));
+        self.one_row(p, &was, m);
+    }
+    /// What does not fit in the row goes into the tip of "+3".
+    fn one_row(&self, p: u8, all: &[(OnBar, Words)], m: &Meta) {
+        const GAP: f64 = 6.;
+        const MORE: f64 = 34.;
+        let chips: Vec<HtmlElement> = all.iter().filter_map(|x| x.1.element().parent_element()).map(|e| e.unchecked_into()).collect();
+        let mut n = 0;
+        if !all.is_empty() {
+            let wide = |e: &HtmlElement| f64::from(e.offset_width());
+            let boons: f64 = self.boons.iter().map(|b| wide(b.element())).filter(|w| *w > 0.).map(|w| w + GAP).sum();
+            let room = wide(&self.lasting.1) + GAP - boons;
+            let mut was = self.wide.borrow_mut();
+            if was.0 != room || was.1.len() != all.len() {
+                // (all of them have to be there to be measured; nothing is drawn in between)
+                chips.iter().for_each(|e| class(e, "out", false));
+                *was = (room, chips.iter().map(|e| wide(e) + GAP).collect());
+            }
+            n = fit(&was.1, room, MORE + GAP);
+        }
+        chips[..n].iter().for_each(|e| class(e, "out", false));
+        chips[n..].iter().for_each(|e| class(e, "out", true));
+        let more = self.more.element();
+        class(more, "on", n < all.len());
+        self.more.set(&format!("+{}", all.len() - n));
+        let one = |x: &OnBar| {
+            let who = x.by.filter(|w| *w != p).and_then(|p| m.players.get(usize::from(p))).map_or(String::new(), |p| format!(" from {}", p.name));
+            format!("{}{who}{}", counted(x), x.left.map_or(String::new(), |ms| format!(", {}{} left", clock_left(ms.into()), if ms <= 59_000 { " s" } else { "" })))
+        };
+        tip(more, &format!("say {}", all[n..].iter().map(|x| one(&x.0)).collect::<Vec<_>>().join("; ")));
     }
     /// `player` None: nobody is followed, nothing is shown.
     /// `team`: with whose eyes.
@@ -182,6 +237,11 @@ impl Hud {
             tip(e, &format!("{what} {p}"));
         }
         self.level.set(&s.level.map_or("?".into(), |l| l.to_string()));
+        let way = r.own(team, p, t).and_then(|b| b.level);
+        class(&self.xp.0, "on", way.is_some());
+        if let Some([had, all]) = way {
+            style(&self.xp.1, "width", &format!("{:.1}%", 100. * f64::from(had) / f64::from(all.max(1))));
+        }
         let dead = c.is_some_and(|c| c.dead);
         class(&self.face_e, "dead", dead);
         self.dead.set(&c.filter(|c| c.dead).map_or(String::new(), |c| c.back.map_or("-".into(), |b| b.saturating_sub(t).div_ceil(1000).to_string())));

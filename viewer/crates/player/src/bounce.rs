@@ -26,8 +26,6 @@ const CRIT: f64 = 1.5;
 const KILL: f64 = 2.;
 /// What a champion's armour leaves of the damage, in lane.
 const ARMOUR: f64 = 0.7;
-/// She can't cast.
-const HELD: [&str; 11] = ["stun", "root", "charm", "knock up", "flee", "taunt", "suppress", "sleep", "polymorph", "knock back", "fear"];
 
 /// How sure an offer must be.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -208,7 +206,7 @@ impl Replay {
         let turret = |b: &crate::BuildingNow| {
             b.standing && shoots(b.building.kind) && b.building.team != team_of(by) && far(b.building.at.map(f64::from), she.at) < TURRET
         };
-        if self.rank(by, 0, ms) == Some(0) || she.control.iter().any(|c| HELD.contains(c)) || self.buildings(ms).any(|b| turret(&b)) {
+        if self.rank(by, 0, ms) == Some(0) || she.control.iter().any(|c| holds(c)) || self.buildings(ms).any(|b| turret(&b)) {
             return None;
         }
         // (the least of the last three: one may have been a crit)

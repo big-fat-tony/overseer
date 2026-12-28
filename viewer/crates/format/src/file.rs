@@ -5,6 +5,7 @@ use crate::bounce::Bounces;
 use crate::breakdown::{Breakdown, Inputs};
 use crate::fight::*;
 use crate::lasting::Lasting;
+use crate::own::Own;
 use crate::purse::Purses;
 use crate::ranks::Ranks;
 use crate::spoken::Spoken;
@@ -41,6 +42,7 @@ const ASSUMED: u8 = 19;
 const LASTING: u8 = 20;
 const BREAKDOWN: u8 = 21;
 const INPUTS: u8 = 22;
+const OWN: u8 = 23;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Section {
@@ -63,6 +65,7 @@ pub enum Section {
     Purses(Purses),
     Assumed(Assumed),
     Lasting(Lasting),
+    Own(Own),
     Breakdown(Breakdown),
     Inputs(Inputs),
 }
@@ -202,6 +205,7 @@ pub fn with(mut file: Vec<u8>, s: &Section) -> Vec<u8> {
         Section::Purses(x) => section(f, PURSES, x),
         Section::Assumed(x) => section(f, ASSUMED, x),
         Section::Lasting(x) => section(f, LASTING, x),
+        Section::Own(x) => section(f, OWN, x),
         Section::Breakdown(x) => section(f, BREAKDOWN, x),
         Section::Inputs(x) => section(f, INPUTS, x),
     }
@@ -313,6 +317,12 @@ pub fn with_lasting(mut file: Vec<u8>, l: &Lasting) -> Vec<u8> {
     file
 }
 
+/// `file` with the followed player's own bar at its end.
+pub fn with_own(mut file: Vec<u8>, o: &Own) -> Vec<u8> {
+    section(&mut file, OWN, o);
+    file
+}
+
 /// `file` with what Azir's soldiers reach at its end.
 pub fn with_soldiers(mut file: Vec<u8>, s: &Soldiers) -> Vec<u8> {
     section(&mut file, SOLDIERS, s);
@@ -384,6 +394,7 @@ impl Reader {
                 PURSES => Some(Section::Purses(open(kind, d, plain)?)),
                 ASSUMED => Some(Section::Assumed(open(kind, d, plain)?)),
                 LASTING => Some(Section::Lasting(open(kind, d, plain)?)),
+                OWN => Some(Section::Own(open(kind, d, plain)?)),
                 BREAKDOWN => Some(Section::Breakdown(open(kind, d, plain)?)),
                 INPUTS => Some(Section::Inputs(open(kind, d, plain)?)),
                 SOLDIERS => Some(Section::Soldiers(open(kind, d, plain)?)),
@@ -564,6 +575,7 @@ mod tests {
             Section::Purses(Purses::default()),
             Section::Assumed(Assumed::default()),
             Section::Lasting(Lasting::default()),
+            Section::Own(Own::default()),
             Section::Breakdown(Breakdown::default()),
             Section::Inputs(Inputs::default()),
             Section::Aims(Aims::default()),
@@ -618,6 +630,30 @@ mod tests {
         assert_eq!(postcard::to_allocvec(&a).unwrap(), ASSUMED_BYTES);
         assert_eq!(postcard::to_allocvec(&l).unwrap(), LASTING_BYTES);
     }
+    /// Section 23 as it was first written: a later program has to read the files of today. Change nothing here, add a section instead.
+    #[test]
+    fn the_own_bar_has_a_section_of_its_own_and_a_game_without_it_opens() {
+        let said = vec![crate::Said { t: 5, until: Some(90), count: 1 }, crate::Said { t: 60, until: None, count: 2 }];
+        let on = vec![crate::OnBar { t: 5, t1: 200, kind: 0, by: Some(7), said, blocks: Some(true) }];
+        let o = Own { player: 3, kinds: vec![crate::Kind { name: "Slow".into(), good: false }], on, xp: Steps::new([(0, 0), (90, 61)]), levels: vec![0, 280] };
+        let (m, t, _, s) = game();
+        let old = write(&m, &t, None, None, &s);
+        let read = |f: &[u8]| {
+            let (mut r, mut got) = (Reader::default(), vec![]);
+            r.push(f);
+            all(&mut r, &mut got);
+            got
+        };
+        // (a game whose labels have no changes)
+        let bare = Own { on: vec![crate::OnBar { said: vec![], blocks: None, ..o.on[0].clone() }], ..o.clone() };
+        assert_eq!(read(&with_own(old.clone(), &bare)).pop(), Some(Section::Own(bare.clone())));
+        assert_eq!(postcard::to_allocvec(&bare.on[0]).unwrap(), [5, 200, 1, 0, 1, 7, 0, 0]);
+        let mut got = read(&with_own(old.clone(), &o));
+        assert_eq!(got.pop(), Some(Section::Own(o.clone())));
+        assert_eq!(got, read(&old), "the rest is as it was");
+        assert_eq!(postcard::to_allocvec(&o).unwrap(), OWN_BYTES);
+    }
+    const OWN_BYTES: [u8; 35] = [3, 1, 4, b'S', b'l', b'o', b'w', 0, 1, 5, 200, 1, 0, 1, 7, 2, 5, 1, 90, 1, 60, 0, 2, 1, 1, 2, 0, 90, 2, 0, 122, 2, 0, 176, 4];
     const ASSUMED_BYTES: [u8; 16] = [1, 3, 1, 5, 9, 2, 4, 2, 6, 0, 1, 172, 2, 7, 1, 0];
     const LASTING_BYTES: [u8; 16] = [1, 5, b'b', b'u', b'r', b'n', b's', 2, 0, 1, 5, 200, 1, 0, 1, 7];
     /// Sections 21 and 22 as they were first written: change nothing here either.

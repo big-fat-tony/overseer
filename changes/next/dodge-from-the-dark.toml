@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Dodge notes no longer count a skill shot as seen before your team could see it, when it starts away from its champion, as from Zed's shadow or Zoe's Q."
+where = "3D replay, dodge notes"
+test = "Find a dodge note for a shot that started in the fog. Does it say \"It came out of the fog\" and begin where the shot came into sight?"
+known = "Older games get it only if their replay is still on this PC."

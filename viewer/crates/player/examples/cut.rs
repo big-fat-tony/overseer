@@ -132,6 +132,12 @@ fn cut(s: &Section, t: Ms) -> Option<Section> {
             x.on.iter_mut().for_each(|v| spans(v, t, |e| (e.t, &mut e.t1)));
             Section::Lasting(x)
         }
+        Section::Own(mut x) => {
+            spans(&mut x.on, t, |e| (e.t, &mut e.t1));
+            x.on.iter_mut().for_each(|e| e.said.retain(|s| s.t <= t));
+            steps(&mut x.xp, t);
+            Section::Own(x)
+        }
         // (bytes for another program; fog_check of the coach holds them against those of a game cut off)
         Section::Inputs(x) => Section::Inputs(x),
         Section::Bounces(mut b) => {

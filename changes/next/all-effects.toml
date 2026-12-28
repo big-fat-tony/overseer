@@ -1,0 +1,5 @@
+kind = "new"
+text = "Above your own bar you now see everything that lasts on you: slows and stuns, runes, potions, item effects, dragons and more. What harms you comes first. What does not fit in the row is behind a number like \"+3\": point at it to read the rest."
+where = "3D replay, above the bar at the bottom, when you follow yourself"
+test = "Go through a fight and point at \"+3\". Is anything missing that you know from the game, or anything there that nobody needs?"
+known = "Only for yourself. Most effects show their seconds only in games that were read with this version or a newer one."

@@ -1,0 +1,5 @@
+kind = "new"
+text = "More abilities look like in the game: the Q of Nocturne, Yorick, Ryze and Vladimir, Rengar's Q at full ferocity, Zed's E, Fizz's W, Corki's E, the W of Yone, Sylas, Talon and Sion, Shyvana's Q, and the ultimates of Miss Fortune and Evelynn. Ashe's hawk now flies to where she sends it."
+where = "3D replay"
+test = "Open a game with one of these champions and jump to one of the abilities. Does it look like in the game, and can you still read the health bars?"
+known = "Of Yorick's Q, Rengar's Q and Fizz's W you see only the hit, not the swing. Rengar's usual Q and Zed's Q keep their plain shapes. Ashe's hawk shows only to her own team, and in the full view."

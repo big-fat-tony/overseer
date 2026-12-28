@@ -121,6 +121,8 @@ pub struct Replay {
     /// How many to count on, for the marksmen.
     pub(crate) assumed: Assumed,
     pub(crate) lasting: Lasting,
+    /// The followed player's bar and their experience.
+    pub(crate) own: Option<(Own, Rows)>,
     /// With whose eyes the page looks.
     pub(crate) eyes: Option<Team>,
     /// No words at all.
@@ -194,6 +196,10 @@ impl Replay {
             Section::Purses(x) => self.purses = x.of.iter().map(Steps::rows).collect(),
             Section::Assumed(x) => self.assumed = x,
             Section::Lasting(x) => self.lasting = x,
+            Section::Own(x) => {
+                let xp = x.xp.rows();
+                self.own = Some((x, xp));
+            }
             Section::Told(x) => self.told = Some(x),
             Section::Ranges(r) => self.ranges = Some(r.into()),
             Section::Aims(a) => self.aims = a,

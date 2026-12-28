@@ -38,6 +38,35 @@ impl Replay {
     }
 }
 
+/// One role: who of the two earned more. The rule and the words are those of the followed player's own lane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lane {
+    /// "Top"
+    pub role: &'static str,
+    pub blue: u8,
+    pub red: u8,
+    /// The followed player's own.
+    pub mine: bool,
+    /// The team that earned more, and "1,250". None: even.
+    pub ahead: Option<(Team, String)>,
+}
+const ROLES: [(&str, &str); 5] = [("top", "Top"), ("the jungle", "Jungle"), ("mid", "Mid"), ("bot", "Bot"), ("support", "Support")];
+
+impl Replay {
+    /// All five side by side. Empty where `matchup` knows no gold: with one team's eyes, or in a file that does not say who plays where.
+    pub fn lanes(&self, follow: Option<u8>, t: Ms) -> Vec<Lane> {
+        let Some(me) = self.helped(follow).filter(|_| self.eyes.is_none()) else { return vec![] };
+        let of = |team: Team, role: &str| self.ranks().of.iter().find(|r| team_of(r.player) == team && r.role == role).map(|r| r.player);
+        let one = |(role, words): (&str, &'static str)| {
+            let (blue, red) = (of(Team::Blue, role)?, of(Team::Red, role)?);
+            let gold = self.score(blue, t).gold? - self.score(red, t).gold?;
+            let team = if gold > 0 { Team::Blue } else { Team::Red };
+            Some(Lane { role: words, blue, red, mine: [blue, red].contains(&me), ahead: (gold.abs() >= EVEN).then(|| (team, thousands(gold))) })
+        };
+        ROLES.into_iter().filter_map(one).collect()
+    }
+}
+
 /// One part of the line: what it says, and whether that is a lead.
 pub type Part = (String, Option<bool>);
 
@@ -120,6 +149,19 @@ mod tests {
         let r = game();
         assert_eq!(said(&r.matchup(Some(3), 10_000).unwrap()), "Level and CS not known yet | +2,625 gold | 2v2 +2,825 gold");
         assert_eq!([4, 2].map(|p| r.matchup(Some(p), 10_000).unwrap().two), [Some(2825), None]);
+    }
+    #[test]
+    fn every_role_and_who_earned_more() {
+        let mut r = game();
+        let all = r.lanes(Some(8), 10_000);
+        assert_eq!(
+            all.iter().map(|l| (l.role, l.blue, l.red, l.mine)).collect::<Vec<_>>(),
+            [("Top", 0, 5, false), ("Jungle", 1, 6, false), ("Mid", 2, 7, false), ("Bot", 3, 8, true), ("Support", 4, 9, false)]
+        );
+        let (blue, red) = (|s: &str| Some((Team::Blue, s.into())), |s: &str| Some((Team::Red, s.into())));
+        assert_eq!(all.into_iter().map(|l| l.ahead).collect::<Vec<_>>(), [red("100"), None, None, blue("2,625"), blue("200")]);
+        r.eyes = Some(Team::Blue);
+        assert!(r.lanes(Some(3), 10_000).is_empty(), "nobody sees the enemies' gold in a game");
     }
     #[test]
     fn with_one_teams_eyes_no_gold_of_theirs_and_nothing_for_the_others() {

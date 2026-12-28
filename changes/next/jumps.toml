@@ -1,0 +1,5 @@
+kind = "new"
+text = "Go from one use of an ability to the next, or from death to death. Pick \"Every R\" or \"Every death\" in the list beside the arrows and press N or P, or click a time. It works for all ten players."
+where = "3D replay, on the right, in the list above the coach's notes"
+test = "Follow a player, pick one of their abilities and press N a few times. Do you land just before each use?"
+known = "Abilities that were stopped before they went off are left out. If you look with one team's eyes, you get only the enemy abilities that team saw."

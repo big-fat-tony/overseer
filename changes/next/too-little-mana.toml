@@ -1,0 +1,5 @@
+kind = "new"
+text = "An ability on the player's bar turns blue when they have too little mana for it."
+where = "3D replay, on the bar at the bottom of the player you follow"
+test = "Follow yourself late in a lane, when your mana is low. Is the right ability blue?"
+known = "Only for mana and energy, and only while the ability is ready. A second press of an ability is never blue, and neither are abilities in another shape, like Elise's spider."

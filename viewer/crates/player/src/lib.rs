@@ -2,6 +2,7 @@
 pub mod aim;
 pub mod against;
 mod assume;
+pub mod bar;
 mod body;
 pub mod bounce;
 pub mod calm;
@@ -15,6 +16,7 @@ pub mod farm;
 pub mod fight;
 mod followed;
 pub mod goal;
+pub mod jumps;
 pub mod kinds;
 mod known;
 mod lasting;

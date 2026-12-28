@@ -62,7 +62,7 @@ fn seen_at(r: &Replay, view: Option<Team>, t: f64, missile: Option<f32>) -> Stag
     let one = |name: &str, spells| Timing { name: name.into(), attacks: vec![shoots.clone()], spells, ..Default::default() };
     let characters = vec![one("a", vec![of_s("s", area)]), one("b", vec![]), one("sru_orderminionranged", vec![])];
     let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-    stage(r, t, &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] })
+    stage(r, t, &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false })
 }
 const NORTH: Point = [800, 3000];
 const WEST: Point = [-900, 0];
@@ -135,7 +135,7 @@ fn what_he_put_down_is_not_told_to_those_who_do_not_see_it() {
         let area = Area { kind: Kind::Around, radius: vec![300.], pet: Some(pet), ..Default::default() };
         let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }];
         let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
         // (that he casts something is seen by whoever sees him: a ring at his own feet)
         discs(&r, &o, 2300., 300.) > 0
     };
@@ -153,7 +153,7 @@ fn in_the_dark(kind: UnitKind, team: Team, at: Point, view: Option<Team>, seen: 
     r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[Segment { t0: 0, champions, units: vec![thing], ..Default::default() }])).unwrap();
     let characters = vec![Timing { name: "a".into(), ..Default::default() }];
     let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-    let s = stage(&r, 2600., &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] });
+    let s = stage(&r, 2600., &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false });
     (s.actors.iter().any(|a| a.id == 0x4000_0001), format!("{:?} {:?}", s.actors, s.shapes))
 }
 #[test]
@@ -178,7 +178,7 @@ fn a_second_press_out_of_sight_is_not_told() {
         r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &[segment])).unwrap();
         let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", lies.clone()), of_s("stoggle", again.clone())], ..Default::default() }];
         let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
         format!("{:?}", stage(&r, t, &o).shapes)
     };
     for t in [3400., 3600., 3990., 4050., 4600.] {
@@ -186,4 +186,44 @@ fn a_second_press_out_of_sight_is_not_told() {
     }
     // (who sees all sees it burst as it arrives)
     assert_ne!(look(true, None, 4600.), look(false, None, 4600.));
+}
+/// Champion 0 stands at 0 0 in red's sight and throws "s"; its star leaves at `t` from `from`, 2000 units east of him or beside him, and flies north. Red
+/// sees the ground north of 1500 only. What is drawn, the shot of its look, and whether champion 5, in its way, is told to step aside.
+fn star(t: Ms, from: Point, view: Option<Team>, now: f64) -> (String, usize, bool) {
+    let stands = |at| Champion { places: Places::new(&vec![at; N + 1]), seen: vec![(0, 30_000)], ..Default::default() };
+    let shot = Projectile { by: 0, slot: 0, t, from, to: [from[0], 4000], speed: 1000, end: None, spell: "smissile".into() };
+    let cast = Cast { windup: 250, total: 250, ..north("S", 0, 1750, 0) };
+    let mut champions = vec![stands([0, 0]); 6];
+    champions[5] = stands([from[0], 3500]);
+    let segment = Segment { t0: 0, champions, casts: vec![cast], projectiles: vec![shot], ..Default::default() };
+    let players = (0..6).map(|_| Player { champion: "a".into(), ..Default::default() }).collect();
+    let tables = Tables { players: vec![PlayerTable::default(); 6], ..Default::default() };
+    let mut r = Replay::default();
+    r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
+    let line = Area { kind: Kind::Line, half: vec![50.], range: vec![4000.], speed: Some(1000.), flies: true, ..Default::default() };
+    let mut missile = of_s("smissile", line.clone());
+    missile.root = "s".into();
+    let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", line), missile], ..Default::default() }];
+    let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
+    let lit = |_: f64, at: [f64; 2]| at[1] >= 1500.;
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &lit };
+    let looks = crate::effects::shots(&r, now, &o, &|_| true);
+    let shapes = stage(&r, now, &o).shapes;
+    let shapes: Vec<_> = shapes.iter().filter(|d| matches!(d.shape, Shape::Band { .. } | Shape::Bolt { .. })).collect();
+    let step = crate::step(&r, &timings, 5, now, &|_, _| true, &lit).is_some();
+    (format!("{shapes:?} {:?}", looks.iter().map(|x| (x.start, x.from, x.at)).collect::<Vec<_>>()), looks.len(), step)
+}
+#[test]
+fn a_shot_from_something_unseen_shows_from_where_it_comes_into_sight() {
+    let red = Some(Team::Red);
+    let nothing = ("[] []".to_string(), 0, false);
+    for now in [1900., 2100., 3400.] {
+        assert_eq!(star(2000, [2000, 0], red, now), nothing, "in the wind-up and in the dark, at {now}");
+        assert_ne!(star(2000, [2000, 0], None, now).0, nothing.0, "with everybody's eyes, at {now}");
+        assert_ne!(star(2000, [100, 0], red, now).0, nothing.0, "at himself, whom they see, at {now}");
+    }
+    let (drawn, looks, step) = star(2000, [2000, 0], red, 4500.);
+    assert!(looks == 1 && step && drawn.contains("1500.0") && !drawn.contains(" 0.0], to: [1950.0"), "{drawn}");
+    assert_eq!(star(1940, [2000, -60], red, 4500.), (drawn, looks, step), "from further back it is the same");
+    assert!(star(2000, [100, 0], red, 2500.).2, "one of his own is known at once");
 }

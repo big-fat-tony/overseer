@@ -158,4 +158,8 @@ impl Replay {
         let v = &v[..v.partition_point(|c| c.0 <= t)];
         v.iter().rev().filter(|c| c.1 == slot).find(|c| self.in_sight(h, c.0) || self.in_sight(h, (c.0 + NOTICED).min(t))).map(|c| c.2)
     }
+    /// Whether the other team saw what a champion cast at `t`.
+    pub(crate) fn noticed(&self, h: u8, t: Ms) -> bool {
+        self.in_sight(h, t) || self.in_sight(h, t + NOTICED)
+    }
 }

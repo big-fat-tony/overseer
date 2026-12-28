@@ -88,7 +88,7 @@ fn main() {
         }
         let find = |n: &str| looks.get(n).and_then(|f| f.as_ref());
         let at = |r: &Replay, t: Ms, view, looks: bool| -> Stage {
-            let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] };
+            let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
             let mut s = stage(r, t.into(), &o);
             if looks {
                 effects(r, t.into(), &o, &Looks { file: &find, me: Some(0), others: 0.5 }, &mut s);
@@ -133,6 +133,7 @@ fn main() {
                             view: *view,
                             follow: None,
                             bare: &[],
+                            lit: &|_, _| false,
                         };
                         let all = shots(&whole, t.into(), &o, &|_| true);
                         let sent = all.iter().find(|x| (x.at[0] - p.at[0]).hypot(x.at[2] - p.at[2]) < 1.);

@@ -286,7 +286,13 @@ impl App {
                     self.go_to(t)
                 }
             }
+            Ask::Use(i) => {
+                if let Some(t) = self.panel.landing(i) {
+                    self.go_to([t, self.panel.until(t).unwrap_or(t)])
+                }
+            }
             Ask::Jump(on) => {
+                self.panel.bring();
                 if let Some(t) = self.panel.neighbour(&self.replay, self.clock.t(), on) {
                     match self.panel.until(t) {
                         Some(end) => self.go_to([t, end]),
@@ -323,6 +329,10 @@ impl App {
             Ask::Helpers => {
                 self.panel.menu.show(&self.switches, &self.replay);
                 self.panel.menu.toggle();
+            }
+            Ask::Lanes => {
+                self.panel.lanes_open = !self.panel.lanes_open;
+                self.touch();
             }
             Ask::Parts => {
                 let open = !self.panel.parts.is_open() && (self.replay.has_parts(self.whose()) || self.replay.lacks_parts(self.whose()));
@@ -582,7 +592,7 @@ impl App {
         let small = self.mini.paint(&View { camera: &self.mini_camera, window, ..self.view() }).and_then(|_| {
             // (nothing on the small map asks for the size of a pixel or of a spell)
             let (none, cover) = (ovr_scene::Timings::default(), ovr_scene::sight::Cover::default());
-            let now = helpers::Now { replay: &self.replay, t, me: self.replay.helped(self.following()), kept: self.replay.kept_from(self.following()), on: &self.switches, px: 1., timings: &none, cover: &cover, step: None };
+            let now = helpers::Now { replay: &self.replay, t, me: self.replay.helped(self.following()), kept: self.replay.kept_from(self.following()), on: &self.switches, px: 1., timings: &none, cover: &cover, lit: &|_, _, _| false, step: None };
             helpers::map(&now, self.mini.ctx(), &self.mini_camera)
         });
         for e in [big, small].into_iter().filter_map(Result::err) {

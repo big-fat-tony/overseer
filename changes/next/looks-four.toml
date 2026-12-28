@@ -1,0 +1,5 @@
+kind = "new"
+text = "More abilities look like in the game: the Q of Zoe, Veigar, Naafiri, Syndra and Seraphine, Irelia's Q, W and ultimate, Evelynn's Q and E, Locke's Q and E, Sylas' ultimate, and Cho'Gath's Q and ultimate. Seraphine's Q now lands when her note arrives. The slanted rectangle under Akali's smoke is gone."
+where = "3D replay"
+test = "Open a game with one of these champions and jump to one of the abilities. Does it look like in the game, and can you still see who stands in it?"
+known = "Irelia's Q has no fan of light behind her, and Evelynn's Q does not colour the whole picture."

@@ -105,6 +105,35 @@ impl Cover {
         }
         out
     }
+    /// Does this one see that place? What `seen` says of all of them at once.
+    pub fn sees(&self, w: &Watcher, at: [f32; 2]) -> bool {
+        let (d, long) = ([at[0] - w.at[0], at[1] - w.at[1]], (at[0] - w.at[0]).hypot(at[1] - w.at[1]));
+        let (Some(own), Some(there)) = (self.square(w.at), self.square(at)) else { return false };
+        if long > w.range || self.patch[there] != 0 && self.patch[there] != self.patch[own] {
+            return false;
+        }
+        if own == there || w.over_walls {
+            return true;
+        }
+        let steps = (long / (self.cell * 0.5)).ceil() as usize;
+        let (mut deep, mut out_of_it) = (0, !self.wall[own]);
+        for s in 1..=steps {
+            let Some(i) = self.square([0, 1].map(|k| w.at[k] + d[k] * s as f32 / steps as f32)) else { return false };
+            if self.wall[i] {
+                if out_of_it {
+                    deep += 1;
+                    if deep > FACE {
+                        return false;
+                    }
+                }
+            } else if deep > 0 {
+                return false;
+            } else {
+                out_of_it = true;
+            }
+        }
+        true
+    }
     /// Is this place seen?
     pub fn at(&self, seen: &[u8], at: [f32; 2]) -> bool {
         self.square(at).and_then(|i| seen.get(i)).is_some_and(|v| *v > 0)
@@ -126,8 +155,10 @@ mod tests {
         Cover::new(&Ground { low: [0.; 2], cell: 50., width: 20, height: 20, heights: vec![0.; 400], cells })
     }
     fn sees(at: [f32; 2], over_walls: bool, what: [f32; 2]) -> bool {
-        let c = cover();
-        c.at(&c.seen(&[Watcher { at, range: 600., over_walls }]), what)
+        let (c, w) = (cover(), Watcher { at, range: 600., over_walls });
+        let one = c.at(&c.seen(&[w]), what);
+        assert_eq!(c.sees(&w, what), one, "asked alone it is the same: {at:?} {what:?}");
+        one
     }
     #[test]
     fn walls_and_brush_hide() {

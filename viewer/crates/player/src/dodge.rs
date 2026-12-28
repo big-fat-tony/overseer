@@ -177,23 +177,59 @@ pub fn touches(p: &Projectile, s: Straight, me: At, t: f64) -> Option<f64> {
 pub fn sound(h: &Helpers, spell: &str) -> bool {
     h.sound.binary_search(&spell.to_lowercase()).is_ok()
 }
-/// Can a shot that is at `now` be seen by somebody at `me`, whose team saw the caster as it left, or whom it is near?
-pub fn in_sight(r: &Replay, p: &Projectile, now: At, me: At, t: f64) -> bool {
+/// Does the team whose eyes count see the ground at this place then?
+pub type Lit<'a> = dyn Fn(f64, At) -> bool + 'a;
+/// A shot that begins further than this from who shot it begins at something else: a shadow, a ball, the end of its way there.
+const AWAY: f64 = 250.;
+/// The one that always begins behind its champion and comes through them: their own wind-up shows it.
+const BEHIND: &str = "threshemissile1";
+/// Milliseconds from one look to the next along the way of a shot.
+const LOOK: usize = 25;
+/// Does a shot begin at who shot it? They may just have blinked, or be about to be there.
+fn own_start(r: &Replay, p: &Projectile) -> bool {
+    let from = p.from.map(f64::from);
+    let near = |i: i32| r.place_of(p.by.into(), (f64::from(p.t) + f64::from(i) * 100.).max(0.)).is_some_and(|a| apart(a, from) <= AWAY);
+    p.spell.eq_ignore_ascii_case(BEHIND) || (-3..=3).any(near)
+}
+/// When and where the other team first sees a shot whose champion it sees: as it leaves, if that is at the champion, else where it first flies over ground
+/// they see. None: not until `t`. `at`: where it is at a time.
+pub fn enters(r: &Replay, p: &Projectile, at: &dyn Fn(f64) -> At, t: f64, lit: &Lit) -> Option<(f64, At)> {
+    let start = (f64::from(p.t), p.from.map(f64::from));
+    if own_start(r, p) {
+        return Some(start);
+    }
+    if t <= start.0 {
+        return lit(t, start.1).then_some(start);
+    }
+    // (at the same times whenever it left)
+    let looks = (p.t as usize / LOOK + 1..).map(|x| (x * LOOK) as f64).take_while(|x| *x < t);
+    let looks = std::iter::once(start.0).chain(looks).chain([t]);
+    looks.map(|x| (x, at(x))).find(|x| lit(x.0, x.1))
+}
+/// The same while it is over ground they see at `t`: what is drawn of it.
+pub fn seen_from(r: &Replay, p: &Projectile, at: &dyn Fn(f64) -> At, t: f64, lit: &Lit) -> Option<(f64, At)> {
+    if t > f64::from(p.t) && !own_start(r, p) && !lit(t, at(t)) {
+        return None;
+    }
+    enters(r, p, at, t, lit)
+}
+/// Can a shot be seen by somebody at `me`, whose team saw the caster as it left, or whom it is near? `at`: where it is at a time.
+pub fn in_sight(r: &Replay, p: &Projectile, at: &dyn Fn(f64) -> At, me: At, t: f64, lit: &Lit) -> bool {
     let from = p.t.saturating_sub(300);
     let caster = r.part(t.max(0.) as Ms).and_then(|x| x.s.champions.get(p.by as usize)).is_some_and(|c| c.seen.iter().any(|s| s.0 as f64 <= t && s.1 > from));
     // (on its way to them it only comes nearer)
-    caster || (now[0] - me[0]).hypot(now[1] - me[1]) < SIGHT
+    if caster { enters(r, p, at, t, lit).is_some() } else { apart(at(t), me) < SIGHT }
 }
 /// Any other enemy shot that is about to touch `me`, and in how many milliseconds if they stay where they are. `list`: what was judged beforehand
-/// for `me`, left out here. `straight`: None for whatever is not one.
-pub fn loose<'a>(r: &'a Replay, list: Option<&Helpers>, me: u8, t: f64, straight: &dyn Fn(&Projectile) -> Option<Straight>) -> Option<(&'a Projectile, f64)> {
+/// for `me`, left out here. `straight`: None for whatever is not one. `lit`: with the eyes of the team of `me`.
+pub fn loose<'a>(r: &'a Replay, list: Option<&Helpers>, me: u8, t: f64, straight: &dyn Fn(&Projectile) -> Option<Straight>, lit: &Lit) -> Option<(&'a Projectile, f64)> {
     let my = r.champions(t).into_iter().find(|c| c.player == me && !c.dead)?;
     let listed = |p: &Projectile| list.is_some_and(|h| at(h, t).any(|d| whose(r, d) == Some((p.by, p.slot))));
     r.shots(t)
         .filter(|x| (x.shot.by < 5) != (me < 5) && !listed(x.shot))
         .filter_map(|x| {
             let s = straight(x.shot)?;
-            in_sight(r, x.shot, s.at(x.shot, t), my.at, t).then_some((x.shot, touches(x.shot, s, my.at, t)?))
+            in_sight(r, x.shot, &|t| s.at(x.shot, t), my.at, t, lit).then_some((x.shot, touches(x.shot, s, my.at, t)?))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
@@ -297,10 +333,10 @@ mod tests {
         let h = Helpers { sound: vec!["a".into(), "hook".into()], ..Default::default() };
         assert!(sound(&h, "Hook") && !sound(&h, "Smoke"));
         let half = |_: &Projectile| Some(Straight { half: 70., speed: 1000., gains: None });
-        let left = |r: &Replay, me: u8, t: f64| loose(r, r.helpers().filter(|h| h.me == Some(me)), me, t, &half).map(|x| x.1.round());
+        let left = |r: &Replay, me: u8, t: f64| loose(r, r.helpers().filter(|h| h.me == Some(me)), me, t, &half, &|_, _| false).map(|x| x.1.round());
         let r = game(vec![]);
         assert_eq!((left(&r, 2, 1100.), left(&r, 3, 1100.), left(&r, 7, 1100.)), (Some(465.), None, None));
-        assert!(loose(&r, None, 2, 1100., &|_| None).is_none());
+        assert!(loose(&r, None, 2, 1100., &|_| None, &|_, _| false).is_none());
         assert_eq!(left(&game(vec![dodge(800, 1565, [1000, 0])]), 2, 1100.), None, "the list shows it");
     }
 }

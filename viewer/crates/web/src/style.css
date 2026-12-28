@@ -69,11 +69,15 @@
 .ovr-key.cooling::before { content: ""; position: absolute; inset: 0; background: conic-gradient(transparent calc(var(--done, 0) * 1turn), rgba(6, 9, 13, .78) 0); }
 .ovr-key.cast { box-shadow: 0 0 0 2px var(--o-gold); }
 .ovr-key em { position: absolute; left: 50%; bottom: -5px; height: 4px; transform: translateX(-50%); background: repeating-linear-gradient(90deg, var(--o-gold) 0 5px, transparent 5px 7px); }
+/* too little mana for it, as blue as in the game */
+.ovr-key.dry { border-color: #6f92ff; } .ovr-key.dry::before { content: ""; position: absolute; inset: 0; background: rgba(50, 95, 240, .58); }
 .ovr-key.unlearned { filter: grayscale(1) brightness(.55); }
 .ovr-hud-channel { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); height: 17px; background: #11161c; border: 1px solid #000; visibility: hidden; } .ovr-hud-channel.on { visibility: visible; }
 .ovr-hud-channel i { position: absolute; left: 0; top: 0; bottom: 0; background: #3f8ca8; } .ovr-hud-channel b { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; line-height: 1; }
-.ovr-hud-boons { position: absolute; left: 0; bottom: calc(100% + 29px); display: flex; gap: 6px; }
+.ovr-hud-boons { position: absolute; left: 0; bottom: calc(100% + 29px); display: flex; flex-wrap: wrap-reverse; gap: 6px; width: 100%; } .ovr-hud:has(.ovr-hud-deals > div) .ovr-hud-boons { width: calc(100% - 100px); }
 .ovr-hud-boons span { display: none; padding: 2px 7px; background: rgba(12, 16, 21, .85); border-left: 3px solid #d95050; font-size: 12px; font-weight: 700; pointer-events: auto; } .ovr-hud-boons .on { display: block; }
+/* effects that last: what, from whom, how many seconds are left; red: from the other team */
+.ovr-hud-boons .lasts { display: flex; align-items: center; gap: 5px; padding: 2px 7px 2px 3px; border-color: var(--o-good); white-space: nowrap; } .ovr-hud-boons .lasts.foe { border-color: var(--o-bad); } .ovr-hud-boons .lasts span { display: inline; padding: 0; background: none; border: 0; } .ovr-hud-boons .lasts small { font-size: 12px; font-weight: 400; } .ovr-hud-boons .lasts i { flex: none; width: 18px; height: 18px; background: var(--o-3) center / cover no-repeat; } .ovr-hud-boons .lasts b:not(:empty) { min-width: 14px; text-align: right; }
 .ovr-hud-boons .blue { border-color: #4f8fe8; } .ovr-hud-boons .baron { border-color: #a45ee5; } .ovr-hud-boons .elder { border-color: #e8e2d0; }
 /* what it just bought or sold, over its items */
 .ovr-hud-deals { position: absolute; right: 0; bottom: calc(100% + 6px); display: grid; gap: 4px; justify-items: end; }
@@ -143,7 +147,11 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 /* scoreboard and coach */
 .ovr-side { grid-area: 1 / 2; min-height: 0; display: flex; flex-direction: column; background: var(--o-1); border-left: 1px solid var(--o-line); }
 .ovr-board { flex: none; padding: 4px 8px 8px; border-bottom: 1px solid var(--o-line); }
-.ovr-lane { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--o-line); font-size: 13px; } .ovr-lane:empty { display: none; }
+.ovr-lane { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--o-line); font-size: 13px; } .ovr-lane:has(> .ovr-own:empty) { display: none; }
+.ovr button.ovr-own { display: block; width: 100%; } .ovr button.ovr-own.still { cursor: default; } .ovr button.ovr-own:not(.still):hover { background: var(--o-2); } .ovr-own i { flex: none; align-self: center; height: 16px; color: var(--o-muted); } .ovr-own.open i { rotate: 180deg; } .ovr-own.still i { display: none; }
+.ovr-lane .ovr-lanes p { display: grid; grid-template-columns: 52px minmax(0, 1fr) 62px minmax(0, 1fr); gap: 6px; line-height: 20px; } .ovr-lanes p > * { overflow: hidden; text-overflow: ellipsis; } .ovr-lane .ovr-lanes small { margin: 0; } .ovr-lanes span:first-of-type { text-align: right; } .ovr-lanes b { text-align: center; color: var(--o-muted); font-variant-numeric: tabular-nums; } .ovr-lanes .mine { background: var(--o-3); }
+/* (an arrow to the side of the one ahead) */
+.ovr-lanes b.blue { color: var(--o-blue); } .ovr-lanes b.red { color: var(--o-red); } .ovr-lanes b.blue::before, .ovr-lanes b.red::after { content: ""; display: inline-block; border: 4px solid transparent; } .ovr-lanes b.blue::before { margin-right: 5px; border-left-width: 0; border-right-color: currentColor; } .ovr-lanes b.red::after { margin-left: 5px; border-right-width: 0; border-left-color: currentColor; }
 .ovr-lane p { display: flex; gap: 10px; align-items: baseline; white-space: nowrap; } .ovr-lane b { font-weight: 600; } .ovr-lane b.low { display: none; } .ovr-lane .ahead { color: var(--o-good); } .ovr-lane .behind { color: var(--o-bad); } .ovr-lane small { margin-left: auto; color: var(--o-muted); font-size: 12px; }
 .ovr-side-name { padding: 6px 4px 2px; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .ovr-of.blue { color: var(--o-blue); } .ovr-of.red { color: var(--o-red); }
@@ -185,6 +193,10 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 .ovr button.ovr-all { flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; padding: 4px 6px; font-size: 12px; color: var(--o-muted); } .ovr button.ovr-all:hover { background: var(--o-2); }
 .ovr-short { display: none; }
 .ovr-list { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--o-line); scrollbar-width: thin; scrollbar-color: var(--o-line-2) transparent; }
+.ovr-list.off, .ovr button.ovr-all.off { display: none; }
+/* (when the player did what was chosen: a page of times) */
+.ovr-times { display: grid; grid-template-columns: repeat(auto-fill, minmax(50px, 1fr)); align-content: start; gap: 2px; padding: 6px 8px; } .ovr-times.off { display: none; }
+.ovr .ovr-times button { padding: 3px 0; font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; } .ovr .ovr-times button:hover { background: var(--o-2); } .ovr .ovr-times button.on { background: var(--o-3); color: var(--o-text); font-weight: 600; }
 /* (in a low window the notes keep some lines, and the column scrolls to what has no room) */
 @media (min-width: 901px) { .ovr > .ovr-side { overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--o-line-2) transparent; } .ovr-side > * { flex-shrink: 0; } .ovr .ovr-coach { flex: 1 0 auto; } .ovr .ovr-list { min-height: 72px; contain: size; } }
 .ovr button.ovr-moment { display: grid; width: 100%; grid-template-columns: 40px 1fr; gap: 8px; padding: 6px 10px 6px 8px; border-left: 3px solid var(--o-line-2); border-radius: 0; border-bottom: 1px solid var(--o-line); }
@@ -249,7 +261,7 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 /* (the list of notes keeps room for more than one) */
 @media (max-height: 860px) and (min-width: 901px) { .ovr button.ovr-row { grid-template: 22px / 22px minmax(0, 1fr) 62px 34px 44px; padding: 0 6px 0 4px; } .ovr-face { width: 22px; height: 22px; } .ovr-side-name { padding: 3px 4px 1px; } }
 /* (the scoreboard has these numbers too; the list of notes needs the room more) */
-@media (max-height: 900px) { .ovr-lane { padding: 3px 12px; } .ovr-lane p + p, .ovr-lane small { display: none; } .ovr-lane b.low { display: inline; } .ovr-lane span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .ovr-lane b { flex: none; } }
+@media (max-height: 900px) { .ovr-lane { padding: 3px 12px; } .ovr-own p + p, .ovr-own small { display: none; } .ovr-lane b.low { display: inline; } .ovr-lane span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .ovr-lane b { flex: none; } }
 /* (low: the coach's lines run on after each other, so that none is cut off; the switch for all notes stands beside the arrows, and a note is no taller than its words) */
 @media (max-height: 900px) { .ovr-card { padding: 4px 12px; } .ovr-card h3 { display: none; } .ovr-card p { display: inline; margin-right: 8px; } .ovr .ovr-now { font-size: 14px; } .ovr-card .ovr-did:not(:empty) { display: block; margin-right: 0; }
   .ovr button.ovr-goal, .ovr button.ovr-start { margin-top: 5px; padding: 4px 12px; } .ovr-chips { padding-bottom: 5px; } .ovr-steps { flex-wrap: nowrap; padding-bottom: 5px; } .ovr-steps .ovr-btn { height: 26px; width: 28px; } .ovr .ovr-place { min-width: 0; margin: 0 4px; white-space: nowrap; } .ovr-long { display: none; } .ovr-short { display: inline; }
@@ -257,7 +269,7 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
   .ovr button.ovr-moment { padding: 3px 10px 4px 8px; contain-intrinsic-size: auto 54px; } .ovr-moment b, .ovr-moment em { line-height: 17px; } .ovr-moment small { line-height: 15px; } }
 /* (lower: the two teams side by side; the gold is in the tip, and against the one of the same lane in the line below) */
 @media (max-height: 760px) and (min-width: 901px) { .ovr-board { display: grid; grid-template: repeat(6, auto) / repeat(2, minmax(0, 1fr)); grid-auto-flow: column; column-gap: 8px; padding: 2px 8px 4px; } .ovr-side-name { padding: 1px 4px 0; }
-  .ovr-lane { padding: 1px 12px; font-size: 12px; } .ovr button.ovr-row { grid-template: 20px / 18px minmax(0, 1fr) max-content 22px; column-gap: 5px; padding: 0 4px 0 2px; font-size: 12px; } .ovr-face { width: 18px; height: 18px; } .ovr-face i { right: -9px; bottom: 0; line-height: 11px; padding: 0 2px; min-width: 14px; } .ovr-dead { font-size: 13px; } .ovr-name { padding-left: 7px; } .ovr-name small, .ovr-num.gold { display: none; } }
+  .ovr-lane { padding: 1px 12px; font-size: 12px; } .ovr button.ovr-row { grid-template: 20px / 18px minmax(0, 1fr) max-content 22px; column-gap: 5px; padding: 0 4px 0 2px; font-size: 12px; } .ovr-face { width: 18px; height: 18px; } .ovr-face i { right: -9px; bottom: 0; line-height: 11px; padding: 0 2px; min-width: 14px; } .ovr-row.dead .ovr-face i { display: none; } .ovr-dead { font-size: 13px; } .ovr-name { padding-left: 7px; } .ovr-name small, .ovr-num.gold { display: none; } }
 /* a picture that does not come: the champion's first letters, or an empty frame */
 .ovr .lost { position: relative; box-shadow: inset 0 0 0 1px #59636f; }
 .ovr .lost[data-short]::before { content: attr(data-short); position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; font-weight: 600; line-height: 1; font-style: normal; color: var(--o-text); }

@@ -65,7 +65,7 @@ pub struct Sum {
 /// `cuts`: so many moments are held against a game that ends there; `list`: every arrow of the file's own player.
 pub fn one(name: &str, bytes: &[u8], r: &Replay, (timings, floor): (&Timings, &ovr_map::Floor), cuts: usize, list: bool) -> Sum {
     let mut n = Sum { games: 1, ..Default::default() };
-    let at = |r: &Replay, me: u8, t: Ms| format!("{:?}", step(r, timings, me, t as f64, &|a, b| floor.open(a, b)));
+    let at = |r: &Replay, me: u8, t: Ms| format!("{:?}", step(r, timings, me, t as f64, &|a, b| floor.open(a, b), &|_, _| true));
     let own = r.helpers().and_then(|h| h.me);
     let mut moments = vec![];
     // the file moves the end of what follows somebody to where that one is hit: not of straight ones, or the way would tell it
@@ -88,7 +88,7 @@ pub fn one(name: &str, bytes: &[u8], r: &Replay, (timings, floor): (&Timings, &o
         for k in 1..(r.end() - 1500) / PLACE_MS {
             let t = (k * PLACE_MS) as f64;
             let began = std::time::Instant::now();
-            let now: Option<Step> = step(r, timings, me, t, &|a, b| floor.open(a, b));
+            let now: Option<Step> = step(r, timings, me, t, &|a, b| floor.open(a, b), &|_, _| true);
             let ms = began.elapsed().as_secs_f64() * 1000.;
             (n.asked, n.took, n.slowest) = (n.asked + 1, n.took + ms, n.slowest.max(ms));
             n.slow += usize::from(ms > 4.);

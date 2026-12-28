@@ -136,8 +136,15 @@ pub struct Now<'a> {
     /// How wide and fast spells are; empty without the game's files.
     pub timings: &'a ovr_scene::Timings,
     pub cover: &'a ovr_scene::sight::Cover,
+    /// Does this team see the ground at this place then?
+    pub lit: &'a dyn Fn(ovr_player::format::Team, f64, [f64; 2]) -> bool,
     /// Something is about to hit: from where to where out of its way; None: there is no way out.
     pub step: Option<([f64; 2], Option<[f64; 2]>)>,
+}
+/// What `Steps` asks the ground: can one walk straight from one place to the other, and does this team see this place then?
+pub struct Land<'a> {
+    pub open: &'a dyn Fn([f64; 2], [f64; 2]) -> bool,
+    pub lit: &'a dyn Fn(ovr_player::format::Team, f64, [f64; 2]) -> bool,
 }
 /// Worked out ten times a second, not for every picture.
 #[derive(Default)]
@@ -152,12 +159,12 @@ impl Steps {
         me: Option<u8>,
         on: &Switches,
         t: f64,
-        open: &dyn Fn([f64; 2], [f64; 2]) -> bool,
+        land: Land,
     ) -> Option<([f64; 2], Option<[f64; 2]>)> {
         let me = me.filter(|_| on.on(dodge::STEP))?;
         let key = (me, t.max(0.) as Ms / ovr_player::format::PLACE_MS, r.loaded(), timings.patch.clone());
         if self.0.as_ref().is_none_or(|x| x.0 != key) {
-            self.0 = Some((key, ovr_motion::way(r, timings, me, t, open).map(|s| s.map(|s| s.to))));
+            self.0 = Some((key, ovr_motion::way(r, timings, me, t, land.open, &|t, at| (land.lit)(ovr_player::more::team_of(me), t, at)).map(|s| s.map(|s| s.to))));
         }
         let to = self.0.as_ref()?.1?;
         Some((r.champions(t).iter().find(|c| c.player == me)?.at, to))

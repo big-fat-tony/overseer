@@ -105,13 +105,14 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             let (from, to) = (m.from.map(f64::from), m.to.map(f64::from));
             let whole = m.t as f64 + far(from, to) / m.speed as f64 * 1000.;
             let end = m.end.map_or(whole, f64::from);
-            if let Some(at) = missile_at(r, o, m, t.min(end)) {
+            let f = Of { r, known: of, by: h, view: o.view, lit: o.lit };
+            if let (Some(at), Some((start, from))) = (missile_at(r, o, m, t.min(end)), f.comes_from(m, t)) {
                 // (gone before it was there: something was in its way)
                 out.push(Shot {
                     by: h.into(),
                     spell,
                     files: files.clone(),
-                    start: m.t.into(),
+                    start,
                     end,
                     from: on(o, from, CHEST),
                     at: on(o, at, CHEST),
@@ -196,7 +197,7 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
 /// The shot of a spell cast at somebody, for those whose shot the replay does not have, as Miss Fortune's Q or Annie's: from who cast it to where the
 /// target is known to be, as fast as its record says, just as `spells` lets the streak of such a spell fly.
 fn at_target(r: &Replay, t: f64, o: &Options, c: &Cast, files: &[String; 2]) -> Option<Shot> {
-    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view };
+    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view, lit: o.lit };
     let s = f.spell(&c.spell).filter(|s| c.slot < SLOT_OTHER && !c.stopped && s.area.flies && matches!(s.area.kind, Kind::Target | Kind::Cone))?;
     let (who, go) = (c.target.filter(|w| *w != c.by as Who)?, f.goes(&s.area, c));
     if t < go || !seen(r, o, c.by.into(), go) || !f.launched(c, &s.root).is_empty() {
@@ -241,7 +242,8 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         _ => 0.8 * l.others,
     };
     let mut heads: Vec<[f32; 2]> = vec![];
-    for x in shots(r, t, o, &there) {
+    let all = shots(r, t, o, &there);
+    for x in &all {
         let what = name_hash(&x.spell);
         let Some((file, e)) = of(l.file, &x.files, what) else { continue };
         let way = [x.at[0] - x.from[0], x.at[2] - x.from[2]];
@@ -275,10 +277,6 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
             }
         }
     }
-    s.shapes.retain(|d| match d.shape {
-        Shape::Bolt { at, .. } => !heads.iter().any(|h| (h[0] - at[0]).hypot(h[1] - at[2]) < SAME),
-        _ => true,
-    });
     for h in 0..PLAYERS as u8 {
         if let Some(e) = (l.file)(SHARED) {
             casts(r, t, o, (h, SHARED, e), strong(h.into(), None), s);
@@ -289,18 +287,34 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         }
         let Some((file, e)) = files(r, h).and_then(|f| first(l, &f)) else { continue };
         casts(r, t, o, (h, &file, e), strong(h.into(), None), s);
-        bodies(r, t, o, (h, &file, e), l.me.map(side).or(o.view).unwrap_or(Team::Blue), strong(h.into(), None), s);
+        let marks = bodies(r, t, o, (h, &file, e), l.me.map(side).or(o.view).unwrap_or(Team::Blue), strong(h.into(), None), s);
+        s.shapes.retain(|d| !matches!(d.shape, Shape::Disc { at, radius, .. } if marks.contains(&(at, radius))));
         if o.view.is_none_or(|v| v == side(h)) || there(h.into()) {
             hits(r, t, o, (h, &file, e), &|to| strong(h.into(), Some(to)), &there, s);
             struck(r, t, o, (h, &file, e), &|to| strong(h.into(), Some(to)), &there, s);
-            grounds(r, t, o, (h, &file, e), strong(h.into(), None), s);
+            // (what is seen where it lands stands for what flies there)
+            let there = grounds(r, t, o, (h, &file, e), strong(h.into(), None), s);
+            heads.extend(all.iter().filter(|x| x.by == u32::from(h) && of_cast(r, o, h, x).is_some_and(|c| there.contains(&c))).map(|x| [x.at[0], x.at[2]]));
         }
     }
+    s.shapes.retain(|d| match d.shape {
+        Shape::Bolt { at, .. } => !heads.iter().any(|h| (h[0] - at[0]).hypot(h[1] - at[2]) < SAME),
+        _ => true,
+    });
+}
+/// When the cast went off that a shot belongs to.
+fn of_cast(r: &Replay, o: &Options, h: u8, x: &Shot) -> Option<Ms> {
+    let of = o.timings.of(&r.meta()?.players.get(h as usize)?.champion.to_lowercase())?;
+    let root = |n: &str| of.spell(n).map_or("", |s| s.root.as_str());
+    let own = root(&x.spell);
+    // (an upgraded one that says no root of its own is on the same key)
+    let same = |c: &&Cast| !own.is_empty() && (root(&c.spell) == own || c.spell.to_lowercase().starts_with(own));
+    recent(r, h, x.start).filter(same).map(|c| c.t).filter(|c| f64::from(*c) <= x.start).last()
 }
 /// What is seen around the things of a champion as long as they are there, as an axe that lies on the ground. `ally`: to which team it looks
-/// like one of theirs; to the other it can have another look, by the name with [`FOE`].
-fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ally: Team, strength: f32, s: &mut Stage) {
-    let mut new = vec![];
+/// like one of theirs; to the other it can have another look, by the name with [`FOE`]. Gives the plain marks it stands for: where, and how large.
+fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ally: Team, strength: f32, s: &mut Stage) -> Vec<([f32; 2], f32)> {
+    let (mut new, mut marks) = (vec![], vec![]);
     for a in s.actors.iter().filter(|a| a.id >= PLAYERS as Who) {
         let Some(u) = r.unit_body(a.id, t).map(|b| b.u).filter(|u| u.kind == UnitKind::Other && u.owner.map_or(u.team == side(h), |w| w == h)) else {
             continue;
@@ -317,6 +331,7 @@ fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), a
             if age >= look.lasts || over.is_some_and(|o| o >= look.fades) {
                 continue;
             }
+            marks.extend(crate::unit::mark(o, &a.model).map(|radius| (a.at, radius)));
             let at = [a.at[0], floor + x.at[1], a.at[1]];
             let seed = seed(a.id, u.born.into(), x.effect);
             new.push(Played {
@@ -336,6 +351,7 @@ fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), a
         }
     }
     s.effects.extend(new);
+    marks
 }
 /// Whether a champion leapt, or was somewhere else at once, between two times (of the same piece of the replay or the one before).
 fn jumps(r: &Replay, h: u8, from: f64, to: f64) -> bool {
@@ -455,7 +471,8 @@ fn recent(r: &Replay, h: u8, t: f64) -> impl Iterator<Item = &Cast> {
     old.into_iter().flatten().chain(r.casts(t, BACK)).filter(move |c| c.by == h && c.slot < SLOT_OTHER && c.t as f64 <= t && !broken(c, t))
 }
 /// What is seen where a spell lands.
-fn grounds(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: f32, s: &mut Stage) {
+fn grounds(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: f32, s: &mut Stage) -> Vec<Ms> {
+    let mut shown = vec![];
     for c in recent(r, h, t) {
         let what = name_hash(&c.spell);
         let uses = [On::Lands, On::Marks].map(|on| e.of(presses::what(r, e, c, on), on));
@@ -473,6 +490,7 @@ fn grounds(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
                 continue;
             }
             let at = on(o, x.at, u.at[1] as f64);
+            shown.push(c.t);
             s.effects.push(Played {
                 file: file.into(),
                 effect: u.effect,
@@ -489,6 +507,7 @@ fn grounds(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
             });
         }
     }
+    shown
 }
 /// What is seen on whom a summoner spell is cast on: at once, whatever its record says of a windup. It stays where they stood if they fall to it, or go
 /// out of sight.

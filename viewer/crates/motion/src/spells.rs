@@ -10,7 +10,7 @@ use crate::borne::HANGS;
 use crate::course::{bow, on_bow};
 use crate::fog::known_place;
 use crate::{far, Options};
-use ovr_player::dodge::Straight;
+use ovr_player::dodge::{seen_from, Straight};
 use ovr_player::format::{Cast, Ms, Projectile, Team, Who, AROUND_MS, FLOWN_MS, PLAYERS, SEGMENT_MS, SLOT_OTHER};
 use ovr_player::Replay;
 use ovr_scene::stage::{Drawn, Shape, Stage};
@@ -288,8 +288,22 @@ pub(crate) struct Of<'a> {
     pub by: u8,
     /// With whose eyes, as in [`Options`].
     pub view: Option<Team>,
+    pub lit: &'a dyn Fn(f64, At) -> bool,
 }
 impl<'a> Of<'a> {
+    /// When and where a missile of his comes into sight, while it is seen at `t` or was as it ended: at him, or where it begins if it begins elsewhere
+    /// and that is seen. None: nothing of it is to be drawn.
+    pub fn comes_from(&self, m: &Projectile, t: f64) -> Option<(f64, At)> {
+        if self.view.is_none_or(|v| v == side(self.by)) {
+            return Some((m.t.into(), m.from.map(f64::from)));
+        }
+        let a = self.spell(&m.spell).map(|s| &s.area);
+        let at = |t: f64| {
+            let (from, to, k) = way(a, m, t);
+            a.and_then(|a| a.bend.as_ref()).map_or_else(|| ahead(from, to, far(from, to) * k), |b| on_bow(from, to, b, k))
+        };
+        seen_from(self.r, m, &at, m.end.map_or(t, |e| t.min(e.into())), self.lit)
+    }
     pub fn spell(&self, name: &str) -> Option<&'a Spell> {
         self.known?.spell(name)
     }
@@ -412,14 +426,42 @@ impl<'a> Of<'a> {
                 v.push(x);
             }
         }
+        if v.is_empty() {
+            v.extend(self.later(c, root, go));
+        }
         if v.len() > MANY {
             vec![]
         } else {
             v
         }
     }
+    /// Does another part of the spell throw a missile a while after its cast went off? For a circle without a windup, of which nothing else says when
+    /// it lands.
+    fn throws_later(&self, c: &Cast, root: &str) -> bool {
+        let blank = |a: &Area| a.kind == Kind::Circle && a.speed.is_none() && a.flight.is_none() && a.delay.is_none();
+        let flies = || self.spells().iter().any(|p| p.root == root && p.area.flies);
+        c.windup == 0 && !root.is_empty() && self.spell(&c.spell).is_some_and(|s| blank(&s.area)) && flies()
+    }
+    /// That missile, if it goes to where the spell was aimed. Not of one that throws out of sight.
+    fn later(&self, c: &Cast, root: &str, go: Ms) -> Option<(&'a Projectile, f32)> {
+        if !self.throws_later(c, root) {
+            return None;
+        }
+        let (aim, ends) = (c.aim?.map(f64::from), (go + LATER) as f64);
+        let mine = |p: &'a Projectile| {
+            let s = self.spell(&p.spell).filter(|s| s.root == root && s.area.flies)?;
+            let mine = p.by == self.by && far(p.to.map(f64::from), aim) < 30.;
+            mine.then(|| (p, s.area.half.first().copied().unwrap_or(0.)))
+        };
+        let first = self.r.shots_since(go as f64, ends).filter_map(mine).min_by_key(|x| x.0.t)?;
+        // (after the next cast of the same it may be that one's)
+        let again = self.casts(ends).any(|n| n.t > c.t && n.t <= first.0.t && self.spell(&n.spell).is_some_and(|x| x.root == root));
+        (!again && self.sees(self.by.into(), first.0.t as f64)).then_some(first)
+    }
 }
 
+/// So long after its cast goes off, in milliseconds, a missile may leave that another part of the spell throws (Seraphine's Q: 252 to 280).
+const LATER: Ms = 400;
 /// So long after its cast goes off, in milliseconds, a leap belongs to it.
 const LEAPS: f64 = 300.;
 /// So long before its cast is told may a leap have begun that stops at whom it meets.
@@ -833,7 +875,8 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
     }
     if flies {
         for (x, half) in shots.iter().filter(|s| s.1 > 0.) {
-            let g = Ground::Lane { from: x.from.map(f64::from), to: x.to.map(f64::from), half: *half };
+            let Some((_, from)) = f.comes_from(x, t) else { continue };
+            let g = Ground::Lane { from, to: x.to.map(f64::from), half: *half };
             if t < go {
                 p.whole(&g, t, start, go, 0.);
             } else if t < until(go) {
@@ -954,7 +997,7 @@ pub(crate) fn burst_at(m: &Projectile) -> At {
 }
 /// When the drawn shot of a cast ends at somebody it hits, if it does.
 pub fn ended<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<f64> {
-    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view };
+    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view, lit: o.lit };
     let Shown::Flies(x) = shown(r, o, c)? else { return None };
     // (what is asked for has to be in one piece of the file)
     let mut t = x.go;
@@ -968,7 +1011,7 @@ pub fn ended<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<f64> {
 }
 /// Where a missile is drawn at `t`, to check it with hits.
 pub fn missile_at(r: &Replay, o: &Options, m: &Projectile, t: f64) -> Option<At> {
-    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(m.by as usize)?.champion.to_lowercase()), by: m.by, view: o.view };
+    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(m.by as usize)?.champion.to_lowercase()), by: m.by, view: o.view, lit: o.lit };
     let (from, to, k) = way(f.spell(&m.spell).map(|s| &s.area), m, t);
     Some(ahead(from, to, far(from, to) * k))
 }
@@ -1002,6 +1045,7 @@ fn missiles(f: &Of, t: f64, o: &Options, s: &mut Stage) {
         if spell.is_some_and(|s| !s.area.flies) || (half.is_none() && m.spell.to_lowercase().contains("attack")) {
             continue;
         }
+        let Some((_, seen)) = f.comes_from(m, t) else { continue };
         let of = spell.filter(|s| !s.root.is_empty()).and_then(|s| f.casts(t).filter(|c| f.spell(&c.spell).is_some_and(|x| x.root == s.root)).last());
         let slot = of.map(|c| c.slot).or(spell.and_then(|s| s.slot)).unwrap_or(m.slot);
         let mut p = Paint { s, colour: colour(side(f.by), slot), edge: EDGE, bare: o.bare.contains(&(f.by, slot)) };
@@ -1016,7 +1060,10 @@ fn missiles(f: &Of, t: f64, o: &Options, s: &mut Stage) {
             continue;
         }
         match half.filter(|h| *h > 2. && aimed && !thrown && !many) {
-            Some(half) => p.flying(o, from, to, half, k),
+            Some(half) => {
+                let (long, gone) = (far(from, to), far(from, seen));
+                p.flying(o, seen, to, half, ((long * k - gone) / (long - gone).max(1.)).clamp(0., 1.))
+            }
             None => p.bolt(o, from, to, k, if many || spell.is_none() { 12. } else { 20. }),
         }
     }
@@ -1100,7 +1147,7 @@ pub(crate) fn rank(f: &Of, c: &Cast, t: f64) -> usize {
 /// Units from what is drawn for `c` at `t` to `p`, 0 inside: its area, or the nearest of its missiles' lanes, and where they burst. None: no area is
 /// drawn for it. To check it with hits.
 pub fn outside(r: &Replay, o: &Options, c: &Cast, t: f64, p: At) -> Option<f64> {
-    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view };
+    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view, lit: o.lit };
     let s = f.spell(&c.spell)?;
     let same = |n: &str| !s.root.is_empty() && f.spell(n).is_some_and(|x| x.root == s.root);
     // what it is made of: its parts, and the area it left earlier and sets off now
@@ -1155,7 +1202,7 @@ pub enum Shown<'a> {
 }
 /// None: nothing with a moment of its own, or its missiles in the replay show it.
 pub fn shown<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<Shown<'a>> {
-    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view };
+    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view, lit: o.lit };
     let s = f.spell(&c.spell)?;
     let a = f.form(s, c);
     let (go, shots) = (f.goes(a, c), f.launched(c, &s.root));
@@ -1192,10 +1239,14 @@ pub struct Landing {
 }
 /// As far as it is known at `t`: one that is set off by using it again has no landing before that.
 pub fn landing(r: &Replay, o: &Options, c: &Cast, t: f64) -> Option<Landing> {
-    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view };
+    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view, lit: o.lit };
     let s = f.spell(&c.spell)?;
     let a = f.form(s, c);
     if broken(c, t) || f.waits(a) {
+        return None;
+    }
+    // (whether it is thrown at all is not known before it is)
+    if t < c.t as f64 + LATER as f64 && f.throws_later(c, &s.root) && f.launched(c, &s.root).iter().all(|x| x.0.t as f64 > t) {
         return None;
     }
     let rank = rank(&f, c, t);
@@ -1227,7 +1278,7 @@ pub fn landing(r: &Replay, o: &Options, c: &Cast, t: f64) -> Option<Landing> {
     let go = if a.charged { f.let_go(a, c, t).or(c.until.map(f64::from).filter(|u| *u <= t))? } else { f.goes(a, c) };
     let shots = f.launched(c, &s.root);
     if a.kind == Kind::Line && shots.iter().any(|x| x.1 > 0.) {
-        let ends = shots.iter().find_map(|x| bursts(&f, a, c, x.0, rank).map(|b| (burst_at(x.0), b.1)));
+        let ends = shots.iter().filter(|x| f.comes_from(x.0, t).is_some()).find_map(|x| bursts(&f, a, c, x.0, rank).map(|b| (burst_at(x.0), b.1)));
         return ends.and_then(|(at, hits)| lies(&Ground::Round { at, radius: 0. }, hits, hits));
     }
     if let Some(x) = flight(&f, a, c, rank) {
@@ -1245,7 +1296,7 @@ pub fn landing(r: &Replay, o: &Options, c: &Cast, t: f64) -> Option<Landing> {
 }
 /// When a cast at somebody reaches them.
 pub fn reaches(r: &Replay, o: &Options, c: &Cast, who: Who) -> Option<f64> {
-    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view };
+    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view, lit: o.lit };
     let Some(s) = f.spell(&c.spell) else { return Some(c.t as f64 + c.windup as f64) };
     let a = f.form(s, c);
     let go = f.goes(a, c);
@@ -1261,7 +1312,7 @@ pub fn reaches(r: &Replay, o: &Options, c: &Cast, who: Who) -> Option<f64> {
 pub fn spells(r: &Replay, t: f64, o: &Options, shown: &dyn Fn(u8) -> bool, s: &mut Stage) {
     let Some(meta) = r.meta() else { return };
     for (h, who) in meta.players.iter().enumerate().take(10) {
-        let f = Of { r, known: o.timings.of(&who.champion.to_lowercase()), by: h as u8, view: o.view };
+        let f = Of { r, known: o.timings.of(&who.champion.to_lowercase()), by: h as u8, view: o.view, lit: o.lit };
         if o.view.is_some_and(|v| v != side(f.by)) && !shown(f.by) {
             continue;
         }

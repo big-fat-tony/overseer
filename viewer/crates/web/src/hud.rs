@@ -4,8 +4,10 @@ use crate::dom::*;
 use crate::pictures::Picture;
 use crate::paint::SLOTS;
 use ovr_player::format::*;
+use ovr_player::bar::OnBar;
 use ovr_player::words::clock_left;
 use ovr_player::{Deal, Replay};
+use std::cell::RefCell;
 use web_sys::HtmlElement;
 
 const BOONS: [(Boon, &str, &str, &str); 4] = [
@@ -37,6 +39,8 @@ pub struct Hud {
     channel_done: HtmlElement,
     channel_words: Words,
     boons: Vec<Words>,
+    /// (the effects that last there now, where)
+    lasting: (RefCell<Vec<(OnBar, Words)>>, HtmlElement),
     keys: Vec<Key>,
     hp: Bar,
     mana: Bar,
@@ -85,15 +89,16 @@ impl Hud {
         let channel = add(&mid, "div", "ovr-hud-channel");
         let channel_done = add(&channel, "i", "");
         let channel_words = Words::new(add(&channel, "b", ""));
-        let row = add(&mid, "div", "ovr-hud-boons");
+        let on = add(&mid, "div", "ovr-hud-boons");
         let boons = BOONS
             .iter()
             .map(|b| {
-                let e = add(&row, "span", b.1);
+                let e = add(&on, "span", b.1);
                 tip(&e, &format!("say {}, and how long it lasts", b.2));
                 Words::new(e)
             })
             .collect();
+        let lasting = (RefCell::default(), on);
         let row = add(&mid, "div", "ovr-hud-keys");
         let passive = Picture::new(add(&row, "div", "ovr-key small"));
         let keys = (0..6)
@@ -110,7 +115,7 @@ impl Hud {
         let kda = Words::new(add(&stats, "b", ""));
         let (cs, gold) = (Words::new(add(&stats, "div", "")), Words::new(add(&stats, "div", "")));
         let deals = (vec![], add(&root, "div", "ovr-hud-deals"));
-        Hud { deals, boons, passive, channel, channel_done, channel_words, face: Picture::new(face_e.clone()), root, face_e, level, dead, keys, hp, mana, items, kda, cs, gold }
+        Hud { deals, boons, lasting, passive, channel, channel_done, channel_words, face: Picture::new(face_e.clone()), root, face_e, level, dead, keys, hp, mana, items, kda, cs, gold }
     }
     /// What the followed one just bought or sold, the newest below.
     pub fn tell_deals(&mut self, r: &Replay, now: &[Deal], icons: &str) {
@@ -127,6 +132,34 @@ impl Hud {
             text(&words, "small", "", &deal_words(d));
         }
         self.deals.0 = now.to_vec();
+    }
+    /// "Ignite from Zed 4": built anew only when one comes or goes.
+    fn tell_lasting(&self, p: u8, now: Vec<OnBar>, m: &Meta, icons: &str) {
+        let mut was = self.lasting.0.borrow_mut();
+        let same = |a: &OnBar, b: &OnBar| (a.words, a.by, a.foe) == (b.words, b.by, b.foe);
+        if was.len() != now.len() || !was.iter().zip(&now).all(|(a, b)| same(&a.0, b)) {
+            was.drain(..).for_each(|x| x.1.element().parent_element().into_iter().for_each(|e| e.remove()));
+            for x in now {
+                let e = add(&self.lasting.1, "span", if x.foe { "on lasts foe" } else { "on lasts" });
+                if let Some(file) = x.picture.filter(|_| !m.icons.is_empty()) {
+                    Picture::new(add(&e, "i", "")).set(&format!("{icons}/{}/img/spell/{file}", m.icons));
+                }
+                let who = x.by.and_then(|p| m.players.get(usize::from(p))).map(|p| p.name.as_str());
+                text(&e, "span", "", x.words);
+                let own = x.by == Some(p);
+                if let Some(who) = who.filter(|_| !own) {
+                    named(&e, "small", "", &format!("from {who}"), m);
+                }
+                let what = if x.picture.is_some() { x.words } else { "A shield" };
+                let whose = if own { "their own".into() } else { format!("from {}", who.unwrap_or("somebody who was not in sight")) };
+                tip(&e, &format!("say {what}, {whose}"));
+                let left = Words::new(add(&e, "b", ""));
+                was.push((x, left));
+            }
+        } else {
+            was.iter_mut().zip(now).for_each(|(a, b)| a.0 = b);
+        }
+        was.iter().for_each(|(x, w)| w.set(&x.left.map_or(String::new(), |ms| clock_left(ms.into()))));
     }
     /// `player` None: nobody is followed, nothing is shown.
     /// `team`: with whose eyes.
@@ -167,6 +200,7 @@ impl Hud {
                 w.set(&format!("{} {}", b.3, clock_left(l as f64)));
             }
         }
+        self.tell_lasting(p, r.on_bar(team, p, t), m, icons);
         let cooldowns = r.tables().and_then(|x| x.players.get(p as usize)).map_or(&[][..], |x| &x.cooldowns);
         let cooldowns: Vec<_> = cooldowns[..cooldowns.partition_point(|c| c.0 <= t)].iter().filter(|c| known == t || s.ready_at[c.1.min(5) as usize] == Some(c.2)).collect();
         let cast: Vec<u8> = r.casts(t as f64, 350).filter(|k| k.by == p && !k.stopped && known == t).map(|k| k.slot).collect();
@@ -179,6 +213,8 @@ impl Hud {
             class(&k.e, "unlearned", unlearned);
             let last = cooldowns.iter().rev().find(|c| c.1 as usize == i).filter(|c| c.2 > t);
             class(&k.e, "cooling", last.is_some());
+            let cost = r.rank(p, i as u8, known).filter(|_| i < 4).and_then(|n| book.cost(&who.champion, i, n));
+            class(&k.e, "dry", cost.is_some_and(|c| r.too_little(team, p, i as u8, t, c)));
             class(&k.e, "cast", cast.contains(&(i as u8)));
             if let Some(&&(from, _, to)) = last {
                 style(&k.e, "--done", &format!("{:.3}", (t - from) as f64 / (to - from).max(1) as f64));

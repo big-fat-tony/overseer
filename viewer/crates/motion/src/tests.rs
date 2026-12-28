@@ -126,7 +126,7 @@ fn timings() -> Timings {
 fn with(f: impl Fn(&dyn Fn(f64) -> Stage)) {
     let (r, timings, index) = (game(), timings(), Index::default());
     let things = [Thing { model: "unit/turret".into(), name: "T".into(), at: [5010., 7., 5000.], turn: 0., scale: 1. }];
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &things, ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &things, ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
     f(&|t| stage(&r, t, &o));
 }
 fn who(s: &Stage, id: u32) -> &Actor {
@@ -139,7 +139,7 @@ fn plays(a: &Actor, clip: &str) -> bool {
 #[test]
 fn a_jump_shows_what_playing_shows() {
     let (r, timings, index) = (game(), timings(), Index::default());
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
     let forward: Vec<Stage> = (0..3750).map(|i| stage(&r, i as f64 * 16., &o)).collect();
     let fresh = game();
     for i in (0..3750).rev().step_by(37) {
@@ -200,7 +200,7 @@ fn another_body_while_the_buff_lasts() {
         let mut r = Replay::default();
         r.push(&write(&meta, &tables, None, None, &[Segment { t0: 0, champions: vec![me], ..Default::default() }])).unwrap();
         let (timings, index) = (Timings::default(), Index::default());
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
         who(&stage(&r, t, &o), 0).model.clone()
     };
     assert_eq!([1990., 2010., 5010.].map(|t| model("Gnar", "gnartransform", t)), ["champion/gnar_0", "unit/gnarbig", "champion/gnar_0"]);
@@ -243,7 +243,7 @@ fn a_turret_shoots_and_falls() {
 fn only_what_a_team_sees() {
     let (r, timings, index) = (game(), timings(), Index::default());
     let seen = |view| {
-        stage(&r, 1000., &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] })
+        stage(&r, 1000., &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false })
             .actors
             .len()
     };
@@ -251,7 +251,7 @@ fn only_what_a_team_sees() {
     assert_eq!((seen(None), seen(Some(Team::Blue)), seen(Some(Team::Red))), (3, 2, 1));
     // the first one dies at 50 s where red does not see it: no body lies there for red
     let body = |view| {
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
         stage(&r, 52_000., &o).actors.iter().any(|a| a.id == 0)
     };
     assert_eq!([body(None), body(Some(Team::Blue)), body(Some(Team::Red))], [true, true, false]);
@@ -279,7 +279,7 @@ fn drawn_colours(area: Area, change: impl Fn(&mut Cast, &mut Vec<Projectile>), d
     let missile = Area { kind: Kind::Line, half: vec![60.], flies: true, ..Default::default() };
     let a = Timing { name: "a".into(), spells: vec![one("s", area), one("smis", missile)], ..Default::default() };
     let (timings, index) = (Timings { patch: String::new(), characters: vec![a] }, Index::default());
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
     stage(&r, t, &o).shapes
 }
 /// The same with several spells of one ability: champion 0 stands at the origin, then leaps back 100 at 1.0 s and north by 600 from 1.2 s to 1.8 s.
@@ -296,7 +296,7 @@ fn leaps_and_casts(spells: Vec<Spell>, casts: Vec<Cast>, ranks: Vec<(Ms, u8, u8)
     let mut r = Replay::default();
     r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, Some(&shown), &[segment])).unwrap();
     let (timings, index) = (Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells, ..Default::default() }] }, Index::default());
-    f(&r, &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] });
+    f(&r, &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false });
 }
 fn of_s(name: &str, area: Area) -> Spell {
     Spell { name: name.into(), root: "s".into(), slot: Some(0), area, ..Default::default() }
@@ -402,7 +402,7 @@ fn an_area_he_blinks_into_goes_with_him() {
         let area = Area { kind: Kind::Circle, radius: vec![500.], delay: Some(0.95), lasts: Some(3.), ..Default::default() };
         let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }] };
         let index = Index::default();
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
         let s = stage(&r, t, &o);
         s.shapes.iter().find_map(|d| if let Shape::Disc { at, radius: 500., .. } = d.shape { Some(at) } else { None })
     };
@@ -535,7 +535,7 @@ fn a_leap_ends_at_whom_he_runs_into() {
         r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 2], ..Default::default() }, None, None, &[segment])).unwrap();
         let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", a)], ..Default::default() }];
         let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
         discs(&r, &o, 1410., 200.) > 0
     };
     assert!(round(1200, Some(1400)), "in the middle of the leap");
@@ -562,7 +562,7 @@ fn a_leap_after_a_blow_flashes_as_it_hurts() {
     r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 2], ..Default::default() }, None, None, &[segment])).unwrap();
     let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", a)], ..Default::default() }];
     let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
     // the brightest whole lane of the leap
     let bright = |t| {
         let of = |d: &Drawn| matches!(d.shape, Shape::Band { half: 100., .. }).then_some(d.colour[3]);
@@ -653,6 +653,52 @@ fn damage_close_to_the_landing_is_the_landing() {
     assert_eq!((at(1560, 1510.).0, at(1560, 1565.).0, at(1450, 1455.).0), (0, 1, 1));
     assert!(at(1450, 1505.).1 < 0.4, "one flash, not two");
 }
+/// When the first cast lands, as `view` knows it (at `t`, or once it is clear): it goes off at 1.0 s with no windup, aimed at [0, 800]; `notes` are (leaves, ends, to).
+fn lands_with(area: Area, notes: &[(Ms, Ms, i16)], view: Option<Team>, change: impl Fn(&mut Segment)) -> f64 {
+    lands_at(area, notes, view, change, 1400.).unwrap()
+}
+fn lands_at(area: Area, notes: &[(Ms, Ms, i16)], view: Option<Team>, change: impl Fn(&mut Segment), t: f64) -> Option<f64> {
+    let cast = |t| Cast { by: 0, slot: 0, t, aim: Some([0, 800]), target: None, stopped: false, spell: "S".into(), windup: 0, total: 0, until: None };
+    let note = |n: &(Ms, Ms, i16)| Projectile { by: 0, slot: 0, t: n.0, from: [0, 0], to: [0, n.2], speed: 1300, end: Some(n.1), spell: "SMis".into() };
+    let stands = |_| Champion { places: Places::new(&[[0, 0]; N + 1]), ..Default::default() };
+    let mut part =
+        Segment { champions: (0..10).map(stands).collect(), casts: vec![cast(1000)], projectiles: notes.iter().map(note).collect(), ..Default::default() };
+    change(&mut part);
+    let meta = Meta { end: 30_000, players: vec![Player { champion: "A".into(), ..Default::default() }; 10], ..Default::default() };
+    let mut r = Replay::default();
+    r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 10], ..Default::default() }, None, None, &[part])).unwrap();
+    let one = |name: &str, area| Spell { name: name.into(), root: "s".into(), slot: Some(0), area, ..Default::default() };
+    let missile = Area { kind: Kind::Line, half: vec![60.], flies: true, ..Default::default() };
+    let a = Timing { name: "a".into(), spells: vec![one("s", area), one("smis", missile)], ..Default::default() };
+    let (timings, index) = (Timings { patch: String::new(), characters: vec![a] }, Index::default());
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+    crate::spells::landing(&r, &o, &cast(1000), t).map(|x| x.hits)
+}
+#[test]
+fn an_area_waits_for_the_missile_that_leaves_later() {
+    let area = || Area { kind: Kind::Circle, range: vec![900.], radius: vec![350.], ..Default::default() };
+    let lands = |notes: &[_]| lands_with(area(), notes, None, |_| ());
+    // thrown twice: the first one counts
+    assert_eq!(lands(&[(1570, 2170, 800), (1270, 1870, 800)]), 1870.);
+    // none comes, too late, or elsewhere; and where the data says when it lands
+    assert_eq!([lands(&[]), lands(&[(1450, 2050, 800)]), lands(&[(1270, 1870, 300)])], [1000.; 3]);
+    assert_eq!(lands_with(Area { delay: Some(0.5), ..area() }, &[(1270, 1870, 800)], None, |_| ()), 1500.);
+    // whether it comes is not known before it does, nor that it will not
+    let known = |notes: &[_], t| lands_at(area(), notes, None, |_| (), t);
+    assert_eq!([1000., 1260., 1270.].map(|t| known(&[(1270, 1870, 800)], t)), [None, None, Some(1870.)]);
+    assert_eq!([1260., 1399., 1400.].map(|t| known(&[], t)), [None, None, Some(1000.)]);
+}
+#[test]
+fn a_missile_that_leaves_later_is_of_the_last_cast_and_in_sight() {
+    let area = || Area { kind: Kind::Circle, range: vec![900.], radius: vec![350.], ..Default::default() };
+    let note = [(1270, 1870, 800)];
+    // cast again in between: it may be that one's
+    let again = |t| lands_with(area(), &note, None, |s| s.casts.push(Cast { t, ..s.casts[0].clone() }));
+    assert_eq!([again(1200), again(1300)], [1000., 1870.]);
+    // the other team loses sight of her before she throws, or after
+    let lost = |t| lands_with(area(), &note, Some(Team::Red), |s| s.champions[0].seen = vec![(0, t)]);
+    assert_eq!([lost(1200), lost(1400)], [1000., 1870.]);
+}
 #[test]
 fn delays_and_speeds_that_change() {
     let bolt = |a: Area, change: &dyn Fn(&mut Cast, &mut Vec<Projectile>), t| {
@@ -677,7 +723,7 @@ fn a_missile_in_the_replay_keeps_its_end() {
         let who = r.meta().unwrap().players[m.by as usize].champion.to_lowercase();
         let c = timings.characters.iter_mut().find(|c| c.name == who).unwrap();
         c.spells.push(Spell { name: "back".into(), area: area.clone(), ..Default::default() });
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
         missile_at(&r, &o, m, t).unwrap()[1].round()
     };
     // 1000 units in a second: slow at first, there in time
@@ -702,7 +748,7 @@ fn units_outside_an_area() {
     let (r, timings, index) = (game(), timings(), Index::default());
     let mut t = timings;
     t.characters[1].spells[0].area = Area { kind: Kind::Line, half: vec![50.], range: vec![500.], ..Default::default() };
-    let o = Options { timings: &t, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+    let o = Options { timings: &t, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
     let c = r.casts(4500., 3000).next().unwrap().clone();
     let far = |p| outside(&r, &o, &c, 4500., p).unwrap().round();
     assert_eq!((far([40., 100.]), far([80., 100.]), far([0., 600.]), far([80., 540.])), (0., 30., 100., 50.));

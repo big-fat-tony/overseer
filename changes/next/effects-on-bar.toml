@@ -1,0 +1,5 @@
+kind = "new"
+text = "Above the player's bar you see Ignite, Exhaust, Ghost, Barrier and shields, and who they are from. For the four summoner spells you also see how many seconds are left."
+where = "3D replay, above the bar at the bottom of the player you follow"
+test = "Jump to a fight with Ignite or Barrier. Do the effect and the seconds fit?"
+known = "Only in games made with the newest notes. Shields have no seconds yet, and an effect that nobody else had in that game may have none either."

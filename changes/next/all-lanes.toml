@@ -1,0 +1,5 @@
+kind = "new"
+text = "Click the line \"Against ...\" to see all five lanes side by side: who earned more gold, and by how much."
+where = "3D replay, below the scoreboard"
+test = "Open it and jump through the game. Do you see which lane is winning?"
+known = "The gold is the real one, which you cannot see in the game. It is not there when you look with one team's eyes."

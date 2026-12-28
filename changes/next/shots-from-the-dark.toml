@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "With one team's sight, shots that start away from their champion, as from Zed's shadow, now show only from where they fly into that team's sight."
+where = "3D replay, spells, time to impact and \"Where to step\""
+test = "Pick one team's sight and find a Zed Q from a shadow in the fog. Does its star first show where it leaves the fog?"

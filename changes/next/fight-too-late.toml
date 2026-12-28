@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The fight card no longer promises a kill to a side that would be dead before it. It now says, for example, \"Your team needs 4.1 s: too late\"."
+where = "3D replay, on the fight card in the lower left"
+test = "Switch the card on: Helpers, \"If you go in, who'd win\". Pause where you are badly outnumbered. Does it say \"too late\" for your side?"

@@ -6,6 +6,8 @@ use ovr_format::*;
 const MOST: f64 = 140.;
 /// Of `Fight::kill`: not at all.
 pub(crate) const NEVER: u16 = 1200;
+/// How long a fight is followed: at most 15 s.
+const FOLLOWED: u16 = 150;
 /// Of a line of the card; the lines get lower once they are higher than this together, but no lower than that.
 const ROW: f64 = 15.;
 const ROWS: f64 = 120.;
@@ -238,7 +240,9 @@ pub fn seconds(f: &Fight, me: Option<u8>, name: &dyn Fn(u8) -> String) -> [Strin
         match falls {
             Some(p) => format!("{who} kill{s} {} in {:.1} s", if me == Some(p) { "you".into() } else { name(p) }, f64::from(after) / 10.),
             None if after >= NEVER => format!("{who} kill{s} nobody"),
-            // (dead before that, or at the pace of the first 15 s)
+            // (its pace would get there, but nobody of its side is left by then)
+            None if after < FOLLOWED => format!("{who} need{s} {:.1} s: too late", f64::from(after) / 10.),
+            // (at the pace of the first 15 s)
             None => format!("{who} need{s} {:.1} s for a kill", f64::from(after) / 10.),
         }
     };
@@ -507,6 +511,15 @@ mod tests {
         f.sides[0][0].does = Does::Late;
         (f.kill, f.falls) = (110, [Some(9), Some(4)]);
         assert_eq!(says(&f).1, two("Your team kills P9 in 11.0 s", "They kill P4 in 6.0 s"));
+    }
+    #[test]
+    fn a_kill_that_comes_after_the_own_death_is_no_kill() {
+        // Vayne has 29 health left when both of the own side are dead
+        let mut f = Fight { says: Says::Losing, kill: 41, die: 18, falls: [None, Some(3)], ..one(1000, 2000) };
+        let says = |f: &Fight| (title(f), times(f, Some(3), &|p| format!("P{p}"))[0].clone());
+        assert_eq!(says(&f), ("If you go in: losing", "You need 4.1 s: too late".into()));
+        f.kill = 150;
+        assert_eq!(says(&f).1, "You need 15.0 s for a kill", "nobody dies in the 15 s it is followed");
     }
     #[test]
     fn a_short_change_is_not_shown() {

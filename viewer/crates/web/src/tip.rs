@@ -286,6 +286,9 @@ fn spell(p: u8, k: usize, r: &Replay, t: Ms, team: Option<Team>, book: &Book) ->
         if let Some(c) = of("cost", "costBurn").filter(|_| !unit.is_empty() && !unit.contains("{{") && unit != "No Cost") {
             x.row("Cost", format!("{c} {unit}"));
         }
+        if rank.and_then(|n| book.cost(&who.champion, k, n)).is_some_and(|c| r.too_little(team, p, k as u8, t, c)) {
+            x.say(format!("Too little {}", unit.to_lowercase()));
+        }
     }
     if let Some(ready) = r.score_for(team, p, t).ready_at[k].filter(|a| *a > t) {
         x.row("Ready in", format!("{}{}", if r.lacks("cooldowns") { "about " } else { "" }, seconds(ready - t)));

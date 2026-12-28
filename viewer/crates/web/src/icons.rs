@@ -8,6 +8,7 @@ macro_rules! icon {
         );
     };
 }
+icon!(DOWN, r#"<path d="m6 9 6 6 6-6"/>"#);
 icon!(PLAY, r#"<polygon points="6 3 20 12 6 21 6 3"/>"#);
 icon!(PAUSE, r#"<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>"#);
 icon!(BACK, r#"<polygon points="11 19 2 12 11 5 11 19"/><polygon points="22 19 13 12 22 5 22 19"/>"#);

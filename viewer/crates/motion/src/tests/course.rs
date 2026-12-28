@@ -18,7 +18,7 @@ fn walks(area: Area, change: impl Fn(&mut Segment), f: impl Fn(&dyn Fn(f64) -> V
     r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &[segment])).unwrap();
     let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }] };
     let index = Index::default();
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
     let c = r.casts(1000., 500).next().unwrap();
     f(&|t| stage(&r, t, &o).shapes.into_iter().map(|d| d.shape).collect(), &|t, p| outside(&r, &o, c, t, p).unwrap().round());
 }
@@ -169,7 +169,7 @@ fn a_trail_goes_on_however_long_it_is_on() {
     r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &[part(0), part(1), part(2)])).unwrap();
     let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", a)], ..Default::default() }] };
     let index = Index::default();
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
     let there = [5000., 25_000., 32_000., 40_000., 70_000.].map(|t| stage(&r, t, &o).shapes.iter().any(|d| matches!(d.shape, Shape::Piece { .. })));
     assert_eq!(there, [true; 5]);
 }

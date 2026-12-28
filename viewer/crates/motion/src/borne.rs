@@ -206,7 +206,8 @@ impl<'a> Of<'a> {
             if s.area.course == Course::Lands {
                 // (gone from the replay the moment it is there)
                 for x in [t, t - FLASH].into_iter().filter(|x| *x >= 0.).flat_map(|t| self.r.shots(t)).map(|x| x.shot) {
-                    let hits = x.end.map(f64::from).filter(|e| t < e + FLASH && x.by == self.by && x.t as f64 <= t && x.spell.eq_ignore_ascii_case(&s.name));
+                    let seen = || self.comes_from(x, t).is_some();
+                    let hits = x.end.map(f64::from).filter(|e| t < e + FLASH && x.by == self.by && x.t as f64 <= t && x.spell.eq_ignore_ascii_case(&s.name) && seen());
                     let slot = s.slot.unwrap_or(x.slot);
                     if let (Some(hits), Some(radius)) = (hits, ranked(&s.area.radius, rank(slot))) {
                         let new: Fallen = (x.to.map(f64::from), radius, x.t as f64, hits, slot);

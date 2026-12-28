@@ -8,6 +8,7 @@ pub mod clips;
 mod course;
 pub mod effects;
 pub mod eye;
+mod eyes;
 mod fog;
 mod presses;
 mod shapes;
@@ -19,6 +20,7 @@ pub mod throws;
 mod unit;
 
 pub use spells::{ended, missile_at, outside, shown, straight, Flight, Shown};
+pub use eyes::Eyes;
 pub use step::{step, way, Step};
 
 use ovr_player::format::{Team, Unit, What};
@@ -48,6 +50,9 @@ pub struct Options<'a> {
     pub follow: Option<u8>,
     /// (player, slot) of spells whose ground somebody else draws at this moment: only what flies is drawn of them.
     pub bare: &'a [(u8, u8)],
+    /// Does the team of `view` see the ground at this place then? A shot of the others that begins there, away from its champion, is drawn from where
+    /// it comes into sight. See [`Eyes`]. Never asked without a `view`.
+    pub lit: &'a dyn Fn(f64, [f64; 2]) -> bool,
 }
 
 /// Milliseconds one clip takes to become another.

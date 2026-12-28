@@ -12,7 +12,7 @@ fn plays(spells: Vec<Spell>, change: impl Fn(&mut Segment), f: impl Fn(&Replay, 
     let mut r = Replay::default();
     r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 2], ..Default::default() }, None, None, &[segment])).unwrap();
     let (timings, index) = (Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells, ..Default::default() }] }, Index::default());
-    f(&r, &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] });
+    f(&r, &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false });
 }
 fn out(r: &Replay, o: &Options, t: f64, p: [f64; 2]) -> f64 {
     outside(r, o, r.casts(t, 9000).next().unwrap(), t, p).unwrap().round()

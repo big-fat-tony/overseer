@@ -88,6 +88,7 @@ pub struct World {
     patch: Option<String>,
     numbers: Rc<RefCell<Option<OfPatch>>>,
     cover: Cover,
+    eyes: ovr_motion::Eyes,
     /// What the ground's darkness was last worked out for: tenth of a second, team, how much of the game was there.
     dark: Option<(i64, Team, Ms)>,
     /// The map's buildings: they stand, shoot and fall as `ovr_motion` says.
@@ -157,7 +158,7 @@ impl World {
         timings.characters.sort_by(|a, b| a.name.cmp(&b.name));
         let renderer = card.await?;
         let index = there.as_ref().map_or_else(Rc::default, Pack::index);
-        let mut w = World { sparks: crate::sparks::Sparks::new(there.as_ref().map(Pack::address)), canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), dark: None, things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
+        let mut w = World { sparks: crate::sparks::Sparks::new(there.as_ref().map(Pack::address)), canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), eyes: Default::default(), dark: None, things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
         let (land, file) = match land {
             Some((x, file)) => (x.land, Some((file, [x.vertices, x.indices]))),
             None => (Land { terrain: ovr_own::rift::terrain(), finer: vec![] }, None),
@@ -308,8 +309,10 @@ impl World {
         let view = sight.team();
         let eye = self.eye(camera);
         let px = 2. * eye.distance as f64 * (eye.fov as f64 / 2.).tan() / size.1.max(1.);
-        let step = self.steps.at(r, &self.timings, numbers.me, numbers.helpers, t, &|a, b| numbers.floor.is_none_or(|f| f.open(a, b)));
-        let at = Now { replay: r, t, me: numbers.me, kept: numbers.kept, on: numbers.helpers, px, timings: &self.timings, cover: &self.cover, step };
+        let (eyes, cover) = (&self.eyes, &self.cover);
+        let lit = |team: Team, t: f64, at: [f64; 2]| eyes.lit(r, cover, team, t, at);
+        let step = self.steps.at(r, &self.timings, numbers.me, numbers.helpers, t, helpers::Land { open: &|a, b| numbers.floor.is_none_or(|f| f.open(a, b)), lit: &lit });
+        let at = Now { replay: r, t, me: numbers.me, kept: numbers.kept, on: numbers.helpers, px, timings: &self.timings, cover: &self.cover, lit: &lit, step };
         let how = ovr_motion::Options {
             timings: &self.timings,
             index: &self.index,
@@ -319,6 +322,7 @@ impl World {
             view,
             follow: None,
             bare: &helpers::taken(&at),
+            lit: &|t, at| view.is_some_and(|v| lit(v, t, at)),
         };
         let mut stage = ovr_motion::stage(r, t, &how);
         let champions = r.champions(t);
@@ -366,7 +370,8 @@ impl World {
                 bar: &|id| self.unit_bars.borrow().get(&id).copied(),
                 desk: &desk,
             };
-            helpers::write(&Now { replay: r, t, me: numbers.me, kept: numbers.kept, on: numbers.helpers, px, timings: &self.timings, cover: &self.cover, step }, &paper)?;
+            let lit = |team: Team, t: f64, at: [f64; 2]| self.eyes.lit(r, &self.cover, team, t, at);
+            helpers::write(&Now { replay: r, t, me: numbers.me, kept: numbers.kept, on: numbers.helpers, px, timings: &self.timings, cover: &self.cover, lit: &lit, step }, &paper)?;
         }
         desk.draw(painter.ctx(), &mut self.places, t)?;
         if std::mem::take(&mut self.fresh) {
@@ -425,6 +430,7 @@ impl World {
     /// Another game comes: the darkness has to be worked out again.
     pub fn forget(&mut self) {
         self.dark = Some((-1, Team::Neutral, 0));
+        self.eyes.forget();
         self.places.clear();
     }
     /// While time stands the words are where they were going.
@@ -699,7 +705,7 @@ pub fn look_ahead(p: &Pack, r: &Replay, t: f64, camera: &Camera3) {
         return;
     }
     of_game(p, r);
-    let how = ovr_motion::Options { timings: &Timings::default(), index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[] };
+    let how = ovr_motion::Options { timings: &Timings::default(), index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
     want_actors(p, &ovr_motion::stage(r, t, &how), camera);
     want_things(p, &p.things(), camera);
     p.send();

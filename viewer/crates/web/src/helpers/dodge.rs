@@ -114,7 +114,7 @@ fn clock(n: &Now) -> Option<(f64, f32)> {
     let me = n.me?;
     let listed = n.made().and_then(|h| dodge::next(h, n.t)).map(|(d, ms)| (ms, (ms / (d.t1 - d.t).max(1) as f64) as f32));
     let straight = |p: &ovr_player::format::Projectile| ovr_motion::straight(n.replay, n.timings, p).filter(|_| n.replay.helpers().is_some_and(|h| dodge::sound(h, &p.spell)));
-    let other = dodge::loose(n.replay, n.made(), me, n.t, &straight).map(|(_, ms)| (ms, (ms / FULL).min(1.) as f32));
+    let other = dodge::loose(n.replay, n.made(), me, n.t, &straight, &|t, at| (n.lit)(ovr_player::more::team_of(me), t, at)).map(|(_, ms)| (ms, (ms / FULL).min(1.) as f32));
     listed.into_iter().chain(other).min_by(|a, b| a.0.total_cmp(&b.0))
 }
 fn place(n: &Now) -> Option<[f64; 2]> {

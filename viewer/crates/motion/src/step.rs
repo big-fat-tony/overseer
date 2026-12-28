@@ -6,7 +6,8 @@
 use crate::far;
 use crate::spells::{grounds, has_shape, line_of, rank, spun, At, Ground, Of, BACK, NEAR};
 use ovr_player::format::{Cast, Ms, Projectile, PLACE_MS, PLAYERS, SLOT_OTHER};
-use ovr_player::{dodge, Replay};
+use ovr_player::dodge::{self, Lit};
+use ovr_player::Replay;
 use ovr_scene::{Area, Course, Kind, Stops, Timings};
 use std::cell::Cell;
 
@@ -112,7 +113,7 @@ pub struct Step<'a> {
 }
 
 /// What is about to come from the enemies of `me`, whether it would hit or not.
-fn threats<'a>(r: &'a Replay, timings: &'a Timings, me: u8, my: At, t: f64) -> Vec<Threat<'a>> {
+fn threats<'a>(r: &'a Replay, timings: &'a Timings, me: u8, my: At, t: f64, lit: &Lit) -> Vec<Threat<'a>> {
     let mut out = vec![];
     let Some(meta) = r.meta() else { return out };
     let foe = |p: u8| (p < 5) != (me < 5);
@@ -123,8 +124,8 @@ fn threats<'a>(r: &'a Replay, timings: &'a Timings, me: u8, my: At, t: f64) -> V
         let Some(speed) = a.speed.filter(|v| *v > 0.).map(f64::from) else { continue };
         // (nor where that speed has it by now, so not `x.at`)
         let (from, to) = (m.from.map(f64::from), m.to.map(f64::from));
-        let now = towards(from, to, a.flown(((t - m.t as f64) / 1000.) as f32).unwrap_or(0.).max(0.) as f64);
-        if !dodge::in_sight(r, m, now, my, t) {
+        let at = |t: f64| towards(from, to, a.flown(((t - m.t as f64) / 1000.) as f32).unwrap_or(0.).max(0.) as f64);
+        if !dodge::in_sight(r, m, &at, my, t, lit) {
             continue;
         }
         let what = What::Flies { from, to, half: half as f64, leaves: m.t as f64, speed, gains: a.gains };
@@ -132,7 +133,7 @@ fn threats<'a>(r: &'a Replay, timings: &'a Timings, me: u8, my: At, t: f64) -> V
     }
     for by in (0..PLAYERS as u8).filter(|p| foe(*p)) {
         let Some(known) = meta.players.get(by as usize).and_then(|p| timings.of(&p.champion.to_lowercase())) else { continue };
-        let f = Of { r, known: Some(known), by, view: Some(crate::spells::side(me)) };
+        let f = Of { r, known: Some(known), by, view: Some(crate::spells::side(me)), lit };
         let whole = r.casts(t, BACK).filter(|c| c.by == by && c.slot < SLOT_OTHER);
         // (what is let go has its ground from the part that is cast then)
         let shown = |c: &Cast| {
@@ -224,16 +225,16 @@ fn speed(r: &Replay, me: u8, t: f64) -> f64 {
     (0..8).find_map(|s| (10 * s..10 * s + 10).take_while(|i| t > (*i as u32 * PLACE_MS) as f64 + 100.).filter_map(step).reduce(f64::max)).unwrap_or(USUAL)
 }
 /// Where `me` should step to at `t`; None: `way` has nothing to say, or there is no way out.
-pub fn step<'a>(r: &'a Replay, timings: &'a Timings, me: u8, t: f64, open: &dyn Fn(At, At) -> bool) -> Option<Step<'a>> {
-    way(r, timings, me, t, open)?
+pub fn step<'a>(r: &'a Replay, timings: &'a Timings, me: u8, t: f64, open: &dyn Fn(At, At) -> bool, lit: &Lit) -> Option<Step<'a>> {
+    way(r, timings, me, t, open, lit)?
 }
-/// None: going on as they do now they are not hit, or they cannot walk. Some(None): they are, and there is no way out. `open`: can one walk straight
+/// `lit`: the ground that the team of `me` sees. None: going on as they do now they are not hit, or they cannot walk. Some(None): they are, and there is no way out. `open`: can one walk straight
 /// from one place to the other. Looks at the last known place, ten times a second, so that it stays the same until the next one.
-pub fn way<'a>(r: &'a Replay, timings: &'a Timings, me: u8, t: f64, open: &dyn Fn(At, At) -> bool) -> Option<Option<Step<'a>>> {
+pub fn way<'a>(r: &'a Replay, timings: &'a Timings, me: u8, t: f64, open: &dyn Fn(At, At) -> bool, lit: &Lit) -> Option<Option<Step<'a>>> {
     let t = (t.max(0.) as Ms / PLACE_MS * PLACE_MS) as f64;
     let my = r.champions(t).into_iter().find(|c| c.player == me && !c.dead && !c.control.iter().any(|x| HELD.contains(x)))?;
     let p = my.at;
-    let coming = threats(r, timings, me, p, t);
+    let coming = threats(r, timings, me, p, t, lit);
     if coming.is_empty() {
         return None;
     }
@@ -294,6 +295,8 @@ fn out(all: &[&What], p: At, t: f64, fast: f64, open: &dyn Fn(At, At) -> bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Nobody sees any ground.
+    const DARK: &Lit = &|_, _| false;
     use ovr_player::format::*;
     use ovr_scene::{Spell, Timing};
 
@@ -301,7 +304,7 @@ mod tests {
     /// 800 ms or casts a circle on 0 0 that lands at 1900 ms.
     fn at(v: [i16; 2], stops: usize, circle: bool, change: impl Fn(&mut Segment)) -> Option<Step<'static>> {
         let (r, timings) = game(v, stops, circle, None, change);
-        step(r, timings, 0, 1049., &|_, _| true)
+        step(r, timings, 0, 1049., &|_, _| true, DARK)
     }
     /// The same with walls, and with another line shot at the same moment from `from` to `to`.
     fn two(from: Point, to: Point, open: &dyn Fn(At, At) -> bool) -> Option<Step<'static>> {
@@ -309,7 +312,7 @@ mod tests {
             let shot = Projectile { from, to, ..s.projectiles[0].clone() };
             s.projectiles.push(shot);
         });
-        step(r, timings, 0, 1049., open)
+        step(r, timings, 0, 1049., open, &|_, _| true)
     }
     fn game(v: [i16; 2], stops: usize, circle: bool, gains: Option<(f32, f32)>, change: impl Fn(&mut Segment)) -> (&'static Replay, &'static Timings) {
         let line = Area { kind: Kind::Line, half: vec![70.], range: vec![2000.], speed: Some(1000.), gains, flies: true, ..Default::default() };
@@ -341,7 +344,7 @@ mod tests {
     /// Milliseconds until the shot touches player 0, as the clock says.
     fn clock(gains: Option<(f32, f32)>, change: impl Fn(&mut Segment)) -> Option<f64> {
         let (r, timings) = game([0, 0], 300, false, gains, change);
-        dodge::loose(r, None, 0, 1049., &|p| crate::straight(r, timings, p)).map(|x| x.1.round())
+        dodge::loose(r, None, 0, 1049., &|p| crate::straight(r, timings, p), DARK).map(|x| x.1.round())
     }
     #[test]
     fn no_step_out_of_a_thrust_that_is_a_spin() {
@@ -353,7 +356,7 @@ mod tests {
             });
             let mut timings = timings.clone();
             timings.characters[0].spells[1].name = "yasuoq1wrapper".into();
-            step(r, Box::leak(Box::new(timings)), 0, 1049., &|_, _| true).is_some()
+            step(r, Box::leak(Box::new(timings)), 0, 1049., &|_, _| true, DARK).is_some()
         };
         assert_eq!([q(None), q(Some((550, 900, true))), q(Some((100, 500, false)))], [true; 3], "standing, thrown, and after a dash");
         assert!(!q(Some((550, 900, false))), "in the middle of a dash");
@@ -450,14 +453,14 @@ mod tests {
                 s.projectiles.push(shot);
             }
         });
-        let s = step(r, timings, 0, 1049., &open).unwrap();
+        let s = step(r, timings, 0, 1049., &open, DARK).unwrap();
         assert!(s.to[0].abs() >= 150. && (s.hits - 1665.).abs() < 25., "{s:?}");
     }
     #[test]
     fn nobody_is_sent_through_a_wall() {
         let walled = |circle, open: &dyn Fn(At, At) -> bool| {
             let (r, timings) = game([0, 0], 300, circle, None, |_| ());
-            step(r, timings, 0, 1049., open)
+            step(r, timings, 0, 1049., open, DARK)
         };
         for circle in [false, true] {
             // a wall to the east, one to the west, and one all around
@@ -474,7 +477,7 @@ mod tests {
     fn no_way_out_is_not_the_same_as_no_danger() {
         let way = |v, open: &dyn Fn(At, At) -> bool| {
             let (r, timings) = game(v, 300, false, None, |_| ());
-            super::way(r, timings, 0, 1049., open).map(|s| s.is_some())
+            super::way(r, timings, 0, 1049., open, DARK).map(|s| s.is_some())
         };
         // walls all around, no walls, and one who walks out of it anyway
         assert_eq!([way([0, 0], &|_, _| false), way([0, 0], &|_, _| true), way([40, 0], &|_, _| true)], [Some(false), Some(true), None]);
@@ -483,8 +486,8 @@ mod tests {
     fn who_walks_against_a_wall_stops_there() {
         // to the east out of the line, or held up by a wall while still in it
         let (r, timings) = game([40, 0], 300, false, None, |_| ());
-        assert_eq!(step(r, timings, 0, 1049., &|_, _| true), None);
-        let s = step(r, timings, 0, 1049., &|_, b| b[0] < 60.).unwrap();
+        assert_eq!(step(r, timings, 0, 1049., &|_, _| true, DARK), None);
+        let s = step(r, timings, 0, 1049., &|_, b| b[0] < 60., DARK).unwrap();
         assert!(s.to[0] <= -150., "{s:?}");
     }
     #[test]

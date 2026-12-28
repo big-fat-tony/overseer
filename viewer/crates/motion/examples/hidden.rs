@@ -1,9 +1,11 @@
 //! Does the page tell a team anything of an enemy it cannot see? In a copy of the game the enemies that are out of sight at a moment do something else
 //! since they were seen last: what the page says and draws for that team has to stay the same.
-//! cargo run --release -p ovr-motion --example hidden -- TIMINGS.ova GAME.ovr ...   (MOMENTS=40, SHOW=2 of each are written out)
+//! cargo run --release -p ovr-motion --example hidden -- TIMINGS.ova GAME.ovr ...   (MOMENTS=40, SHOW=2 of each are written out;
+//! TERRAIN=terrain.ova: also shots of champions in sight that begin at something else in the dark, as a shadow or a ball; CONTROL=1 with it: as if all ground were seen, so these have to differ)
 use ovr_player::format::*;
 use ovr_player::{Replay, UnitNow};
-use ovr_scene::{Index, Timings};
+use ovr_scene::sight::Cover;
+use ovr_scene::{Index, Terrain, Timings};
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -211,6 +213,56 @@ fn units(team: Team, t: Ms, camps: bool, parts: &mut [Cow<Segment>]) -> usize {
     n
 }
 
+/// The map, if there is one: which ground is seen.
+pub static COVER: std::sync::OnceLock<Cover> = std::sync::OnceLock::new();
+fn cover() -> &'static Cover {
+    COVER.get_or_init(|| std::env::var("TERRAIN").map_or_else(|_| Cover::default(), |p| read(std::path::Path::new(&p))))
+}
+pub fn read(terrain: &std::path::Path) -> Cover {
+    Cover::new(&ovr_scene::from_bytes::<Terrain>(&std::fs::read(terrain).unwrap()).expect("a terrain").ground)
+}
+/// As a control: as if all ground were seen. Then the shots from the dark have to differ.
+fn control() -> bool {
+    static CONTROL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CONTROL.get_or_init(|| std::env::var("CONTROL").is_ok())
+}
+/// The shots of the others in sight that begin away from them in the dark, and have flown only there until `t`, fly somewhere else in the dark.
+fn starts(r: &Replay, timings: &Timings, team: Team, t: Ms, parts: &mut [Cow<Segment>]) -> usize {
+    let (eyes, mut n) = (ovr_motion::Eyes::default(), 0);
+    if cover().side() == 0 {
+        return 0;
+    }
+    let lit = |t: f64, at: [f64; 2]| eyes.lit(r, cover(), team, t, at);
+    let away = |p: &Projectile, from: [f64; 2]| {
+        let near = |i: i32| r.place_of(p.by.into(), (f64::from(p.t) + f64::from(i) * 100.).max(0.)).is_some_and(|a| (a[0] - from[0]).hypot(a[1] - from[1]) < 400.);
+        !(-5..=5).any(near) && !p.spell.eq_ignore_ascii_case("threshemissile1")
+    };
+    let dark = |p: &Projectile, by: [f64; 2]| {
+        let (from, to) = ([0, 1].map(|i| f64::from(p.from[i]) + by[i]), [0, 1].map(|i| f64::from(p.to[i]) + by[i]));
+        let long = (to[0] - from[0]).hypot(to[1] - from[1]).max(1.);
+        // (up to twice as far as its first speed says, and a bit further; all of its way if it gets faster or slower)
+        let known = r.meta().and_then(|m| timings.of(&m.players.get(p.by as usize)?.champion.to_lowercase())).and_then(|k| k.spell(&p.spell));
+        let at = |x: f64| if known.is_some_and(|s| s.area.gains.is_some()) { 1. } else { ((x * f64::from(p.speed) / 1000. * 2. + 100.) / long).min(1.) };
+        let whole = |x: f64, k: f64| (0..=(k * long / 10.) as usize).map(|i| i as f64 * 10. / long).chain([k]).all(|k| !lit(x, [0, 1].map(|a| from[a] + (to[a] - from[a]) * k)));
+        away(p, from) && [from, to].iter().flatten().all(|v| (0. ..15_000.).contains(v)) && if p.t >= t { whole(f64::from(t), 0.) } else {
+            (p.t..t).step_by(25).chain([t]).all(|x| whole(f64::from(x), at(f64::from(x - p.t))))
+        }
+    };
+    for s in parts {
+        for i in 0..s.projectiles.len() {
+            let p = s.projectiles[i].clone();
+            if !foe(team, p.by as usize) || p.t > t + 1000 || p.end.is_some_and(|e| e + 3000 < t) || !dark(&p, [0.; 2]) {
+                continue;
+            }
+            let Some(by) = [[0., 300.], [300., 0.], [0., -300.], [-300., 0.], [0., 90.], [90., 0.], [0., -90.], [-90., 0.]].into_iter().find(|by| dark(&p, *by)) else { continue };
+            let new = &mut s.to_mut().projectiles[i];
+            (new.from, new.to) = ([0, 1].map(|i| p.from[i] + by[i] as i16), [0, 1].map(|i| p.to[i] + by[i] as i16));
+            n += 1;
+        }
+    }
+    n
+}
+
 /// What the page has of a moment with this team's eyes. "all: ...": the same without them, where the page asks for everything by intention.
 fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, String)> {
     let at = f64::from(t);
@@ -221,7 +273,9 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
     let each = |f: &dyn Fn(u8) -> String| mine.iter().map(|h| f(*h)).collect::<Vec<_>>().join("\n");
     let lanes = ovr_player::wave::Lanes::of(r);
     let index = Index::default();
-    let o = ovr_motion::Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: eyes, follow: None, bare: &[] };
+    let sees = ovr_motion::Eyes::default();
+    let lit = |t: f64, at: [f64; 2]| control() || sees.lit(r, cover(), team, t, at);
+    let o = ovr_motion::Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: eyes, follow: None, bare: &[], lit: &lit };
     let s = ovr_motion::stage(r, at, &o);
     let there = |id: Who| s.actors.iter().any(|a| a.id == id);
     let units: Vec<UnitNow> = r.units(at).filter(|u| u.seen[side(team)]).collect();
@@ -252,6 +306,10 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
     let straight = |p: &Projectile| ovr_motion::straight(r, timings, p).filter(|_| r.helpers().is_some_and(|h| ovr_player::dodge::sound(h, &p.spell)));
     vec![
         ("figures", s.actors.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join("\n")),
+        (
+            "shots with their looks",
+            ovr_motion::effects::shots(r, at, &o, &there).iter().map(|x| format!("{:?}", (x.by, &x.spell, x.start, x.end, x.from, x.at, x.hits))).collect::<Vec<_>>().join("\n"),
+        ),
         ("spells and shots", s.shapes.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join("\n")),
         ("small map, bars", format!("{:?}", all.iter().filter(|c| r.seen_by(eyes, c, t)).map(|c| (c.at, c.hp, c.mana, c.dead, c.recall)).collect::<Vec<_>>())),
         ("bodies nobody saw fall (before)", format!("{:?}", all.iter().filter(|c| c.dead && !r.seen_by(eyes, c, t)).map(|c| c.at).collect::<Vec<_>>())),
@@ -290,8 +348,8 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
         ("go in, back off", each(&|me| format!("{:?}", r.stretches_until(me, t)))),
         ("ultimate", each(&|me| format!("{:?}", r.ultimate(me, t)))),
         ("last hits", each(&|me| format!("{:?}", r.takes(me, at)))),
-        ("where to step", each(&|me| format!("{:?}", ovr_motion::step(r, timings, me, at, &|_, _| true)))),
-        ("clock of a shot", each(&|me| format!("{:?}", ovr_player::dodge::loose(r, r.made(me), me, at, &straight).map(|x| x.1)))),
+        ("where to step", each(&|me| format!("{:?}", ovr_motion::step(r, timings, me, at, &|_, _| true, &lit)))),
+        ("clock of a shot", each(&|me| format!("{:?}", ovr_player::dodge::loose(r, r.made(me), me, at, &straight, &lit).map(|x| x.1)))),
     ]
 }
 /// Where the smart camera stands. It is worked out from the start of the game on, so it needs all parts until then.
@@ -375,13 +433,13 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
             let others = g.other_aims(team);
             whole.look_with(Some(team));
             let truth = said(&whole, timings, team, t);
-            for kind in ["champions", "units", "camps", "cameras"] {
+            for kind in ["champions", "units", "camps", "cameras", "starts"] {
                 let camera = kind == "cameras";
                 if camera && i % 4 != 0 {
                     continue;
                 }
                 let (mut tables, mut purses, mut other) = (g.tables.clone(), g.purses.clone(), if camera { until.clone() } else { parts.clone() });
-                let n = if camera || kind == "champions" { champions(team, t, &mut tables, &mut other) } else { units(team, t, kind == "camps", &mut other) };
+                let n = if camera || kind == "champions" { champions(team, t, &mut tables, &mut other) } else if kind == "starts" { starts(&whole, timings, team, t, &mut other) } else { units(team, t, kind == "camps", &mut other) };
                 if camera || kind == "champions" {
                     let theirs = purses.of.iter_mut().enumerate().filter(|(h, _)| foe(team, *h));
                     theirs.for_each(|(_, p)| *p = Steps::new(p.rows().into_iter().map(|r| (r.0, r.1 + 700))));

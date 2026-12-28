@@ -14,6 +14,13 @@ pub struct Lasts<'a> {
 }
 
 impl Replay {
+    pub(crate) fn lasting_names(&self) -> &[String] {
+        &self.lasting.names
+    }
+    /// Those on everybody, of the whole game.
+    pub(crate) fn all_lasting(&self) -> impl Iterator<Item = &Effect> {
+        self.lasting.on.iter().flatten()
+    }
     /// What is on champion `on` at `t`. `team` None: everything; else nothing while that team does not see them.
     pub fn lasting(&self, team: Option<Team>, on: u8, t: Ms) -> Vec<Lasts<'_>> {
         let there = self.visible_to(team, on.into(), t.into());

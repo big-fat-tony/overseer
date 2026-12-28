@@ -1,0 +1,5 @@
+kind = "new"
+text = "The orb that Syndra's Q leaves on the ground is now in the 3D replay, as long as it lies there and also when her E pushes it."
+where = "3D replay"
+test = "Watch a Syndra use Q and then E. Does the orb lie where the Q landed, and does it go along with the push?"
+known = "If you look with one team's eyes, the other team's orbs are missing: the replay does not say when a team sees them. With spell effects off it is a plain circle."

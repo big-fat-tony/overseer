@@ -115,6 +115,12 @@ impl Book {
         let v = at(&self.champion(champion)?, &["spells", &k.to_string()]);
         v.is_object().then_some(v)
     }
+    /// What a press of this ability costs at this rank; None: not known, or not paid from the bar below the health.
+    pub fn cost(&self, champion: &str, k: usize, rank: u8) -> Option<f64> {
+        let (d, bar) = (self.ability(champion, k)?, words(&self.champion(champion)?, &["partype"])?);
+        let paid = ovr_player::bar::paid_from_bar(&words(&d, &["costType"])?, &bar);
+        number(&d, &["cost", &rank.checked_sub(1)?.to_string()]).filter(|c| paid && *c > 0.)
+    }
     /// By its picture: "SummonerFlash.png"
     pub fn summoner(&self, file: &str) -> Option<JsValue> {
         let v = at(&self.0.borrow().summoners, &[file.trim_end_matches(".png")]);

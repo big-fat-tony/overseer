@@ -33,6 +33,7 @@ fn main() {
         view: None,
         follow: None,
         bare: &[],
+        lit: &|_, _| false,
     };
     let l = Looks { file: &|n| all.get(n), me: Some(who as u8), others: 1. };
     let first = ovr_motion::stage(&r, t, &o);

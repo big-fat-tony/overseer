@@ -3,7 +3,7 @@ use crate::clips::{moment, Clips, Gait, Gaits, Stand};
 use crate::{blended, far, mixed, towards, turned, Options, BLEND, BLEND_QUICK};
 use ovr_player::format::{Building, Ms, Team, Unit, UnitKind, Who, AROUND_MS, PLAYERS};
 use ovr_player::{Replay, Swing, UnitBody};
-use ovr_scene::stage::{Actor, Stage};
+use ovr_scene::stage::{Actor, Drawn, Shape, Stage};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -280,6 +280,12 @@ fn look_after((r, view): Seen, b: &UnitBody, last: Option<Blow>, t: f64) -> Opti
     way.map(|(d, _)| d[0].atan2(d[1]).to_degrees())
 }
 
+/// Its body has a size and shows nothing: the orb that Syndra's Q leaves, which her E pushes. (Of others like it some would tell what no player sees.)
+const MARKED: &str = "syndrasphere";
+/// The radius of the plain mark for what has the model `file`, if it gets one.
+pub(crate) fn mark(o: &Options, file: &str) -> Option<f32> {
+    file.rsplit('/').next().filter(|n| *n == MARKED).and_then(|_| (o.model)(file)).map(|m| m.size.radius)
+}
 /// Things of the game without a body. The one of the sun disc is only there to be clicked.
 const NO_BODY: [&str; 4] = ["sru_crabward", "hexgate_exit", "sruap_mapprop", "azirtowerclicker"];
 
@@ -330,10 +336,16 @@ pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
         };
         let long = |_: &State, s: &State| if matches!(s.doing, Doing::Blow(_)) { BLEND_QUICK } else { BLEND };
         let before = |t: f64| (t >= u.born as f64).then(|| state(seen, &b, &k, (&gaits, &blows), near, t));
+        let at = b.at(u.gone.map_or(t, |g| t.min(g as f64))).map(|x| x as f32);
+        if let Some(radius) = mark(o, &file).filter(|_| dead.is_none()) {
+            let [r, g, b] = crate::spells::colour(u.team, 0);
+            let disc = |inner, alpha| Drawn { shape: Shape::Disc { at, radius, inner, turn: 0., angle: std::f32::consts::PI }, colour: [r, g, b, alpha], glows: false };
+            s.shapes.extend([disc(0., 0.3), disc(0.86, 0.85)]);
+        }
         s.actors.push(Actor {
             id: u.id,
             model: file,
-            at: b.at(u.gone.map_or(t, |g| t.min(g as f64))).map(|x| x as f32),
+            at,
             height: None,
             turn: (turn as f32).to_radians(),
             scale: 1.,

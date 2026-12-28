@@ -37,4 +37,18 @@ mod tests {
         s.toggle("new", true);
         assert_eq!(s.words(), "gone:0 new:0");
     }
+    #[test]
+    fn a_choice_outlives_a_new_start() {
+        // one who had turned `free` on and `dodge` off, before `free` and `reach` were on from the start
+        let mut s = Switches::default();
+        s.toggle("free", false);
+        s.toggle("dodge", true);
+        let mut s = Switches::parse(&s.words());
+        assert_eq!([("free", true), ("dodge", true), ("reach", true)].map(|(id, usual)| s.on(id, usual)), [true, false, true]);
+        // and off is off from now on
+        s.toggle("free", true);
+        s.toggle("reach", true);
+        let s = Switches::parse(&s.words());
+        assert_eq!([s.on("free", true), s.on("reach", true)], [false, false]);
+    }
 }

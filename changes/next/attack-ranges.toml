@@ -1,0 +1,4 @@
+kind = "better"
+text = "Attack ranges are easier to see: a stronger line with a glow inside, and the ground at the feet fills where somebody can hit. While you have a free hit, the line of your range is gold."
+where = "3D replay"
+test = "Follow a marksman in lane and look at the ranges when an enemy comes close."

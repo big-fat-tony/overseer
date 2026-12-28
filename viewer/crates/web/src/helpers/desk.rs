@@ -151,6 +151,7 @@ fn places(s: &Shape) -> Vec<[f32; 2]> {
     };
     match *s {
         Shape::Disc { at, radius, inner, .. } if inner > 0.9 => round(at, &[radius]),
+        Shape::Ring { at, radius, .. } => round(at, &[radius]),
         Shape::Disc { at, radius, .. } | Shape::Fan { at, to: radius, .. } => round(at, &[0., radius / 3., radius * 2. / 3., radius]),
         Shape::Band { from, to, .. } => mix(from, to),
         Shape::Piece { from, to } => [mix(from[0], to[0]), mix(from[1], to[1])].concat(),
@@ -180,6 +181,10 @@ impl Ground {
                     *inner = 1. - (1. - *inner) * THIN;
                     true
                 }
+                Shape::Ring { wide, .. } => {
+                    *wide *= THIN;
+                    true
+                }
                 Shape::Disc { .. } => false,
                 Shape::Band { half, .. } => *half < 12.,
                 Shape::Fan { from, to, .. } => *to - *from < 12.,
@@ -190,6 +195,7 @@ impl Ground {
         let area = |(rank, d): &(Rank, Drawn)| {
             let (at, edges) = match d.shape {
                 Shape::Disc { at, radius, inner, .. } => (at.map(f64::from), Some([(radius * inner) as f64, radius as f64])),
+                Shape::Ring { at, radius, wide, .. } => (at.map(f64::from), Some([(radius - wide) as f64, radius as f64])),
                 _ => ([0.; 2], None),
             };
             Area { rank: *rank, at, edges, alpha: d.colour[3] as f64, there: places(&d.shape).into_iter().any(&there) }

@@ -137,6 +137,7 @@ pub struct Replay {
     bounces: Option<Bounces>,
     pub(crate) aims: Aims,
     pub(crate) parts: BTreeMap<u32, Arc<Part>>,
+    pub(crate) paces: crate::pace::Paces,
     /// The big monster of every camp that a champion killed: when it came, when it died, by whom, and where it stood.
     pub(crate) big: HashMap<Who, (Ms, Ms, u8, Point)>,
 }
@@ -201,6 +202,9 @@ impl Replay {
             if let (Some(gone), Some(by), Some(at)) = (u.gone, u.killer.filter(|k| *k < PLAYERS as Who), u.legs.first().and_then(|l| l.path.first())) {
                 self.big.entry(u.id).or_insert((u.born, gone, by as u8, *at));
             }
+        }
+        if !self.parts.contains_key(&k) {
+            self.paces.add(&p.s);
         }
         self.parts.insert(k, p);
     }

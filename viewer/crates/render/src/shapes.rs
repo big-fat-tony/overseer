@@ -18,11 +18,11 @@ pub struct Corner {
     /// 1 at the edge, 0 in the middle.
     pub edge: [f32; 2],
     pub colour: [f32; 4],
-    /// Inner radius; 1: in the air; 1: only adds light; nothing.
+    /// Inner radius; 1: in the air, 2: a line with a glow inside; 1: only adds light; how strong that glow is.
     pub kind: [f32; 4],
 }
 pub fn on_ground(s: &Shape) -> bool {
-    matches!(s, Shape::Disc { .. } | Shape::Fan { .. } | Shape::Band { .. } | Shape::Piece { .. })
+    matches!(s, Shape::Disc { .. } | Shape::Ring { .. } | Shape::Fan { .. } | Shape::Band { .. } | Shape::Piece { .. })
 }
 /// A grid of (n + 1) x (m + 1) corners to triangles.
 fn grid(n: usize, m: usize, corner: impl Fn(f32, f32) -> Corner, out: &mut Vec<Corner>) {
@@ -57,6 +57,19 @@ pub fn add(d: &Drawn, ground: &Ground, view: &View, out: &mut Vec<Corner>) {
                     colour: d.colour,
                     kind: [inner, 0., glows, 0.],
                 }
+            };
+            grid(steps(radius * (1. - from)), round, corner, out);
+        }
+        Shape::Ring { at, radius, wide, glow, deep, turn, angle } => {
+            let from = (1. - (wide + glow) / radius).max(0.);
+            let inner = (1. - wide / radius).clamp(from, 0.999);
+            let round = ((angle * 2. * radius / FINE).ceil() as usize).clamp(3, 256);
+            let corner = |k: f32, a: f32| {
+                let r = from + (1. - from) * k;
+                let (s, c) = (turn + (a * 2. - 1.) * angle).sin_cos();
+                // (1 where the line begins)
+                let glow = (r - from) / (inner - from).max(1e-4);
+                Corner { at: lie(at[0] + s * r * radius, at[1] + c * r * radius), edge: [r, glow], colour: d.colour, kind: [inner, 2., glows, deep] }
             };
             grid(steps(radius * (1. - from)), round, corner, out);
         }
@@ -125,6 +138,14 @@ mod tests {
         let v = made(Shape::Disc { at: [100., 100.], radius: 80., inner: 0., turn: 0., angle: std::f32::consts::PI });
         assert!(v.len().is_multiple_of(3) && v.iter().all(|c| (c.at[1] - LIFT - c.at[2] / 2.).abs() < 0.01));
         assert!(v.iter().all(|c| ((c.at[0] - 100.).hypot(c.at[2] - 100.) / 80. - c.edge[0]).abs() < 0.01));
+    }
+    #[test]
+    fn a_ring_glows_only_inside_its_line() {
+        let v = made(Shape::Ring { at: [100., 100.], radius: 80., wide: 8., glow: 16., deep: 0.5, turn: 0., angle: std::f32::consts::PI });
+        let far = |c: &Corner| (c.at[0] - 100.).hypot(c.at[2] - 100.);
+        assert!(v.iter().all(|c| (55.9..80.1).contains(&far(c)) && (c.edge[0] * 80. - far(c)).abs() < 0.01));
+        // the glow has grown to all of it where the line begins
+        assert!(v.iter().all(|c| ((far(c) - 56.) / 16. - c.edge[1]).abs() < 0.01 && c.kind[..2] == [0.9, 2.]));
     }
     #[test]
     fn a_cone_looks_where_it_is_turned() {

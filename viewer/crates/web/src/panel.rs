@@ -396,7 +396,10 @@ impl Panel {
             let w = Words::new(add(&b, "span", ""));
             (b, w)
         });
-        button(icons::TARGET, "Helpers: ranges, last hits, skill shots and more (H)", "helpers");
+        let helpers = icon_button(&tools, icons::TARGET, "Helpers: ranges, last hits, skill shots and more (H)");
+        class(&helpers, "ovr-numbers", true);
+        text(&helpers, "span", "", "Helpers");
+        ask(&helpers, "helpers");
         let camera = icon_button(&tools, icons::VIDEO, "Camera: smart, or locked on the champion; after moving it yourself, back to the one followed (C)");
         class(&camera, "ovr-numbers", true);
         ask(&camera, "camera");

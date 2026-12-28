@@ -19,6 +19,7 @@ pub mod names;
 mod notes;
 pub use notes::{times, told_early};
 mod now;
+pub mod pace;
 pub mod places;
 pub mod ranges;
 pub mod rank;

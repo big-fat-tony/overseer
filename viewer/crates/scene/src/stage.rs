@@ -47,6 +47,9 @@ pub struct Actor {
 pub enum Shape {
     /// Lies on the ground. `inner`: 0 a full disc, 1 only the edge. `angle`: half the opening of a cone looking along `turn`; PI: all around.
     Disc { at: [f32; 2], radius: f32, inner: f32, turn: f32, angle: f32 },
+    /// Lies on the ground: a line `wide` units across, its outer side at `radius`, with a glow over `glow` units on its inner side that says which side is
+    /// inside. `deep`: how strong the glow is at the line, of the line's own strength. `turn` and `angle` as for `Disc`.
+    Ring { at: [f32; 2], radius: f32, wide: f32, glow: f32, deep: f32, turn: f32, angle: f32 },
     /// Lies on the ground, `from` to `to` away from its middle: a cone that is `body` wider on both sides, to hold whoever reaches into it.
     Fan { at: [f32; 2], from: f32, to: f32, turn: f32, angle: f32, body: f32 },
     /// Lies on the ground from a to b.

@@ -12,6 +12,10 @@ const NEAR: f64 = 600.;
 const FADE: f64 = 200.;
 /// Somebody comes in over so many units, so that a step on the edge doesn't make it blink.
 const EDGE: f64 = 16.;
+/// The one across the lane: players go by role.
+pub fn across(me: u8) -> u8 {
+    (me + 5) % 10
+}
 /// Milliseconds a turret takes from one target to the next, with a little to spare.
 const CHANGE: Ms = 700;
 /// A body nobody said anything about.
@@ -49,6 +53,14 @@ pub struct Circle {
     pub shown: f64,
     /// 0-1: somebody it is about stands inside. For `me` an enemy they see, for all others `me`.
     pub inside: f64,
+}
+/// Under a champion's feet: whether an attack can hit them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Foot {
+    pub who: u8,
+    pub at: [f64; 2],
+    /// 0-1: they stand in the reach of somebody of the other side.
+    pub held: f64,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TurretCircle {
@@ -134,6 +146,19 @@ impl Replay {
         let radius = self.next_reach(all, c, t)?;
         let inside = Self::foes(all, me).filter_map(|e| Some(within(apart(e.at, c.at), self.reach(me, Some(e.player), t)?))).fold(0., f64::max);
         Some(Circle { who: me as Who, at: c.at, radius, shown: 1., inside })
+    }
+    /// The feet of `me`, or with `foes` those of the enemies near enough to have a circle. Goes by what the team of `me` sees.
+    pub fn feet(&self, all: &[ChampionNow], me: u8, t: Ms, foes: bool) -> Vec<Foot> {
+        let Some(m) = all.iter().find(|c| c.player == me && up(c)) else { return vec![] };
+        let there = |c: &&ChampionNow| up(c) && seen(me, c);
+        let reach = |o: &ChampionNow, c: &ChampionNow| self.long_reach(o.player, c.player, t).or_else(|| self.reach(o.player, Some(c.player), t));
+        let held = |c: &ChampionNow| {
+            let others = all.iter().filter(there).filter(|o| !mates(o.player, c.player));
+            others.filter_map(|o| Some(within(apart(o.at, c.at), reach(o, c)?))).fold(0., f64::max)
+        };
+        let near = |c: &&ChampionNow| reach(c, m).is_some_and(|r| near(apart(c.at, m.at), r) > 0.);
+        let whose = |c: &&ChampionNow| if foes { !mates(me, c.player) && near(c) } else { c.player == me };
+        all.iter().filter(there).filter(whose).map(|c| Foot { who: c.player, at: c.at, held: held(c) }).collect()
     }
     /// The circles of `me` beside that one: the longer reach to those marked for it, and Azir's soldiers.
     pub fn more_circles(&self, all: &[ChampionNow], me: u8, t: Ms) -> Vec<Circle> {
@@ -258,6 +283,18 @@ mod tests {
         // half way over the edge, then out; dead: nothing
         assert_eq!((at(5000).unwrap().inside, at(6000).unwrap().inside), (0.5, 0.));
         assert!(at(26_000).is_none() && at(29_000).is_some());
+    }
+    #[test]
+    fn feet_fill_in_the_reach_of_one_they_see() {
+        let r = game(true);
+        let at = |t: Ms, foes: bool| r.feet(&r.champions(t as f64), 0, t, foes).iter().map(|f| (f.who, f.held)).collect::<Vec<_>>();
+        // 5 stands 540 from him and reaches 550; he and 1 reach further
+        assert_eq!((at(1000, false), at(1000, true)), (vec![(0, 1.)], vec![(5, 1.)]));
+        // at 5 s they are too far off to hit him
+        assert_eq!(at(5000, false), [(0, 0.)]);
+        // nobody sees them any more: nothing under them, and his say nothing
+        assert_eq!((at(20_000, false), at(20_000, true)), (vec![(0, 0.)], vec![]));
+        assert!(at(26_000, false).is_empty());
     }
     #[test]
     fn others_near_and_seen() {

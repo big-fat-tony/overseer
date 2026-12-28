@@ -103,12 +103,49 @@ fn as_it_is(plain: &[u8]) -> Vec<u8> {
 }
 
 fn section(out: &mut Vec<u8>, kind: u8, v: &impl Serialize) {
-    let plain = postcard::to_allocvec(v).expect("plain data always serializes");
-    let packed = if PRESSED.get() { miniz_oxide::deflate::compress_to_vec(&plain, 9) } else { as_it_is(&plain) };
-    out.extend([kind, 0]);
+    put(out, [kind, 0], &postcard::to_allocvec(v).expect("plain data always serializes"));
+}
+fn put(out: &mut Vec<u8>, kind: [u8; 2], plain: &[u8]) {
+    let packed = if PRESSED.get() { miniz_oxide::deflate::compress_to_vec(plain, 9) } else { as_it_is(plain) };
+    out.extend(kind);
     out.extend((packed.len() as u32).to_le_bytes());
     out.extend((plain.len() as u32).to_le_bytes());
     out.extend(packed);
+}
+/// `file` with what is in its sections laid open, of any version and with kinds nobody knows here: two files of one game are almost the same this way, while
+/// packed nearly every byte after the first other one differs.
+pub fn unpacked(file: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut left = file.get(HEAD..).filter(|_| file.starts_with(&MAGIC)).ok_or(Error::NotAReplay)?;
+    let mut out = file[..HEAD].to_vec();
+    while !left.is_empty() {
+        let cut = || Error::Broken("it ends within a section".into());
+        let (head, then) = left.split_at_checked(SECTION_HEAD).ok_or_else(cut)?;
+        let (packed, plain) = (u32_at(head, 2), u32_at(head, 6));
+        if plain > MOST {
+            return Err(Error::Broken(format!("section {} says it is {plain} bytes long", head[0])));
+        }
+        let (d, then) = then.split_at_checked(packed).ok_or_else(cut)?;
+        out.extend(&head[..2]);
+        out.extend(&head[6..]);
+        out.extend(unpack(head[0], d, plain)?);
+        left = then;
+    }
+    Ok(out)
+}
+/// The file that `unpacked` made this of, byte for byte, if it was packed as files are here.
+pub fn packed(open: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut left = open.get(HEAD..).filter(|_| open.starts_with(&MAGIC)).ok_or(Error::NotAReplay)?;
+    let mut out = open[..HEAD].to_vec();
+    while !left.is_empty() {
+        let part = left.split_at_checked(HEAD).and_then(|(head, then)| Some((head, then.split_at_checked(u32_at(head, 2))?)));
+        let Some((head, (plain, then))) = part else { return Err(Error::Broken("it ends within a section".into())) };
+        put(&mut out, [head[0], head[1]], plain);
+        left = then;
+    }
+    Ok(out)
+}
+fn u32_at(b: &[u8], o: usize) -> usize {
+    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as usize
 }
 /// `segments` by time.
 pub fn write(meta: &Meta, tables: &Tables, coach: Option<&Coach>, shown: Option<&Shown>, segments: &[Segment]) -> Vec<u8> {
@@ -268,8 +305,7 @@ impl Reader {
                 }
                 return Ok(None);
             }
-            let size = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as usize;
-            let (kind, packed, plain) = (b[0], size(2), size(6));
+            let (kind, packed, plain) = (b[0], u32_at(b, 2), u32_at(b, 6));
             if packed > MOST || plain > MOST {
                 return Err(Error::Broken(format!("section {kind} says it is {plain} bytes long")));
             }
@@ -305,11 +341,15 @@ impl Reader {
         self.buf.len() - self.at
     }
 }
-fn open<T: DeserializeOwned>(kind: u8, d: &[u8], plain: usize) -> Result<T, Error> {
+fn unpack(kind: u8, d: &[u8], plain: usize) -> Result<Vec<u8>, Error> {
     let p = miniz_oxide::inflate::decompress_to_vec_with_limit(d, plain).map_err(|e| Error::Broken(format!("section {kind} does not unpack: {e}")))?;
     if p.len() != plain {
         return Err(Error::Broken(format!("section {kind} has {} bytes, not {plain}", p.len())));
     }
+    Ok(p)
+}
+fn open<T: DeserializeOwned>(kind: u8, d: &[u8], plain: usize) -> Result<T, Error> {
+    let p = unpack(kind, d, plain)?;
     postcard::from_bytes(&p).map_err(|e| Error::Broken(format!("section {kind} does not read: {e}")))
 }
 
@@ -423,6 +463,19 @@ mod tests {
         for n in [0, 1, 65_534, 65_535, 65_536, 200_000] {
             let v: Vec<u8> = (0..n).map(|i| (i * i % 251) as u8).collect();
             assert_eq!(miniz_oxide::inflate::decompress_to_vec_with_limit(&as_it_is(&v), n).unwrap(), v, "{n} bytes");
+        }
+    }
+    #[test]
+    fn laid_open_and_packed_again_it_is_the_same_file() {
+        let (m, t, c, s) = game();
+        let mut file = write(&m, &t, Some(&c), None, &s);
+        section(&mut file, 200, &"from the future");
+        file[4] = 99; // (nor does the version matter)
+        let open = unpacked(&file).unwrap();
+        assert!(open.windows(15).any(|w| w == b"from the future"));
+        assert_eq!(packed(&open).unwrap(), file);
+        for n in [0, 5, HEAD + 3, file.len() - 1] {
+            assert!(unpacked(&file[..n]).is_err() && packed(&open[..n.min(open.len() - 1)]).is_err(), "cut off at {n}");
         }
     }
     #[test]

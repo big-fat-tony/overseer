@@ -1,4 +1,5 @@
 //! What can be told of whoever is followed, and in plain words what can not. Each word only from the moment on from which it is known.
+use crate::against::{says, Box};
 use crate::ranges::{apart, Hit};
 use crate::{ChampionNow, Replay};
 use ovr_format::*;
@@ -16,11 +17,14 @@ impl Replay {
     /// Whom the free hits of `me` are on at `t`: the one with something to say, else the nearest across the lane; and what there is to say.
     pub(crate) fn offered(&self, all: &[ChampionNow], me: u8, t: Ms) -> Option<(u8, Option<Hit>)> {
         let o = self.free_of(me).filter(|o| o.why_not.is_empty())?;
-        let last = o.open[..o.open.partition_point(|x| x.t <= t)].last();
+        // (what the box "What to do now" speaks against, then or by now, is not told of: go away, and shoot)
+        let away = self.sent_away(me, t);
+        let fits = |t0: Ms| !away && !self.sent_away(me, t0);
+        let last = o.open[..o.open.partition_point(|x| x.t <= t)].last().filter(|x| fits(x.t));
         if let Some(x) = last.filter(|x| t < x.t1) {
             return Some((x.on, Some(Hit::Open)));
         }
-        if let Some(x) = o.went[..o.went.partition_point(|x| x.t <= t)].last().filter(|x| t < x.t + AFTER) {
+        if let Some(x) = o.went[..o.went.partition_point(|x| x.t <= t)].last().filter(|x| t < x.t + AFTER && fits(x.t)) {
             return Some((x.on, Some(Hit::Over(x.mark))));
         }
         if let Some(x) = last.filter(|x| t < x.t1 + JUST) {
@@ -30,6 +34,10 @@ impl Replay {
         let m = at(me)?;
         let near = o.foes.iter().filter_map(|p| at(*p)).filter(|c| c.seen_by_enemy).min_by(|a, b| apart(a.at, m.at).total_cmp(&apart(b.at, m.at)))?;
         Some((near.player, None))
+    }
+    /// The box tells `me` to go away: back off, get out, go home.
+    fn sent_away(&self, me: u8, t: Ms) -> bool {
+        self.advice(Some(me), t).and_then(says).is_some_and(|b| matches!(b, Box::Out | Box::Home))
     }
     /// What the last ultimate of `me` did, for a while.
     pub fn ultimate(&self, me: u8, t: Ms) -> Option<&Ultimate> {
@@ -91,13 +99,17 @@ mod tests {
 
     /// Ashe 0 at 0; across from her 5 at 600 and 6 at 900, both seen until 20 s.
     fn game(told: Option<Told>, own: Option<Helpers>) -> Replay {
+        advised(told, own, None)
+    }
+    /// With this in the box of 0.
+    fn advised(told: Option<Told>, own: Option<Helpers>, line: Option<Advice>) -> Replay {
         let n = (SEGMENT_MS / PLACE_MS) as usize + 1;
         let at = |x: i16| Champion { places: Places::new(&vec![[x, 0]; n]), seen: vec![(0, 20_000)], ..Default::default() };
         let mut champions = vec![Champion::default(); 10];
         (champions[0], champions[5], champions[6]) = (at(0), at(600), at(900));
         let players = (0..10).map(|i| Player { champion: if i == 0 { "Ashe" } else { "Zac" }.into(), name: format!("P{i}"), ..Default::default() }).collect();
         let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
-        let mut b = write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[Segment { t0: 0, champions, ..Default::default() }]);
+        let mut b = write(&Meta { end: 30_000, players, pov: line.as_ref().map(|_| 0), ..Default::default() }, &tables, line.map(|l| Coach { plan: vec![l], ..Default::default() }).as_ref(), None, &[Segment { t0: 0, champions, ..Default::default() }]);
         b = with_ranges(b, &Ranges { from: vec![Steps::new([(0, 700)]); 10], body: vec![Steps::new([(0, 50)]); 10], marked: vec![] });
         b = own.map_or(b.clone(), |h| with_helpers(b, &h));
         let mut r = Replay::default();
@@ -127,6 +139,19 @@ mod tests {
         assert_eq!(at(21_000), None, "nobody sees them");
         assert_eq!([4999, 5000, 8999, 9000].map(|t| r.ultimate(0, t).is_some()), [false, true, true, false]);
         assert!(r.ultimate(1, 5000).is_none());
+    }
+    #[test]
+    fn no_shot_while_the_box_says_go_away() {
+        // the first offer comes while the box speaks, the second does not
+        let at = |now: &str, from: Ms| {
+            let line = Advice { t: from, t1: 2300, now: now.into(), why: String::new(), next: None, mark: Mark::None, did: None };
+            let r = advised(Some(told()), None, Some(line));
+            [2100, 2350, 2500, 4100, 9100].map(|t| r.duel(&r.champions(f64::from(t)), 0, t).unwrap().hit.is_some())
+        };
+        assert_eq!(at("Back off", 1900), [false, false, false, true, true]);
+        assert_eq!(at("Back off", 2050), [false, true, true, true, true], "it changes its mind meanwhile");
+        assert_eq!(at("Go home", 1900), at("Back off", 1900));
+        assert_eq!(at("Keep your distance", 1900), [true; 5], "one shot from out of their reach is no fight");
     }
     #[test]
     fn the_review_afterwards_is_not_for_the_moment() {

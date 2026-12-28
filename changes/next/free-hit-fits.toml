@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The replay no longer offers a free hit while \"What to do now\" tells you to back off, get out or go home."
+where = "3D replay"
+test = "Watch a lane where you are told to back off. Does the ground still say \"Free hit\"?"

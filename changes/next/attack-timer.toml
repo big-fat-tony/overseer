@@ -1,0 +1,5 @@
+kind = "new"
+text = "Attack timer: a ring at the feet fills until the shot leaves, and then until the next attack."
+where = "3D replay, Helpers"
+test = "Follow a marksman in a fight. Does the ring fit the attacks?"
+known = "An ability that resets the attack is only known once it happens: the ring then starts again."

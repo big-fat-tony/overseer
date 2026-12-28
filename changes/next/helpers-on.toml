@@ -1,0 +1,5 @@
+kind = "better"
+text = "Some helpers are on now, switch them off under Helpers: the ranges of enemies and their turrets, free hits, the attack timer and missed last hits. What you chose yourself stays."
+where = "3D replay, Helpers"
+test = "Open a replay and look at the switches. Is anything on that gets in your way?"
+known = "A helper that you once turned on and later off again may be on now. Turn it off once more and it stays off."

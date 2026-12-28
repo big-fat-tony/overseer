@@ -1,0 +1,4 @@
+kind = "better"
+text = "The button for the helpers says \"Helpers\"."
+where = "3D replay, the bar at the bottom"
+test = "Do you find the helpers' switches at once?"

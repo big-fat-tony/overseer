@@ -29,7 +29,7 @@ pub const LIST: &[Helper] = &[
         tip: "A ring around the minion to hit next. It fills like a clock: when it is full, begin the attack. Gold: the last hit. White: hit it once now, so that one attack is enough later, as under a turret. Numbers: the ones after it. A golden line in its health bar: from there on begin the attack, others do the rest before it lands.",
         on: true,
     },
-    Helper { id: MISSED, group: GROUP, name: "Missed last hits", tip: "Says why where a minion died that could have been had, or by how much the attack came too late.", on: false },
+    Helper { id: MISSED, group: GROUP, name: "Missed last hits", tip: "Says why where a minion died that could have been had, or by how much the attack came too late.", on: true },
     Helper { id: COUNT, group: GROUP, name: "Count of last hits", tip: "In lane so far: last hits, minions that could have been had, and attacks that came too late.", on: false },
 ];
 

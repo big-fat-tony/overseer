@@ -285,6 +285,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
             tied: r.place_of(x.by, t).map_or(x.from, |p| on(o, p, (x.from[1] - (o.ground)(x.from[0], x.from[2])) as f64)),
             strength: strong(x.by, x.hits),
             scale: 1.,
+            lit: false,
         };
         for u in e.of(what, On::Flies) {
             if one.over.is_none() && !e.effects[u.effect as usize].faint {
@@ -372,6 +373,7 @@ fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), a
                 tied: at,
                 strength,
                 scale: 1.,
+                lit: false,
             });
         }
     }
@@ -423,7 +425,10 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
         }
         let stood = r.place_of(h.into(), set_out).filter(|_| seen(r, o, h.into(), set_out));
         // (what is cast in a direction keeps it, however he turns after it)
-        let aimed = of.and_then(|x| x.spell(&c.spell)).is_some_and(|s| matches!(s.area.kind, Kind::Line | Kind::Cone));
+        let kind = of.and_then(|x| x.spell(&c.spell)).map(|s| s.area.kind);
+        let aimed = matches!(kind, Some(Kind::Line | Kind::Cone));
+        // (such a look is the ground it hits, from him on: it ends at the light as that does)
+        let lit = crate::spells::cut(o, h) && (aimed || kind == Some(Kind::Around));
         let way = stood.zip(c.aim.filter(|_| aimed)).map(|(p, a)| [a[0] as f64 - p[0], a[1] as f64 - p[1]]).filter(|w| w[0].hypot(w[1]) > 1.);
         // (what turns with him looks where he does, as its area)
         let f = Of { r, known: of, by: h, view: o.view, lit: o.lit };
@@ -467,6 +472,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                     tied: left.unwrap_or(now),
                     strength,
                     scale: 1.,
+                    lit,
                 });
             }
         }
@@ -505,6 +511,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                 tied: at,
                 strength,
                 scale: 1.,
+                lit: false,
             });
         }
     }
@@ -549,6 +556,7 @@ fn grounds(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
                 tied: at,
                 strength,
                 scale: 1.,
+                lit: crate::spells::cut(o, h),
             });
         }
     }
@@ -581,6 +589,7 @@ fn given(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                 tied: on(o, from, CHEST),
                 strength: strength(to),
                 scale: 1.,
+                lit: false,
             });
         }
     }
@@ -613,6 +622,7 @@ fn arrives(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
                 tied: at,
                 strength,
                 scale: 1.,
+                lit: false,
             });
         }
     }
@@ -690,6 +700,7 @@ fn struck<'a>(
                 tied: on(o, from, CHEST),
                 strength: strength(to) * (1. - age / (AFTER as f32 / 1000.)).clamp(0., 0.25) * 4.,
                 scale: 1.,
+                lit: false,
             });
         }
     }
@@ -726,6 +737,7 @@ fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), str
                 tied: on(o, from, CHEST),
                 strength: strength(d.to) * (1. - age / (AFTER as f32 / 1000.)).clamp(0., 0.25) * 4.,
                 scale: 1.,
+                lit: false,
             });
         }
     }

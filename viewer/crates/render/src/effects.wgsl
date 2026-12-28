@@ -4,8 +4,18 @@ struct Globals {
     shadow: mat4x4f,
     eye: vec4f,
     ahead: vec4f,
+    sun: vec4f,
+    direction: vec4f,
+    sky: vec4f,
+    horizon: vec4f,
+    below: vec4f,
+    fog: vec4f,
+    more: vec4f,
+    vision: vec4f,
 }
 @group(0) @binding(0) var<uniform> g: Globals;
+@group(0) @binding(4) var seen: texture_2d<f32>;
+@group(0) @binding(5) var smooth_clamp: sampler;
 @group(1) @binding(0) var pictures: texture_2d_array<f32>;
 @group(1) @binding(1) var smooth_repeat: sampler;
 
@@ -16,6 +26,7 @@ struct Out {
     @location(2) colour: vec4f,
     @location(3) @interpolate(flat, either) what: vec4u,
     @location(4) more: vec2f,
+    @location(5) at: vec2f,
 }
 @vertex fn effect_v(
     @location(0) at: vec3f, @location(1) uv: vec2f, @location(2) second: vec2f,
@@ -30,6 +41,7 @@ struct Out {
     o.colour = colour;
     o.what = what;
     o.more = more.xy;
+    o.at = at.xz;
     return o;
 }
 @fragment fn effect_f(i: Out) -> @location(0) vec4f {
@@ -45,6 +57,12 @@ struct Out {
         c.a *= clamp((s.a - i.more.x * (1.0 + i.more.y)) / max(i.more.y, 0.001) + 1.0, 0.0, 1.0);
     } else if (bits & 8u) == 0u {
         c *= s;
+    }
+    if (bits & 64u) != 0u && g.vision.w > 0.0 {
+        // an area of the other team, only where the ground is seen (`light` in shader.wgsl)
+        let v = textureSampleLevel(seen, smooth_clamp, (i.at - g.vision.xy) * g.vision.z, 0.0).r;
+        if (bits & 2u) != 0u && v < 0.5 { discard; }
+        c.a *= v;
     }
     if (bits & 2u) != 0u {
         if t.a < 0.5 { discard; }

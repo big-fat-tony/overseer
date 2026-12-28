@@ -227,3 +227,40 @@ fn a_shot_from_something_unseen_shows_from_where_it_comes_into_sight() {
     assert_eq!(star(1940, [2000, -60], red, 4500.), (drawn, looks, step), "from further back it is the same");
     assert!(star(2000, [100, 0], red, 2500.).2, "one of his own is known at once");
 }
+/// The ground of a spell ends where the watching team's light does, if the other team cast it: its outline as its look.
+#[test]
+fn the_ground_of_the_others_ends_at_the_light() {
+    use ovr_scene::effects::{Effect, Effects, On, Use};
+    let use_of = |on, effect| Use { what: name_hash("s"), on, effect, start: 0., goes: false, at: [0.; 3] };
+    let looks = Effects { effects: vec![Effect { emitters: vec![], lasts: 5., fades: 0., faint: false }; 2], uses: vec![use_of(On::Casts, 0), use_of(On::Lands, 1)], ..Default::default() };
+    // champion 0, who casts it, is of the blue team; red sees him all the time
+    let champions = (0..6).map(|h| Champion { places: Places::new(&vec![[0, h * 2500]; N + 1]), seen: vec![(0, 30_000)], ..Default::default() }).collect();
+    let players = (0..6).map(|h| Player { champion: if h == 0 { "a" } else { "b" }.into(), ..Default::default() }).collect();
+    let tables = Tables { players: vec![PlayerTable::default(); 6], ..Default::default() };
+    let segment = Segment { t0: 0, champions, casts: vec![north("S", 0, 2000, 250)], ..Default::default() };
+    let mut r = Replay::default();
+    r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
+    let r = &r;
+    let marks = |kind, view, bare: bool| {
+        let area = Area { kind, range: vec![1000.], radius: vec![300.], half: vec![60.], ..Default::default() };
+        let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }];
+        let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| true };
+        let mut s = stage(r, 2300., &o);
+        let ground = |d: &&Drawn| !matches!(d.shape, Shape::Bolt { .. } | Shape::Beam { .. });
+        if bare {
+            return s.shapes.iter().filter(ground).map(|d| d.lit).collect::<Vec<_>>();
+        }
+        crate::effects::effects(r, 2300., &o, &crate::effects::Looks { file: &|n| (n == "a_0").then_some(&looks), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| p.lit).collect()
+    };
+    for (view, cut) in [(None, false), (BLUE, false), (Some(Team::Red), true)] {
+        for kind in [Kind::Around, Kind::Circle, Kind::Line] {
+            let all = marks(kind, view, true);
+            // (the ring at his feet is where he is, and he is in sight)
+            assert!(all.len() > 1 && all.iter().any(|l| *l) == cut, "{kind:?} {view:?}: {all:?}");
+        }
+        assert_eq!(marks(Kind::Around, view, false).first(), Some(&cut), "{view:?}");
+        assert_eq!(marks(Kind::OnSelf, view, false).first(), Some(&false), "{view:?}");
+    }
+}

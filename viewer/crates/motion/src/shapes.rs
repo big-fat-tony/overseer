@@ -34,7 +34,7 @@ fn bolt(o: &Options, f: Flight, s: &mut Stage) {
         [p[0] as f32, ground + (f.up.0 + k * (f.up.1 - f.up.0)) as f32, p[1] as f32]
     };
     let tail = (f.k - 6. * f.radius as f64 / long).max(0.);
-    s.shapes.push(Drawn { shape: Shape::Bolt { at: at(f.k), tail: at(tail), radius: f.radius }, colour: f.colour, glows: true });
+    s.shapes.push(Drawn { shape: Shape::Bolt { at: at(f.k), tail: at(tail), radius: f.radius }, colour: f.colour, glows: true, lit: false });
 }
 
 pub fn shapes(r: &Replay, t: f64, o: &Options, s: &mut Stage) {

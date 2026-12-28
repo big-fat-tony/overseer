@@ -313,6 +313,8 @@ pub struct Played {
     /// 0-1: fainter where there is much to read.
     pub strength: f32,
     pub scale: f32,
+    /// Only where the watching team sees the ground, as for `stage::Drawn`.
+    pub lit: bool,
 }
 
 #[cfg(test)]

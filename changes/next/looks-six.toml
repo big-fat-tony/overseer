@@ -1,0 +1,5 @@
+kind = "new"
+text = "More abilities look like in the game: all of Yunara's and Leona's, and some of Tristana's, Jinx', Twitch's, Swain's, Malphite's, Malzahar's, Garen's, Morgana's, Senna's, Nautilus', Soraka's, Thresh's, Jhin's, Pantheon's, Seraphine's and Zed's."
+where = "3D replay"
+test = "Open a game with one of these champions and jump to one of the abilities. Does it look like in the game, and can you still read the health bars?"
+known = "Of Malzahar's Q you see the purple glow and the lightning, not the two solid arms. Of Pantheon's ultimate you see the glow at the start and the tracks where he lands, hardly the comet. Jinx' traps fly, but do not show while they lie there. Their other abilities keep their plain shapes."

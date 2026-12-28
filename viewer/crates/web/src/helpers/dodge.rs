@@ -53,7 +53,7 @@ struct Pen<'a>(&'a mut Vec<Drawn>);
 impl Pen<'_> {
     fn put(&mut self, shape: Shape, [r, g, b]: [f32; 3], alpha: f32) {
         if alpha > 0.004 {
-            self.0.push(Drawn { shape, colour: [r, g, b, alpha], glows: false });
+            self.0.push(Drawn { shape, colour: [r, g, b, alpha], glows: false, lit: false });
         }
     }
     fn band(&mut self, from: Flat, to: Flat, half: f32, colour: [f32; 3], alpha: f32) {

@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "Sion's shield no longer draws a damage area when he puts it on. The area shows when the shield bursts, which is what hurts."
+where = "3D replay"
+test = "Open a game with Sion and jump to a W. Is the area only there when the shield bursts?"

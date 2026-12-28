@@ -786,5 +786,5 @@ fn coach_shape(d: &Draw, red: bool) -> Option<Drawn> {
         Shape::Line { from, to, half } => (Solid::Band { from: from.map(f32::from), to: to.map(f32::from), half: (half as f32).max(8.) }, if half > 0 { 0.35 } else { 0.8 }),
         Shape::Say => return None,
     };
-    Some(Drawn { shape, colour: [c[0], c[1], c[2], alpha], glows: false })
+    Some(Drawn { shape, colour: [c[0], c[1], c[2], alpha], glows: false, lit: false })
 }

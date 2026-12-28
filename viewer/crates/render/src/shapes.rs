@@ -18,7 +18,7 @@ pub struct Corner {
     /// 1 at the edge, 0 in the middle.
     pub edge: [f32; 2],
     pub colour: [f32; 4],
-    /// Inner radius; 1: in the air, 2: a line with a glow inside; 1: only adds light; how strong that glow is.
+    /// Inner radius; 1: in the air, 2: a line with a glow inside; 1: only adds light, and 2 more: only where the ground is seen; how strong that glow is.
     pub kind: [f32; 4],
 }
 pub fn on_ground(s: &Shape) -> bool {
@@ -35,7 +35,7 @@ fn grid(n: usize, m: usize, corner: impl Fn(f32, f32) -> Corner, out: &mut Vec<C
     }
 }
 pub fn add(d: &Drawn, ground: &Ground, view: &View, out: &mut Vec<Corner>) {
-    let glows = f32::from(d.glows);
+    let glows = f32::from(d.glows) + 2. * f32::from(d.lit);
     let lie = |x: f32, z: f32| [x, ground.at(x, z) + LIFT, z];
     let steps = |l: f32| ((l / STEP).ceil() as usize).clamp(1, 64);
     match d.shape {
@@ -130,7 +130,7 @@ mod tests {
     fn made(shape: Shape) -> Vec<Corner> {
         let g = Ground { low: [0.; 2], cell: 100., width: 3, height: 3, heights: vec![0., 0., 0., 50., 50., 50., 100., 100., 100.], cells: vec![] };
         let mut out = vec![];
-        add(&Drawn { shape, colour: [1.; 4], glows: false }, &g, &View::new(&crate::eye::usual([100., 0., 100.]), (100, 100)), &mut out);
+        add(&Drawn { shape, colour: [1.; 4], glows: false, lit: false }, &g, &View::new(&crate::eye::usual([100., 0., 100.]), (100, 100)), &mut out);
         out
     }
     #[test]

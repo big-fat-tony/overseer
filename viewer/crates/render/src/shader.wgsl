@@ -88,6 +88,10 @@ fn lit_by_sun(at: vec3f) -> f32 {
     let inside = all(uv > vec2f(0.0)) && all(uv < vec2f(1.0)) && p.z < 1.0;
     return select(1.0, s / 9.0, inside);
 }
+// How much of the ground there is seen: 1 all of it, and everywhere without one team's eyes.
+fn light(at: vec2f) -> f32 {
+    return select(1.0, textureSampleLevel(seen, smooth_clamp, (at - g.vision.xy) * g.vision.z, 0.0).r, g.vision.w > 0.0);
+}
 fn ground_colour(i: GroundOut, t: vec4f) -> vec4f {
     // the light is painted into the pictures of the map
     var c = t.rgb * m.tint.rgb * i.colour * (1.0 - g.direction.w * (1.0 - lit_by_sun(i.at)));
@@ -95,7 +99,7 @@ fn ground_colour(i: GroundOut, t: vec4f) -> vec4f {
     if m.glow > 0.0 { c += textureSample(glow, picture_sampler, i.uv).rgb; }
     c = fogged(c, i.at.y);
     if g.vision.w > 0.0 {
-        let v = textureSampleLevel(seen, smooth_clamp, (i.at.xz - g.vision.xy) * g.vision.z, 0.0).r;
+        let v = light(i.at.xz);
         // measured in the game's pictures
         c = mix(c * 0.43 + vec3f(0.008, 0.01, 0.048), c, v);
     }
@@ -213,9 +217,10 @@ struct ShapeOut {
     @builtin(position) clip: vec4f,
     @location(0) edge: vec2f,
     @location(1) colour: vec4f,
-    // inner radius; 1: a glowing line instead of a flat shape, 2: a line with a glow inside; 1: adds light; how strong that glow is
+    // inner radius; 1: a glowing line instead of a flat shape, 2: a line with a glow inside; 1: adds light, 2 more: only where the ground is seen; how strong that glow is
     // The same at all corners, and never mixed: many graphics cards give 1.9999999 back for a mixed 2, in some pixels.
     @location(2) @interpolate(flat, either) kind: vec4f,
+    @location(3) at: vec2f,
 }
 @vertex fn shape_v(@location(0) at: vec3f, @location(1) edge: vec2f, @location(2) colour: vec4f, @location(3) kind: vec4f) -> ShapeOut {
     var o: ShapeOut;
@@ -226,6 +231,7 @@ struct ShapeOut {
     o.edge = edge;
     o.colour = colour;
     o.kind = kind;
+    o.at = at.xz;
     return o;
 }
 @fragment fn shape_f(i: ShapeOut) -> @location(0) vec4f {
@@ -245,5 +251,10 @@ struct ShapeOut {
         a *= r * r * (3.0 - 2.0 * r);
         c += vec3f(0.6) * r * r * r;
     }
-    return vec4f(c * a, a * (1.0 - i.kind.z));
+    var glows = i.kind.z;
+    if glows > 1.5 {
+        glows -= 2.0;
+        a *= light(i.at);
+    }
+    return vec4f(c * a, a * (1.0 - glows));
 }

@@ -43,7 +43,7 @@ const MARK_MS: f64 = 60_000.;
 const DASH: f64 = 60.;
 
 fn lies(shape: Shape, c: [f32; 3], alpha: f32) -> Drawn {
-    Drawn { shape, colour: [c[0], c[1], c[2], alpha], glows: false }
+    Drawn { shape, colour: [c[0], c[1], c[2], alpha], glows: false, lit: false }
 }
 fn f(p: [f64; 2]) -> [f32; 2] {
     p.map(|v| v as f32)

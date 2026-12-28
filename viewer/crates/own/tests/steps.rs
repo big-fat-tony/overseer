@@ -71,3 +71,39 @@ fn models_that_go_leave_the_others() {
     r.add_model(names[0], figures::model(names[0]).unwrap());
     assert!(shot(&mut r, &one(names[0])) != nobody && shot(&mut r, &one(names[2])) == last && r.stats().memory == all);
 }
+/// The west of the field is dark: there an area of the other team leaves the picture as it is, outline and look alike.
+#[test]
+fn what_is_marked_ends_at_the_light() {
+    use ovr_scene::effects::{Effect, Effects, Emitter, Form, Played, SIDE, Sheet, Sheets, Value};
+    use ovr_scene::stage::{Drawn, Shape};
+    let Ok(mut r) = pollster::block_on(Renderer::new(Target::Memory, (640, 360), Options::default())) else { return eprintln!("no graphics card here") };
+    r.set_terrain(field());
+    // (the light covers twice the field)
+    let row = [0, 0, 255, 255, 255, 255, 255, 255];
+    r.set_vision(Some(&row.repeat(8)));
+    // (blocks of 4 by 4 pixels: all white, nothing see-through)
+    let levels = SIDE.ilog2() - 1;
+    let block = [255, 255, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0];
+    let data: Vec<u8> = (0..levels).flat_map(|l| block.repeat(((SIDE >> l) / 4).pow(2) as usize)).collect();
+    r.add_effect_pictures(Sheets { all: vec![Sheet { id: 1, picture: Texture { width: SIDE, height: SIDE, pixels: Pixels::Bc3, levels, data } }], ..Default::default() });
+    let e = Emitter { form: Form::Face, burst: true, rate: Value::still(&[1.]), life: Value::still(&[9.]), lasts: 9., size: Value::still(&[600.; 3]), ..Default::default() };
+    r.add_effects("x", Effects { pictures: vec![1], effects: vec![Effect { emitters: vec![e], lasts: 9., fades: 0., faint: false }], ..Default::default() });
+    let shape = |lit| {
+        let round = Shape::Disc { at: [1000., 1000.], radius: 500., inner: 0., turn: 0., angle: std::f32::consts::PI };
+        Stage { shapes: vec![Drawn { shape: round, colour: [1., 0., 0., 0.8], glows: false, lit }], ..Default::default() }
+    };
+    let look = |lit| {
+        let at = [1000., 60., 1000.];
+        let p = Played { file: "x".into(), effect: 0, seed: 1, age: 1., over: None, from: at, at, ahead: [0., 1.], flies: false, tied: at, strength: 1., scale: 1., lit };
+        Stage { effects: vec![p], ..Default::default() }
+    };
+    let bare = shot(&mut r, &Stage::default());
+    // pixels that change: well in the west, well in the east (the light is soft at its edge)
+    let mut changed = |s: &Stage| {
+        let now = shot(&mut r, s);
+        let of = |range: std::ops::Range<usize>| (0..360 * 640).filter(|i| range.contains(&(i % 640)) && now[i * 4..i * 4 + 3] != bare[i * 4..i * 4 + 3]).count();
+        [of(0..230) > 0, of(410..640) > 0]
+    };
+    assert_eq!([changed(&shape(true)), changed(&shape(false))], [[false, true], [true, true]], "outline");
+    assert_eq!([changed(&look(true)), changed(&look(false))], [[false, true], [true, true]], "look");
+}

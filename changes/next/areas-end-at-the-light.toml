@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "With one team's sight, the area of an enemy's spell now ends where that team stops seeing the ground, both its outline and its look."
+where = "3D replay, spells"
+known = "Far ultimates such as those of Pantheon, Gangplank, Galio, Ziggs and Xerath are cut at the fog as well. The game may show more of them."
+test = "Pick one team's sight and find an enemy's ultimate that reaches into the fog, such as Pantheon's, Gangplank's, Galio's, Ziggs's or Xerath's. Does the game show you more of its area than the replay does, and for which of them?"

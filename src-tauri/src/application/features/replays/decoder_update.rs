@@ -7,12 +7,13 @@
 //!
 //! `ovr-bring auto --viewer-commit ID --training-commit ID --data NUMBER`
 //!
-//! It keeps the old decoder until the new one works, waits by itself while a game is played, and
-//! speaks as the decoder does: lines `progress <0 to 1> <what it does>`, and the last line it
+//! It is not started while a game is played, and waits by itself when one begins. It keeps the old
+//! decoder until the new one works, and speaks as the decoder does: lines `progress <0 to 1> <what it does>`, and the last line it
 //! writes as an error says why it failed. Where that program is missing, nothing happens.
 //!
-//! Overseer calls it once for each decoder that is wanted, and then only when the user asks: who
-//! goes back to the old one is left with it.
+//! Overseer calls it once for each decoder that is wanted. When that fails (the computer may have
+//! been offline), the next starts of overseer try again, `TRIES` in all, and then only the user
+//! does. Who goes back to the old one is left with it.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -32,6 +33,10 @@ const HERE: &str = "programs.json";
 const BUSY: &str = "runs already";
 /// How long until it is asked again then.
 const LATER: Duration = Duration::from_secs(60);
+/// How often it looks whether the game is over.
+const LOOK: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 10_000 });
+/// How often it is tried without being asked, once at each start of overseer.
+const TRIES: u32 = 3;
 
 /// Which decoder.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -68,6 +73,9 @@ pub struct Tried {
     version: Version,
     /// None: it worked.
     why: Option<String>,
+    /// How often it was tried.
+    #[serde(default)]
+    times: u32,
 }
 
 /// What it needs from the app around it. The answers may come from the disk.
@@ -152,7 +160,8 @@ impl DecoderUpdater {
             return None;
         }
         let (program, wanted) = self.needed()?;
-        if !asked && self.host.tried().is_some_and(|t| t.version == wanted) {
+        let enough = |t: Tried| t.version == wanted && (t.why.is_none() || t.times >= TRIES);
+        if !asked && self.host.tried().is_some_and(enough) {
             return None;
         }
         *now = Some((0., "Starting".into()));
@@ -173,6 +182,7 @@ impl DecoderUpdater {
         };
         log::info!("replays: another decoder is wanted, and is being made");
         let why = loop {
+            self.no_game().await;
             match self.call(&program, &version).await {
                 End::Done if Version::beside(&program).as_ref() == Some(&version) => break None,
                 End::Done => break Some("The old decoder is still in its place".into()),
@@ -184,8 +194,26 @@ impl DecoderUpdater {
             None => log::info!("replays: the new decoder is in place"),
             Some(why) => log::warn!("replays: no new decoder: {why}"),
         }
-        self.host.set_tried(Tried { version, why });
+        let before = self.host.tried().filter(|t| t.version == version);
+        let times = before.map_or(0, |t| t.times) + 1;
+        self.host.set_tried(Tried {
+            version,
+            why,
+            times,
+        });
         *self.now.lock_or_recover() = None;
+    }
+
+    /// Comes back when no game is played.
+    async fn no_game(self: &Arc<Self>) {
+        loop {
+            let me = self.clone();
+            let playing = tokio::task::spawn_blocking(move || me.host.playing()).await;
+            if !playing.unwrap_or(true) {
+                return;
+            }
+            tokio::time::sleep(LOOK).await;
+        }
     }
 
     async fn call(self: &Arc<Self>, program: &Path, version: &Version) -> End {
@@ -225,6 +253,7 @@ mod tests {
     struct Fake {
         folder: PathBuf,
         tried: Mutex<Option<Tried>>,
+        game: std::sync::atomic::AtomicBool,
     }
     impl UpdateHost for Arc<Fake> {
         fn tool(&self) -> Option<PathBuf> {
@@ -237,7 +266,7 @@ mod tests {
             *self.tried.lock().unwrap() = Some(tried);
         }
         fn playing(&self) -> bool {
-            false
+            self.game.load(std::sync::atomic::Ordering::SeqCst)
         }
     }
 
@@ -277,7 +306,7 @@ mod tests {
     }
 
     #[test]
-    fn by_itself_it_tries_each_decoder_once() {
+    fn by_itself_it_tries_each_decoder_until_it_worked_and_three_times_at_most() {
         let (host, update) = with("once", "");
         let wanted = Version::wanted().unwrap();
         // one that says nothing about itself is an older one
@@ -286,13 +315,17 @@ mod tests {
         assert!(update.begin(true).is_none(), "it is at work already");
         *update.now.lock().unwrap() = None;
 
-        host.set_tried(Tried {
-            version: wanted.clone(),
-            why: Some("No".into()),
-        });
-        let failed = DecoderUpdate::Failed { why: "No".into() };
-        assert_eq!(update.state(), Some(failed));
-        assert!(update.begin(false).is_none());
+        for times in 1..=TRIES {
+            host.set_tried(Tried {
+                version: wanted.clone(),
+                why: Some("No".into()),
+                times,
+            });
+            let failed = DecoderUpdate::Failed { why: "No".into() };
+            assert_eq!(update.state(), Some(failed));
+            assert_eq!(update.begin(false).is_some(), times < TRIES);
+            *update.now.lock().unwrap() = None;
+        }
         assert!(update.begin(true).is_some());
         *update.now.lock().unwrap() = None;
 
@@ -300,6 +333,7 @@ mod tests {
         host.set_tried(Tried {
             version: wanted.clone(),
             why: None,
+            times: 1,
         });
         assert_eq!(update.state(), Some(DecoderUpdate::Other));
         assert!(update.begin(false).is_none());
@@ -309,6 +343,7 @@ mod tests {
         host.set_tried(Tried {
             version: before.clone(),
             why: None,
+            times: 1,
         });
         note(&host, &before);
         assert!(update.begin(false).is_some());
@@ -346,12 +381,47 @@ mod tests {
         let good =
             format!("#!/bin/sh\necho 'progress 0.5 Half'\necho '{text}' > \"${{0%/*}}/{HERE}\"\n");
         std::fs::write(&program, good).unwrap();
+        // the next start of overseer
         update.clone().run(false).await;
-        assert!(update.state().is_some(), "not by itself");
-        update.clone().run(true).await;
         assert_eq!(update.state(), None);
-        let version = wanted;
-        assert_eq!(host.tried(), Some(Tried { version, why: None }));
+        let (version, why, times) = (wanted, None, 2);
+        assert_eq!(
+            host.tried(),
+            Some(Tried {
+                version,
+                why,
+                times
+            })
+        );
+        std::fs::remove_dir_all(&host.folder).unwrap();
+    }
+
+    /// Not even the program that waits by itself.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn nothing_is_started_while_a_game_is_played() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (host, update) = with(
+            "game",
+            "#!/bin/sh\necho x >> \"${0%/*}/called\"\necho No >&2\nexit 1\n",
+        );
+        let called = || std::fs::read_to_string(host.folder.join("called")).unwrap_or_default();
+        for asked in [false, true] {
+            let before = called();
+            host.game.store(true, SeqCst);
+            let run = tokio::spawn(update.clone().run(asked));
+            tokio::time::sleep(LOOK * 20).await;
+            assert!(!run.is_finished());
+            assert_eq!(called(), before);
+            let state = update.state();
+            assert!(
+                matches!(state, Some(DecoderUpdate::Working { waiting: true, .. })),
+                "{state:?}"
+            );
+            host.game.store(false, SeqCst);
+            run.await.unwrap();
+            assert_eq!(called(), before + "x\n");
+        }
         std::fs::remove_dir_all(&host.folder).unwrap();
     }
 

@@ -1,5 +1,6 @@
 use crate::adapters::outbound::data_dragon_champion_resolver::DataDragonChampionResolver;
 use crate::application::dev_flag::DevFlag;
+use crate::application::update_progress::{Download, UpdateProgress};
 use crate::domain::feature::{FeatureId, FeatureInfo};
 use crate::domain::feature_manager::FeatureManager;
 use crate::domain::item_build::ItemBuild;
@@ -10,6 +11,7 @@ use crate::domain::rune_page_manager::RunePageManager;
 use serde_json::Value;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Instant;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 use tauri_plugin_store::StoreExt;
@@ -103,14 +105,6 @@ pub fn delete_item_build(state: State<Arc<ItemBuildManager>>, id: String) -> Res
 #[tauri::command]
 pub async fn list_items(catalog: State<'_, ItemCatalog>) -> Result<ItemCatalogData, String> {
     catalog.get().await.map_err(|e| e.to_string())
-}
-
-#[derive(Clone, serde::Serialize)]
-#[serde(tag = "event", content = "data")]
-pub enum UpdateEvent {
-    Started { content_length: Option<u64> },
-    Progress { chunk_length: usize },
-    Finished,
 }
 
 #[derive(serde::Serialize)]
@@ -224,7 +218,10 @@ pub async fn check_update(
 }
 
 #[tauri::command]
-pub async fn install_update(app: AppHandle, on_event: Channel<UpdateEvent>) -> Result<(), String> {
+pub async fn install_update(
+    app: AppHandle,
+    on_event: Channel<UpdateProgress>,
+) -> Result<(), String> {
     if !UPDATER_ENABLED {
         return Err("updates are disabled in this build".into());
     }
@@ -236,29 +233,24 @@ pub async fn install_update(app: AppHandle, on_event: Channel<UpdateEvent>) -> R
         return Err("no update available".into());
     };
 
-    let mut started = false;
-
-    update
-        .download_and_install(
-            |chunk, total| {
-                if !started {
-                    let _ = on_event.send(UpdateEvent::Started {
-                        content_length: total,
-                    });
-                    started = true;
-                }
-                let _ = on_event.send(UpdateEvent::Progress {
-                    chunk_length: chunk,
-                });
-            },
-            || {
-                let _ = on_event.send(UpdateEvent::Finished);
-            },
+    let tell = |progress: Option<UpdateProgress>| {
+        if let Some(progress) = progress {
+            let _ = on_event.send(progress);
+        }
+    };
+    let mut download = Download::default();
+    let installer = update
+        .download(
+            |len, total| tell(download.chunk(len, total, Instant::now())),
+            || {},
         )
         .await
         .map_err(|e| e.to_string())?;
+    tell(download.end(Instant::now()));
 
-    Ok(())
+    // on Windows this starts the installer and ends Overseer
+    tell(Some(UpdateProgress::Installing));
+    update.install(installer).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

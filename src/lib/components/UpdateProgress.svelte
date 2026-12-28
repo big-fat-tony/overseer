@@ -1,26 +1,46 @@
 <script>
     import { update } from '$lib/stores/update.js'
-    import { RotateCw } from '@lucide/svelte'
+    import { progressView } from '$lib/updateProgress.js'
+    import { RotateCw, TriangleAlert } from '@lucide/svelte'
 
-    let installing = false
-    let progress = 0
+    const { installing, progress, problem } = update
 
-    update.installing.subscribe(v => installing = v)
-    update.progress.subscribe(v => progress = v)
+    $: view = progressView($progress)
 </script>
 
-{#if installing}
+{#if $installing}
     <div class="overlay">
-        <div class="dialog" role="status" aria-live="polite">
+        <div class="dialog">
             <div class="title">
                 <RotateCw size={16} strokeWidth={1.75} class="spin" aria-hidden="true" />
-                Installing update…
+                <span role="status">{view.title}</span>
                 <span class="spacer"></span>
-                <span class="muted small num">{Math.round(progress * 100)}%</span>
+                {#if view.percent !== null}<span class="muted small num">{view.percent}%</span>{/if}
             </div>
-            <div class="track" role="progressbar" aria-valuemin="0" aria-valuemax="100"
-                 aria-valuenow={Math.round(progress * 100)}>
-                <div class="fill" style="width: {Math.max(0, Math.min(1, progress)) * 100}%"></div>
+            <div class="track" role="progressbar" aria-label={view.title} aria-valuemin="0" aria-valuemax="100"
+                 aria-valuenow={view.percent ?? undefined}>
+                {#if view.percent === null}
+                    <div class="fill busy"></div>
+                {:else}
+                    <div class="fill" style="width: {view.percent}%"></div>
+                {/if}
+            </div>
+            <div class="detail muted small num">{view.detail}</div>
+        </div>
+    </div>
+{:else if $problem}
+    <div class="overlay">
+        <div class="dialog" role="alert">
+            <div class="title failed">
+                <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
+                The update failed
+            </div>
+            <div class="detail muted small">{$problem}</div>
+            <div class="actions">
+                <button class="btn btn-ghost" on:click={() => problem.set(null)}>Close</button>
+                <button class="btn btn-primary" on:click={() => update.install()}>
+                    <RotateCw size={16} strokeWidth={1.75} aria-hidden="true" />Try again
+                </button>
             </div>
         </div>
     </div>
@@ -56,6 +76,19 @@
     .title :global(svg) {
         color: var(--accent);
     }
+    .title.failed :global(svg) {
+        color: var(--danger);
+    }
+    .detail {
+        /* its line is there from the start: the box does not jump */
+        min-height: 1.4em;
+        overflow-wrap: anywhere;
+    }
+    .actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: var(--sp-2);
+    }
     .track {
         height: 6px;
         border-radius: var(--radius-full);
@@ -65,6 +98,15 @@
     .fill {
         height: 100%;
         background: var(--accent);
-        transition: width var(--dur) var(--ease);
+        transition: width var(--dur) linear;
+    }
+    /* how long is not known: a piece that runs along; without motion, the whole bar, faint */
+    .busy {
+        opacity: 0.5;
+        animation: along 1.4s linear infinite;
+    }
+    @keyframes along {
+        from { width: 30%; transform: translateX(-100%); }
+        to { width: 30%; transform: translateX(334%); }
     }
 </style>

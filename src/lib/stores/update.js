@@ -28,7 +28,10 @@ class UpdateState {
         // the last look for an update did not get an answer (no network, say)
         this.failed = writable(false)
         this.installing = writable(false)
-        this.progress = writable(0)
+        /** @type {import('svelte/store').Writable<import('$lib/updateProgress.js').UpdateProgress>} */
+        this.progress = writable(null)
+        // why the last install failed
+        this.problem = writable(null)
         // "stable" or "nightly": which builds the updater offers
         this.channel = writable(null)
     }
@@ -56,14 +59,16 @@ class UpdateState {
     }
 
     async install() {
+        this.problem.set(null)
+        this.progress.set(null)
         this.installing.set(true)
-        this.progress.set(0)
-
-        await this.service.install(ev => {
-            if (ev.event === 'Started') this.progress.set(0)
-            if (ev.event === 'Progress') this.progress.update(x => x + ev.data.chunkLength)
-            if (ev.event === 'Finished') this.progress.set(1)
-        })
+        try {
+            await this.service.install(p => this.progress.set(p))
+        } catch (e) {
+            console.warn('could not install the update:', e)
+            this.problem.set(String(e))
+            this.installing.set(false)
+        }
     }
 }
 

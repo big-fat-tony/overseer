@@ -1,0 +1,5 @@
+[
+    { "state": "downloading", "received": 12345678, "total": 33537398, "percent": 36 },
+    { "state": "downloading", "received": 12345678, "total": null, "percent": null },
+    { "state": "installing" }
+]

@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The bar of an update follows the real download, with the megabytes so far. Before, it said \"NaN%\" and then 100%. Installing is a step of its own, and an update that fails says why and can be tried again."
+where = "Installing an update"
+test = "Seen from the update after this one, because the version you have does the updating. Install it and watch the bar. Does it move evenly up to 100%, and does it then say Installing?"

@@ -172,4 +172,18 @@ mod tests {
         let (a, b) = v.iter().fold((9e9f32, -9e9f32), |(a, b), c| (a.min(c.at[0]), b.max(c.at[0])));
         assert!((a - 20.).abs() < 0.01 && (b - 80.).abs() < 0.01);
     }
+    #[test]
+    fn no_pixel_asks_for_an_exact_mixed_number() {
+        // what goes from the corners to the pixels is mixed, and comes out a little off on many graphics cards: rings had holes there
+        for (name, text) in [("shader", include_str!("shader.wgsl")), ("effects", include_str!("effects.wgsl"))] {
+            let code = || text.lines().map(|l| l.split("//").next().unwrap());
+            assert!(code().any(|l| l.contains("@fragment")), "{name}");
+            let exact = |l: &&str| {
+                l.split_whitespace().collect::<Vec<_>>().windows(2).any(|w| w[0].trim_start_matches('(').starts_with("i.") && matches!(w[1], "==" | "!="))
+            };
+            assert_eq!(code().find(exact), None, "{name}");
+        }
+        let kind = include_str!("shader.wgsl").lines().find(|l| l.trim_end().ends_with(" kind: vec4f,")).unwrap();
+        assert!(kind.contains("@interpolate(flat"), "{kind}");
+    }
 }

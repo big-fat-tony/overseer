@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The circles for attack range and attack timer are whole lines. On many graphics cards they were torn into dashes and dots."
+where = "3D replay, Helpers"
+test = "Follow a champion and look at the blue circle and the small ring at the feet. Are both clean lines, near and far away?"

@@ -214,7 +214,8 @@ struct ShapeOut {
     @location(0) edge: vec2f,
     @location(1) colour: vec4f,
     // inner radius; 1: a glowing line instead of a flat shape, 2: a line with a glow inside; 1: adds light; how strong that glow is
-    @location(2) kind: vec4f,
+    // The same at all corners, and never mixed: many graphics cards give 1.9999999 back for a mixed 2, in some pixels.
+    @location(2) @interpolate(flat, either) kind: vec4f,
 }
 @vertex fn shape_v(@location(0) at: vec3f, @location(1) edge: vec2f, @location(2) colour: vec4f, @location(3) kind: vec4f) -> ShapeOut {
     var o: ShapeOut;
@@ -232,10 +233,10 @@ struct ShapeOut {
     let w = fwidth(i.edge);
     var a = i.colour.a;
     var c = i.colour.rgb;
-    if i.kind.y == 0.0 {
+    if i.kind.y < 0.5 {
         a *= smoothstep(0.0, 1.0, (1.0 - e.x) / max(w.x, 1e-5)) * smoothstep(0.0, 1.0, (1.0 - e.y) / max(w.y, 1e-5));
         if i.kind.x > 0.0 { a *= smoothstep(-1.0, 0.0, (e.x - i.kind.x) / max(w.x, 1e-5)); }
-    } else if i.kind.y == 2.0 {
+    } else if i.kind.y > 1.5 {
         let line = smoothstep(-1.0, 0.0, (e.x - i.kind.x) / max(w.x, 1e-5));
         let k = clamp(e.y, 0.0, 1.0);
         a *= smoothstep(0.0, 1.0, (1.0 - e.x) / max(w.x, 1e-5)) * max(line, i.kind.w * k * k);

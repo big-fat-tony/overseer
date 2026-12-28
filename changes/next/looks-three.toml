@@ -1,0 +1,5 @@
+kind = "new"
+text = "More abilities look like in the game: Yasuo's Q in all its forms, Akali's Q, Karthus' Q, Darius' Q and W, Lux's E, Zeri's Q, Shyvana's E, Lillia's E and Jinx's ultimate. Yasuo's Q pressed during his E is now a circle around him, no longer missing."
+where = "3D replay"
+test = "Open a game with Yasuo and watch him press Q during E. Is the circle around him, and does it hit as he stops?"
+known = "Yasuo's third Q flies as a streak, not as a whirlwind."

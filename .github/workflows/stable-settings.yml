@@ -1,0 +1,57 @@
+name: Stable settings
+
+# Nightlies compile the app in a quicker way than a stable release does (src-tauri/nightly.toml), and ci.yml tests an unoptimised one. This
+# compiles and tests it as a stable release has it: beside each nightly, which does not wait for it, and before every stable release, which does.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src-tauri/**"
+      - "viewer/crates/format/**"
+      - "viewer/crates/mouse/**"
+      - "changes/tool/**"
+      - ".github/workflows/stable-settings.yml"
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: The app's tests with the settings of a stable release
+    concurrency:
+      group: stable-settings-${{ github.event_name }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        working-directory: src-tauri
+        run: rustup toolchain install
+
+      # (made by caches.yml, as for release.yml)
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: release
+          cache-directories: ~/AppData/Local/ort.pyke.io
+          save-if: false
+
+      # (only saves time: without it, ort is compiled again)
+      - name: Leave ort as it came from the cache
+        continue-on-error: true
+        shell: bash
+        run: bash .github/ort-in-place.sh src-tauri/target/release{,/examples,/deps}
+
+      - name: An empty page
+        shell: bash
+        run: mkdir -p build && touch build/index.html
+
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test --release --lib -p overseer --config by-content.toml
+        env:
+          OVERSEER_ENABLE_UPDATER: "1"

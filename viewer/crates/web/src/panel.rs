@@ -731,9 +731,13 @@ impl Panel {
             for (icon, words, what) in [(icons::PREVIOUS, "Previous moment of the list (P)", "jump back"), (icons::NEXT, "Next moment of the list (N)", "jump on")] {
                 ask(&icon_button(&row, icon, words), what);
             }
-            self.steps = Some(Steps { kind, place: Words::new(add(&row, "span", "")) });
+            self.steps = Some(Steps { kind, place: Words::new(add(&row, "span", "ovr-place")) });
             let h = &crate::helpers::ALL_NOTES;
-            let b = text(&e, "button", "ovr-all", h.name);
+            let b = add(&row, "button", "ovr-all");
+            let _ = b.set_attribute("aria-label", h.name);
+            // (a low window has room for the short one)
+            text(&b, "span", "ovr-long", h.name);
+            text(&b, "span", "ovr-short", "All notes");
             let _ = b.set_attribute("type", "button");
             let _ = b.set_attribute("role", "switch");
             ask(&b, &format!("helper {}", h.id));
@@ -1158,7 +1162,12 @@ impl Panel {
     }
     fn show_current(&self) {
         if let (Some(i), Some(list)) = (self.current, &self.list) {
-            list.set_scroll_top(self.listed[i].e.offset_top() - list.offset_top() - list.client_height() / 3);
+            let place = |e: &Element| Some(e.clone().unchecked_into::<HtmlElement>()).filter(|e| e.offset_height() > 0).map(|e| [e.offset_top() - list.offset_top(), e.offset_height()]);
+            let e: &Element = &self.listed[i].e;
+            let before = std::iter::successors(e.previous_element_sibling(), Element::previous_element_sibling).filter_map(|e| Some(place(&e)?[0]));
+            if let Some(at) = place(e) {
+                list.set_scroll_top(kinds::scroll(at, before, list.client_height()));
+            }
         }
     }
     /// Start of the moment before or after `t`, of those in the list; without a coach: of the events.

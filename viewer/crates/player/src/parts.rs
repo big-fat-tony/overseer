@@ -1,6 +1,6 @@
 //! What the times on the card of the fight are made of (`format::Breakdown`), in rows and words. Nothing is worked out here: the times are the
 //! card's own, the damage and health come from the file.
-use crate::fight::{damage, said, seconds as after, title, times};
+use crate::fight::{damage, said, seconds as after, title, times, NEVER};
 use crate::whatif::Click;
 use crate::Replay;
 use ovr_format::*;
@@ -106,6 +106,13 @@ fn wall(at: usize, p: &Part, first: bool) -> Wall {
     Wall { player: p.player, at, lost: p.lost.min(p.whole), whole: p.whole, says }
 }
 
+/// The times of a changed fight. Whoever kills nobody in the 15 s it runs has none: at the pace until then it could come sooner by a miss.
+fn in_time(f: &Fight, me: Option<u8>, name: &dyn Fn(u8) -> String) -> [String; 2] {
+    let of = |falls: Option<u8>, after| if falls.is_none() { NEVER } else { after };
+    let f = Fight { kill: of(f.falls[0], f.kill), die: of(f.falls[1], f.die), ..f.clone() };
+    after(&f, me, name).map(|s| if s.ends_with(" nobody") { s + " within 15 s" } else { s })
+}
+
 impl Replay {
     /// Whether this player's fights say what they are made of.
     pub fn has_parts(&self, me: Option<u8>) -> bool {
@@ -148,7 +155,7 @@ impl Replay {
         let sides = [column(0), column(1)];
         let most = sides.iter().flat_map(|c: &Column| &c.people).map(|r| r.damage).max().unwrap_or(0).max(1);
         let (title, times) = match changed {
-            Some(_) => (said(f.says).replace("If you go in", "What if"), after(f, me, name)),
+            Some(_) => (said(f.says).replace("If you go in", "What if"), in_time(f, me, name)),
             None => (title(f).into(), times(f, me, name)),
         };
         let failed = if clicks.is_empty() { String::new() } else { self.changed.failed.clone() };

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Click an ability in the fight card's parts to see the fight without it: a miss makes the kill come sooner less often than before, because everybody keeps going for the same people. If nobody dies in time, it says \"nobody within 15 s\" instead of a guessed time."
+where = "3D replay, on the fight card in the lower left"
+test = "Switch the card on: Helpers, \"If you go in, who'd win\". Pause in a fight, press B and click an ability. Does the kill come later, or not at all?"
+known = "A miss can still make the kill come sooner, mostly when a stun or a keystone rune is involved. Taking out a player can too. Counting only what always hits can still come out sooner than the full fight. That gets mended in a later nightly."

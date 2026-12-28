@@ -459,3 +459,49 @@ fn who_jumps_away_leaves_the_look_behind() {
     };
     assert_eq!([at(vec![12]), at(vec![])], [[0.], [900.]]);
 }
+/// The spell goes off 0.2 s after it was begun at 1.0 s; its look waits 0.27 s for the blow.
+#[test]
+fn a_look_waits_no_longer_for_the_blow_than_the_blow_takes() {
+    let mut e = on_spell(On::Casts);
+    e.uses.iter_mut().for_each(|u| u.goes = false);
+    e.effects[1].emitters = [0., 0.3, 0.27].map(|start| ovr_scene::effects::Emitter { start, ..Default::default() }).to_vec();
+    let thrust = Area { kind: Kind::Line, range: vec![475.], half: vec![90.], delay: Some(0.07), ..Default::default() };
+    let age = |area: Area, windup: u16| {
+        let (r, k) = changed(area, Some([0, 600]), None, vec![], |s| s.casts[0].windup = windup);
+        ages(&r, &k, &e, None, 1100.)[0].1
+    };
+    assert_eq!([age(thrust.clone(), 200), age(thrust.clone(), 270), age(thrust.clone(), 330)], [0.17, 0.1, 0.1]);
+    assert_eq!(age(Area { speed: Some(1200.), ..thrust }, 200), 0.1, "what flies may wait for something else");
+}
+/// Pressed at 1.3 s in the middle of a dash that ends at 1.8 s.
+fn a_spin(change: impl Fn(&mut Segment)) -> (Replay, Timings) {
+    let (r, mut k) = changed(Area::default(), Some([0, 600]), None, vec![], |s| {
+        s.champions[0].places = Places::new(&(0..=N).map(|i| [0, (i.clamp(12, 18) as i16 - 12) * 50]).collect::<Vec<_>>());
+        s.champions[0].dashes = vec![(1200, 1800, false)];
+        (s.casts[0].t, s.casts[0].spell) = (1300, "YasuoQ1Wrapper".into());
+        change(s);
+    });
+    let area = Area { kind: Kind::Around, radius: vec![195.], ..Default::default() };
+    k.characters[0].spells = vec![Spell { name: "yasuoq1wrapper#spin".into(), root: "yasuoq1wrapper".into(), area, ..Default::default() }];
+    (r, k)
+}
+#[test]
+fn a_spin_has_its_look_where_and_when_the_dash_ends() {
+    let mut e = on_spell(On::Casts);
+    e.uses = ["yasuoq1wrapper", "yasuoq1wrapper#spin"].map(|n| Use { what: name_hash(n), effect: 1, ..e.uses[0].clone() }).to_vec();
+    e.uses.sort_by_key(|u| (u.what, u.on));
+    let (r, k) = a_spin(|_| {});
+    assert_eq!([1400., 1700., 1900., 2300.].map(|t| ages(&r, &k, &e, None, t)), [vec![], vec![], vec![([0., 0., 300.], 0.1)], vec![]]);
+}
+#[test]
+fn a_spin_goes_out_with_who_is_lost_from_sight() {
+    // the other team sees him until 1.5 s
+    let (r, k) = a_spin(|s| s.champions[0].seen = vec![(0, 1500)]);
+    let circles = |view, t| {
+        let index = Index::default();
+        let o = Options { timings: &k, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] };
+        discs(&r, &o, t, 195.)
+    };
+    assert!(circles(Some(Team::Red), 1400.) > 0 && circles(Some(Team::Blue), 1700.) > 0);
+    assert_eq!([1600., 1700., 1810.].map(|t| circles(Some(Team::Red), t)), [0; 3]);
+}

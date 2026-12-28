@@ -55,9 +55,27 @@ pub fn step(starts: &[Ms], t: f64, on: bool) -> Option<Ms> {
     }
 }
 
+/// Where a list begins that shows the note `at` (its top and height) with some of those before it: about a third of the `room` for them, less if the
+/// note needs it, and never half a note at the top. `before`: their tops, the nearest first.
+pub fn scroll([top, height]: [i32; 2], before: impl Iterator<Item = i32>, room: i32) -> i32 {
+    let first = (top - room / 3).max(top + height - room).min(top);
+    before.take_while(|t| *t >= first).last().unwrap_or(top)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_begins_with_a_whole_note() {
+        // notes of 50 pixels, the sixth of them at 250
+        let at = |height, room| scroll([250, height], (0..5).rev().map(|i| i * 50), room);
+        assert_eq!(at(50, 300), 150, "two before it");
+        assert_eq!(at(50, 200), 200, "a third of the room is one note and a bit");
+        assert_eq!(at(120, 140), 250, "a high one takes the room");
+        assert_eq!(at(400, 140), 250, "one higher than the list begins at its top");
+        assert_eq!(scroll([0, 50], std::iter::empty(), 300), 0);
+    }
 
     #[test]
     fn a_kind_is_within_its_tool() {

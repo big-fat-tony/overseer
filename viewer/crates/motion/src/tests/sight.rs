@@ -164,3 +164,26 @@ fn a_ward_a_minion_or_a_monster_in_the_dark_is_told_to_nobody() {
         assert!(at(NORTH, BLUE, 9000).0 && at(NORTH, BLUE, 9000).1 != at(WEST, BLUE, 9000).1, "{kind:?}: in sight it is there");
     }
 }
+/// Champion 0 lays something down that arrives at 4.0 s; red sees them until 3.2 s only. They press again at 3.5 s, or not.
+#[test]
+fn a_second_press_out_of_sight_is_not_told() {
+    let lies = Area { kind: Kind::Circle, range: vec![1000.], radius: vec![200.], speed: Some(1000.), lasts: Some(5.), ..Default::default() };
+    let again = Area { kind: Kind::OnSelf, ..Default::default() };
+    let look = |presses: bool, view, t| {
+        let me = Champion { places: Places::new(&vec![[0, 0]; N + 1]), seen: vec![(0, 3200)], ..Default::default() };
+        let casts = [north("S", 0, 3000, 0), north("Stoggle", 0, 3500, 0)].into_iter().take(1 + usize::from(presses)).collect();
+        let segment = Segment { t0: 0, champions: vec![me], casts, ..Default::default() };
+        let meta = Meta { end: 30_000, players: vec![Player { champion: "A".into(), ..Default::default() }], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &[segment])).unwrap();
+        let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", lies.clone()), of_s("stoggle", again.clone())], ..Default::default() }];
+        let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[] };
+        format!("{:?}", stage(&r, t, &o).shapes)
+    };
+    for t in [3400., 3600., 3990., 4050., 4600.] {
+        assert_eq!(look(true, Some(Team::Red), t), look(false, Some(Team::Red), t), "at {t}");
+    }
+    // (who sees all sees it burst as it arrives)
+    assert_ne!(look(true, None, 4600.), look(false, None, 4600.));
+}

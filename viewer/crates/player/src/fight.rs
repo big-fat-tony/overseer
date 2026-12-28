@@ -5,7 +5,7 @@ use ovr_format::*;
 /// Of `Fight::lead`: from here on the balance is all the way to one side (4 times as fast).
 const MOST: f64 = 140.;
 /// Of `Fight::kill`: not at all.
-const NEVER: u16 = 1200;
+pub(crate) const NEVER: u16 = 1200;
 /// Of a line of the card; the lines get lower once they are higher than this together, but no lower than that.
 const ROW: f64 = 15.;
 const ROWS: f64 = 120.;
@@ -227,7 +227,7 @@ pub fn times(f: &Fight, me: Option<u8>, name: &dyn Fn(u8) -> String) -> [String;
         return ["No fight from here".into(), String::new()];
     }
     if changing(f) {
-        return ["Too early to say who wins".into(), String::new()];
+        return ["Too early to say who'd win".into(), String::new()];
     }
     seconds(f, me, name)
 }
@@ -494,7 +494,7 @@ mod tests {
         assert_eq!(says(&f), ("If you go in: slightly winning", two("You kill P8 in 4.2 s", "They need 30.0 s for a kill")));
         // even, but one side is twice as fast by now
         f.says = Says::Even;
-        assert_eq!(says(&f), ("Changing", two("Too early to say who wins", "")));
+        assert_eq!(says(&f), ("Changing", two("Too early to say who'd win", "")));
         assert_eq!(reason(&f, 1000), "");
         (f.die, f.falls[1]) = (60, Some(3));
         assert_eq!(says(&f), ("If you go in: even", two("You kill P8 in 4.2 s", "They kill you in 6.0 s")));
@@ -591,7 +591,7 @@ mod tests {
                 let f = Fight { says, kill, die, falls: [None, None], ..one(0, 1) };
                 let (word, [a, b]) = (title(&f), times(&f, Some(3), &|p| format!("P{p}")));
                 let Some(who) = told(word) else {
-                    assert_eq!((word, a.as_str(), b.as_str()), ("Changing", "Too early to say who wins", ""));
+                    assert_eq!((word, a.as_str(), b.as_str()), ("Changing", "Too early to say who'd win", ""));
                     continue;
                 };
                 said += 1;

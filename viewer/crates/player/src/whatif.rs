@@ -246,7 +246,8 @@ mod tests {
         assert_eq!((q.t, q.clicks.clone()), (1000, vec![Click::Blow(2, 0)]));
         r.answer(q.id, Ok(ANSWER));
         let now = shown(&r, 1500);
-        assert_eq!((now.title.as_str(), now.times[0].as_str(), now.changed), ("What if: even", "You kill nobody", true));
+        // (at the pace of the first 15 s it would be 75 s for them: not said, a miss could make it shorter)
+        assert_eq!((now.title.as_str(), now.times.clone(), now.changed), ("What if: even", ["You kill nobody within 15 s", "They kill nobody within 15 s"].map(String::from), true));
         assert_eq!((now.sides[0].without[0].2.as_str(), now.sides[1].walls[0].lost), ("no damage in time", 200));
         assert!(!shown(&r, 2500).changed);
         r.as_it_was();

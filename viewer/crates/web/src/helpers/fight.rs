@@ -15,7 +15,7 @@ const CARD: &str = "fight";
 pub const LIST: &[Helper] = &[Helper {
     id: CARD,
     group: "Fights",
-    name: "Who wins the fight",
+    name: "If you go in, who'd win",
     tip: "If you went in now: who kills first, and why. Each player's health, the damage they do until somebody is dead, and what they have ready. Only what your team knows. A click on it, or B: what the times are made of",
     on: false,
 }];

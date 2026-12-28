@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Lux's E now bursts at the right moment in the replay, also if she pressed it again while it was still flying."
+where = "3D replay, the areas of spells"
+test = "Watch a Lux throw her E and press it again at once. Does the circle burst as it lands, and not seconds later?"
+known = "It can burst up to 0.2 seconds too early, because the game's files don't say how long it takes to unfold."

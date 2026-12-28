@@ -200,15 +200,6 @@ jobs:
         shell: bash
         run: cp news/news.json src-tauri/news.json
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: pnpm
-
       - name: Set Cargo.toml version
         shell: pwsh
         working-directory: src-tauri
@@ -221,7 +212,10 @@ jobs:
           Set-Content Cargo.toml $toml -NoNewline -Encoding utf8NoBOM
 
       - name: Set package.json version
-        run: pnpm version ${{ needs.news.outputs.version }} --no-git-tag-version
+        shell: bash
+        run: |
+          jq '.version = "${{ needs.news.outputs.version }}"' package.json > package.new
+          mv package.new package.json
 
       # Installs the pinned nightly (plus components) declared in src-tauri/rust-toolchain.toml.
       - name: Install Rust toolchain
@@ -238,7 +232,19 @@ jobs:
           cache-directories: ~/AppData/Local/ort.pyke.io
           save-if: false
 
-      - run: pnpm install --frozen-lockfile
+      # The page is built by the job `page`: of all of node's packages, this job only needs Tauri's own tool, and keeps that.
+      - uses: actions/cache@v4
+        id: tool
+        with:
+          path: tool
+          key: tauri-tool-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Tauri's tool
+        if: steps.tool.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          npm install -g pnpm@9 && pnpm install --frozen-lockfile
+          mkdir -p tool/node_modules && cp -RL node_modules/.pnpm/@tauri-apps+cli@*/node_modules/@tauri-apps tool/node_modules/
 
       # The page comes from the job `page`.
       - name: Build no page here
@@ -246,6 +252,11 @@ jobs:
         run: |
           jq '.build.beforeBuildCommand = ""' src-tauri/tauri.conf.json > conf.json
           mv conf.json src-tauri/tauri.conf.json
+
+      # Cargo would do this first of all when it builds, for half a minute; here it falls into the time that the page still takes.
+      - name: Unpack the crates
+        working-directory: src-tauri
+        run: cargo fetch --target x86_64-pc-windows-msvc
 
       - name: Wait for the page
         shell: bash
@@ -261,16 +272,18 @@ jobs:
 
       - name: Build Tauri app
         shell: bash
-        # A nightly takes our own small crates from the cache if their content is the same. A stable release compiles all of ours, or fails.
+        # A nightly takes our own small crates from the cache if their content is the same, and compiles the app itself in a quicker way
+        # (nightly.toml). Its installer is packed less tightly (nightly.json): a third larger, but made in a third of the time.
+        # A stable release compiles all of ours, or fails.
         run: |
           if [ "${{ needs.news.outputs.channel }}" = nightly ]; then
-            pnpm tauri build -- --config by-content.toml
+            node tool/node_modules/@tauri-apps/cli/tauri.js build --config src-tauri/nightly.json -- --config by-content.toml --config nightly.toml
           else
             # every crate that comes from this repository and not from outside
             mapfile -t ours < <(cd src-tauri && cargo metadata --format-version 1 | jq -r '.packages[] | select(.source == null).name' | tr -d '\r')
             [ ${#ours[@]} -gt 3 ]
             for c in "${ours[@]}"; do (cd src-tauri && cargo clean --release -p "$c"); done
-            pnpm tauri build -- --config by-content.toml -v 2>&1 | tee build.log
+            node tool/node_modules/@tauri-apps/cli/tauri.js build -- --config by-content.toml -v 2>&1 | tee build.log
             bash .github/compiled.sh build.log "${ours[@]}"
           fi
         env:
@@ -406,9 +419,14 @@ jobs:
       - name: The release is whole
         run: bash .github/release.sh check publish
 
+  stable-tests:
+    name: tests
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/stable-settings.yml
+
   stable:
     name: publish stable release
-    needs: [news, build]
+    needs: [news, build, stable-tests]
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 5

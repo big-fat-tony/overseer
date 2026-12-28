@@ -1,0 +1,4 @@
+kind = "better"
+text = "Nightly updates are ready sooner after each change. In return, each download is larger: about 47 instead of 34 MB."
+where = "Installing an update"
+test = "Install the next update when it is offered. Does the bar run to 100%, and does Overseer start again by itself?"

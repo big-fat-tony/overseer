@@ -14,6 +14,8 @@ const STEP: f32 = 110.;
 const NEARER: [u8; 2] = [60, 12];
 /// The last number of `Corner::more` counts for so many of the one before.
 const COARSE: f32 = 16.;
+/// What reaches deeper under the ground than this is cut off by it, as the lower half of a beam from the sky.
+const DEEP: f32 = 200.;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -284,10 +286,10 @@ impl With<'_> {
             ],
         }
     }
-    /// A corner under the ground counts as near as the ground that is seen there: else the ground would cut the picture off along a straight line.
+    /// A corner a little under the ground counts as near as the ground that is seen there: else the ground would cut a glow off along a straight line.
     fn raised(&self, mut c: Corner) -> Corner {
         let at = Vec3::from(c.at);
-        let below = self.ground.at(at.x, at.z) - at.y;
+        let below = (self.ground.at(at.x, at.z) - at.y).min(DEEP);
         if below > 0. {
             let steep = -(at - self.view.from).normalize_or_zero().y;
             c.more[3] = (below / steep.max(0.2) / COARSE).ceil().min(255.) as u8;
@@ -529,6 +531,17 @@ mod tests {
             // (as near as the ground, or in front of it; nothing above it is moved)
             assert!((at + (from - at).normalize() * near).y >= 0.);
             assert!(at.y < 0. || c.more[3] == 0);
+        }
+    }
+    #[test]
+    fn the_lower_half_of_a_beam_stays_under_the_ground() {
+        let e = Emitter { form: Form::Face, size: Value::still(&[2000.; 3]), ..dots() };
+        let from = View::new(&crate::eye::usual([0.; 3]), (100, 100)).from;
+        let deep: Vec<_> = drawn(e, &played(0.05, None)).into_iter().filter(|c| c.at[1] < -2. * DEEP).collect();
+        assert!(!deep.is_empty());
+        for c in deep {
+            let (at, near) = (Vec3::from(c.at), c.more[2] as f32 + c.more[3] as f32 * COARSE);
+            assert!((at + (from - at).normalize() * near).y < 0.);
         }
     }
     #[test]

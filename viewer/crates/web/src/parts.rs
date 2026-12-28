@@ -66,6 +66,7 @@ impl Parts {
                 if !s.failed.is_empty() {
                     text(&self.e, "p", "ovr-parts-failed", &s.failed);
                 }
+                text(&self.e, "p", "ovr-parts-none", "If both sides go all in now.");
                 let both = add(&self.e, "div", "ovr-parts-both");
                 for (i, c) in s.sides.iter().enumerate() {
                     column(&add(&both, "div", ""), s, i, c, m, me);

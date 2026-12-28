@@ -65,9 +65,9 @@ impl Replay {
     }
     /// All that the helpers which are on have nothing to say about for `me`, in one line: why, if it is one thing, else only what.
     pub fn nothing_for(&self, me: u8, on: impl Fn(&str) -> bool) -> Option<String> {
-        let fight = || self.fight(Some(me), 0).err().map(|why| format!("Who wins the fight: {}{}", why[..1].to_lowercase(), &why[1..]));
+        let fight = || self.fight(Some(me), 0).err().map(|why| format!("If you go in, who'd win: {}{}", why[..1].to_lowercase(), &why[1..]));
         let all = [
-            ("fight", "who wins the fight", fight()),
+            ("fight", "who'd win if you go in", fight()),
             ("free", "free hits", self.no_free_hits(me)),
             ("strip", "go in or back off", self.no_strip(me)),
             ("ultimate", "what the ultimate did", self.no_ultimates(me)),

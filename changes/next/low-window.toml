@@ -1,0 +1,5 @@
+kind = "better"
+text = "In small windows the 3D replay shows more notes beside the game. The two teams stand side by side, nothing in What to do now is cut off, and the breakdown of a fight gets more room."
+where = "3D replay, on the right, in windows of 1360x880 and smaller"
+test = "Make the window small and pause between two fights. Do you see enough notes, and can you read the levels and scores?"
+known = "In the smallest windows the scoreboard leaves out gold. Point at a player to see it."

@@ -7,7 +7,7 @@ use crate::spells::{ahead, broken, ended, landing, missile_at, outside, reaches,
 use crate::{far, unit, Options};
 use ovr_player::format::*;
 use ovr_player::{Replay, Swing};
-use ovr_scene::effects::{Effects, On, Played};
+use ovr_scene::effects::{Effect, Effects, On, Played};
 use ovr_scene::stage::{Shape, Stage};
 use ovr_scene::{name_hash, Kind};
 
@@ -344,6 +344,13 @@ fn jumps(r: &Replay, h: u8, from: f64, to: f64) -> bool {
         b.c.dashes.iter().any(|d| at(d.0)) || b.c.jumps.iter().any(|j| at(began + Ms::from(*j) * PLACE_MS))
     })
 }
+/// By how many milliseconds a look that waits for the blow has to begin before the press: it waits as long as the slowest windup takes, and whoever
+/// attacks faster strikes sooner. Only of what hits all along its line at once as the windup ends: of others nobody knows what they wait for.
+fn sooner(x: &Effect, c: &Cast, s: Option<&ovr_scene::Spell>) -> f64 {
+    let blow = |a: &ovr_scene::Area| a.kind == Kind::Line && a.delay.is_some() && a.speed.is_none() && a.flight.is_none();
+    let waits = x.emitters.iter().map(|e| e.start).filter(|s| *s >= 0.1).reduce(f32::min).unwrap_or(0.) as f64 * 1000.;
+    s.filter(|s| blow(&s.area)).map_or(0., |_| (waits - c.windup as f64).max(0.))
+}
 /// What is seen on who casts.
 fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: f32, s: &mut Stage) {
     let Some(a) = s.actors.iter().find(|a| a.id == h as Who) else { return };
@@ -357,16 +364,23 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
     let held = (0..4).rev().map(|k| t - (k * BACK) as f64).filter(|t| *t >= 0.).flat_map(|t| r.casts(t, BACK));
     for c in held.filter(|c| c.by == h && c.slot < SLOT_OTHER) {
         let what = name_hash(&c.spell);
-        let stood = r.place_of(h.into(), c.t as f64).filter(|_| seen(r, o, h.into(), c.t as f64));
+        let looks = presses::what(r, e, c, On::Casts);
+        // (a spin comes as his dash ends, and where: that is when the replay has the part of the spell that hits)
+        let dash = crate::spells::in_dash(r, c).filter(|_| looks == name_hash(&format!("{}#spin", c.spell)));
+        let set_out = dash.unwrap_or(c.t.into());
+        if set_out > t {
+            continue;
+        }
+        let stood = r.place_of(h.into(), set_out).filter(|_| seen(r, o, h.into(), set_out));
         // (what is cast in a direction keeps it, however he turns after it)
         let aimed = of.and_then(|x| x.spell(&c.spell)).is_some_and(|s| matches!(s.area.kind, Kind::Line | Kind::Cone));
         let way = stood.zip(c.aim.filter(|_| aimed)).map(|(p, a)| [a[0] as f64 - p[0], a[1] as f64 - p[1]]).filter(|w| w[0].hypot(w[1]) > 1.);
         let [sin, cos] = way.map_or([sin, cos], |w| w.map(|x| (x / w[0].hypot(w[1])) as f32));
         let next = presses::next(r, e, c, t).map(|n| ((t - n) / 1000.) as f32);
-        for u in e.of(presses::what(r, e, c, On::Casts), On::Casts) {
-            let began = c.t as f64 + if u.goes { c.windup as f64 } else { 0. };
-            let age = ((t - began) / 1000.) as f32 - u.start;
+        for u in e.of(looks, On::Casts) {
             let x = &e.effects[u.effect as usize];
+            let began = dash.unwrap_or(c.t as f64 + if u.goes { c.windup as f64 } else { -sooner(x, c, of.and_then(|x| x.spell(&c.spell))) });
+            let age = ((t - began) / 1000.) as f32 - u.start;
             // one without an end of its own is over with the cast
             let done = c.until.unwrap_or(c.t + c.total.max(c.windup) as Ms).max(c.t + (stays(c) * 1000.) as Ms) as f64;
             let over = (x.lasts > 60. || c.stopped).then_some(((t - done) / 1000.) as f32).filter(|o| *o >= 0.);
@@ -378,7 +392,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
             let at = |p: At| [p[0] as f32 + cos * u.at[0] + sin * u.at[2], floor + u.at[1], p[1] as f32 - sin * u.at[0] + cos * u.at[2]];
             let now = at(a.at.map(f64::from));
             // (who jumps away leaves it where it was; what is held goes with him)
-            let left = stood.filter(|_| x.lasts <= 60. && jumps(r, h, c.t.into(), t)).filter(|p| far(*p, a.at.map(f64::from)) >= 600.).map(at);
+            let left = stood.filter(|_| x.lasts <= 60. && jumps(r, h, set_out, t)).filter(|p| far(*p, a.at.map(f64::from)) >= 600.).map(at);
             let from = left.or(stood.filter(|p| far(*p, a.at.map(f64::from)) < 600.).map(at)).unwrap_or(now);
             new.push(Played {
                 file: file.into(),

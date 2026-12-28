@@ -319,21 +319,48 @@ fn a_leap_hits_along_its_way_and_where_it_lands() {
     });
 }
 #[test]
-fn a_thrust_in_the_middle_of_a_leap_is_not_drawn() {
+fn a_thrust_in_the_middle_of_a_leap_is_a_spin() {
     let thrust = Area { kind: Kind::Line, range: vec![1000.], half: vec![90.], speed: Some(1200.), ..Default::default() };
-    // his leap goes from 1200 to 1800
-    let drawn = |spell: &str, t: Ms| {
-        let n = std::cell::Cell::new((false, false));
-        leaps_and_casts(vec![of_s(&spell.to_lowercase(), thrust.clone())], vec![north(spell, 0, t, 100)], vec![], |r, o| {
-            let all: Vec<_> = [50., 300.].iter().flat_map(|later| stage(r, t as f64 + later, o).shapes).map(|d| d.shape).collect();
+    let circle = Area { kind: Kind::Around, radius: vec![195.], ..Default::default() };
+    // his leap goes from 1200 to 1800; (a lane, a shot, discs) so long after the press
+    let drawn = |spell: &str, t: Ms, spins: bool, later: f64| {
+        let n = std::cell::Cell::new((false, false, 0));
+        let mut spells = vec![of_s(&spell.to_lowercase(), thrust.clone())];
+        spells.extend(spins.then(|| Spell { slot: None, ..of_s(&format!("{}#spin", spell.to_lowercase()), circle.clone()) }));
+        leaps_and_casts(spells, vec![north(spell, 0, t, 100)], vec![], |r, o| {
+            let all: Vec<_> = stage(r, t as f64 + later, o).shapes.into_iter().map(|d| d.shape).collect();
             let wide = |s: &Shape| matches!(s, Shape::Band { half, .. } if *half == 90.);
-            n.set((all.iter().any(wide), all.iter().any(|s| matches!(s, Shape::Bolt { .. }))));
+            let shot = all.iter().any(|s| matches!(s, Shape::Bolt { .. }));
+            n.set((all.iter().any(wide), shot, discs(r, o, t as f64 + later, 195.)));
         });
         n.get()
     };
-    assert_eq!([1300, 1799].map(|t| drawn("YasuoQ3Wrapper", t)), [(false, false); 2]);
-    assert_eq!([1800, 3000].map(|t| drawn("YasuoQ3Wrapper", t)), [(true, true); 2], "as ever when he is down again");
-    assert_eq!(drawn("S", 1300), (true, true), "another spell");
+    let spin = |later| drawn("YasuoQ3Wrapper", 1300, true, later);
+    assert!([50., 300., 499., 510.].iter().all(|l| matches!(spin(*l), (false, false, 1..))), "around him until he stands, then the flash");
+    assert_eq!(spin(1200.), (false, false, 0), "gone after that");
+    assert_eq!([50., 300.].map(|l| drawn("YasuoQ3Wrapper", 1300, false, l)), [(false, false, 0); 2], "nothing where its size is not known");
+    for t in [1800, 3000] {
+        assert_eq!([50., 300.].map(|l| drawn("YasuoQ3Wrapper", t, true, l)), [(true, false, 0), (true, true, 0)], "as ever when he is down again");
+    }
+    assert!(drawn("S", 1300, true, 50.).0, "another spell");
+}
+#[test]
+fn a_press_during_a_dash_has_a_look_of_its_own() {
+    use ovr_scene::effects::{Effects, On, Use};
+    let id = ovr_scene::name_hash;
+    let look = |what: &str| Use { what: id(what), on: On::Casts, effect: 0, start: 0., goes: false, at: [0.; 3] };
+    let e = |uses: &[&str]| {
+        let mut uses: Vec<Use> = uses.iter().map(|w| look(w)).collect();
+        uses.sort_by_key(|u| u.what);
+        Effects { uses, ..Default::default() }
+    };
+    let (both, one) = (e(&["S", "S#spin"]), e(&["S"]));
+    // (his leap goes from 1200 to 1800)
+    leaps_and_casts(vec![], [1190, 1300, 1800].map(|t| north("S", 0, t, 0)).to_vec(), vec![], |r, _| {
+        let what = |e: &Effects| r.casts(2000., 3000).map(|c| crate::presses::what(r, e, c, On::Casts)).collect::<Vec<_>>();
+        assert_eq!(what(&both), [id("S"), id("S#spin"), id("S")]);
+        assert_eq!(what(&one), [id("S"); 3]);
+    });
 }
 #[test]
 fn what_a_charged_spell_lets_go_is_drawn() {
@@ -467,6 +494,22 @@ fn used_again_it_sets_off_what_still_flies() {
         // (he stands at 500; it has come to 1000)
         assert_eq!([1200., 1250.].map(|z| outside(r, o, c, 3500., [0., z]).unwrap().round()), [0., 50.]);
     });
+}
+#[test]
+fn pressed_again_while_it_flies_it_bursts_as_it_arrives() {
+    let lies = || Area { kind: Kind::Circle, range: vec![1000.], radius: vec![200.], speed: Some(1000.), lasts: Some(5.), ..Default::default() };
+    let again = || Area { kind: Kind::OnSelf, ..Default::default() };
+    // (it leaves at 3000 and arrives, 1000 away, at 4000)
+    let bursts = |second: &'static str, at| {
+        let when = std::cell::Cell::new(0.);
+        leaps_and_casts(vec![of_s("s", lies()), of_s(second, again())], vec![north("S", 0, 3000, 0), north(second, 0, at, 0)], vec![], |r, o| {
+            let c = r.casts(3500., 3000).find(|c| c.spell == "S").unwrap();
+            when.set(spells::landing(r, o, c, 4600.).unwrap().hits);
+        });
+        when.get()
+    };
+    assert_eq!([3500, 4500].map(|at| bursts("stoggle", at)), [4000., 4500.]);
+    assert_eq!(bursts("s2", 3500), 4000., "without a second press that ends it, it hits where it lands");
 }
 #[test]
 fn a_leap_that_somebody_stops_at_once_hits_around_him() {

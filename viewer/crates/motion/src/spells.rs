@@ -706,19 +706,41 @@ fn burst(f: &Of, c: &Cast, t: f64) -> Option<f64> {
     let again = f.casts(t).filter(|n| n.t > c.t && (n.t as f64) < ends && !n.stopped && f.spell(&n.spell).is_some_and(|x| x.root == s.root));
     again.map(|n| n.t as f64).reduce(f64::min)
 }
+/// When what `c` lays down at `hits` is set off by a second press before `t`. Pressed while it still flies it bursts as it arrives, if a second press
+/// can mean nothing else (Lux' E: 81 of 220 that hurt a champion).
+fn set_off(f: &Of, c: &Cast, t: f64, hits: f64) -> Option<f64> {
+    burst(f, c, t).filter(|b| *b > hits || toggles(f, c)).map(|b| b.max(hits))
+}
+/// Whether using the spell of `c` again only ends it.
+fn toggles(f: &Of, c: &Cast) -> bool {
+    f.spell(&c.spell).is_some_and(|s| f.spells().iter().any(|x| x.root == s.root && x.name.ends_with("toggle")))
+}
 
-/// Yasuo's Q pressed while his E runs is a spin and no thrust, and nothing here says how large: rather nothing than the lane and the shot of the thrust.
-/// (By name only until the timings have the spin's size: "data number 2" in HELPERS.md of the looks replaces it.)
+/// Yasuo's Q pressed while his E runs is a spin and no thrust. By name, as a pack without its size (`spin` in cook's scripts.txt) has to leave out
+/// the lane and the shot all the same.
 const SPUN: [&str; 3] = ["yasuoq1wrapper", "yasuoq2wrapper", "yasuoq3wrapper"];
-pub(crate) fn spun(f: &Of, c: &Cast) -> bool {
-    let on = |d: &(Ms, Ms, bool)| !d.2 && d.0 <= c.t && c.t < d.1;
+/// When the dash ends in which `c` was pressed, if that makes it a spin.
+fn spins(f: &Of, c: &Cast) -> Option<f64> {
+    SPUN.iter().any(|n| c.spell.eq_ignore_ascii_case(n)).then_some(())?;
+    in_dash(f.r, c)
+}
+/// When the dash ends that runs as `c` is pressed.
+pub(crate) fn in_dash(r: &Replay, c: &Cast) -> Option<f64> {
+    let on = |d: &&(Ms, Ms, bool)| !d.2 && d.0 <= c.t && c.t < d.1;
     // (one over the border of two segments may be only in the later one)
-    let leaps = || [c.t as f64, c.t as f64 + LEAPS].iter().any(|t| f.r.champion_body(f.by, *t).is_some_and(|b| b.c.dashes.iter().any(on)));
-    SPUN.iter().any(|n| c.spell.eq_ignore_ascii_case(n)) && leaps()
+    [c.t as f64, c.t as f64 + LEAPS].iter().find_map(|t| r.champion_body(c.by, *t)?.c.dashes.iter().find(on).map(|d| d.1 as f64))
+}
+pub(crate) fn spun(f: &Of, c: &Cast) -> bool {
+    spins(f, c).is_some()
 }
 
 fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut Paint) {
-    if spun(f, c) {
+    if let Some(ends) = spins(f, c) {
+        // it goes with him, and hits as he comes to a stand
+        let radius = f.spell(&format!("{}#spin", c.spell)).and_then(|s| ranked(&s.area.radius, rank));
+        if let (Some(radius), Some(at)) = (radius, f.place(t).filter(|_| f.sees(f.by.into(), t))) {
+            p.whole(&Ground::Round { at, radius }, t, c.t as f64, ends, 0.);
+        }
         return;
     }
     let start = c.t as f64;
@@ -858,7 +880,7 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
         }
         let all = if a.bend.is_some() { &all[..1] } else { &all[..] };
         // used again while it lies there: that sets it off
-        if let Some(b) = burst(f, c, t).filter(|b| *b > hits) {
+        if let Some(b) = set_off(f, c, t, hits) {
             all.iter().for_each(|g| p.whole(g, t, start, b, 0.));
             return;
         }
@@ -1215,12 +1237,11 @@ pub fn landing(r: &Replay, o: &Options, c: &Cast, t: f64) -> Option<Landing> {
     let (hits, _) = lands(&f, a, grounds(&f, a, c, rank, go, go).first()?, &shots, go);
     // (it goes with him until it hits)
     let all = grounds(&f, a, c, rank, t.min(hits), go);
-    let toggles = a.lasts.is_some() && f.spells().iter().any(|x| x.root == s.root && x.name.ends_with("toggle"));
-    if !toggles {
+    if a.lasts.is_none() || !toggles(&f, c) {
         return lies(all.first()?, c.t.into(), hits);
     }
     let ends = go + a.lasts.unwrap_or(0.) as f64 * 1000.;
-    lies(all.first()?, hits, burst(&f, c, t).filter(|b| *b > hits).unwrap_or(ends))
+    lies(all.first()?, hits, set_off(&f, c, t, hits).unwrap_or(ends))
 }
 /// When a cast at somebody reaches them.
 pub fn reaches(r: &Replay, o: &Options, c: &Cast, who: Who) -> Option<f64> {

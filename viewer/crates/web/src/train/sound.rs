@@ -2,6 +2,7 @@
 use crate::cursor::{over_ground, Drawn};
 use crate::dom::*;
 use crate::ears::{Ears, Piece};
+use crate::gold::Gold;
 use crate::load::pause;
 use crate::{load, option};
 use ovr_league::ears::{ears, Matters};
@@ -14,7 +15,7 @@ use ovr_train::silent::{why_silent, Sounds};
 use ovr_train::At;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{AudioBuffer, HtmlElement};
@@ -61,6 +62,10 @@ struct Pack {
     ears: RefCell<Option<Rc<Ears>>>,
     had: RefCell<HashMap<String, Takes>>,
     cursor: RefCell<Option<Drawn>>,
+    /// That of a last hit.
+    coin: RefCell<Option<Gold>>,
+    /// So many of them began, for tests.
+    coins: Cell<u32>,
 }
 impl Pack {
     fn sounds(&self) -> bool {
@@ -146,6 +151,21 @@ impl Pack {
         load::fetch(&format!("{}/{name}", self.from)).await
     }
 }
+/// Once for all rounds. As with the cursor: it can come a few minutes later.
+async fn get_coin(pack: Weak<Pack>) {
+    let Some(from) = pack.upgrade().map(|p| p.from.clone()) else { return };
+    for _ in 0..crate::CURSOR_TIMES {
+        let coin = Gold::get(&from).await;
+        // (the trainer is closed)
+        let Some(pack) = pack.upgrade() else { return };
+        if coin.is_some() {
+            pack.coin.replace(coin);
+            return;
+        }
+        drop(pack);
+        pause(crate::CURSOR_AGAIN_MS).await;
+    }
+}
 /// Where in the pack they are; None: those of Flash.
 fn key(s: Option<&Shot>) -> String {
     s.map_or(FLASH.into(), |s| sounds_file(s.champion, &s.spell, &s.missile))
@@ -158,6 +178,7 @@ impl Sound {
         let there = Cell::new(from.is_none().then_some(false));
         let pack = Rc::new(Pack { from: from.unwrap_or_default(), there, news, ..Default::default() });
         if pack.there.get().is_none() {
+            spawn_local(get_coin(Rc::downgrade(&pack)));
             let (pack, stage, scale) = (pack.clone(), stage.clone(), number("cursor"));
             spawn_local(async move {
                 let mut cursor = false;
@@ -231,6 +252,20 @@ impl Sound {
     pub fn play(&self, h: &Heard, middle: At, chosen: f64) {
         let (near, side) = ears(h.at, middle);
         self.pack.play(&key(h.shot), h.kind, near * chosen * self.volume, side, near);
+    }
+    /// So many last hits. `chosen`: of `LOUD`.
+    pub fn coins(&self, n: usize, chosen: f64) {
+        let loud = (chosen * self.volume).min(1.);
+        let ears = self.pack.ears.borrow();
+        let (Some(coin), Some(e)) = (&*self.pack.coin.borrow(), ears.as_ref().filter(|e| e.awake() && loud > 0.)) else { return };
+        for _ in 0..n {
+            coin.play(e, loud);
+            self.pack.coins.set(self.pack.coins.get() + 1);
+        }
+    }
+    /// How many coins began, for tests.
+    pub fn coins_began(&self) -> u32 {
+        self.pack.coins.get()
     }
 }
 impl Drop for Sound {

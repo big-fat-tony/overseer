@@ -1,0 +1,4 @@
+kind = "better"
+text = "In the last hit game you hear League's coin sound each time you get a last hit."
+where = "Dodge trainer, choose Last hit at the top"
+test = "Get a few last hits and let your own minions take a few. Is there one coin for each of yours, and none for the others?"

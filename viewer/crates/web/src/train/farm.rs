@@ -6,7 +6,7 @@ use crate::paint::Painter;
 use crate::world::farm::{Over, Target};
 use ovr_motion::heard::{self, DEATH};
 use ovr_player::format::{UnitKind, Who};
-use ovr_train::farm::{Event, Farm, HIT_COST, WAVES};
+use ovr_train::farm::{coins, Event, Farm, HIT_COST, WAVES};
 use ovr_train::farm_film::{self, Film};
 use ovr_train::fight::{FOE, ME};
 use ovr_train::harass;
@@ -190,7 +190,9 @@ impl App {
     pub(super) fn go_on_farm(&mut self, ms: f64, at: f64) {
         let f = &mut self.farm;
         let Some(g) = &mut f.round else { return };
-        for e in f.film.go_on(g, ms) {
+        let events = f.film.go_on(g, ms);
+        let coins = coins(&events);
+        for e in events {
             self.said = match e {
                 Event::Hit { by, why } => Some((format!("{by}. {}", why.words()), false, at + WORDS_MS)),
                 Event::Missed(why) => Some((why.words().into(), false, at + 1600.)),
@@ -214,6 +216,7 @@ impl App {
         class(h.row.element(), "idle", false);
         class(&h.hurt, "on", g.fight.hits.iter().rev().any(|x| x.on == ME && x.by == FOE && g.now() - f64::from(x.t) < HURT_MS));
         let loud = LOUD[self.setup.sound].0;
+        self.sound.coins(coins, loud);
         if loud > 0. {
             heard_farm(g, self.sound.until).iter().for_each(|h| self.sound.play(h, self.camera.at.map(f64::from), loud));
         }
@@ -335,6 +338,7 @@ impl App {
         let (c, me) = (&g.count, pixel(g.fight.me.walk.at));
         let foe = g.fight.foe.as_ref().filter(|f| f.lives()).map_or([-1.; 2], |f| pixel(f.walk.at));
         crate::object(&[
+            ("coins", n(self.sound.coins_began().into())),
             ("dodged", n(c.shots_dodged.into())),
             ("t", n(g.now())),
             ("playing", (self.phase == Phase::Playing).into()),

@@ -89,6 +89,11 @@ pub enum Event {
     Over,
 }
 
+/// So many coins are heard for these: one for each last hit of the player, none for a minion that was missed.
+pub fn coins(events: &[Event]) -> usize {
+    events.iter().filter(|e| matches!(e, Event::LastHit { .. })).count()
+}
+
 /// What came of a round.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Count {
@@ -611,6 +616,15 @@ pub(crate) mod tests {
         // (four waves of six and two of seven)
         assert!((34..=38).contains(&g.count.possible()) && g.count.last_hits * 2 > g.count.possible(), "{:?}", g.count);
         assert_eq!(g.count.hits(), 0, "nobody harasses");
+    }
+    #[test]
+    fn a_coin_is_heard_for_each_last_hit_and_for_no_miss() {
+        assert_eq!(coins(&[Event::Missed(Late), Event::LastHit { gold: 20. }, Event::Struck, Event::FoeDied, Event::LastHit { gold: 14. }]), 2);
+        assert_eq!(coins(&CAUSES.map(Event::Missed)), 0);
+        let mut g = round(Mode::Practice(1), &[], 4);
+        let v = plays(&mut g, 60, 220.);
+        assert!(g.count.last_hits > 0 && g.count.missed() > 0, "{:?}", g.count);
+        assert_eq!(coins(&v) as u32, g.count.last_hits);
     }
     #[test]
     fn who_steps_aside_gets_out_of_most_shots() {

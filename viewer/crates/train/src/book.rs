@@ -2,7 +2,7 @@
 //!
 //! The numbers come from the pack's `timings` where there is one: those are the installed game's. The table here has rounded ones for a viewer without
 //! a pack, and for a spell whose data does not say enough.
-use ovr_scene::{ranked, Area, Kind, Spell, Stops, Timing, Timings};
+use ovr_scene::{ranked, Area, Kind, Spell, Stops, Timings};
 
 /// One skill shot of one champion.
 #[derive(Clone, Debug, PartialEq)]
@@ -19,6 +19,8 @@ pub struct Shot {
     pub cast: f64,
     /// A line or a circle, always with what [`usable`] asks for.
     pub area: Area,
+    /// Its numbers are the pack's, not the table's.
+    pub known: bool,
 }
 impl Shot {
     pub fn key(&self) -> char {
@@ -145,19 +147,25 @@ pub fn book(t: &Timings) -> Vec<Shot> {
     let one = |row: &Row| {
         let &(champion, name, slot, cast, ..) = row;
         let known = t.of(&champion.to_lowercase());
-        let whole = known.and_then(|k| k.spells.iter().find(|s| s.slot == Some(slot) && usable(&s.area)));
         let own = plain(row);
+        let whole = known.and_then(|k| k.spells.iter().find(|s| s.slot == Some(slot) && usable(&s.area)));
         let s = whole.unwrap_or(&own);
-        let flies = |k: &Timing| k.spells.iter().find(|m| m.area.flies && !m.root.is_empty() && m.root == s.root && m.name != s.name).map(|m| m.name.clone());
-        Shot {
-            champion,
-            name,
-            slot,
-            spell: s.name.clone(),
-            missile: known.and_then(flies).unwrap_or_else(|| s.name.clone()),
-            cast: if s.area.at_once { 0. } else { f64::from(s.cast.filter(|c| (0. ..=1.5).contains(c)).unwrap_or(cast)) * 1000. },
-            area: s.area.clone(),
+        let part = known.and_then(|k| k.spells.iter().find(|m| m.area.flies && !m.root.is_empty() && m.root == s.root && m.name != s.name));
+        let mut area = s.area.clone();
+        if area.kind == Kind::Line && own.area.speed.is_some() && area.speed.is_none() {
+            // (what flies may be a spell of its own; without a speed it would hit at once)
+            let of = part.map(|m| &m.area).filter(|m| m.speed.is_some()).unwrap_or(&own.area);
+            (area.speed, area.gains) = (of.speed, of.gains);
         }
+        let (cast, delay) = windup(s, &area, cast);
+        area.delay = delay;
+        let missile = match part {
+            Some(m) => m.name.clone(),
+            None if s.area.flies || whole.is_none() => s.name.clone(),
+            // (the viewer leaves out what it knows as not flying; a name it does not know is a plain streak)
+            None => format!("{}_shot", s.name),
+        };
+        Shot { champion, name, slot, spell: s.name.clone(), missile, cast: cast * 1000., area, known: whole.is_some() }
     };
     ROWS.iter().map(one).collect()
 }
@@ -177,6 +185,21 @@ pub fn teach(t: &mut Timings) {
                 spells.push(s);
             }
         }
+    }
+}
+
+/// Seconds of the windup, and the delay after it. The data's are made for replays: some spells are noted there only when they go off, so that nothing
+/// of their windup is left, and some announce another one than they have. What is far from the table's (`usual`) is not taken.
+fn windup(s: &Spell, area: &Area, usual: f32) -> (f64, Option<f32>) {
+    let cast = if s.area.at_once { 0. } else { s.cast.filter(|c| (0. ..=1.5).contains(c)).unwrap_or(usual) };
+    if area.kind == Kind::Circle {
+        return (cast.into(), area.delay);
+    }
+    let near = |x: f32| (x - usual).abs() <= 0.35 * usual;
+    match area.delay.unwrap_or(0.) {
+        _ if near(cast) => (cast.into(), None),
+        d if near(cast + d) => ((cast + d).into(), None),
+        _ => (usual.into(), None),
     }
 }
 
@@ -201,6 +224,7 @@ pub const PLAYED: [(&str, &str); 14] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ovr_scene::Timing;
 
     fn game(area: Area) -> Timings {
         let whole = Spell { name: "luxlightbinding".into(), root: "luxlightbinding".into(), slot: Some(0), cast: Some(0.3), area, ..Default::default() };
@@ -242,11 +266,38 @@ mod tests {
             let mut t = game(known);
             teach(&mut t);
             let s = lux(&t);
-            assert_eq!(t.of("lux").unwrap().spell(&s.spell).map(|x| &x.area), Some(&s.area));
+            assert_eq!(t.of("lux").unwrap().spell(&s.spell).and_then(|x| x.area.speed), s.area.speed);
             let n = t.characters[0].spells.len();
             teach(&mut t);
             assert_eq!(t.characters[0].spells.len(), n, "twice is once");
         }
+    }
+    fn line() -> Area {
+        Area { kind: Kind::Line, range: vec![1300.], half: vec![70.], speed: Some(1200.), ..Default::default() }
+    }
+    #[test]
+    fn a_shot_that_flies_has_a_speed() {
+        let mut t = game(Area { speed: None, ..line() });
+        t.characters[0].spells[1].area.speed = Some(1111.);
+        assert_eq!(lux(&t).area.speed, Some(1111.), "of what flies");
+        t.characters[0].spells.pop();
+        let s = lux(&t);
+        assert_eq!((s.area.speed, s.missile.as_str(), s.known), (Some(1200.), "luxlightbinding_shot", true), "the table's");
+    }
+    #[test]
+    fn there_is_always_a_windup_to_see() {
+        let cast = |cast: f32, at_once, delay| {
+            let s = Spell { cast: Some(cast), area: Area { at_once, delay, ..line() }, ..Default::default() };
+            let (c, d) = windup(&s, &s.area, 0.6);
+            ((c * 1000.).round(), d)
+        };
+        assert_eq!(cast(0., false, None), (600., None));
+        assert_eq!(cast(0.25, false, None), (600., None), "far too short");
+        assert_eq!(cast(0.5, true, None), (600., None));
+        assert_eq!(cast(0., true, Some(0.55)), (550., None), "all of it is in the delay");
+        assert_eq!(cast(0.6, false, Some(0.27)), (600., None));
+        assert_eq!(cast(0.98, false, Some(-0.37)), (610., None));
+        assert_eq!(cast(0.63, false, None), (630., None));
     }
     #[test]
     fn what_cannot_be_walked_out_of_is_left_out() {

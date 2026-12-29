@@ -14,8 +14,8 @@ pub const PLAN: &str = "plan";
 pub const LANERS: &str = "laners";
 #[rustfmt::skip]
 pub const LIST: &[Helper] = &[
-    Helper { id: PLAN, group: "Coach", name: "What to do now, at your champion", tip: "The headline of What to do now under your champion. Why, and what comes next, is in the side panel. In a big fight, or while a spell comes at you, it is not there", on: false },
-    Helper { id: LANERS, group: "Coach", name: "What the bottom lane wants to do", tip: "Under each of the four in the bottom lane: what they want to do now, and for three seconds how the thing before went: green well, red badly, gold unsure. An enemy has it only while your team sees them and nobody hidden is near them, and only with All eyes: with Blue or Red the other side has none. In a big fight it is not there", on: false },
+    Helper { id: PLAN, group: super::NOTES, name: "What to do now, at your champion", tip: "The headline of What to do now under your champion. Why, and what comes next, is in the side panel. In a big fight, or while a spell comes at you, it is not there", on: false },
+    Helper { id: LANERS, group: super::NOTES, name: "What the bottom lane wants to do", tip: "Under each of the four in the bottom lane: what they want to do now, and for three seconds how the thing before went: green well, red badly, gold unsure. An enemy has it only while your team sees them and nobody hidden is near them, and only with All eyes: with Blue or Red the other side has none. In a big fight it is not there", on: false },
 ];
 /// What stands under one champion.
 #[derive(Clone, Debug)]

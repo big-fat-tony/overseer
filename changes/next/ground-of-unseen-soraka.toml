@@ -1,0 +1,5 @@
+kind = "new"
+text = "The ground of Soraka's Q also shows when your team sees the ground but not her, as in the game."
+where = "3D replay, with your team's sight"
+test = "Watch a Soraka Q come out of the dark onto ground your team sees. Is the circle there when it lands, and does she stay hidden?"
+known = "The circle shows once it has landed, not while it flies. How it looks is judged by eye, not next to the game."

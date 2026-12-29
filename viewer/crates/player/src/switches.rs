@@ -16,12 +16,22 @@ impl Switches {
         self.0.get(id).copied().unwrap_or(usual)
     }
     pub fn toggle(&mut self, id: &str, usual: bool) {
-        let on = !self.on(id, usual);
+        self.set(id, usual, !self.on(id, usual));
+    }
+    pub fn set(&mut self, id: &str, usual: bool, on: bool) {
         if on == usual {
             self.0.remove(id);
         } else {
             self.0.insert(id.into(), on);
         }
+    }
+    /// All of these off: (id, on until somebody says otherwise). Others stay as they are.
+    pub fn all_off(&mut self, these: impl IntoIterator<Item = (&'static str, bool)>) {
+        these.into_iter().for_each(|(id, usual)| self.set(id, usual, false));
+    }
+    /// And as they were before anybody touched them.
+    pub fn as_usual(&mut self, these: impl IntoIterator<Item = (&'static str, bool)>) {
+        these.into_iter().for_each(|(id, usual)| self.set(id, usual, usual));
     }
 }
 
@@ -36,6 +46,17 @@ mod tests {
         s.toggle("reach", false);
         s.toggle("new", true);
         assert_eq!(s.words(), "gone:0 new:0");
+    }
+    #[test]
+    fn all_off_and_back_to_usual_leave_the_others_alone() {
+        const THESE: [(&str, bool); 3] = [("reach", true), ("dodge", true), ("count", false)];
+        let mut s = Switches::parse("count:1 dodge:0 camera:0");
+        s.all_off(THESE);
+        assert!(THESE.iter().all(|(id, usual)| !s.on(id, *usual)));
+        assert_eq!(Switches::parse(&s.words()), s, "it is kept");
+        s.as_usual(THESE);
+        assert!(THESE.iter().all(|(id, usual)| s.on(id, *usual) == *usual));
+        assert_eq!(s.words(), "camera:0");
     }
     #[test]
     fn a_choice_outlives_a_new_start() {

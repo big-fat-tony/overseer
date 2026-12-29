@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Shots that stop at the first champion they hit now end there. Ezreal's Q, Senna's W, Jayce's Q, Samira's Q and most of Nunu's snowballs used to fly on behind the one they had hit."
+where = "3D replay, spells"
+test = "Follow Ezreal and watch a Q that hits a champion. Is the flash at the hit, and does nothing fly on behind?"
+known = "A shot that a shield or a wall takes away still flies its full way. Thresh's Q, Zeri's Q and some of Nunu's snowballs still fly on in part, and so does a shot at somebody your team can't see."

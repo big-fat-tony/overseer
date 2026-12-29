@@ -1,0 +1,5 @@
+kind = "new"
+text = "The 3D replay has League's own cursor, as large as in your game, and the red sword over an enemy. In My view your mouse from the game is drawn with it as well."
+where = "3D replay, over the picture"
+test = "Move the mouse over the ground, an enemy, a minion and the buttons. Then switch My view on in a game where your mouse was saved. Is the cursor as large as in the game?"
+known = "It comes with the private files; until they are there you see the usual pointer. Over buttons, sliders, lists and the minimap it stays the usual one. In My view it is also the sword where an enemy stands behind the bar with your abilities."

@@ -14,19 +14,19 @@ const WORD: &str = "dodge-word";
 pub const LIST: &[Helper] = &[
     Helper {
         id: PATH,
-        group: "Skill shots",
-        name: "Path and time to impact",
+        group: "Spells and dodging",
+        name: "Path of enemy skill shots",
         tip: "Enemy skill shots that come at the player, from when their team can see them. Orange: the ground it takes, filling as it comes. The ring at the feet and the number: seconds until it is there",
         on: true,
     },
     Helper {
         id: STEP,
-        group: "Skill shots",
+        group: "Spells and dodging",
         name: "Where to step",
         tip: "While an enemy skill shot or area would hit you if you went on like now: the shortest walk out of it, and a word: step, stand still, or no way out. Only from what is to be seen at that moment. Once one has hit, for a second: green, the walk that would have dodged it in time; gold, too late for that, but from this spot it could have been dodged",
         on: true,
     },
-    Helper { id: WORD, group: "Skill shots", name: "How it went", tip: "A word once a skill shot is over: dodged, could walk out, no way out, or better spot (from the gold one there was a way out)", on: true },
+    Helper { id: WORD, group: "Spells and dodging", name: "How a dodge went", tip: "A word once a skill shot is over: dodged, could walk out, no way out, or better spot (from the gold one there was a way out)", on: true },
 ];
 
 const ORANGE: [f32; 3] = [1., 0.45, 0.15];

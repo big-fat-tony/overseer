@@ -354,3 +354,7 @@ impl Pack {
         i.under_way > 0 || !i.came.is_empty() || !i.wanted.is_empty() || !i.finer.is_empty()
     }
 }
+pub async fn pause(ms: i32) {
+    let wait = js_sys::Promise::new(&mut |done, _| drop(window().set_timeout_with_callback_and_timeout_and_arguments_0(&done, ms)));
+    let _ = JsFuture::from(wait).await;
+}

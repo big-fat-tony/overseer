@@ -357,7 +357,7 @@ impl World {
             self.sparks.add(&self.renderer, r, t, &how, numbers.me, busy, &mut stage);
         }
         let mut ground = Ground::default();
-        let draws = numbers.me.into_iter().flat_map(|me| r.draws(Some(me), t as Ms));
+        let draws = numbers.me.filter(|_| numbers.helpers.on(helpers::MARKS)).into_iter().flat_map(|me| r.draws(Some(me), t as Ms));
         ground.at(Rank::Danger).extend(draws.filter_map(|d| coach_shape(d, coach_is_red(r, numbers.me, numbers.colours))));
         helpers::shapes(&at, &mut ground);
         let lens = self.renderer.view(&eye);
@@ -422,7 +422,7 @@ impl World {
             Whose::All => 0..PLAYERS as u8,
         };
         !hits.into_iter().any(|me| r.numbers(t, HIT_MS, team, me, |_| true).any(|h| near(of(h.to))))
-            && !r.levels(&champions, t, LEVEL_MS, |_| true).iter().any(|l| near(of(l.0.into())))
+            && !(n.helpers.on(helpers::LEVELS) && r.levels(&champions, t, LEVEL_MS, |_| true).iter().any(|l| near(of(l.0.into()))))
             && !who.into_iter().any(|p| r.gold_for(team, p, t, GOLD_MS).iter().any(|g| near(r.paid_at(team, g).or_else(|| of(p.into())))))
     }
     /// Decides at `t` where the words stand, for the pictures after it: `now`. Nothing of it stays on the picture.
@@ -682,7 +682,7 @@ impl World {
         let (covered, rooms) = over::paint(c, &list, k, stand)?;
         self.covered.set(covered);
         desk.take(rooms);
-        for d in me.into_iter().flat_map(|me| r.draws(Some(me), t as Ms)).filter(|d| !d.text.is_empty()) {
+        for d in me.filter(|_| on.on(helpers::MARKS)).into_iter().flat_map(|me| r.draws(Some(me), t as Ms)).filter(|d| !d.text.is_empty()) {
             let at = match d.shape {
                 Shape::Ring { at, r } => [at[0] as f32, at[1] as f32 - r as f32 - 60.],
                 _ => continue,
@@ -733,7 +733,8 @@ impl World {
             list.push(Float { id: ("hit", hit.t, hit.by, hit.to, hit.amount as i64), rise: (44. - up) * k, at: [p[0] + side * k, p[1] - up * k], text, colour, size: if hit.crit { 24. } else { 16. } * k, alpha });
         }
         // (whom the team doesn't see is not there)
-        for (who, since, level) in r.levels(champions, t, LEVEL_MS, |w| self.stage.actors.iter().any(|a| a.id == w)) {
+        let levels = if n.helpers.on(helpers::LEVELS) { r.levels(champions, t, LEVEL_MS, |w| self.stage.actors.iter().any(|a| a.id == w)) } else { vec![] };
+        for (who, since, level) in levels {
             if let Some(p) = of(who.into()).and_then(|c| pixel(c.at, 330.)) {
                 let (up, alpha) = risen((t - since as f64) / LEVEL_MS as f64);
                 list.push(Float { id: ("level", since, who.into(), 0, level.into()), rise: (44. - up) * k, at: [p[0], p[1] - (40. + up) * k], text: format!("Level {level}"), colour: "#8fe3ff", size: 17. * k, alpha });

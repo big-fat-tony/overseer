@@ -23,7 +23,7 @@ impl Replay {
     pub fn all_because(&self, follow: Option<u8>) -> Option<&'static str> {
         let to = self.spoken_to(follow).filter(|_| self.rank.is_some() || self.rank_unknown)?;
         if self.ranks.of.iter().any(|r| r.player == to) {
-            return self.rank_unknown.then_some("Your rank is not known, so all advice is shown. You can choose it under Helpers.");
+            return self.rank_unknown.then_some("Your rank is not known, so all advice is shown. You can choose it under Overlays.");
         }
         // (which rank a word is for comes last in the file)
         self.finish().is_ok().then_some("This game does not say which rank its advice is for, so all of it is shown.")

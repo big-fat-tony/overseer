@@ -768,3 +768,38 @@ fn what_goes_through_all_flies_out_and_stays_there() {
     assert_eq!([1400., 1700., 3000.].map(|t| at(ovr_scene::Stops::Never, t)), [400., 1000., 1000.]);
     assert_eq!(at(ovr_scene::Stops::Unknown, 1700.), 250.);
 }
+/// How many of `shots`, all 1000 long, 1000 a second and without an end, are in the air at `t`; they hurt `to`, who stands at `at`, at 1.7 s. Blue sees champion 5
+/// until `seen`.
+fn in_the_air(stops: ovr_scene::Stops, shots: &[(Ms, Point)], (to, spell): (Who, Option<&str>), at: Point, (view, seen): (Option<Team>, Ms), t: f64) -> usize {
+    let area = Area { kind: Kind::Line, half: vec![70.], range: vec![1000.], speed: Some(1000.), flies: true, stops, ..Default::default() };
+    let hurt = vec![Dealt { t: 1700, to, spell: spell.map(Into::into) }];
+    let (r, k) = changed(area, Some([0, 1000]), None, hurt, |s| {
+        s.projectiles = shots.iter().map(|(t, to)| Projectile { by: 0, slot: 0, t: *t, from: [0, 0], to: *to, speed: 1000, end: None, spell: "S".into() }).collect();
+        s.champions[5].places = Places::new(&vec![at; N + 1]);
+        s.champions[5].seen = vec![(0, seen)];
+    });
+    ages(&r, &k, &on_spell(On::Flies), view, t).len()
+}
+#[test]
+fn a_shot_without_an_end_is_over_at_the_one_who_stops_it() {
+    use ovr_scene::Stops::*;
+    let north = [(1200, [0, 1000])];
+    let there = |stops, on, at| [1600., 2100.].map(|t| in_the_air(stops, &north, on, at, (None, 0), t));
+    let champion = (5, Some("S"));
+    assert_eq!([AtChampion, AtFirst, Never, Unknown].map(|s| there(s, champion, [0, 500])), [[1, 0], [1, 0], [1, 1], [1, 1]]);
+    assert_eq!(there(AtChampion, champion, [900, 500]), [1, 1], "that was not this shot");
+    // (the minion stands 400 north)
+    let minion = (0x4000_1000, None);
+    assert_eq!([AtChampion, AtFirst].map(|s| there(s, minion, [9000, 9000])), [[1, 1], [1, 0]]);
+}
+#[test]
+fn one_hit_ends_one_shot() {
+    let both = [(1200, [0, 1000]), (1350, [0, 1000])];
+    assert_eq!(in_the_air(ovr_scene::Stops::AtFirst, &both, (5, Some("S")), [0, 500], (None, 0), 2100.), 1);
+}
+/// Else its end would tell that somebody stands there in the dark.
+#[test]
+fn a_shot_flies_on_behind_one_who_is_not_seen() {
+    let there = |seen| in_the_air(ovr_scene::Stops::AtChampion, &[(1200, [0, 1000])], (5, Some("S")), [0, 500], (Some(Team::Blue), seen), 2100.);
+    assert_eq!([there(29_000), there(1500)], [0, 1]);
+}

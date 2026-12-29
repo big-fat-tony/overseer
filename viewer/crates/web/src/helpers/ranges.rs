@@ -8,13 +8,13 @@ use ovr_scene::stage::{Drawn, Shape};
 use std::f32::consts::PI;
 use wasm_bindgen::JsValue;
 
-const GROUP: &str = "Attack range";
+const GROUP: &str = "Ranges";
 const TIMER: &str = "swings";
 pub const LIST: &[Helper] = &[
-    Helper { id: "range-own", group: GROUP, name: "Own", tip: "How far your attacks reach the nearest enemy; wide ones are hit from further away. A second circle while Caitlyn can hit somebody in her trap or net, and around Azir's soldiers. Thicker while an enemy is in reach.", on: true },
-    Helper { id: "range-enemies", group: GROUP, name: "Enemies", tip: "How far the attacks of enemies near you reach. Thicker while you are in reach. Nothing for those your team can't see. Azir's soldiers are left out: the replay doesn't say when you see them.", on: true },
-    Helper { id: "range-allies", group: GROUP, name: "Allies", tip: "How far the attacks of allies near you reach.", on: false },
-    Helper { id: "range-turrets", group: GROUP, name: "Enemy turrets", tip: "How far enemy turrets near you shoot, and at whom they do. Thicker while you are in reach.", on: true },
+    Helper { id: "range-own", group: GROUP, name: "Your attack range", tip: "How far your attacks reach the nearest enemy; wide ones are hit from further away. A second circle while Caitlyn can hit somebody in her trap or net, and around Azir's soldiers. Thicker while an enemy is in reach.", on: true },
+    Helper { id: "range-enemies", group: GROUP, name: "Enemies' attack range", tip: "How far the attacks of enemies near you reach. Thicker while you are in reach. Nothing for those your team can't see. Azir's soldiers are left out: the replay doesn't say when you see them.", on: true },
+    Helper { id: "range-allies", group: GROUP, name: "Allies' attack range", tip: "How far the attacks of allies near you reach.", on: false },
+    Helper { id: "range-turrets", group: GROUP, name: "Enemy turrets' range", tip: "How far enemy turrets near you shoot, and at whom they do. Thicker while you are in reach.", on: true },
     Helper { id: TIMER, group: GROUP, name: "Attack timer", tip: "A ring at your feet and at those of the enemies your team sees. Gold fills while the arm goes up, until the shot leaves; then white, until they can attack again", on: true },
     Helper {
         id: "free",

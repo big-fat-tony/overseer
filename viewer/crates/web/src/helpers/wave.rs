@@ -10,7 +10,7 @@ use wasm_bindgen::JsValue;
 const WAVE: &str = "wave";
 pub const LIST: &[Helper] = &[Helper {
     id: WAVE,
-    group: "Waves",
+    group: "Last hits and waves",
     name: "What the wave does",
     tip: "Over the small map, for the lane you stand in, until its first turret falls or 14:00: whether the minions push, crash, come to you or stay, and what to do. The arrow is the way they go next. Only from minions your team sees. A freeze says you can hold it there, not that it stays by itself",
     on: false,

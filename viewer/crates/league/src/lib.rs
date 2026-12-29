@@ -1,6 +1,6 @@
-//! What a pack may have of the game: for the dodge trainer the sounds of the skill shots and the cursor, for the replay those of attacks and casts.
-//! They are the game's files, so they are part of a private pack, made there, and never of this repository. Without them both are silent, and the trainer
-//! has the usual cursor.
+//! What a pack may have of the game: for the dodge trainer the sounds of the skill shots, for the replay those of attacks and casts, for both the cursor.
+//! They are the game's files, so they are part of a private pack, made there, and never of this repository. Without them both are silent and have
+//! the usual cursor.
 pub mod bank;
 pub mod cursor;
 pub mod ears;
@@ -8,6 +8,8 @@ pub mod sounds;
 
 /// Where they are in a pack. (A name there has small letters, digits, `_` and `-`.)
 pub const CURSOR: &str = "trainer/cursor.ova";
+/// That over an enemy.
+pub const ENEMY: &str = "trainer/cursor-enemy.ova";
 pub const FLASH: &str = "trainer/flash.ova";
 /// The names of all the others, one a line. So nothing is asked for that isn't there, and of a pack without them only this.
 pub const LIST: &str = "trainer/list.ova";

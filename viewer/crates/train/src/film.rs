@@ -4,7 +4,7 @@ use crate::book::Shot;
 use crate::game::{Game, Walker, STEP};
 use crate::shot::Live;
 use crate::{far, At};
-use ovr_format::{Cast, Champion, Leg, Marks, Meta, Ms, Places, Player, PlayerTable, Point, Projectile, Segment, Steps, Tables, Team, Unit, UnitKind, Who, AROUND_MS, FLOWN_MS, PLACE_MS, PLAYERS, SEGMENT_MS};
+use ovr_format::{Cast, Champion, Leg, Marks, Meta, Ms, Places, Player, PlayerTable, Point, Projectile, Segment, Steps, Tables, Team, Unit, UnitKind, Who, AROUND_MS, FLOWN_MS, PLACE_MS, PLAYERS, SEGMENT_MS, SLOT_PART};
 use std::collections::VecDeque;
 
 /// Enemies have these numbers.
@@ -148,7 +148,7 @@ impl Film {
             champions[h] = k.champion(now, w);
         }
         let all = || g.past.iter().map(|p| (&p.live, p.foe, p.hit)).chain(g.under.iter().map(|u| (&u.live, u.foe, None)));
-        let mut casts: Vec<Cast> = all().filter(|(l, ..)| l.begins as Ms + AROUND_MS > t0).map(|(l, f, _)| cast(l, f)).collect();
+        let mut casts: Vec<Cast> = all().filter(|(l, ..)| l.begins as Ms + AROUND_MS > t0).flat_map(|(l, f, _)| std::iter::once(cast(l, f)).chain(along(l, f))).collect();
         casts.sort_by_key(|c| c.t);
         for (t, to) in g.blinks.iter().filter(|b| b.0 + AROUND_MS > t0) {
             casts.push(Cast { by: 0, slot: FLASH_SLOT, t: *t, aim: Some(point(*to)), target: None, stopped: false, spell: "SummonerFlash".into(), windup: 0, total: 0, until: None });
@@ -195,6 +195,12 @@ fn cast(l: &Live, foe: usize) -> Cast {
         until: None,
     }
 }
+/// What goes off together with it and has the look: as a replay has it, a cast of its own.
+fn along(l: &Live, foe: usize) -> Option<Cast> {
+    let (spell, windup) = l.shot.part.clone()?;
+    let windup = windup.round() as u16;
+    Some(Cast { slot: SLOT_PART, t: (l.goes as Ms).saturating_sub(windup.into()), spell, windup, total: windup, ..cast(l, foe) })
+}
 fn shot(l: &Live, foe: usize, hit: Option<f64>) -> Projectile {
     let Shot { slot, area, missile, .. } = &l.shot;
     Projectile {
@@ -213,7 +219,8 @@ fn shot(l: &Live, foe: usize, hit: Option<f64>) -> Projectile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::{tests::{quiet, round}, Mode};
+    use crate::game::{tests::{quiet, round}, Mode, Settings};
+    use crate::shot::tests::named;
     use crate::lane::MIDDLE;
     use ovr_format::Section;
     use ovr_player::Replay;
@@ -262,6 +269,21 @@ mod tests {
             let v: Vec<_> = r.units(g.now()).map(|u| (u.unit.kind, u.unit.team, u.at)).collect();
             assert_eq!(v, [(UnitKind::WardControl, Team::Blue, brush)]);
         }
+    }
+    #[test]
+    fn what_has_the_look_of_a_beam_goes_off_with_it() {
+        let beam = Shot { part: Some(("flashmis".into(), 500.)), ..named("flash") };
+        let mut g = Game::new(&Settings { mode: Mode::Practice(1), speed: 350., middle: MIDDLE, shots: vec![beam], seed: 3 }, Box::new(|_, _| true));
+        let (mut r, mut f) = (replay(&g), Film::default());
+        while g.under.is_empty() {
+            f.go_on(&mut g, 17.);
+        }
+        f.go_on(&mut g, 600.);
+        show(&mut r, &f, &g);
+        let goes = g.under[0].live.goes as Ms;
+        let parts: Vec<_> = r.cast_parts(goes.into(), 3000).map(|c| (c.spell.as_str(), c.t, c.windup)).collect();
+        assert_eq!(parts, [("flashmis", goes - 500, 500)]);
+        assert!(r.casts(goes.into(), 3000).all(|c| c.spell == "flash"), "it is no spell of its own");
     }
     #[test]
     fn who_comes_later_is_not_there_before() {

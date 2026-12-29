@@ -8,7 +8,7 @@ use ovr_player::Replay;
 const ABOVE: &str = "above";
 pub const LIST: &[Helper] = &[Helper {
     id: ABOVE,
-    group: "Fights",
+    group: "Cooldowns",
     name: "Cooldowns over health bars",
     tip: "Everybody's spells over their health bar: grey with the seconds left, or ready. In a fight only the ultimate and the summoner spells. For the other team only what your team saw them use. The one you follow has them in the panel below",
     on: false,

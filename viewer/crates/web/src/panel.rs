@@ -43,11 +43,9 @@ pub enum Ask {
     /// The scoreboard over the picture.
     Board,
     Side,
-    /// The next choice of whose gold, whose damage is shown.
-    Gold,
-    Damage,
-    /// The menu of helpers, and one of its switches.
+    /// The menu of overlays, one of its switches, and all: off, or as usual.
     Helpers,
+    Overlays(bool),
     Helper(String),
     /// What the card of the fight is made of, open or closed.
     Parts,
@@ -70,13 +68,6 @@ pub enum Whose {
     All,
 }
 impl Whose {
-    pub fn next(self) -> Whose {
-        match self {
-            Whose::Own => Whose::All,
-            Whose::All => Whose::Nobody,
-            Whose::Nobody => Whose::Own,
-        }
-    }
     pub fn words(self) -> &'static str {
         match self {
             Whose::Own => "own",
@@ -143,10 +134,9 @@ impl Ask {
             "board" => Ask::Board,
             "sound" => Ask::Sound,
             "side" => Ask::Side,
-            "gold" => Ask::Gold,
-            "damage" => Ask::Damage,
             "camera" => Ask::Camera,
             "helpers" => Ask::Helpers,
+            "overlays" => Ask::Overlays(rest == "usual"),
             "parts" => Ask::Parts,
             "lanes" => Ask::Lanes,
             "flip" => Ask::Flip(Click::parse(rest)?),
@@ -275,7 +265,6 @@ pub struct Panel {
     /// (what is told of the others, where)
     deals_told: (Vec<Deal>, HtmlElement),
     camps: Words,
-    numbers: [(HtmlElement, Words); 2],
     say: Words,
     note: Words,
     about: HtmlElement,
@@ -579,17 +568,6 @@ impl Panel {
             })
             .collect();
         let table = button(icons::TABLE, "Scoreboard (Tab: hold it, or press it once)", "board");
-        let numbers = [(icons::COINS, "gold", "Gold numbers of the followed champion, of all, or none (G)"), (icons::SWORDS, "damage", "Damage numbers of the followed champion, of all, or none (D)")].map(|(icon, id, words)| {
-            let b = icon_button(&tools, icon, words);
-            class(&b, "ovr-numbers", true);
-            ask(&b, id);
-            let w = Words::new(add(&b, "span", ""));
-            (b, w)
-        });
-        let helpers = icon_button(&tools, icons::TARGET, "Helpers: ranges, last hits, skill shots and more (H)");
-        class(&helpers, "ovr-numbers", true);
-        text(&helpers, "span", "", "Helpers");
-        ask(&helpers, "helpers");
         let camera = icon_button(&tools, icons::VIDEO, "Camera: smart, as yours was while you played (if your mouse was saved), or locked on the champion; after moving it yourself, back to the one followed (C)");
         class(&camera, "ovr-numbers", true);
         ask(&camera, "camera");
@@ -603,7 +581,7 @@ impl Panel {
         button(icons::INFO, "Keys, and what this replay does not know (I)", "about");
         Panel {
             root: root.clone(), fold, stage, menu, mouse, parts, side, mini, hud, mates, bar, track, marks, done, head, there, time, total, kills, own, towers: vec![], play, playing: None, speeds, speed, of_sound, sound: (sound, loud), sights, heads: vec![], colours: Colours::default(), all, camera, view: "", back,
-            say, note, about, board: (board, table), feed, deals: None, deals_told, camps, numbers, rows: vec![], lanes: vec![], lanes_open: false,
+            say, note, about, board: (board, table), feed, deals: None, deals_told, camps, rows: vec![], lanes: vec![], lanes_open: false,
             now: Words::new(document().create_element("p").expect("p").unchecked_into()),
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
             count: Words::new(document().create_element("p").expect("p").unchecked_into()),
@@ -649,7 +627,7 @@ impl Panel {
     }
     /// Where something fixed lies over the picture, in pixels of the picture: small map, what was told, the followed champion, open menus.
     pub fn rooms(&self) -> Vec<Room> {
-        const FIXED: &str = ".ovr-top, .ovr-camps, .ovr-told, .ovr-say, .ovr-note, .ovr-hud, .ovr-hud-channel.on, .ovr-hud-boons .on, .ovr-hud-deals > div, .ovr-back.on, .ovr-mini, .ovr-mates.on, .ovr-mouse, .ovr-menu, .ovr-about, .ovr-parts, .ovr-board, .ovr-bar.on, .ovr-fold";
+        const FIXED: &str = ".ovr-top, .ovr-camps, .ovr-told, .ovr-say, .ovr-note, .ovr-hud, .ovr-hud-channel.on, .ovr-hud-boons .on, .ovr-hud-deals > div, .ovr-back.on, .ovr-mini, .ovr-mates.on, .ovr-mouse, .ovr-overlays, .ovr-menu, .ovr-about, .ovr-parts, .ovr-board, .ovr-bar.on, .ovr-fold";
         self.rooms_of(FIXED)
     }
     fn rooms_of(&self, which: &str) -> Vec<Room> {
@@ -1250,9 +1228,9 @@ impl Panel {
             ("C", "smart camera, my view or locked; after moving it yourself: back to it"),
             ("Alt + arrows", "move the camera; so do dragging, the wheel, the left, right and upper edge of the picture and the small map"),
             ("V", "vision: all, blue, red"),
-            ("H", "helpers: ranges, last hits, skill shots and more"),
+            ("H", "overlays: ranges, dodging, last hits and more, each with its switch"),
             ("B", "what the times on the card of the fight are made of; so does a click on the card"),
-            ("G, D", "gold and damage numbers: of the followed champion, of all, off"),
+            ("G, D", "gold and damage numbers, on or off"),
             ("Home, End", "start, end"),
         ] {
             text(&keys, "dt", "", k);
@@ -1301,7 +1279,7 @@ impl Panel {
         class(b, "on", on);
         slider.set_value(&format!("{:.0}", if on { loud * 100. } else { 0. }));
     }
-    pub fn choices(&self, speed: f64, sight: Sight, follow: Option<u8>, hold: Hold, smart: bool, numbers: [Whose; 2]) {
+    pub fn choices(&self, speed: f64, sight: Sight, follow: Option<u8>, hold: Hold, smart: bool, overlays: [bool; 3]) {
         // (`smart`: what it would be without the hand)
         let press = |b: &HtmlElement, on: bool| {
             class(b, "on", on);
@@ -1322,9 +1300,8 @@ impl Panel {
         self.camera.1.set(if hold == Hold::Mine { self.view } else { hold.word() });
         class(&self.back.0, "on", hold == Hold::Free);
         self.back.1.set(if smart { "Smart camera (C)" } else { "Back to the champion (C)" });
-        for ((b, w), n) in self.numbers.iter().zip(numbers) {
-            press(b, n != Whose::Nobody);
-            w.set(n.words());
+        for (name, on) in ["ovr-no-news", "ovr-no-times", "ovr-no-marks"].iter().zip(overlays) {
+            class(&self.stage, name, !on);
         }
     }
     /// Gives the sides their colours and names. The style sheet turns the colours of the whole page at once. Tells whether they were others before.

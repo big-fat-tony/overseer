@@ -14,12 +14,12 @@ use wasm_bindgen::JsValue;
 use web_sys::CanvasRenderingContext2d as Ctx;
 
 pub const LIST: &[Helper] = &[
-    Helper { id: "hook", group: "Fights", name: "Hook line", tip: "From an enemy whose hook is ready and reaches you, or another shot that holds or slows and ends at the first it hits. Red: it can hit you, if need be aimed past somebody. Green dashes: a minion, a jungle monster or a teammate is in the way, for Nautilus also a wall", on: false },
-    Helper { id: "keys", group: "Fights", name: "Key enemy spells", tip: "Under the enemies: their spells that stun or hold. Red: up. Grey: down, with the seconds left, if your team saw it used", on: false },
+    Helper { id: "hook", group: "Spells and dodging", name: "Hook line", tip: "From an enemy whose hook is ready and reaches you, or another shot that holds or slows and ends at the first it hits. Red: it can hit you, if need be aimed past somebody. Green dashes: a minion, a jungle monster or a teammate is in the way, for Nautilus also a wall", on: false },
+    Helper { id: "keys", group: "Cooldowns", name: "Key enemy spells", tip: "Under the enemies: their spells that stun or hold. Red: up. Grey: down, with the seconds left, if your team saw it used", on: false },
     Helper { id: "strip", group: "Fights", name: "Go in or back off", tip: "The lane phase as a strip, for anybody with a lane: above when your side was clearly stronger, below when it was weaker. Green: you did it, red: the opposite, gold: neither", on: false },
-    Helper { id: "jungler", group: "Map", name: "Their jungler", tip: "Where your team saw their jungler last. The ring is as far as they can have walked since; it goes after 10 seconds. A recall takes them out of it", on: false },
-    Helper { id: "lost", group: "Map", name: "Enemies out of sight", tip: "On the small map: where the other enemies were seen last, and how many seconds ago", on: false },
-    Helper { id: "camps", group: "Map", name: "Camps taken", tip: "How many jungle camps each jungler took. For theirs: at your team's last look at them", on: false },
+    Helper { id: "jungler", group: "Map and sight", name: "Their jungler", tip: "Where your team saw their jungler last. The ring is as far as they can have walked since; it goes after 10 seconds. A recall takes them out of it", on: false },
+    Helper { id: "lost", group: "Map and sight", name: "Enemies out of sight", tip: "On the small map: where the other enemies were seen last, and how many seconds ago", on: false },
+    Helper { id: "camps", group: "Map and sight", name: "Camps taken", tip: "How many jungle camps each jungler took. For theirs: at your team's last look at them", on: false },
 ];
 
 const RED: [f32; 3] = [1., 0.35, 0.37];

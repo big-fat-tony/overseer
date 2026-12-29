@@ -1,12 +1,12 @@
 //! The game's own sounds and its cursor, if the pack has them (`ovr_league`).
-use super::cursor::put_cursor;
+use crate::cursor::{over_ground, Drawn};
 use crate::dom::*;
 use crate::ears::{Ears, Piece};
+use crate::load::pause;
 use crate::{load, option};
-use ovr_league::cursor::{side, Picture};
 use ovr_league::ears::{ears, Matters};
 use ovr_league::sounds::{unpack, Kind};
-use ovr_league::{listed, sounds_file, CURSOR, FLASH, LIST};
+use ovr_league::{listed, sounds_file, CURSOR, ENEMY, FLASH, LIST};
 use ovr_train::book::Shot;
 use ovr_train::heard::Heard;
 use ovr_train::setup::volume;
@@ -16,8 +16,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::{spawn_local, JsFuture};
-use web_sys::{AudioBuffer, HtmlElement, Url};
+use wasm_bindgen_futures::spawn_local;
+use web_sys::{AudioBuffer, HtmlElement};
 
 /// Those of one shot; empty: there are none, or they are still on their way.
 type Takes = Vec<(Kind, AudioBuffer)>;
@@ -60,12 +60,11 @@ struct Pack {
     /// Made with the first click or the first sound.
     ears: RefCell<Option<Rc<Ears>>>,
     had: RefCell<HashMap<String, Takes>>,
-    /// The address of the cursor's picture.
-    cursor: RefCell<Option<String>>,
+    cursor: RefCell<Option<Drawn>>,
 }
 impl Pack {
     fn sounds(&self) -> bool {
-        self.has.borrow().iter().any(|f| f != CURSOR)
+        self.has.borrow().iter().any(|f| f != CURSOR && f != ENEMY)
     }
     fn ears(&self) -> Option<Rc<Ears>> {
         let mut e = self.ears.borrow_mut();
@@ -146,17 +145,6 @@ impl Pack {
     async fn file(&self, name: &str) -> Result<Vec<u8>, String> {
         load::fetch(&format!("{}/{name}", self.from)).await
     }
-    async fn get_cursor(&self, stage: &HtmlElement, wide: usize) {
-        let Some(p) = self.file(CURSOR).await.ok().and_then(|b| Picture::unpack(&b)) else { return };
-        match put_cursor(stage, &p.sized(wide)).await {
-            Ok(url) => *self.cursor.borrow_mut() = Some(url),
-            Err(e) => log(&e),
-        }
-    }
-}
-async fn pause(ms: i32) {
-    let wait = js_sys::Promise::new(&mut |done, _| drop(window().set_timeout_with_callback_and_timeout_and_arguments_0(&done, ms)));
-    let _ = JsFuture::from(wait).await;
 }
 /// Where in the pack they are; None: those of Flash.
 fn key(s: Option<&Shot>) -> String {
@@ -170,7 +158,7 @@ impl Sound {
         let there = Cell::new(from.is_none().then_some(false));
         let pack = Rc::new(Pack { from: from.unwrap_or_default(), there, news, ..Default::default() });
         if pack.there.get().is_none() {
-            let (pack, stage, wide) = (pack.clone(), stage.clone(), side(number("cursor").unwrap_or(0.5)));
+            let (pack, stage, scale) = (pack.clone(), stage.clone(), number("cursor"));
             spawn_local(async move {
                 let mut cursor = false;
                 // (after an update the pack comes a few minutes later than the app, and an older one has the cursor alone)
@@ -187,7 +175,8 @@ impl Sound {
                     }
                     if !cursor && pack.has.borrow().contains(CURSOR) {
                         cursor = true;
-                        pack.get_cursor(&stage, wide).await;
+                        let made = over_ground(&stage, &pack.from, scale).await;
+                        *pack.cursor.borrow_mut() = made;
                     }
                     if there {
                         return;
@@ -247,6 +236,6 @@ impl Sound {
 impl Drop for Sound {
     fn drop(&mut self) {
         self.pack.ears.take();
-        self.pack.cursor.take().iter().for_each(|u| drop(Url::revoke_object_url(u)));
+        self.pack.cursor.take();
     }
 }

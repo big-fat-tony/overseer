@@ -34,7 +34,6 @@ use web_sys::{Element, HtmlElement, HtmlSelectElement, KeyboardEvent, MouseEvent
 mod chroma;
 mod look;
 mod own;
-mod cursor;
 mod sound;
 
 const KEPT: &str = "ovr-train";

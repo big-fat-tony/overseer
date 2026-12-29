@@ -13,7 +13,7 @@ const BARS: &str = "lasthit-bars";
 const NEXT: &str = "lasthit-next";
 const MISSED: &str = "lasthit-missed";
 const COUNT: &str = "lasthit-count";
-const GROUP: &str = "Last hits";
+const GROUP: &str = "Last hits and waves";
 pub const LIST: &[Helper] = &[
     Helper {
         id: BARS,

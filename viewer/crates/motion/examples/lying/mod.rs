@@ -4,10 +4,10 @@ use ovr_player::Replay;
 use ovr_scene::Timings;
 
 /// Whose, and on which key. All others stay hidden.
-const THESE: [(&str, u8); 3] = [("lillia", 2), ("missfortune", 2), ("swain", 1)];
+const THESE: [(&str, u8); 4] = [("lillia", 2), ("missfortune", 2), ("soraka", 0), ("swain", 1)];
 /// Looked at as well, but these have to stay hidden: Pantheon comes down short of his aim, on the line from where he was, and one of Lux' was not shown in a
 /// recorded game though its ground was seen, nobody knows why.
-const NEVER: [(&str, u8); 3] = [("lux", 2), ("pantheon", 3), ("soraka", 0)];
+const NEVER: [(&str, u8); 2] = [("lux", 2), ("pantheon", 3)];
 /// All of the ground is seen if the middle is, and this many points as far around it as the area reaches, but at least so far.
 const POINTS: u32 = 8;
 const LEAST: f64 = 250.;

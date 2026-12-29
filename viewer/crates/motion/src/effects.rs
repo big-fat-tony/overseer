@@ -117,8 +117,8 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             }
             let (from, to) = (m.from.map(f64::from), m.to.map(f64::from));
             let whole = m.t as f64 + far(from, to) / m.speed as f64 * 1000.;
-            let end = m.end.map_or(whole, f64::from);
             let f = Of { r, known: of, by: h, view: o.view, lit: o.lit };
+            let end = m.end.map(f64::from).or_else(|| f.met(m, t).filter(|_| known)).unwrap_or(whole);
             let flies = || Some((f.comes_from(m, t)?, missile_at(r, o, m, t.min(end))?));
             if let Some(((start, from), at)) = if known { flies() } else { f.glimpsed(m, t).map(|x| ((x.0, x.1), x.2)) } {
                 // (gone before it was there: something was in its way)

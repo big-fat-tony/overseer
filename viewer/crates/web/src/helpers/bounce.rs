@@ -13,8 +13,8 @@ use wasm_bindgen::JsValue;
 const ID: &str = "q-bounce";
 pub const LIST: &[Helper] = &[Helper {
     id: ID,
-    group: "Miss Fortune",
-    name: "Q bounce",
+    group: "Spells and dodging",
+    name: "Miss Fortune's Q bounce",
     tip: "Gold: Q the marked minion now and it bounces to that champion, going by where everybody your team sees stands and walks at this moment. If they turn it can still miss. Orange: the ground where the bounce looks for somebody, the darker part first. After a Q the line shows where it went. Green: a champion, white: something else, red: nobody",
     on: false,
 }];

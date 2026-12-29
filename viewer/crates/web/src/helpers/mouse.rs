@@ -1,17 +1,19 @@
 //! Where the user's own mouse was, if Overseer saved it while they played: a small picture of their screen, and over the picture itself while "My view" has
 //! the camera. What there is to see is worked out in `ovr_mouse`.
 use super::Helper;
+use crate::cursor::Cursor;
 use crate::dom::*;
-use ovr_mouse::{Saved, Shown, Track};
+use ovr_mouse::{format::Setting, Saved, Shown, Track};
 use std::rc::Rc;
 use web_sys::{Element, HtmlElement};
 
-pub const MOUSE: &str = "mouse";
+/// (Not the name it had: it was shown to look for faults, so whoever had it on begins with it off.)
+pub const MOUSE: &str = "mouse-screen";
 pub const LIST: &[Helper] = &[Helper {
     id: MOUSE,
     group: "Your mouse",
-    name: "Mouse on your screen",
-    tip: "A small picture of your screen with the mouse as it was while you played, and its way of the last half second. Below it: how well your clicks say where your camera was, for the camera \"My view\"",
+    name: "Small picture of your screen",
+    tip: "For finding faults: a small picture of your screen with the mouse as it was while you played, and its way of the last half second. Below it: how well your clicks say where your camera was, for the camera \"My view\"",
     on: false,
 }];
 
@@ -29,6 +31,8 @@ pub struct Frame {
     fits: Words,
     /// Over the picture, at its real place.
     real: Element,
+    /// The same as the game draws it, if that is known.
+    game: HtmlElement,
     saved: Option<Saved>,
     tall: f64,
 }
@@ -53,7 +57,10 @@ impl Frame {
         let fits = Words::new(add(&e, "div", "ovr-mouse-fits"));
         let real = draw(stage, "svg", &[("class", "ovr-mouse-real"), ("aria-hidden", "true"), ("hidden", "")]);
         draw(&real, "path", &[("d", "M1 1V19.7L6 15.2L9.4 22.5L12.8 21L9.4 13.8H15.9Z")]);
-        Frame { e, screen, svg, way, pointer, not, fits, real, saved: None, tall: 0. }
+        let game = add(stage, "img", "ovr-mouse-real");
+        let _ = game.toggle_attribute_with_force("hidden", true);
+        let _ = game.set_attribute("alt", "");
+        Frame { e, screen, svg, way, pointer, not, fits, real, game, saved: None, tall: 0. }
     }
     /// Of the game that is loaded; None: nothing was saved, or another game comes.
     pub fn set(&mut self, saved: Option<Saved>) {
@@ -70,17 +77,30 @@ impl Frame {
     pub fn fits(&self, words: &str) {
         self.fits.set(words);
     }
-    /// The mouse over the picture, `size` large, as it stood on the screen at that time. The picture shows as much from top to bottom as the game does, so
-    /// it is the height that counts, from the middle. None: "My view" does not have the camera.
-    pub fn over(&self, t: Option<f64>, size: [f64; 2]) {
-        let at = t.filter(|t| *t >= 0.).and_then(|t| match self.saved.as_ref()?.at(t as u32) {
-            Shown::At(way) => way.first().copied(),
-            Shown::Not(_) => None,
-        });
-        let _ = self.real.toggle_attribute_with_force("hidden", at.is_none());
-        if let (Some([x, y]), Some(saved)) = (at, &self.saved) {
-            let _ = self.real.set_attribute("style", &format!("transform:translate({:.1}px,{:.1}px)", size[0] / 2. + (x - 0.5) * saved.shape() * size[1], y * size[1]));
+    /// Where the mouse was over the picture, `size` large, at that time. The picture shows as much from top to bottom as the game does, so it is the
+    /// height that counts, from the middle. None: "My view" does not have the camera.
+    pub fn place(&self, t: Option<f64>, size: [f64; 2]) -> Option<[f64; 2]> {
+        let saved = self.saved.as_ref()?;
+        let Shown::At(way) = saved.at(t.filter(|t| *t >= 0.)? as u32) else { return None };
+        way.first().map(|[x, y]| [size[0] / 2. + (x - 0.5) * saved.shape() * size[1], y * size[1]])
+    }
+    /// Draws it there. `cursor`: the game's, and whether it is over an enemy. `tall`: the picture.
+    pub fn over(&self, at: Option<[f64; 2]>, cursor: Option<(&Cursor, bool)>, tall: f64) {
+        let _ = self.real.toggle_attribute_with_force("hidden", at.is_none() || cursor.is_some());
+        let _ = self.game.toggle_attribute_with_force("hidden", at.is_none() || cursor.is_none());
+        let Some([x, y]) = at else { return };
+        let Some((c, enemy)) = cursor else {
+            let _ = self.real.set_attribute("style", &format!("transform:translate({x:.1}px,{y:.1}px)"));
+            return;
+        };
+        // (as large beside the champions as it was)
+        let screen = self.track().and_then(|t| t.setting(Setting::Height)).filter(|h| *h > 0).map_or(1080., f64::from);
+        let (d, wide) = (c.drawn(enemy), c.wide * tall / screen);
+        let k = wide / d.wide;
+        if self.game.get_attribute("src").as_deref() != Some(&d.url) {
+            let _ = self.game.set_attribute("src", &d.url);
         }
+        let _ = self.game.set_attribute("style", &format!("width:{wide:.1}px;height:auto;transform:translate({:.1}px,{:.1}px)", x - d.tip[0] * k, y - d.tip[1] * k));
     }
     pub fn there(&self) -> bool {
         self.saved.is_some()

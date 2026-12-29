@@ -534,7 +534,6 @@ fn an_area_of_somebody_out_of_sight_shows_where_all_of_its_ground_is_seen() {
     let dawn = |dawn, now| lain("SwainW", [0, 0], true, false, 2600., dawn, now);
     assert_eq!((dawn(3200., 3150.), dawn(3200., 3300.)), (String::new(), at(3300.)), "as soon as the light comes");
     assert_eq!(lain("SorakaW", [0, 0], true, false, 2600., 0., 3150.), "", "of others nobody knows");
-    assert_eq!(lain("SorakaQ", [0, 0], true, false, 2600., 0., 3150.), "", "hers told of where she stood");
 }
 #[test]
 fn an_area_tells_nothing_of_where_they_are() {

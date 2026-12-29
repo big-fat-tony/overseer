@@ -1,0 +1,5 @@
+kind = "better"
+text = "\"Overlays\", a button that is always in the picture, has the switches for what the replay draws over the game: ranges, dodging, cooldowns, last hits, numbers and more. \"All off\" turns them all off, \"Back to usual\" brings them back. The small picture of your screen with your mouse is off now."
+where = "3D replay, at the top left of the picture (H)"
+test = "Turn off the attack ranges, then everything, then go back to usual. Do you find each switch at once, and is there anything else drawn over the game that you can't turn off?"
+known = "The coloured areas of spells and the red ring at whoever a spell hits have no switch yet and stay after All off. Health bars, the small map and your champion's bar have none either. If you had the picture of your screen on, turn it on again at the end of the list."

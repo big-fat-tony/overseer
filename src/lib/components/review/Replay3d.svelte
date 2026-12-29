@@ -126,7 +126,7 @@
             const made = await import(/* @vite-ignore */ code)
             await made.default()
             if (gone) return
-            const mine = (viewer = new made.Viewer(host, viewerOptions(files, at, rank, game?.volume)))
+            const mine = (viewer = new made.Viewer(host, viewerOptions(files, at, rank, game?.volume, game?.cursor)))
             // (left, or gone to its own window meanwhile)
             const over = () => gone || viewer !== mine
             // (a fight with something changed; an older viewer never asks)

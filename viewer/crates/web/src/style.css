@@ -117,9 +117,9 @@
 /* the player's own minimap is on the left */
 .ovr-left .ovr-mini, .ovr-left .ovr-mates { right: auto; left: 0; } .ovr-left .ovr-parts { left: auto; right: 10px; } .ovr-left .ovr-hud { left: max(calc(50% - 488 * var(--h)), calc(var(--mini) + 8px)); }
 .ovr-mini { position: absolute; right: 0; bottom: 0; width: var(--mini); aspect-ratio: 1; border: 2px solid #4b412b; background: var(--o-bg); cursor: pointer; }
-.ovr-mouse { position: absolute; left: 10px; top: 10px; display: none; width: clamp(150px, 19cqw, 260px); padding: 4px 6px 6px; background: rgba(10, 13, 17, .88); border: 1px solid var(--o-line-2); border-radius: 4px; pointer-events: none; } .ovr-mouse.on { display: block; }
+.ovr-mouse { position: absolute; left: 10px; top: 50px; display: none; width: clamp(150px, 19cqw, 260px); padding: 4px 6px 6px; background: rgba(10, 13, 17, .88); border: 1px solid var(--o-line-2); border-radius: 4px; pointer-events: none; } .ovr-mouse.on { display: block; }
 /* (in a narrow picture the score reaches this far: below it then) */
-@container (max-width: 800px) { .ovr-mouse { top: 72px; } }
+@container (max-width: 800px) { .ovr-mouse { top: 80px; } }
 /* (beside the breakdown of a fight while it is open) */
 :has(> .ovr-parts.on) > .ovr-mouse { left: 450px; top: 76px; width: clamp(132px, 19cqw, 260px); }
 .ovr-mouse p { margin: 0 0 4px; color: var(--o-muted); font-size: 12px; line-height: 1.3; }
@@ -156,9 +156,15 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 .ovr .ovr-parts .changed { outline: 1px solid var(--o-gold); outline-offset: -1px; } .ovr .ovr-parts-idle > button.changed { color: var(--o-gold); }
 .ovr .ovr-parts-failed { margin: 2px 0; color: var(--o-warn); }
 .ovr-parts-you { color: var(--o-you); }
-.ovr-menu { position: absolute; right: 10px; bottom: 10px; z-index: 3; display: none; width: min(500px, calc(100% - 20px)); max-height: calc(100% - 20px - var(--lift, 0px)); overflow: auto; padding: 4px 6px 8px; background: var(--o-1); border: 1px solid var(--o-line-2); border-radius: 4px; pointer-events: auto; } .ovr-menu.on { display: block; }
+/* always there, also while the timeline is away. Low in the picture it would lie on the own bar or the small map, which can be on either side */
+.ovr button.ovr-overlays { position: absolute; z-index: 3; left: 10px; top: 10px; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px 0 9px; background: rgba(17, 21, 27, .88); border: 1px solid var(--o-line-2); font-size: 14px; font-weight: 600; white-space: nowrap; }
+.ovr button.ovr-overlays:hover, .ovr button.ovr-overlays.on { background: var(--o-3); border-color: var(--o-gold); } .ovr-overlays svg { width: 18px; height: 18px; color: var(--o-gold); }
+.ovr-no-news .ovr-feed, .ovr-no-news .ovr-hud-deals, .ovr-no-times .ovr-camps.on, .ovr-no-marks .ovr-say.on { display: none !important; }
+.ovr-menu { position: absolute; left: 10px; top: 46px; z-index: 3; display: none; width: min(560px, calc(100% - 20px)); max-height: calc(100% - 56px - var(--lift, 0px)); overflow: auto; padding: 0 8px 8px; background: var(--o-1); border: 1px solid var(--o-line-2); border-radius: 4px; pointer-events: auto; } .ovr-menu.on { display: block; }
 .ovr-menu-all { columns: 2 220px; column-gap: 14px; }
-.ovr-menu-group { break-inside: avoid; }
+.ovr-menu-group { break-inside: avoid; } .ovr-menu-group[hidden] { display: none; }
+.ovr-menu-others { margin-top: 8px; padding-top: 4px; border-top: 1px solid var(--o-line-2); }
+.ovr-menu-head { position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; padding: 8px 6px 6px; background: var(--o-1); } .ovr .ovr-menu-head button { padding: 4px 12px; border: 1px solid var(--o-line-2); font-weight: 600; } .ovr .ovr-menu-head button:hover { background: var(--o-3); border-color: #45546a; }
 .ovr-menu .ovr-side-name { margin: 0; color: var(--o-muted); }
 .ovr button.ovr-switch { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 5px 6px; font-size: 13px; text-align: left; } .ovr button.ovr-switch[hidden] { display: none; } .ovr button.ovr-switch:hover { background: var(--o-2); }
 .ovr-ranks { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 6px 6px; }
@@ -253,8 +259,8 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 /* over the lower edge of the picture while the mouse is there; what lies there moves up for it */
 .ovr-bar { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; padding: 0 12px 8px; background: rgba(10, 13, 17, .9); border-top: 1px solid var(--o-line); translate: 0 100%; opacity: 0; pointer-events: none; }
 .ovr-bar.on { translate: none; opacity: 1; pointer-events: auto; }
-.ovr-hud, .ovr-mini, .ovr-mates, .ovr-menu, .ovr button.ovr-back { translate: 0 calc(-1 * var(--lift, 0px)); }
-@media (prefers-reduced-motion: no-preference) { .ovr-bar, .ovr-hud, .ovr-mini, .ovr-mates, .ovr-menu, .ovr button.ovr-back { transition: translate .16s ease-out, opacity .16s; } }
+.ovr-hud, .ovr-mini, .ovr-mates, .ovr button.ovr-back { translate: 0 calc(-1 * var(--lift, 0px)); }
+@media (prefers-reduced-motion: no-preference) { .ovr-bar, .ovr-hud, .ovr-mini, .ovr-mates, .ovr button.ovr-back { transition: translate .16s ease-out, opacity .16s; } }
 .ovr-track { position: relative; height: 40px; cursor: pointer; touch-action: none; }
 .ovr-line { position: absolute; left: 0; right: 0; top: 18px; height: 4px; background: var(--o-2); } .ovr-there, .ovr-done { position: absolute; left: 0; top: 0; bottom: 0; width: 0; } .ovr-there { background: var(--o-line-2); } .ovr-done { background: var(--o-gold); }
 .ovr-head { position: absolute; top: 10px; width: 3px; height: 20px; margin-left: -1px; background: var(--o-text); pointer-events: none; }
@@ -284,7 +290,7 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 @media (max-height: 420px) and (max-width: 900px) { .ovr { grid-template-rows: minmax(0, 1fr) 0; } .ovr-side, .ovr button.ovr-fold { display: none; } }
 /* (beside the notes: all buttons in one line where it can be) */
 @container ovr-stage (max-width: 1240px) { .ovr-tools { gap: 2px; } .ovr button.ovr-btn { width: 30px; height: 30px; } .ovr button.ovr-btn.ovr-numbers { padding: 0 5px; } .ovr-seg { margin-right: 4px; } .ovr .ovr-seg button { padding: 0 5px; } .ovr-at { margin: 0 6px; } }
-@container ovr-stage (max-width: 1000px) { .ovr-numbers[data-do=helpers] span { display: none; } .ovr-tools { gap: 1px; } .ovr button.ovr-btn { width: 27px; } .ovr button.ovr-btn.ovr-numbers { padding: 0 3px; gap: 3px; } .ovr-tools .ovr-numbers span { min-width: 0; } .ovr .ovr-seg button { padding: 0 3px; } .ovr-at { margin: 0 4px; font-size: 15px; } }
+@container ovr-stage (max-width: 1000px) { .ovr-tools { gap: 1px; } .ovr button.ovr-btn { width: 27px; } .ovr button.ovr-btn.ovr-numbers { padding: 0 3px; gap: 3px; } .ovr-tools .ovr-numbers span { min-width: 0; } .ovr .ovr-seg button { padding: 0 3px; } .ovr-at { margin: 0 4px; font-size: 15px; } }
 /* (the seconds left and the cost would lie over each other) */
 @container ovr-stage (max-width: 1500px) or (max-height: 850px) { .ovr-hud .ovr-key.cooling small { display: none; } }
 /* a small picture: what stands elsewhere too, or is only nice to have, makes room for the game */

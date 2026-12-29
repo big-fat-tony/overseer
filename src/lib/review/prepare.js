@@ -20,9 +20,10 @@ export function replayAsked(/** @type {URL} */ url, /** @type {string} */ gameId
 }
 
 /** What the viewer is made with: the models and the map's ground only when they are there. `rank`: the user's tier, "" if there is none.
- * `pack`: the version of the models, so that what came since the last replay is read anew. `volume`: how loud the user's game is, 0 to 1, if that is known. */
-export function viewerOptions(/** @type {{ modelsReady: boolean, modelsVersion?: string | null, mapReady: boolean }} */ files, /** @type {(path: string) => string} */ at, rank = "", /** @type {number | null | undefined} */ volume = undefined) {
-    return { assets: files.modelsReady ? at("models") : undefined, pack: (files.modelsReady && files.modelsVersion) || undefined, map: files.mapReady ? at("map11.ovmap") : undefined, keys: "page", rank, whatif: true, volume: volume ?? undefined }
+ * `pack`: the version of the models, so that what came since the last replay is read anew. `volume`: how loud the user's game is, 0 to 1, if that is known.
+ * `cursor`: how large its cursor is, as its settings count that. */
+export function viewerOptions(/** @type {{ modelsReady: boolean, modelsVersion?: string | null, mapReady: boolean }} */ files, /** @type {(path: string) => string} */ at, rank = "", /** @type {number | null | undefined} */ volume = undefined, /** @type {number | null | undefined} */ cursor = undefined) {
+    return { assets: files.modelsReady ? at("models") : undefined, pack: (files.modelsReady && files.modelsVersion) || undefined, map: files.mapReady ? at("map11.ovmap") : undefined, keys: "page", rank, whatif: true, volume: volume ?? undefined, cursor: cursor ?? undefined }
 }
 
 const SERVERS = /** @type {Record<string, string>} */ ({

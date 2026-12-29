@@ -93,19 +93,26 @@ impl Words {
 /// Listeners that go away with this.
 #[derive(Default)]
 #[allow(clippy::type_complexity)]
-pub struct Listeners(Vec<(EventTarget, &'static str, Closure<dyn FnMut(Event)>)>);
+pub struct Listeners(Vec<(EventTarget, &'static str, Closure<dyn FnMut(Event)>, bool)>);
 impl Listeners {
-    pub fn on<E: JsCast>(&mut self, to: &EventTarget, name: &'static str, mut f: impl FnMut(E) + 'static) {
+    pub fn on<E: JsCast>(&mut self, to: &EventTarget, name: &'static str, f: impl FnMut(E) + 'static) {
+        self.listen(to, name, false, f);
+    }
+    /// Before anything inside of `to` hears of it.
+    pub fn on_way_in<E: JsCast>(&mut self, to: &EventTarget, name: &'static str, f: impl FnMut(E) + 'static) {
+        self.listen(to, name, true, f);
+    }
+    fn listen<E: JsCast>(&mut self, to: &EventTarget, name: &'static str, way_in: bool, mut f: impl FnMut(E) + 'static) {
         let c = Closure::<dyn FnMut(Event)>::new(move |e: Event| f(e.unchecked_into()));
         // (wheel and keys must be able to keep the page from scrolling)
-        let _ = to.add_event_listener_with_callback(name, c.as_ref().unchecked_ref());
-        self.0.push((to.clone(), name, c));
+        let _ = to.add_event_listener_with_callback_and_bool(name, c.as_ref().unchecked_ref(), way_in);
+        self.0.push((to.clone(), name, c, way_in));
     }
 }
 impl Drop for Listeners {
     fn drop(&mut self) {
-        for (to, name, c) in &self.0 {
-            let _ = to.remove_event_listener_with_callback(name, c.as_ref().unchecked_ref());
+        for (to, name, c, way_in) in &self.0 {
+            let _ = to.remove_event_listener_with_callback_and_bool(name, c.as_ref().unchecked_ref(), *way_in);
         }
     }
 }

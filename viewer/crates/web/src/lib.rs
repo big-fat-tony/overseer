@@ -12,6 +12,7 @@
 mod book;
 #[cfg(feature = "count")]
 mod count;
+mod cursor;
 mod dom;
 mod ears;
 mod helpers;
@@ -32,7 +33,7 @@ mod world;
 
 use dom::*;
 use load::Pack;
-use ovr_player::format::{BuildingKind, Ms, Team, UnitKind, Who};
+use ovr_player::format::{BuildingKind, Ms, Team, UnitKind, Who, PLAYERS};
 use ovr_motion::eye::{self, Camera3};
 use ovr_player::aim::{self, from_distance};
 use ovr_player::room::{hidden, Room};
@@ -57,6 +58,10 @@ const LEAP_MS: f64 = 10_000.;
 /// After the last change the same picture is drawn this many times more: in the web view of macOS the canvas gives a picture drawn only once
 /// one drawing late, so that a paused jump would leave the place before it standing under the new words.
 const AGAIN: u8 = 2;
+
+/// So often it looks for the game's cursor, and so long (ms) after the last time.
+const CURSOR_TIMES: usize = 30;
+const CURSOR_AGAIN_MS: i32 = 10_000;
 
 /// Within so many pixels of the edge of the picture, for so many ms, the pointer pushes the camera: passing by to the lists beside it does not.
 const EDGE: f64 = 12.;
@@ -130,8 +135,8 @@ struct App {
     tip: Tip,
     /// Where the pointer is on the page, and over what; None: elsewhere, or holding the map.
     pointer: Option<([f64; 2], Element)>,
-    gold: Whose,
-    damage: Whose,
+    /// The game's cursor, and whether it is now that over an enemy; None: the usual pointer.
+    cursor: Option<(cursor::Cursor, bool)>,
     switches: helpers::Switches,
     noise: noise::Noise,
     /// Where the pack is.
@@ -400,8 +405,6 @@ impl App {
                 self.switches.turn_side();
                 self.panel.show_side(self.switches.side());
             }
-            Ask::Gold => self.gold = self.gold.next(),
-            Ask::Damage => self.damage = self.damage.next(),
             Ask::Camera => match self.hold() {
                 Hold::Nobody => {
                     let who = self.last.or_else(|| self.replay.meta().and_then(|m| m.pov));
@@ -427,6 +430,10 @@ impl App {
             Ask::Helpers => {
                 self.panel.menu.show(&self.switches, &self.replay);
                 self.panel.menu.toggle();
+            }
+            Ask::Overlays(usual) => {
+                self.switches.overlays(usual);
+                self.panel.menu.show(&self.switches, &self.replay);
             }
             Ask::Lanes => {
                 self.panel.lanes_open = !self.panel.lanes_open;
@@ -533,8 +540,8 @@ impl App {
             "m" | "M" => Ask::ShowAll,
             "s" | "S" => Ask::Side,
             "i" | "I" => Ask::About,
-            "g" | "G" => Ask::Gold,
-            "d" | "D" => Ask::Damage,
+            "g" | "G" => Ask::Helper(helpers::GOLD.into()),
+            "d" | "D" => Ask::Helper(helpers::DAMAGE.into()),
             "h" | "H" => Ask::Helpers,
             "b" | "B" => Ask::Parts,
             "c" | "C" => Ask::Camera,
@@ -670,7 +677,7 @@ impl App {
             self.panel.update(&self.replay, t as u32, self.jumped as u32, [self.following(), self.last], self.colours(), self.sight.team(), &self.icons, &self.book);
             self.panel.parts.update(&self.replay, self.whose(), t as u32);
             self.switches.opened(self.panel.parts.is_open());
-            self.panel.choices(self.clock.speed(), self.sight, self.following(), self.hold(), self.goes_smart(), [self.gold, self.damage]);
+            self.panel.choices(self.clock.speed(), self.sight, self.following(), self.hold(), self.goes_smart(), [helpers::NEWS, helpers::TIMES, helpers::MARKS].map(|id| self.switches.on(id)));
             self.fixed = self.panel.rooms();
             self.look();
         }
@@ -727,7 +734,9 @@ impl App {
         self.go_along(t);
         let (view, glides) = self.camera3.shown(now());
         let real = self.on_mine.filter(|_| self.hold() == Hold::Mine).and(self.mine.mine()).map(|m| m.mouse_time(t));
-        self.panel.mouse.over(real, [f64::from(self.painter.canvas.client_width()), f64::from(self.painter.canvas.client_height())]);
+        let at = self.panel.mouse.place(real, [f64::from(self.painter.canvas.client_width()), f64::from(self.painter.canvas.client_height())]);
+        let enemy = at.filter(|_| self.cursor.is_some()).and_then(|p| self.in_picture(p)).is_some_and(|o| self.is_enemy(&o));
+        self.panel.mouse.over(at, self.cursor.as_ref().map(|c| (&c.0, enemy)), f64::from(self.painter.canvas.client_height()));
         self.drawn = view;
         if glides {
             self.dirty.set(true);
@@ -736,7 +745,7 @@ impl App {
         let (w, h, ratio) = size;
         let corners = [[0., 0.], [w, 0.], [w, h], [0., h]];
         let mut seen = corners.map(|p| self.camera.to_map(p));
-        let numbers = world::Numbers { gold: self.gold, damage: self.damage, me: self.replay.helped(self.last), kept: self.replay.kept_from(self.last), colours: self.colours(), helpers: &self.switches, panels: &self.fixed, floor: self.floor.as_ref() };
+        let numbers = world::Numbers { gold: self.switches.whose(helpers::GOLD), damage: self.switches.whose(helpers::DAMAGE), me: self.replay.helped(self.last), kept: self.replay.kept_from(self.last), colours: self.colours(), helpers: &self.switches, panels: &self.fixed, floor: self.floor.as_ref() };
         let (hold, smart, team, who) = (self.hold(), self.goes_smart(), self.sight.team(), self.following());
         let (replay, mine, way, high) = (&self.replay, &self.mine, &self.way, f64::from(self.camera3.distance / eye::FAR));
         // (as `go_along` has it)
@@ -833,15 +842,19 @@ impl App {
         let canvas = if small { &self.mini.canvas } else { &self.painter.canvas };
         let r = canvas.get_bounding_client_rect();
         let p = [at[0] - r.left(), at[1] - r.top()];
-        match (&self.world, small) {
-            (Some(w), false) => {
+        if small { self.on_map(p, true) } else { self.in_picture(p) }
+    }
+    /// What is at a place of the large picture.
+    fn in_picture(&self, p: [f64; 2]) -> Option<Over> {
+        match &self.world {
+            Some(w) => {
                 let k = window().device_pixel_ratio();
                 let who = w.renderer.pick(&w.eye(&self.drawn), p.map(|v| (v * k) as f32));
                 let t = self.clock.t();
                 let known = |id: &u32| *id < 10 || self.replay.units(t).any(|u| u.unit.id == *id);
                 who.filter(known).map(Over::Who).or_else(|| w.building_at(&self.replay, t, &self.drawn, p, k).map(Over::Building))
             }
-            _ => self.on_map(p, small),
+            None => self.on_map(p, false),
         }
     }
     /// The nearest thing on one of the flat maps.
@@ -877,9 +890,26 @@ impl App {
         let held = self.drag.is_some_and(|d| d.3 >= 1e9) || self.on_mini.is_some();
         let at = self.pointer.as_ref().filter(|_| !held && self.filled);
         let notes = tip::Notes { picked: self.panel.picked, all: self.switches.on(helpers::ALL_NOTES.id) };
-        let told = at.and_then(|(at, e)| tip::tell(&self.over(*at, e)?, &self.replay, self.clock.t(), self.sight.team(), self.colours(), &self.book, &notes));
-        let at = at.map_or([0.; 2], |x| x.0);
+        let over = at.and_then(|(at, e)| self.over(*at, e));
+        let enemy = over.as_ref().is_some_and(|o| self.is_enemy(o));
+        if let Some((c, was)) = self.cursor.as_mut().filter(|c| c.1 != enemy) {
+            *was = enemy;
+            style(&self.painter.canvas, "cursor", &c.words(enemy));
+        }
+        let told = over.and_then(|o| tip::tell(&o, &self.replay, self.clock.t(), self.sight.team(), self.colours(), &self.book, &notes));
+        // (beside the menu: over it, it would hide the next switches)
+        let at = at.map_or([0.; 2], |(at, e)| [self.panel.menu.right_of(e).unwrap_or(at[0]), at[1]]);
         self.tip.show(told, at, self.panel.root(), self.replay.meta());
+    }
+    /// Whether who is followed would attack it with a click there.
+    fn is_enemy(&self, o: &Over) -> bool {
+        let Some(mine) = self.last.map(ovr_player::more::team_of) else { return false };
+        match o {
+            Over::Who(id) if *id < PLAYERS as Who => ovr_player::more::team_of(*id as u8) != mine,
+            Over::Who(id) => self.replay.unit_body(*id, self.clock.t()).is_some_and(|b| b.u.kind != UnitKind::Other && b.u.team != mine),
+            Over::Building(i) => self.replay.tables().and_then(|t| t.buildings.get(*i)).is_some_and(|b| b.team != mine),
+            _ => false,
+        }
     }
     /// The champion at a place on the canvas.
     fn champion_at(&self, x: f64, y: f64) -> Option<u8> {
@@ -966,6 +996,7 @@ fn sight(s: &str) -> Sight {
 impl Viewer {
     /// `options`: `map` (address of the terrain, map11.ovmap), `icons` (Data Dragon's cdn folder), `panel: false` (only map and timeline),
     /// `assets` (address of a pack of models; what it lacks, or all without it, comes from ovr-own), `pack` (its version: with another one nothing is taken over from the viewer before), `view: "flat"` or `"webgl"` (not WebGPU), for tests,
+    /// `cursor` (`CursorScale` of the game's settings: how large its cursor is, if the pack has that),
     /// `rank` (see `setRank`), `keys: "page"` (keys work anywhere on the page, not only when the viewer has the focus).
     #[wasm_bindgen(constructor)]
     pub fn new(host: HtmlElement, options: JsValue) -> Result<Viewer, JsValue> {
@@ -1023,8 +1054,7 @@ impl Viewer {
             book: book::Book::default(),
             tip: Tip::new(&root),
             pointer: None,
-            gold: Whose::Own,
-            damage: Whose::Own,
+            cursor: None,
             switches: helpers::Switches::load(),
             noise: noise::Noise::new(option(&options, "volume").and_then(|v| v.as_f64())),
             assets: words("assets").map(|u| u.trim_end_matches('/').to_string()),
@@ -1042,6 +1072,7 @@ impl Viewer {
         v.listen(words("keys").as_deref() == Some("page"));
         v.run()?;
         v.get_map(words("map"));
+        v.get_cursor(words("assets").map(|u| u.trim_end_matches('/').to_string()), option(&options, "cursor").and_then(|v| v.as_f64()));
         if words("view").as_deref() != Some("flat") {
             v.get_world(words("assets").map(|u| u.trim_end_matches('/').to_string()), words("pack"), words("view").as_deref() == Some("webgl"));
         }
@@ -1346,8 +1377,8 @@ impl Viewer {
                 ("free", c.free.into()),
                 ("camera", camera.into()),
                 ("vision", sight_word(a.sight).into()),
-                ("gold", a.gold.words().into()),
-                ("damage", a.damage.words().into()),
+                ("gold", a.switches.whose(helpers::GOLD).words().into()),
+                ("damage", a.switches.whose(helpers::DAMAGE).words().into()),
                 ("tool", tool.into()),
                 ("kind", kind.into()),
             ])
@@ -1377,10 +1408,10 @@ impl Viewer {
                 }
             }
             if let Some(w) = words("gold").and_then(|w| Whose::of(&w)) {
-                a.gold = w;
+                a.switches.set_whose(helpers::GOLD, w);
             }
             if let Some(w) = words("damage").and_then(|w| Whose::of(&w)) {
-                a.damage = w;
+                a.switches.set_whose(helpers::DAMAGE, w);
             }
             if let (Some(tool), Some(kind)) = (words("tool"), words("kind")) {
                 a.panel.take_up([&tool, &kind]);
@@ -1456,6 +1487,27 @@ impl Viewer {
             a.load
         });
         n.unwrap_or(0)
+    }
+    /// The game's cursor instead of the usual pointer. An older pack does not have it, and a new one comes a few minutes later than the app.
+    fn get_cursor(&self, assets: Option<String>, scale: Option<f64>) {
+        let (Some(assets), app, tell) = (assets, Rc::downgrade(&self.app), self.tell.clone()) else { return };
+        wasm_bindgen_futures::spawn_local(async move {
+            for _ in 0..CURSOR_TIMES {
+                if let Some(c) = cursor::Cursor::get(&assets, scale).await {
+                    let Some(app) = app.upgrade() else { return };
+                    with(&app, &tell, |a| {
+                        style(&a.painter.canvas, "cursor", &c.words(false));
+                        a.cursor = Some((c, false));
+                        a.touch();
+                    });
+                    return;
+                }
+                load::pause(CURSOR_AGAIN_MS).await;
+                if app.strong_count() == 0 {
+                    return;
+                }
+            }
+        });
     }
     fn get_world(&self, url: Option<String>, version: Option<String>, only_webgl: bool) {
         let (app, tell, pack) = (Rc::downgrade(&self.app), self.tell.clone(), url.clone().map(Pack::new));
@@ -1599,6 +1651,21 @@ impl Viewer {
             let f = act.clone();
             l.on(&window(), name, move |e: web_sys::Event| f(&mut |app| app.noise.touched(e.is_trusted())));
         }
+        // (a press beside the open menu closes it, and is for nothing else: on the picture it would follow somebody. So before all others)
+        let (f, c) = (act.clone(), canvas.clone());
+        l.on_way_in(&window(), "pointerdown", move |e: PointerEvent| {
+            let at = e.target().and_then(|t| t.dyn_into::<Element>().ok());
+            f(&mut |app| {
+                let menu = &app.panel.menu;
+                if menu.is_open() && !at.as_ref().is_some_and(|x| menu.has(x)) {
+                    menu.close();
+                    app.touch();
+                    if at.as_ref().is_some_and(|x| c.is_same_node(Some(x))) {
+                        e.stop_propagation();
+                    }
+                }
+            });
+        });
         // (it lets go of the keys at once, so that N and P go on from there)
         let f = act.clone();
         l.on(&root, "change", move |e: web_sys::Event| {

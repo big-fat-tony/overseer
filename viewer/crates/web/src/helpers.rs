@@ -1,4 +1,4 @@
-//! Helpers drawn over the game, as the replay watcher has them: ranges, last hits, skill shots and more. Each has its own switch in one menu, kept
+//! Helpers drawn over the game, as the replay watcher has them: ranges, last hits, skill shots and more. Each has its own switch in one menu, "Overlays", kept
 //! between games. What they show is worked out from the game (`ovr_player`), or was before (`format::Helpers`). One file for each kind.
 pub mod above;
 mod bounce;
@@ -15,6 +15,7 @@ pub mod under;
 mod wave;
 
 use crate::dom::*;
+use crate::panel::Whose;
 pub use desk::{Desk, Ground};
 use ovr_player::calm::Rank;
 use ovr_player::laners::{of_another, Came};
@@ -56,9 +57,67 @@ pub const FOR_RANK: &str = "rank";
 pub const SLOW: &str = "slow";
 pub const SLOWLY: f64 = 0.5;
 const COACH: [Helper; 2] = [Helper { id: SLOW, group: "Coach", name: "Play moments slowly", tip: "A moment you go to in the coach's list plays at half speed. When it is over your own speed is back; a speed you choose meanwhile stays", on: false }, Helper { id: FOR_RANK, group: "Coach", name: "Only advice for my rank", tip: "One new thing a rank, on top of those before: the coach leaves out what comes later. Choose your rank below, or go by the one Overseer knows", on: false }];
-/// All of them in the order of the menu.
+/// What the picture has of the game itself, in numbers and words.
+pub const GOLD: &str = "gold";
+pub const DAMAGE: &str = "damage";
+/// Those of every champion, not only of the one followed.
+const EVERYBODY: &str = "numbers-all";
+pub const LEVELS: &str = "levels";
+pub const NEWS: &str = "news";
+pub const MARKS: &str = "coach-marks";
+const NOTES: &str = "Notes in the picture";
+pub const TIMES: &str = "great-monsters";
+const TOLD: &str = "Numbers and news";
+const NUMBERS: [Helper; 7] = [
+    Helper { id: MARKS, group: NOTES, name: "What the coach marks", tip: "Rings, lines and words on the picture that belong to a note of the coach, while it lasts", on: true },
+    Helper { id: TIMES, group: "Map and sight", name: "Dragon, grubs and Baron", tip: "At the top of the picture: which of the great monsters are up, and when the next ones come", on: true },
+    Helper { id: DAMAGE, group: TOLD, name: "Damage numbers", tip: "Over whom you hit, and in red what you take (D)", on: true },
+    Helper { id: GOLD, group: TOLD, name: "Gold numbers", tip: "The gold you get, where you get it (G)", on: true },
+    Helper {
+        id: EVERYBODY,
+        group: TOLD,
+        name: "Numbers of all champions",
+        tip: "Damage and gold of everybody, not only of the champion you follow",
+        on: false,
+    },
+    Helper { id: LEVELS, group: TOLD, name: "Level ups", tip: "The new level over a champion who gets one", on: true },
+    Helper {
+        id: NEWS,
+        group: TOLD,
+        name: "Kills and purchases",
+        tip: "At the right of the picture: who killed whom, towers and monsters, and what was bought",
+        on: true,
+    },
+];
+/// The groups of the menu from top to bottom: what is drawn over the game. `All off` turns off these.
+const OVERLAYS: [&str; 9] =
+    ["Ranges", "Spells and dodging", "Cooldowns", "Last hits and waves", "Fights", "Map and sight", TOLD, NOTES, "Your mouse"];
+/// And below them what is none: how the picture looks and moves, and what the coach says.
+const OTHERS: [&str; 3] = ["Camera", "Picture", "Coach"];
+fn overlays() -> impl Iterator<Item = (&'static str, bool)> {
+    all().filter(|h| OVERLAYS.contains(&h.group)).map(|h| (h.id, h.on))
+}
+/// All of them; the menu has them by their groups.
 fn all() -> impl Iterator<Item = &'static Helper> {
-    [ranges::LIST, farm::LIST, wave::LIST, dodge::LIST, fight::LIST, above::LIST, told::LIST, more::LIST, bounce::LIST, looks::LIST, mouse::LIST, &VIEW, under::LIST, &COACH].into_iter().flatten()
+    [
+        ranges::LIST,
+        farm::LIST,
+        wave::LIST,
+        dodge::LIST,
+        fight::LIST,
+        bounce::LIST,
+        above::LIST,
+        told::LIST,
+        more::LIST,
+        looks::LIST,
+        &NUMBERS,
+        mouse::LIST,
+        &VIEW,
+        under::LIST,
+        &COACH,
+    ]
+    .into_iter()
+    .flatten()
 }
 /// It stands over the coach's list, not in the menu.
 pub const ALL_NOTES: Helper = Helper {
@@ -157,6 +216,37 @@ impl Switches {
     pub fn toggle(&mut self, id: &str) {
         let Some(h) = known().find(|h| h.id == id) else { return };
         self.0.toggle(id, h.on);
+        self.keep();
+    }
+    fn set(&mut self, id: &str, on: bool) {
+        if self.on(id) != on {
+            self.toggle(id);
+        }
+    }
+    /// Nothing is drawn over the game any more; or what was from the start.
+    pub fn overlays(&mut self, usual: bool) {
+        if usual {
+            self.0.as_usual(overlays())
+        } else {
+            self.0.all_off(overlays())
+        }
+        self.keep();
+    }
+    /// Whose numbers rise over the champions, `GOLD` or `DAMAGE`.
+    pub fn whose(&self, id: &str) -> Whose {
+        match (self.on(id), self.on(EVERYBODY)) {
+            (false, _) => Whose::Nobody,
+            (true, false) => Whose::Own,
+            (true, true) => Whose::All,
+        }
+    }
+    pub fn set_whose(&mut self, id: &str, whose: Whose) {
+        self.set(id, whose != Whose::Nobody);
+        if whose != Whose::Nobody {
+            self.set(EVERYBODY, whose == Whose::All);
+        }
+    }
+    fn keep(&self) {
         // (a page that may not store keeps the choice until it is closed)
         if let Some(s) = Switches::storage() {
             let _ = s.set_item(KEPT, &self.0.words());
@@ -354,11 +444,11 @@ pub fn map(n: &Now, ctx: &Ctx, camera: &ovr_player::Camera) -> Result<(), JsValu
     more::map(n, ctx, camera)
 }
 
-/// The menu: a list of switches over the button that opens it.
+/// The menu: a list of switches below the button that opens it. The button is always there, also while the timeline is away.
 pub struct Menu {
     e: HtmlElement,
+    button: HtmlElement,
     rows: Vec<(&'static str, HtmlElement)>,
-    /// The groups, and the switch each begins with.
     groups: Vec<(&'static str, HtmlElement)>,
     /// The page's rank, then each to choose by hand.
     ranks: Vec<HtmlElement>,
@@ -367,28 +457,44 @@ pub struct Menu {
 }
 impl Menu {
     pub fn new(parent: &Element) -> Menu {
+        let button = add(parent, "button", "ovr-overlays");
+        button.set_inner_html(crate::icons::LAYERS);
+        text(&button, "span", "", "Overlays");
+        let _ = button.set_attribute("type", "button");
+        let _ = button.set_attribute("aria-expanded", "false");
+        tip(&button, "say Turn on and off what is drawn over the game: ranges, dodging, last hits and more (H)");
+        crate::panel::ask(&button, "helpers");
         let e = add(parent, "div", "ovr-menu");
         let _ = e.set_attribute("role", "group");
-        let _ = e.set_attribute("aria-label", "Helpers");
+        let _ = e.set_attribute("aria-label", "Overlays");
         // (columns in a box that is itself cut to the height of the picture go on sideways)
-        let list = add(&e, "div", "ovr-menu-all");
-        let (mut rows, mut groups, mut group, mut part) = (vec![], vec![], "", e.clone());
-        let mut ranks = vec![];
+        let head = add(&e, "div", "ovr-menu-head");
+        for (what, name, says) in
+            [("off", "All off", "Nothing is drawn over the game"), ("usual", "Back to usual", "The overlays as they were when you first opened a replay")]
+        {
+            let b = text(&head, "button", "", name);
+            let _ = b.set_attribute("type", "button");
+            crate::panel::ask(&b, &format!("overlays {what}"));
+            tip(&b, &format!("say {says}. Camera, picture and coach stay as they are"));
+        }
+        let (mut rows, mut groups, mut ranks) = (vec![], vec![], vec![]);
+        let lists = [add(&e, "div", "ovr-menu-all"), add(&e, "div", "ovr-menu-all ovr-menu-others")];
+        for (group, list) in OVERLAYS.iter().map(|g| (*g, &lists[0])).chain(OTHERS.iter().map(|g| (*g, &lists[1]))) {
+            let part = add(list, "div", "ovr-menu-group");
+            text(&part, "p", "ovr-side-name", group);
+            groups.push((group, part));
+        }
         for h in all() {
-            if h.group != group {
-                group = h.group;
-                part = add(&list, "div", "ovr-menu-group");
-                text(&part, "p", "ovr-side-name", group);
-                groups.push((h.id, part.clone()));
-            }
-            let b = text(&part, "button", "ovr-switch", h.name);
+            // (none gets lost: one with a group that is not named above stands at the end)
+            let Some((_, part)) = groups.iter().find(|g| g.0 == h.group).or(groups.last()) else { continue };
+            let b = text(part, "button", "ovr-switch", h.name);
             let _ = b.set_attribute("type", "button");
             let _ = b.set_attribute("role", "switch");
             crate::panel::ask(&b, &format!("helper {}", h.id));
             tip(&b, &format!("say {}", h.tip));
             rows.push((h.id, b));
             if h.id == FOR_RANK {
-                let row = add(&part, "div", "ovr-ranks");
+                let row = add(part, "div", "ovr-ranks");
                 let _ = row.set_attribute("role", "group");
                 let _ = row.set_attribute("aria-label", "Your rank");
                 let hand = ovr_player::format::RANKS.iter().enumerate().map(|(i, name)| (i.to_string(), *name));
@@ -400,18 +506,31 @@ impl Menu {
                 }
             }
         }
-        Menu { e, rows, groups, ranks, mouse: false }
+        Menu { e, button, rows, groups, ranks, mouse: false }
     }
     pub fn toggle(&self) {
-        let _ = self.e.class_list().toggle("on");
+        self.turn(!self.is_open());
+    }
+    fn turn(&self, on: bool) {
+        class(&self.e, "on", on);
+        class(&self.button, "on", on);
+        let _ = self.button.set_attribute("aria-expanded", if on { "true" } else { "false" });
+    }
+    /// Is this a part of it, or its button?
+    pub fn has(&self, e: &Element) -> bool {
+        self.e.contains(Some(e)) || self.button.contains(Some(e))
     }
     pub fn is_open(&self) -> bool {
         self.e.class_list().contains("on")
     }
+    /// Its right edge on the page, for one of its rows.
+    pub fn right_of(&self, row: &Element) -> Option<f64> {
+        self.e.contains(Some(row)).then(|| self.e.get_bounding_client_rect().right())
+    }
     /// True if it was open.
     pub fn close(&self) -> bool {
         let was = self.is_open();
-        class(&self.e, "on", false);
+        self.turn(false);
         was
     }
     /// Switches this game has no use for are left out.
@@ -422,9 +541,8 @@ impl Menu {
             MINE => self.mouse && r.orders.is_some(),
             _ => bounce::there(id, r),
         };
-        for (id, name) in &self.groups {
-            // (the cameras begin with one that is not in every game)
-            let _ = name.toggle_attribute_with_force("hidden", !there(id) && *id != MINE);
+        for (group, e) in &self.groups {
+            let _ = e.toggle_attribute_with_force("hidden", !all().any(|h| h.group == *group && there(h.id)));
         }
         for (i, b) in self.ranks.iter().enumerate() {
             let on = s.1.hand().map_or(0, |r| usize::from(r) + 1) == i;

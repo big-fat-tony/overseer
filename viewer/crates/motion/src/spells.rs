@@ -432,6 +432,37 @@ impl<'a> Of<'a> {
         let there = |v: f32| (f64::from(v) * (t - f64::from(m.t)) / 1000. / far(from, to).max(1.)).clamp(0., 1.);
         (from, to, fast.map_or(k, there))
     }
+    /// When a missile of which the replay has no end hit somebody who stops it, until `t`: the first damage of its spell on one it touches then. One hit
+    /// ends one of them, the nearest, and only if the team saw whom it hit. (`stopped` ends the shot of a cast also at somebody unseen: the game takes it
+    /// away there, but the replay does not say whether the player sees that. So this one, which is newer, is the strict one.)
+    pub(crate) fn met(&self, m: &Projectile, t: f64) -> Option<f64> {
+        let s = self.spell(&m.spell).filter(|s| m.end.is_none() && s.area.kind == Kind::Line)?;
+        let known = |s: &Spell| Some(s.area.stops).filter(|x| *x != Stops::Unknown);
+        let units = match known(s).or_else(|| known(self.spell(&s.root)?))? {
+            Stops::AtFirst => true,
+            Stops::AtChampion => false,
+            Stops::Unknown | Stops::Never => return None,
+        };
+        let half = f64::from(*s.area.half.first()?);
+        // (what hit something else than a champion has no name)
+        let mine = |n: &str| n.eq_ignore_ascii_case(&m.spell) || !s.root.is_empty() && self.spell(n).is_some_and(|x| x.root == s.root);
+        let off = |m: &Projectile, at: f64, p: At| {
+            let (from, to, k) = self.way(m, at);
+            far(ahead(from, to, far(from, to) * k), p)
+        };
+        let hit = self.r.dealt(self.by, m.t.into(), t).find(|d| {
+            let at = f64::from(d.t);
+            if !units && d.to >= PLAYERS as Who || !d.spell.as_deref().map_or(units, mine) || !self.sees(d.to, at) {
+                return false;
+            }
+            let Some(p) = self.r.place_of(d.to, at) else { return false };
+            let near = off(m, at, p);
+            let other = |y: &Projectile| y.by == m.by && y.end.is_none() && y.spell == m.spell && (y.t, y.to) != (m.t, m.to);
+            let nearer = self.r.shots_since(at - f64::from(FLOWN_MS), at).filter(|y| other(y)).any(|y| (off(y, at, p), y.t) < (near, m.t));
+            near <= half + wide(d.to) + NEAR && !nearer
+        });
+        hit.map(|d| d.t.into())
+    }
     /// The cast a missile of his came from, and on which key that is.
     pub fn cast_of(&self, m: &Projectile, t: f64) -> (Option<&'a Cast>, u8) {
         let spell = self.spell(&m.spell);
@@ -638,9 +669,8 @@ fn streaks(a: &Area) -> bool {
 }
 /// Spells whose ground the others see where it is lit, though they do not see who cast it: for these the recorded games say so, for others nobody knows.
 /// (Pantheon's R is seen too, but he comes down short of the aim, on the line from where he was: that would tell it.
-/// Nor Lux' E: once in 22 the game did not show it where we see the light, and nobody knows why.
-/// Nor Soraka's Q: in one look of 71 games the picture was another one when she stood elsewhere, not yet known why.)
-const PLAIN: [&str; 3] = ["swainw", "missfortunescattershot", "lilliae"];
+/// Nor Lux' E: once in 22 the game did not show it where we see the light, and nobody knows why.)
+const PLAIN: [&str; 4] = ["swainw", "sorakaq", "missfortunescattershot", "lilliae"];
 /// Where only the speed says when it is there, the game may show it so many milliseconds later (48 to 91 with 550 of Lux' E).
 const RECKONED: f64 = 100.;
 /// So far around its middle, in units, all of it has to be lit; further if it is larger.
@@ -881,7 +911,7 @@ fn stopped(f: &Of, x: &Flight, of: &Spell, t: f64) -> Option<(f64, f64)> {
         let (at, body) = (h.t as f64, wide(h.to));
         let way = x.area.flown(((at - x.go) / 1000.) as f32)? as f64;
         if mine && !f.sees(h.to, at) {
-            // (that it is gone is seen, but not at whom)
+            // (that it is gone is seen, but not at whom; `Of::met` is stricter on purpose, see there)
             return (way <= far(x.from, x.to)).then_some((at, way));
         }
         let p = f.r.place_of(h.to, at).filter(|_| mine)?;
@@ -1275,7 +1305,7 @@ fn missiles(f: &Of, t: f64, o: &Options, known: bool, s: &mut Stage) {
         let spell = f.spell(&m.spell);
         let half = spell.and_then(|s| s.area.half.first().copied());
         // (the shots of attacks are drawn from the attacks; some missiles are only a sound)
-        if spell.is_some_and(|s| !s.area.flies) || (half.is_none() && m.spell.to_lowercase().contains("attack")) {
+        if spell.is_some_and(|s| !s.area.flies) || (half.is_none() && m.spell.to_lowercase().contains("attack")) || known && f.met(m, t).is_some() {
             continue;
         }
         // (of one out of sight the piece that is seen is all of its way)

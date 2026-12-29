@@ -124,7 +124,7 @@ pub(crate) mod tests {
             "blast" => ("Brand", 250., Area { kind: Kind::Circle, range: vec![900.], radius: vec![250.], delay: Some(0.65), ..Default::default() }),
             _ => panic!("no shot {what}"),
         };
-        Shot { champion, name: what_static(what), slot: 0, spell: what.into(), missile: what.into(), cast, area, made_up: true }
+        Shot { champion, name: what_static(what), slot: 0, spell: what.into(), missile: what.into(), part: None, cast, area, made_up: true }
     }
     fn what_static(what: &str) -> &'static str {
         ["ball", "flash", "slow", "bolt", "dart", "hook", "snipe", "beam", "blast"].into_iter().find(|x| *x == what).unwrap()

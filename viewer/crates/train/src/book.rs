@@ -15,6 +15,8 @@ pub struct Shot {
     /// The game's name of the spell and of what flies, lower case.
     pub spell: String,
     pub missile: String,
+    /// What the game casts along with it, if a look belongs to that and not to the spell, as Lux' beam: its name, and its own windup in milliseconds.
+    pub part: Option<(String, f64)>,
     /// Milliseconds from the first sign of it until it goes off.
     pub cast: f64,
     /// A line or a circle, always with what [`usable`] asks for.
@@ -140,6 +142,8 @@ const WINDUP: f32 = 0.25;
 const WARNING: f32 = 0.75;
 /// Seconds until a circle hits, after its windup.
 const LANDS: f32 = 0.6;
+/// Milliseconds of the windup of what is cast along with a beam.
+const PART: f64 = 1000.;
 /// Units a second of a shot that flies, and how far it does.
 const SPEED: f32 = 1500.;
 const REACH: f32 = 3000.;
@@ -194,7 +198,9 @@ fn of_pack(known: &Timing, &(champion, name, slot, form): &Row) -> Option<Shot> 
         let missile = part.map_or(&s.name, |m| &m.name).clone();
         let measured = known.windup_without_replay(&s.name).filter(|w| *w > 0.);
         let cast = f64::from(measured.unwrap_or_else(|| windup(s, form))) * 1000.;
-        usable(&area).then(|| Shot { champion, name, slot, spell: s.name.clone(), missile, cast, area, made_up: false })
+        let along = known.spell(&format!("{}mis", s.name)).filter(|_| form == Beam);
+        let part = along.map(|m| (m.name.clone(), m.cast.filter(|c| *c > 0.).map_or(PART, |c| f64::from(c) * 1000.)));
+        usable(&area).then(|| Shot { champion, name, slot, spell: s.name.clone(), missile, part, cast, area, made_up: false })
     };
     let there = || known.spells.iter().filter(|s| s.slot == Some(slot) && s.area.kind == kind && !s.name.ends_with(Timing::WINDUP));
     // (the spell itself before its parts)
@@ -213,7 +219,7 @@ fn made_up() -> Vec<Shot> {
     ];
     let one = |(champion, name, cast, area): (&'static str, &'static str, f64, Area)| {
         let spell = format!("madeup{}", champion.to_lowercase());
-        Shot { champion, name, slot: 0, missile: spell.clone(), spell, cast: cast * 1000., area, made_up: true }
+        Shot { champion, name, slot: 0, missile: spell.clone(), spell, part: None, cast: cast * 1000., area, made_up: true }
     };
     all.into_iter().map(one).collect()
 }
@@ -323,6 +329,18 @@ mod tests {
         let s = only(&pack("lux", 0, 0.5, still.clone(), None));
         assert_eq!((s.area.speed, s.missile.as_str()), (Some(SPEED), "whole"));
         assert_eq!(only(&pack("lux", 3, 1., still, None)).area.speed, None, "a beam has none");
+    }
+    #[test]
+    fn what_is_cast_along_with_a_beam_is_known() {
+        let still = Area { speed: None, ..line() };
+        let mut t = pack("lux", 3, 1.5, still.clone(), None);
+        assert_eq!(only(&t).part, None);
+        t.characters[0].spells.push(Spell { name: "wholemis".into(), area: still, ..Default::default() });
+        assert_eq!(only(&t).part, Some(("wholemis".into(), PART)));
+        t.characters[0].spells[1].cast = Some(0.5);
+        assert_eq!(only(&t).part, Some(("wholemis".into(), 500.)));
+        t.characters[0].spells[0].slot = Some(0);
+        assert_eq!(only(&t).part, None, "what flies has its look itself");
     }
     #[test]
     fn there_is_always_a_windup_to_see() {

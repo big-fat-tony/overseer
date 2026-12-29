@@ -4,6 +4,7 @@
 //! const t = new Trainer(element, { assets, pack, map })   // as for Viewer
 //! t.destroy()
 //! ```
+use crate::book::Book;
 use crate::dom::*;
 use crate::load::{self, Pack};
 use crate::world::{self, live::Live, World};
@@ -15,6 +16,7 @@ use ovr_scene::stage::{Drawn, Shape};
 use ovr_train::book::{Shot, PLAYED};
 use ovr_train::film::{self, Film, FIRST_FOE};
 use ovr_train::game::{Event, Game, FLASH_AGAIN, LEVELS, LIVES};
+use ovr_train::rounds::{Round, Rounds, TREND};
 use ovr_train::setup::{Setup, SPEEDS};
 use ovr_train::{shot, At};
 use std::cell::{Cell, RefCell};
@@ -26,6 +28,9 @@ use web_sys::{Element, HtmlElement, HtmlSelectElement, KeyboardEvent, MouseEvent
 mod own;
 
 const KEPT: &str = "ovr-train";
+const ROUNDS: &str = "ovr-train-rounds";
+/// So many of the best ones are listed.
+const BEST: usize = 10;
 /// While the button is down the champion walks after the pointer: a new order so often, in ms.
 const HELD_MS: f64 = 60.;
 const CLICK_MS: f64 = 350.;
@@ -45,8 +50,10 @@ enum Phase {
     Coming,
     Playing,
     Paused,
-    /// `best`: the longest round so far.
-    Over { best: bool },
+    /// `place`: among all rounds, 1 is the best; None: this one does not count.
+    Over { place: Option<usize> },
+    /// What was played so far.
+    Rounds,
 }
 
 struct App {
@@ -56,10 +63,16 @@ struct App {
     hud: Hud,
     world: Option<World>,
     floor: Option<Rc<ovr_map::Floor>>,
+    /// The middles of the map's brushes.
+    brush: Vec<At>,
+    /// The names of skins, and whether some have just arrived.
+    names: Book,
+    named: Rc<Cell<bool>>,
     /// Why there is no picture.
     trouble: Option<String>,
     phase: Phase,
     setup: Setup,
+    rounds: Rounds,
     seed: u64,
     book: Vec<Shot>,
     replay: Replay,
@@ -84,12 +97,14 @@ struct Hud {
     all: HtmlElement,
     level: Words,
     time: Words,
+    points: Words,
     dodged: Words,
     lives: HtmlElement,
     row: Words,
     say: Words,
     flash: HtmlElement,
     flash_in: Words,
+    keys: Words,
     hurt: HtmlElement,
 }
 impl Hud {
@@ -99,6 +114,7 @@ impl Hud {
         let top = add(&all, "div", "ovr-top");
         let level = Words::new(add(&top, "span", "ovr-train-level"));
         let time = Words::new(add(&top, "span", "ovr-time"));
+        let points = Words::new(add(&top, "span", "ovr-train-points"));
         let dodged = Words::new(add(&top, "span", ""));
         let lives = add(&top, "span", "ovr-train-lives");
         for _ in 0..LIVES {
@@ -111,13 +127,14 @@ impl Hud {
         text(&flash, "i", "", "Flash");
         text(&flash, "u", "", "D F");
         let flash_in = Words::new(add(&flash, "b", ""));
-        text(&low, "span", "ovr-train-keys", "Right click walks. S stops, Y frees the camera, Esc pauses.");
-        Hud { all, level, time, dodged, lives, row, say, flash, flash_in, hurt }
+        let keys = Words::new(add(&low, "span", "ovr-train-keys"));
+        Hud { all, level, time, points, dodged, lives, row, say, flash, flash_in, keys, hurt }
     }
     fn update(&self, g: &Game) {
         let practice = g.lives().is_none();
         self.level.set(&format!("{} {}", if practice { "Practice, level" } else { "Level" }, g.level()));
         self.time.set(&clock(g.now(), false));
+        self.points.set(&thousands(g.points()));
         self.dodged.set(&format!("{} dodged", g.tally.dodged));
         class(&self.lives, "none", practice);
         for i in 0..LIVES {
@@ -125,7 +142,8 @@ impl Hud {
                 class(&e, "gone", i >= g.lives().unwrap_or(LIVES));
             }
         }
-        self.row.set(&if g.tally.row >= 5 { format!("{} in a row", g.tally.row) } else { String::new() });
+        class(self.row.element(), "idle", g.idle());
+        self.row.set(&if g.idle() { "Keep moving: no points from standing".into() } else if g.tally.row >= 5 { format!("{} in a row", g.tally.row) } else { String::new() });
         let left = g.flash_in();
         class(&self.flash, "cooling", left > 0.);
         style(&self.flash, "--done", &format!("{:.3}", 1. - left / FLASH_AGAIN));
@@ -134,14 +152,16 @@ impl Hud {
     }
 }
 
-fn kept() -> Setup {
-    let s = window().local_storage().ok().flatten().and_then(|s| s.get_item(KEPT).ok()?);
-    Setup::parse(&s.unwrap_or_default())
+fn kept(key: &str) -> String {
+    window().local_storage().ok().flatten().and_then(|s| s.get_item(key).ok()?).unwrap_or_default()
+}
+fn put(key: &str, words: &str) {
+    if let Ok(Some(x)) = window().local_storage() {
+        let _ = x.set_item(key, words);
+    }
 }
 fn keep(s: &Setup) {
-    if let Ok(Some(x)) = window().local_storage() {
-        let _ = x.set_item(KEPT, &s.words());
-    }
+    put(KEPT, &s.words());
 }
 fn seed() -> u64 {
     (js_sys::Math::random() * 9e15) as u64
@@ -157,11 +177,11 @@ impl App {
         self.book = w.book();
         let settings = self.setup.settings(&self.book, self.seed);
         let floor = floor.clone();
-        let mut g = Game::new(&settings, Box::new(move |a, b| floor.open(a, b)));
+        let mut g = Game::new(&settings, Box::new(move |a, b| floor.open(a, b))).with_brush(&self.brush);
         self.film = Film::default();
         self.film.go_on(&mut g, 0.);
         self.replay = Replay::default();
-        let mut m = film::meta(self.setup.played(), &g);
+        let mut m = film::meta(self.setup.played(), self.setup.skin(), &g);
         m.patch = w.patch().into();
         self.replay.take(Section::Meta(m));
         self.replay.take(Section::Tables(film::tables()));
@@ -199,6 +219,7 @@ impl App {
             }
             "go" => self.to(Phase::Playing),
             "end" => self.end(),
+            "rounds" => self.to(Phase::Rounds),
             "setup" => {
                 self.lay_out();
                 self.to(Phase::Setup)
@@ -220,6 +241,7 @@ impl App {
             "level" => self.set(|s| s.level = of.parse().unwrap_or(s.level)),
             "speed" => self.set(|s| s.speed = of.parse().unwrap_or(s.speed)),
             "me" => self.set(|s| s.me = of.into()),
+            "skin" => self.set(|s| s.wear(of.parse().unwrap_or(0))),
             "ways" => self.set(|s| s.ways = !s.ways),
             "locked" => self.set(|s| s.locked = !s.locked),
             "foe" => self.set(|s| {
@@ -238,13 +260,29 @@ impl App {
     }
     fn end(&mut self) {
         if self.own.on {
-            return self.to(Phase::Over { best: false });
+            return self.to(Phase::Over { place: None });
         }
         let Some(g) = &self.game else { return };
         // (one that was broken off is none)
-        let best = g.over() && self.setup.note(g.now() as u32, g.tally.dodged);
-        keep(&self.setup);
-        self.to(Phase::Over { best });
+        let place = g.over().then(|| {
+            // (another window may have played meanwhile)
+            self.rounds = Rounds::parse(&kept(ROUNDS));
+            let t = &g.tally;
+            let place = self.rounds.add(Round {
+                when: js_sys::Date::now() as u64,
+                points: g.points(),
+                ms: g.now() as u32,
+                dodged: t.dodged,
+                hit: t.hit,
+                best_row: t.best_row,
+                level: g.level(),
+                reaction: t.reaction().unwrap_or(0.).round() as u32,
+                me: self.setup.me.clone(),
+            });
+            put(ROUNDS, &self.rounds.words());
+            place
+        });
+        self.to(Phase::Over { place });
     }
 
     /// Where on the ground the pointer is.
@@ -291,7 +329,7 @@ impl App {
                     g.flash(to);
                 }
             }
-            (Phase::Playing, "y") => {
+            (Phase::Playing, "y") if !self.own.on => {
                 self.setup.locked = !self.setup.locked;
                 keep(&self.setup);
             }
@@ -299,6 +337,7 @@ impl App {
             (Phase::Paused, "escape" | "p" | "enter") => self.to(Phase::Playing),
             (Phase::Setup, "enter") => self.act("start"),
             (Phase::Over { .. }, "enter" | " ") => self.act("again"),
+            (Phase::Rounds, "escape" | "enter") => self.act("setup"),
             _ => return false,
         }
         true
@@ -315,6 +354,15 @@ impl App {
             w.canvas.set_height(size[1]);
             w.renderer.resize((size[0], size[1]));
             self.dirty = true;
+        }
+        // (not while the list is open)
+        if self.named.take() && self.phase == Phase::Setup {
+            self.dirty = true;
+            return self.show_panel();
+        }
+        if self.own.on && self.own.early && !w.waits() && matches!(self.phase, Phase::Setup | Phase::Coming) {
+            self.lay_out_own(None);
+            return self.show_panel();
         }
         if self.phase == Phase::Coming && w.all_there() && !self.dirty {
             self.to(Phase::Playing);
@@ -338,8 +386,12 @@ impl App {
         for e in self.film.go_on(g, ms) {
             match e {
                 Event::Hit { by, why } => self.said = Some((format!("{by}. {}", why.words()), false, at + WORDS_MS)),
-                Event::Dodged { close: true } => self.said = Some(("Close one.".into(), true, at + 700.)),
-                Event::Level(n) => self.said = Some((format!("Level {n}"), true, at + 1200.)),
+                Event::Dodged { close: true, points } if points > 0 => self.said = Some((format!("Close one. +{points}"), true, at + 700.)),
+                Event::Level(n) => {
+                    // (one more comes at each level until there are five)
+                    let new = g.foes.get(n as usize - 1).filter(|f| f.came.is_some());
+                    self.said = Some((new.map_or(format!("Level {n}"), |f| format!("Level {n}. {} joins.", f.name)), true, at + 1600.))
+                }
                 _ => {}
             }
         }
@@ -408,6 +460,7 @@ impl App {
         class(&self.root, "playing", !on);
         // (lives and Flash are none of a real game's)
         class(&self.root, "own", self.own.on);
+        self.hud.keys.set(if self.own.on { "Right click walks. S stops, Esc pauses." } else { "Right click walks. S stops, Y frees the camera, Esc pauses." });
         class(&self.hud.hurt, "on", false);
         if !on {
             let _ = self.root.focus();
@@ -428,7 +481,8 @@ impl App {
                 button(&row, "end", "End the round", "");
             }
             Phase::Over { .. } if self.own.on => self.show_own_result(p),
-            Phase::Over { best } => self.show_result(p, best),
+            Phase::Over { place } => self.show_result(p, place),
+            Phase::Rounds => self.show_rounds(p),
             Phase::Playing => {}
         }
     }
@@ -465,6 +519,7 @@ impl App {
             let _ = o.set_attribute("value", id);
         }
         list.unchecked_ref::<HtmlSelectElement>().set_value(&s.me);
+        self.show_skins(&e);
         SPEEDS.iter().enumerate().for_each(|(i, x)| pick(&e, &format!("speed {i}"), x.1, s.speed == i));
         let e = line("Enemies");
         pick(&e, "random", "Any five", s.foes.is_empty());
@@ -480,22 +535,42 @@ impl App {
                 button(&row, "start", "Start", "main");
                 let names: Vec<&str> = g.foes.iter().map(|f| f.name).collect();
                 text(&row, "span", "ovr-train-foes", &format!("Against {}", names.join(", ")));
+                if !self.rounds.0.is_empty() {
+                    button(&row, "rounds", "Your rounds", "");
+                }
                 if s.foes.is_empty() {
                     button(&row, "others", "Others", "").insert_adjacent_html("afterbegin", icons::SHUFFLE).unwrap_or_default();
                 }
             }
             None => drop(text(&row, "span", "", "Loading the map")),
         }
-        if s.best.0 > 0 {
-            text(p, "p", "", &format!("Your best: {} with {} dodged.", clock(s.best.0.into(), false), s.best.1));
-        }
     }
-    fn show_result(&self, p: &Element, best: bool) {
+    fn show_skins(&self, e: &Element) {
+        let s = &self.setup;
+        let Some(w) = &self.world else { return };
+        let skins = w.skins(&s.me);
+        if skins.len() < 2 {
+            return;
+        }
+        self.names.open(&format!("{}/{}.1", crate::DDRAGON, w.patch()), std::iter::once(s.me.clone()), &self.named);
+        let list = add(e, "select", "");
+        let _ = list.set_attribute("aria-label", "Skin");
+        let _ = list.set_attribute("data-of", "skin");
+        for n in &skins {
+            let name = if *n == 0 { "Usual skin".into() } else { self.names.skin(&s.me, *n).unwrap_or(format!("Skin {n}")) };
+            let o = text(&list, "option", "", &name);
+            let _ = o.set_attribute("value", &n.to_string());
+        }
+        list.unchecked_ref::<HtmlSelectElement>().set_value(&s.skin().to_string());
+    }
+    fn show_result(&self, p: &Element, place: Option<usize>) {
         let Some(g) = &self.game else { return };
         let t = &g.tally;
-        text(p, "h2", "", &format!("You {} {}", if g.lives().is_some() { "lasted" } else { "practised for" }, clock(g.now(), false)));
-        if best {
-            text(p, "p", "good", "Your longest round so far.");
+        text(p, "h2", "", &format!("{} points", thousands(g.points())));
+        match (place, self.rounds.0.len()) {
+            (Some(1), n) if n > 1 => drop(text(p, "p", "good", "Your best round so far.")),
+            (Some(i), n) if n > 1 => drop(text(p, "p", "", &format!("Place {i} of your {n} rounds."))),
+            _ => {}
         }
         let facts = add(p, "div", "ovr-train-facts");
         let fact = |v: String, name: &str| {
@@ -503,6 +578,7 @@ impl App {
             text(&e, "b", "", &v);
             text(&e, "span", "", name);
         };
+        fact(clock(g.now(), false), &format!("{}, level {}", if g.lives().is_some() { "you lasted" } else { "practised" }, g.level()));
         fact(t.share().map_or("-".into(), |s| format!("{s}%")), &format!("dodged, {} of {}", t.dodged, t.dodged + t.hit));
         fact(t.reaction().map_or("-".into(), |r| format!("{r:.0} ms")), "until you turned");
         fact(t.best_row.to_string(), "most in a row");
@@ -525,8 +601,77 @@ impl App {
         if self.setup.foes.is_empty() {
             button(&row, "others", "New enemies", "").insert_adjacent_html("afterbegin", icons::SHUFFLE).unwrap_or_default();
         }
+        if !self.rounds.0.is_empty() {
+            button(&row, "rounds", "Your rounds", "");
+        }
         button(&row, "setup", "Change the round", "");
     }
+    /// How it went over time, and the best ones.
+    fn show_rounds(&self, p: &Element) {
+        let all = &self.rounds.0;
+        text(p, "h2", "", "Your rounds");
+        let (trend, best) = (self.rounds.trend(), self.rounds.best());
+        let (Some(last), Some(top)) = (trend.last(), best.first()) else { return };
+        let facts = add(p, "div", "ovr-train-facts");
+        let fact = |v: String, name: &str| {
+            let e = add(&facts, "div", "");
+            text(&e, "b", "", &v);
+            text(&e, "span", "", name);
+        };
+        fact(thousands(top.points), "your best");
+        fact(thousands(last.round() as u32), &format!("average of your last {}", all.len().min(TREND)));
+        fact(thousands(all.len() as u32), if all.len() == 1 { "round" } else { "rounds" });
+        if all.len() > 1 {
+            let e = add(p, "div", "ovr-train-chart");
+            e.set_inner_html(&chart(all, &trend));
+            text(p, "p", "", &format!("Points of each round, the oldest on the left. The line is the average of the last {TREND}."));
+        }
+        let table = add(p, "table", "ovr-train-best");
+        let head = add(&add(&table, "thead", ""), "tr", "");
+        ["", "Points", "Lasted", "Level", "Dodged", "Turned after", "In a row", "As", "On"].iter().for_each(|h| drop(text(&head, "th", "", h)));
+        let body = add(&table, "tbody", "");
+        let newest = all.last().map(|r| r.when);
+        for (i, r) in best.iter().take(BEST).enumerate() {
+            let row = add(&body, "tr", if Some(r.when) == newest { "new" } else { "" });
+            let me = PLAYED.iter().find(|x| x.0 == r.me).map_or(r.me.as_str(), |x| x.1);
+            let turned = if r.reaction > 0 { format!("{} ms", r.reaction) } else { "-".into() };
+            let v = [(i + 1).to_string(), thousands(r.points), clock(r.ms.into(), false), r.level.to_string(), format!("{}%", r.share()), turned, r.best_row.to_string(), me.into(), day(r.when)];
+            v.iter().for_each(|x| drop(text(&row, "td", "", x)));
+        }
+        let row = add(p, "div", "ovr-train-go");
+        button(&row, "setup", "Back", "main");
+    }
+}
+/// "12 345"
+fn thousands(n: u32) -> String {
+    let s = n.to_string();
+    let first = s.len() % 3;
+    let parts = (first > 0).then(|| &s[..first]).into_iter().chain((first..s.len()).step_by(3).map(|i| &s[i..i + 3]));
+    parts.collect::<Vec<_>>().join("\u{202f}")
+}
+fn day(when: u64) -> String {
+    js_sys::Date::new(&JsValue::from(when as f64)).to_locale_date_string("en-GB", &crate::object(&[("day", "numeric".into()), ("month", "short".into())])).into()
+}
+/// A point for each round and their average as a line.
+fn chart(all: &[Round], trend: &[f64]) -> String {
+    const SIZE: [f64; 2] = [640., 150.];
+    const PAD: [f64; 2] = [44., 10.];
+    let most = f64::from(all.iter().map(|r| r.points).max().unwrap_or(0)).max(1.);
+    let step = [100., 200., 500., 1000., 2000., 5000., 10_000., 20_000., 50_000.].into_iter().find(|s| most / s <= 4.).unwrap_or(100_000.);
+    let high = (most / step).ceil() * step;
+    let x = |i: usize| PAD[0] + (SIZE[0] - PAD[0] - PAD[1]) * i as f64 / (all.len() - 1).max(1) as f64;
+    let y = |v: f64| SIZE[1] - PAD[1] - (SIZE[1] - 2. * PAD[1]) * v / high;
+    let mut s = format!("<svg viewBox=\"0 0 {} {}\" role=\"img\" aria-label=\"Points of each round\">", SIZE[0], SIZE[1]);
+    for i in 0..=(high / step) as u32 {
+        let v = f64::from(i) * step;
+        s += &format!("<line class=\"grid\" x1=\"{}\" x2=\"{}\" y1=\"{y:.1}\" y2=\"{y:.1}\"/><text x=\"{}\" y=\"{:.1}\">{}</text>", PAD[0], SIZE[0] - PAD[1], PAD[0] - 8., y(v) + 4., thousands(v as u32), y = y(v));
+    }
+    let line: Vec<String> = trend.iter().enumerate().map(|(i, v)| format!("{:.1},{:.1}", x(i), y(*v))).collect();
+    let radius = if all.len() > 150 { 2. } else { 4. };
+    for (i, r) in all.iter().enumerate() {
+        s += &format!("<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"{radius}\"><title>{} points, {}</title></circle>", x(i), y(r.points.into()), thousands(r.points), day(r.when));
+    }
+    s + &format!("<polyline points=\"{}\"/></svg>", line.join(" "))
 }
 fn button(parent: &Element, act: &str, words: &str, more: &str) -> HtmlElement {
     let b = text(parent, "button", &format!("ovr-train-btn {more}"), words);
@@ -585,9 +730,13 @@ impl Trainer {
             hud,
             world: None,
             floor: None,
+            brush: vec![],
+            names: Book::default(),
+            named: Rc::default(),
             trouble: None,
             phase: Phase::Setup,
-            setup: kept(),
+            setup: Setup::parse(&kept(KEPT)),
+            rounds: Rounds::parse(&kept(ROUNDS)),
             seed: seed(),
             book: vec![],
             replay: Replay::default(),
@@ -648,10 +797,12 @@ impl Trainer {
                 Some(u) => load::fetch(u).await.and_then(|b| ovr_map::RiftMap::decode(&b)).map_err(|e| log(&e.into())).ok(),
                 None => None,
             };
-            let floor = ovr_map::Floor::new(&file.unwrap_or_else(ovr_own::rift::map));
+            let map = file.unwrap_or_else(ovr_own::rift::map);
+            let floor = ovr_map::Floor::new(&map);
             if let Some(app) = app.upgrade() {
                 let mut a = app.borrow_mut();
                 a.floor = Some(Rc::new(floor));
+                a.brush = map.brush_middles();
                 a.lay_out();
                 a.show_panel();
             }
@@ -744,6 +895,7 @@ impl Trainer {
         l.on(&root, "change", move |e: web_sys::Event| {
             if let Some(s) = e.target().and_then(|t| t.dyn_into::<HtmlSelectElement>().ok()) {
                 match s.get_attribute("data-of") {
+                    Some(k) if k == "skin" => f(&mut |a| a.act(&format!("skin {}", s.value()))),
                     Some(_) => f(&mut |a| a.own.want = s.value().parse().ok()),
                     None => f(&mut |a| a.act(&format!("me {}", s.value()))),
                 }

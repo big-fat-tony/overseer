@@ -16,8 +16,9 @@ fn point(p: At) -> Point {
     p.map(|x| x.round().clamp(-32000., 32000.) as i16)
 }
 impl StepIn {
-    /// `who` is somebody else's from `since` to `until`. What `shots` says of a projectile flies on instead of ending where it hit.
-    pub fn new(of: &Replay, who: u8, since: Ms, until: Ms, shots: impl Fn(&Projectile) -> bool) -> StepIn {
+    /// `who` is somebody else's from `since` to `until`. What `shots` has a speed for flies on with it instead of ending where
+    /// it hit.
+    pub fn new(of: &Replay, who: u8, since: Ms, until: Ms, shots: impl Fn(&Projectile) -> Option<u16>) -> StepIn {
         let mut r = Replay::default();
         r.take(Section::Meta(of.meta().cloned().unwrap_or_default()));
         r.take(Section::Tables(of.tables().cloned().unwrap_or_default()));
@@ -27,8 +28,10 @@ impl StepIn {
         }
         for p in r.parts.values_mut() {
             let p = Arc::make_mut(p);
-            for x in p.s.projectiles.iter_mut().filter(|x| shots(x)) {
-                x.end = None;
+            for x in &mut p.s.projectiles {
+                if let Some(speed) = shots(x) {
+                    (x.speed, x.end) = (speed, None);
+                }
             }
         }
         StepIn { replay: r, who, since }
@@ -134,7 +137,7 @@ mod tests {
     #[test]
     fn only_one_of_them_goes_another_way() {
         let r = game();
-        let mut s = StepIn::new(&r, 2, 3500, 6000, |_| false);
+        let mut s = StepIn::new(&r, 2, 3500, 6000, |_| None);
         assert_eq!(at(&s.replay, 2, 3500.), at(&r, 2, 3500.), "as it was until somebody else takes over");
         s.take_over(3500);
         // to the north from there, 300 units a second, in steps that are no steps of the replay
@@ -156,7 +159,7 @@ mod tests {
     fn it_goes_on_over_the_border_of_two_segments() {
         let r = game();
         let t0 = f64::from(SEGMENT_MS) - 250.;
-        let mut s = StepIn::new(&r, 0, t0 as Ms, t0 as Ms + 2000, |_| false);
+        let mut s = StepIn::new(&r, 0, t0 as Ms, t0 as Ms + 2000, |_| None);
         s.take_over(t0 as Ms);
         for i in 0..40 {
             let t = t0 + 25. * f64::from(i);
@@ -170,7 +173,7 @@ mod tests {
         let mut r = game();
         let dead = PlayerTable { dead: vec![(1000, Some(2000)), (4000, None)], ..Default::default() };
         r.take(Section::Tables(Tables { players: vec![dead; 10], ..Default::default() }));
-        let mut s = StepIn::new(&r, 2, 3500, 6000, |_| false);
+        let mut s = StepIn::new(&r, 2, 3500, 6000, |_| None);
         assert!(s.replay.champions(4500.)[2].dead, "who does nothing dies again");
         s.take_over(3500);
         let now = s.replay.champions(4500.);
@@ -182,7 +185,7 @@ mod tests {
         let mut r = game();
         let hook = |by| Projectile { by, slot: 0, t: 61_000, from: [0, 0], to: [1000, 0], speed: 1000, end: Some(61_300), spell: String::new() };
         r.take(Section::Segment(Segment { t0: 2 * SEGMENT_MS, projectiles: vec![hook(7), hook(8)], champions: vec![Champion::default(); 10], ..Default::default() }));
-        let s = StepIn::new(&r, 0, 60_500, 63_000, |p| p.by == 7);
-        assert_eq!(s.replay.shots(61_500.).map(|x| x.shot.by).collect::<Vec<_>>(), [7]);
+        let s = StepIn::new(&r, 0, 60_500, 63_000, |p| (p.by == 7).then_some(500));
+        assert_eq!(s.replay.shots(61_500.).map(|x| (x.shot.by, x.at)).collect::<Vec<_>>(), [(7, [250., 0.])]);
     }
 }

@@ -55,7 +55,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let me = r.helpers().and_then(|h| h.me).ok_or("this game was read without the helpers")?;
     let all = r.made(me).map_or(&[][..], |h| &h.dodge);
     let of = |w: Way| all.iter().filter(|d| d.way == w).count();
-    let v = moments(&r, me);
+    let v = moments(&r, me, &|_| None);
     println!("{} shots: {} dodged, {} hit with a way out, {} from another spot, {} without; {} to train with", all.len(), of(Way::Dodged), of(Way::Walk), of(Way::Spot), of(Way::No), v.len());
     for m in &v {
         let by = m.by.and_then(|(p, s)| Some(format!("{} {}", r.meta()?.players.get(p as usize)?.champion, ["Q", "W", "E", "R"].get(s as usize)?))).unwrap_or("?".into());

@@ -346,4 +346,10 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 /* (always in sight, also in a low window) */
 .ovr-train-panel > .ovr-train-go { position: sticky; bottom: -20px; margin: 0 -20px -20px; padding: 12px 20px 16px; background: rgb(17, 21, 27); }
 .ovr-train-facts { display: flex; gap: 32px; } .ovr-train-facts div { display: grid; } .ovr-train-facts b { font: 700 28px/1.1 var(--o-display); } .ovr-train-facts span { color: var(--o-muted); }
+.ovr-train-points { color: var(--o-gold); font-variant-numeric: tabular-nums; } .ovr-train.own .ovr-train-points { display: none; }
+.ovr-train-row.idle { color: var(--o-bad); }
+.ovr-train-chart svg { display: block; width: 100%; height: auto; } .ovr-train-chart text { fill: var(--o-muted); font: 11px var(--o-font, sans-serif); text-anchor: end; }
+.ovr-train-chart .grid { stroke: var(--o-line); stroke-width: 1; } .ovr-train-chart circle { fill: var(--o-muted); opacity: .55; } .ovr-train-chart circle:hover { opacity: 1; fill: var(--o-text); }
+.ovr-train-chart polyline { fill: none; stroke: var(--o-gold); stroke-width: 2; stroke-linejoin: round; pointer-events: none; }
+.ovr-train-best { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; } .ovr-train-best th { color: var(--o-muted); font-weight: 400; text-align: left; } .ovr-train-best td, .ovr-train-best th { padding: 4px 8px 4px 0; border-bottom: 1px solid var(--o-line); white-space: nowrap; } .ovr-train-best .new td { color: var(--o-gold); }
 .ovr-train-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 24px; } .ovr-train-shots div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--o-line); padding: 3px 0; }

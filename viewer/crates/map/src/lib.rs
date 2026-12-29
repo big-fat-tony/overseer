@@ -62,6 +62,18 @@ impl RiftMap {
     }
 }
 
+impl RiftMap {
+    /// The middle of every brush; one that is bent around its middle has none.
+    pub fn brush_middles(&self) -> Vec<[f64; 2]> {
+        let middle = |o: &Vec<Point>| {
+            let n = o.len().max(1) as f64;
+            let m = [0, 1].map(|k| o.iter().map(|p| f64::from(p[k])).sum::<f64>() / n);
+            inside(std::slice::from_ref(o), m[0] as f32, m[1] as f32).then_some(m)
+        };
+        self.brush.iter().filter_map(middle).collect()
+    }
+}
+
 /// Is the place inside these outlines, by the even-odd rule?
 pub fn inside(outlines: &[Vec<Point>], x: f32, y: f32) -> bool {
     let mut odd = false;

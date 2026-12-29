@@ -24,11 +24,11 @@ fn turn(from: At, to: At) -> i32 {
     ((to[0] - from[0]).atan2(to[1] - from[1]).to_degrees() * 10.).round() as i32
 }
 
-/// Who plays, for the viewer's names and figures. `me`: Data Dragon's id and name.
-pub fn meta(me: (&str, &str), g: &Game) -> Meta {
+/// Who plays, for the viewer's names and figures. `me`: Data Dragon's id and name, `skin`: its number.
+pub fn meta(me: (&str, &str), skin: u32, g: &Game) -> Meta {
     let one = |c: &str, n: &str| Player { champion: c.into(), name: n.into(), ..Default::default() };
     let mut players = vec![Player::default(); PLAYERS];
-    players[0] = one(me.0, me.1);
+    players[0] = Player { skin: Some(skin as u16), ..one(me.0, me.1) };
     for (p, f) in players[FIRST_FOE..].iter_mut().zip(&g.foes) {
         *p = one(f.champion, f.name);
     }
@@ -122,7 +122,8 @@ impl Film {
                     k.walked += last.windows(2).map(|p| far(p[0], p[1])).filter(|d| *d < 150.).sum::<f64>();
                 }
             }
-            if i == 0 && blinked {
+            let came = i.checked_sub(1).is_some_and(|f| g.foes[f].came.is_some_and(|c| c > 0 && (c.div_ceil(PLACE_MS) * PLACE_MS) == now));
+            if i == 0 && blinked || came {
                 // it is there from the last place on: shown at once, and not a moment too late
                 k.places[at] = w.at;
                 k.jumps.push(at);
@@ -141,7 +142,9 @@ impl Film {
         let t0 = now / SEGMENT_MS * SEGMENT_MS;
         let mut champions = vec![Champion::default(); PLAYERS];
         let walks = std::iter::once((0, &g.me)).chain(g.foes.iter().enumerate().map(|(i, f)| (FIRST_FOE + i, &f.walk)));
-        for ((h, w), k) in walks.zip(&self.tracks) {
+        // (who has not come yet is nowhere)
+        let here = |h: usize| h.checked_sub(FIRST_FOE).is_none_or(|i| g.foes[i].came.is_some());
+        for ((h, w), k) in walks.zip(&self.tracks).filter(|x| here(x.0 .0)) {
             champions[h] = k.champion(now, w);
         }
         let all = || g.past.iter().map(|p| (&p.live, p.foe, p.hit)).chain(g.under.iter().map(|u| (&u.live, u.foe, None)));
@@ -188,13 +191,13 @@ fn shot(l: &Live, foe: usize, hit: Option<f64>) -> Projectile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::{tests::round, Mode, MIDDLE};
+    use crate::game::{tests::{quiet, round}, Mode, MIDDLE};
     use ovr_format::Section;
     use ovr_player::Replay;
 
     fn replay(g: &Game) -> Replay {
         let mut r = Replay::default();
-        r.take(Section::Meta(meta(("Ashe", "Ashe"), g)));
+        r.take(Section::Meta(meta(("Ashe", "Ashe"), 0, g)));
         r.take(Section::Tables(tables()));
         r
     }
@@ -222,6 +225,24 @@ mod tests {
                     assert!(far(at(&r, (5 + j) as u8, g.now()), x.walk.at) < 2.);
                 }
                 assert_eq!(r.champions(g.now()).len(), 4);
+            }
+        }
+    }
+    #[test]
+    fn who_comes_later_is_not_there_before() {
+        let mut g = quiet(round(Mode::Survive, &["ball", "blast"], 3));
+        let (mut r, mut f) = (replay(&g), Film::default());
+        let mut seen = 0;
+        while seen < 40 {
+            // (in long steps until then)
+            let ms = if g.now() < 11_900. { 90. } else { 7. };
+            f.go_on(&mut g, ms);
+            show(&mut r, &f, &g);
+            let there = r.champions(g.now()).iter().find(|c| c.player == 6).map(|c| c.at);
+            assert_eq!(there.is_some(), g.level() > 1, "at {}", g.now());
+            if let Some(p) = there {
+                assert!(far(p, g.foes[1].walk.at) < 3., "{p:?} {:?} at {}", g.foes[1].walk.at, g.now());
+                seen += 1;
             }
         }
     }
@@ -284,8 +305,8 @@ mod tests {
     #[test]
     fn names_who_plays() {
         let g = round(Mode::Practice(1), &["ball", "blast"], 3);
-        let m = meta(("MissFortune", "Miss Fortune"), &g);
+        let m = meta(("MissFortune", "Miss Fortune"), 7, &g);
         assert_eq!((m.players[0].name.as_str(), m.players[5].champion.as_str(), m.players[6].champion.as_str()), ("Miss Fortune", "Lux", "Brand"));
-        assert_eq!((m.players.len(), m.pov), (10, Some(0)));
+        assert_eq!((m.players.len(), m.pov, m.players[0].skin), (10, Some(0), Some(7)));
     }
 }

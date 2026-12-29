@@ -2,7 +2,7 @@
 //! seen the player walks. Who does nothing goes on as they did then, and is hit again.
 use crate::game::{Walker, STEP};
 use crate::{ahead, far, At, BODY};
-use ovr_player::format::{holds, Dodge, Ms, Point, Way};
+use ovr_player::format::{holds, Dodge, Ms, Point, Projectile, Way};
 use ovr_player::{dodge, Replay, StepIn};
 
 /// So long before the shot can be seen it begins, in milliseconds.
@@ -22,14 +22,50 @@ pub struct Lane {
     pub from: At,
     pub to: At,
     pub half: f64,
-    /// It flies: when it leaves, and units a second. Else it hits all at once at the end.
-    pub flies: Option<(f64, f64)>,
+    /// Else it hits all at once at the end.
+    pub flies: Option<Flight>,
 }
+/// How something flies: the picture and the hit go by it alike.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flight {
+    pub leaves: f64,
+    /// Units a second, as it leaves.
+    pub speed: f64,
+    /// What it gains each second, and the speed it ends up with.
+    pub gains: Option<(f64, f64)>,
+}
+impl Flight {
+    /// Milliseconds and units in which it changes its speed.
+    fn turns(&self) -> Option<(f64, f64, f64, f64)> {
+        let (a, top) = self.gains.filter(|g| g.0 != 0. && g.1 > 0.)?;
+        let until = ((top - self.speed) / a).max(0.);
+        Some((until * 1000., self.speed * until + a / 2. * until * until, a, top))
+    }
+    /// Units until `t`; below 0: it has not left.
+    fn flown(&self, t: f64) -> f64 {
+        let s = (t - self.leaves) / 1000.;
+        match self.turns() {
+            Some((until, there, _, top)) if s * 1000. > until => there + top * (s - until / 1000.),
+            Some((_, _, a, _)) if s > 0. => self.speed * s + a / 2. * s * s,
+            _ => self.speed * s,
+        }
+    }
+    /// When it has flown so far.
+    fn when(&self, long: f64) -> f64 {
+        let s = match self.turns() {
+            Some((until, there, _, top)) if long >= there => until / 1000. + (long - there) / top,
+            Some((_, _, a, _)) => ((self.speed * self.speed + 2. * a * long).max(0.).sqrt() - self.speed) / a,
+            None => long / self.speed,
+        };
+        self.leaves + s * 1000.
+    }
+}
+/// The speed something leaves with, what it gains each second, and the speed it ends up with; None: it flies evenly.
+pub type Gains<'a> = &'a dyn Fn(&Projectile) -> Option<(f64, f64, f64)>;
 impl Lane {
     /// Where what flies is; None: not in the air.
     pub fn front(&self, t: f64) -> Option<At> {
-        let (leaves, speed) = self.flies?;
-        let flown = speed * (t - leaves) / 1000.;
+        let flown = self.flies?.flown(t);
         (0. ..=far(self.from, self.to)).contains(&flown).then(|| ahead(self.from, self.to, flown))
     }
     /// Units between its edge and somebody at `p`, as it hits at `t`, below 0: it does.
@@ -42,7 +78,7 @@ impl Lane {
         far(ahead(self.from, self.to, k.clamp(0., l)), p) - self.half - BODY
     }
     fn ends(&self, t1: f64) -> f64 {
-        self.flies.map_or(t1, |(leaves, speed)| leaves + far(self.from, self.to) / speed * 1000.)
+        self.flies.map_or(t1, |f| f.when(far(self.from, self.to)))
     }
 }
 /// One shot that hit them.
@@ -83,12 +119,17 @@ impl Moment {
         let n = ((self.ends() - self.seen) / step).ceil().max(0.) as usize;
         (1..=n + 1).map(|i| self.seen + i as f64 * step).find(|t| self.gap(t - step, *t, walk(*t)).is_some_and(|g| g < 0.))
     }
-    fn of(r: &Replay, me: u8, d: &Dodge) -> Option<Moment> {
+    fn of(r: &Replay, me: u8, d: &Dodge, gains: Gains) -> Option<Moment> {
         if d.way != Way::Walk || d.t1 < d.t + TOO_SHORT || d.shapes.is_empty() {
             return None;
         }
         let stood = r.whereabouts(me.into(), d.t1.into())?;
-        let lane = |s: &(Point, Point, u16)| Lane { from: s.0.map(f64::from), to: s.1.map(f64::from), half: s.2.into(), flies: dodge::flight(r, d, *s, stood) };
+        let flight = |(p, speed): (&Projectile, f64)| {
+            // (whole numbers, as a replay has them)
+            let even = Flight { leaves: p.t.into(), speed: speed.round().max(1.), gains: None };
+            gains(p).map_or(even, |(speed, a, top)| Flight { speed, gains: Some((a, top)), ..even })
+        };
+        let lane = |s: &(Point, Point, u16)| Lane { from: s.0.map(f64::from), to: s.1.map(f64::from), half: s.2.into(), flies: dodge::flight(r, d, *s, stood).map(flight) };
         let held = until(r, me, d.t.into(), d.t1.into(), holds);
         if held + f64::from(TOO_SHORT) > d.t1.into() {
             return None;
@@ -115,19 +156,20 @@ fn speed(r: &Replay, me: u8, t: f64, t1: f64) -> (f64, Option<(f64, f64)>) {
     let slow = |t: f64| has(r, me, t, is_slow);
     // (each step: units a second, and slowed at both of its ends)
     let steps: Vec<(f64, [bool; 2])> = (0..60).map(|i| (at(i).zip(at(i + 1)).map_or(0., |(a, b)| far(a, b) * 1000. / LOOK), [i, i + 1].map(|i| slow(t - f64::from(i) * LOOK)))).collect();
-    let of = |slowed: bool, most: usize| {
+    // (the last ones before it: what they did a second earlier they may have done faster)
+    let of = |slowed: bool| {
         let even = |v: &&[(f64, [bool; 2])]| v.iter().all(|x| x.1 == [slowed; 2] && (100. ..600.).contains(&x.0) && (x.0 - v[0].0).abs() < 25.);
-        let mut v: Vec<f64> = steps.windows(3).filter(even).take(most).map(|v| v.iter().map(|x| x.0).sum::<f64>() / 3.).collect();
+        let mut v: Vec<f64> = steps.windows(3).filter(even).take(5).map(|v| v.iter().map(|x| x.0).sum::<f64>() / 3.).collect();
         v.sort_by(f64::total_cmp);
-        v.get(v.len() * 3 / 4).copied()
+        v.get(v.len() / 2).copied()
     };
-    let free = of(false, 30).unwrap_or(USUAL);
+    let free = of(false).unwrap_or(USUAL);
     let end = Some(until(r, me, t, t1, is_slow)).filter(|u| *u > t);
-    (free, end.map(|u| (of(true, 5).unwrap_or(free * 0.7).min(free), if u >= t1 { f64::MAX } else { u })))
+    (free, end.map(|u| (of(true).unwrap_or(free * 0.7).min(free), if u >= t1 { f64::MAX } else { u })))
 }
 /// Every shot of the game that hit them though a walk would have been out of it, by time.
-pub fn moments(r: &Replay, me: u8) -> Vec<Moment> {
-    r.made(me).map_or(vec![], |h| h.dodge.iter().filter_map(|d| Moment::of(r, me, d)).collect())
+pub fn moments(r: &Replay, me: u8, gains: Gains) -> Vec<Moment> {
+    r.made(me).map_or(vec![], |h| h.dodge.iter().filter_map(|d| Moment::of(r, me, d, gains)).collect())
 }
 
 /// How one of them went this time.
@@ -291,7 +333,10 @@ impl Drill {
 fn film(r: &Replay, me: u8, m: &Moment) -> StepIn {
     // (whatever flies along one of its ways)
     let same = |p: Point, q: At| far(p.map(f64::from), q) < 4.;
-    let shots = |p: &ovr_player::format::Projectile| f64::from(p.t) <= m.hit + 50. && m.lanes.iter().any(|l| l.flies.is_some_and(|(leaves, _)| leaves == f64::from(p.t)) && same(p.from, l.from) && same(p.to, l.to));
+    let shots = |p: &Projectile| {
+        let of = |l: &Lane| l.flies.filter(|f| f.leaves == f64::from(p.t) && same(p.from, l.from) && same(p.to, l.to));
+        m.lanes.iter().find_map(of).map(|f| f.speed as u16)
+    };
     StepIn::new(r, me, m.seen as Ms, (m.ends() + AFTER) as Ms, shots)
 }
 
@@ -332,7 +377,7 @@ mod tests {
         r
     }
     fn drill(r: &Replay) -> Drill {
-        Drill::new(r, 2, moments(r, 2)).unwrap()
+        Drill::new(r, 2, moments(r, 2, &|_| None)).unwrap()
     }
     fn play(d: &mut Drill, r: &Replay, mut order: impl FnMut(&mut Drill)) {
         for _ in 0..4000 {
@@ -345,11 +390,11 @@ mod tests {
     #[test]
     fn those_that_a_walk_would_have_been_out_of() {
         let r = game();
-        let v = moments(&r, 2);
+        let v = moments(&r, 2, &|_| None);
         assert_eq!(v.iter().map(|m| m.seen).collect::<Vec<_>>(), [9800., 15_000., 19_800.]);
         assert!(v[0].lanes[0].flies.is_some() && v[1].lanes[0].flies.is_none());
         assert!(v.iter().all(|m| (m.speed - 340.).abs() < 1. && m.by == Some((7, 0))));
-        assert!(moments(&r, 3).is_empty() && Drill::new(&r, 3, vec![]).is_none());
+        assert!(moments(&r, 3, &|_| None).is_empty() && Drill::new(&r, 3, vec![]).is_none());
     }
     #[test]
     fn as_fast_as_they_were_just_before() {
@@ -404,15 +449,42 @@ mod tests {
             let c = Champion { places: Places::new(&vec![[0, 0]; (SEGMENT_MS / PLACE_MS + 1) as usize]), control: vec![(9000, to, "stun".into())], ..Default::default() };
             r.take(Section::Segment(Segment { champions: vec![c; 10], ..Default::default() }));
             let d = Dodge { t: 10_000, t1: 11_000, by: None, slot: None, way: Way::Walk, from: [0, 0], to: None, shapes: vec![([0, 0], [0, 0], 100)], detail: String::new() };
-            super::Moment::of(&r, 0, &d).map(|m| m.held)
+            super::Moment::of(&r, 0, &d, &|_| None).map(|m| m.held)
         };
         assert_eq!([9500, 10_400, 10_900].map(stunned), [Some(10_000.), Some(10_400.), None]);
     }
     #[test]
     fn nobody_waits_for_a_very_slow_one() {
-        let creeps = super::Lane { from: [0., 0.], to: [2000., 0.], half: 50., flies: Some((0., 80.)) };
+        let creeps = super::Lane { from: [0., 0.], to: [2000., 0.], half: 50., flies: Some(Flight { leaves: 0., speed: 80., gains: None }) };
         let m = super::Moment { seen: 0., hit: 1000., by: None, lanes: vec![creeps], speed: 340., slowed: None, held: 0. };
         assert_eq!(m.ends(), 1000. + LONGEST);
+    }
+    #[test]
+    fn the_shot_is_drawn_where_it_hits() {
+        let r = game();
+        let mut d = drill(&r);
+        let mut n = 0;
+        play(&mut d, &r, |d| {
+            if let Some(p) = d.this().lanes[0].front(d.now()) {
+                n += 1;
+                let drawn = d.film.replay.shots(d.now()).map(|s| far(s.at, p)).fold(f64::MAX, f64::min);
+                assert!(drawn < 2., "{drawn} apart at {}", d.now());
+            }
+        });
+        assert!(n > 50, "{n}");
+    }
+    #[test]
+    fn it_gets_faster_on_its_way() {
+        let f = |gains| Flight { leaves: 1000., speed: 1000., gains };
+        let (even, up, down) = (f(None), f(Some((1000., 2000.))), f(Some((-1000., 500.))));
+        assert_eq!([even, up, down].map(|f| f.flown(3000.)), [2000., 3500., 1125.]);
+        for x in [even, up, down] {
+            assert!([100., 900., 3000.].iter().all(|l| (x.flown(x.when(*l)) - l).abs() < 0.01), "{x:?}");
+            assert!(x.flown(900.) < 0.);
+        }
+        let r = game();
+        let gains = |p: &Projectile| (p.by == 7).then_some((1000., 800., 2000.));
+        assert_eq!(moments(&r, 2, &gains)[0].lanes[0].flies.unwrap().gains, Some((800., 2000.)));
     }
     #[test]
     fn who_does_nothing_is_hit_as_they_were() {

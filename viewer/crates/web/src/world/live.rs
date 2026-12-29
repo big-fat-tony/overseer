@@ -20,6 +20,21 @@ impl World {
     pub fn patch(&self) -> &str {
         &self.installed.patch
     }
+    /// The numbers of the skins there are of a champion, the usual one first.
+    pub fn skins(&self, champion: &str) -> Vec<u32> {
+        let name = champion.to_lowercase();
+        self.index.champions.iter().filter(|c| c.0 == name).map(|c| c.1).collect()
+    }
+    /// How what a champion shoots changes its speed, as it is drawn.
+    pub fn gains(&self, champion: &str, p: &ovr_player::format::Projectile) -> Option<(f64, f64, f64)> {
+        let a = &self.timings.of(&champion.to_lowercase())?.spell(&p.spell)?.area;
+        let g = a.gains.filter(|g| g.0 != 0.)?;
+        Some((a.speed?.into(), g.0.into(), g.1.into()))
+    }
+    /// The numbers of the game's patch are still on their way.
+    pub fn waits(&self) -> bool {
+        self.patch.is_some()
+    }
     /// Shots have no look of their own: only the pack has them.
     pub fn plain(&self) -> bool {
         self.pack.is_none()

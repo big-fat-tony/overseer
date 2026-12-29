@@ -18,6 +18,8 @@ pub struct Own {
     asked: u32,
     pub came: Option<Game>,
     trouble: Option<String>,
+    /// It was laid out before the numbers of its patch were there.
+    pub early: bool,
     pub drill: Option<Drill>,
 }
 pub struct Game {
@@ -30,9 +32,8 @@ pub struct Game {
 impl Game {
     fn new(replay: Replay) -> Option<Game> {
         let me = replay.helpers().and_then(|h| h.me).or(replay.meta()?.pov).filter(|m| usize::from(*m) < PLAYERS)?;
-        let list = moments(&replay, me);
         let looked = replay.made(me).is_some();
-        Some(Game { replay, me, list, looked })
+        Some(Game { replay, me, list: vec![], looked })
     }
     /// "Lux Q"
     fn title(&self, m: &Moment) -> String {
@@ -64,10 +65,14 @@ impl App {
     }
     /// The first of them stands ready.
     pub(super) fn lay_out_own(&mut self, list: Option<Vec<Moment>>) {
-        let (Some(w), Some(g)) = (&mut self.world, &self.own.came) else { return };
-        self.own.drill = Drill::new(&g.replay, g.me, list.unwrap_or_else(|| g.list.clone()));
+        let (Some(w), Some(g)) = (&mut self.world, &mut self.own.came) else { return };
         w.as_before();
         w.prepare(&g.replay);
+        self.own.early = w.waits();
+        // (they fly as they are drawn)
+        let players = g.replay.meta().map_or(&[][..], |m| &m.players);
+        g.list = moments(&g.replay, g.me, &|p| w.gains(&players.get(usize::from(p.by))?.champion, p));
+        self.own.drill = Drill::new(&g.replay, g.me, list.unwrap_or_else(|| g.list.clone()));
         (self.clicks, self.said, self.held) = (vec![], None, None);
         self.camera.as_in_game();
         if let Some(d) = &self.own.drill {
@@ -106,7 +111,7 @@ impl App {
         let (me, over) = (d.at(), d.over());
         self.look(me, ms);
         if over {
-            self.to(Phase::Over { best: false });
+            self.to(Phase::Over { place: None });
         }
     }
     pub(super) fn draw_own(&mut self) -> bool {

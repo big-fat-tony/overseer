@@ -1,81 +1,95 @@
 <script>
-    // Dodging real skill shots in 3D. All of it is in the viewer's module (viewer/crates/train and
-    // web/src/train.rs, WebAssembly), which loads only when this page or a replay opens.
+    // The dodge trainer: here, or in its own window as large as the game (see $lib/dodge/window.js).
     import { onMount, onDestroy } from "svelte"
-    import { convertFileSrc } from "@tauri-apps/api/core"
-    import { viewerHeads, viewerState } from "$lib/commands.js"
-    import { viewerOptions } from "$lib/review/prepare.js"
-    import { ownGames } from "$lib/review/library.js"
-    import { TriangleAlert } from "@lucide/svelte"
+    import { listen } from "@tauri-apps/api/event"
+    import { dodgeWindow, popOutDodge } from "$lib/dodge/window.js"
+    import Trainer from "$lib/dodge/Trainer.svelte"
+    import { Footprints, PictureInPicture2 } from "@lucide/svelte"
 
-    /** @type {HTMLElement} */
-    let host
-    /** @type {any} */
-    let trainer = null
-    let gone = false
-    /** Why there is nothing to see. */
+    /** null: not known yet @type {boolean | null} */
+    let away = null
     let trouble = ""
-
-    // convertFileSrc also encodes the slashes, so it only gives the address of the scheme
-    const at = (/** @type {string} */ path) => convertFileSrc("", "viewer").replace(/\/$/, "") + "/" + path
+    /** @type {(() => void) | null} */
+    let unlisten = null
+    let gone = false
 
     onMount(async () => {
-        /** @type {any} */
-        let made
-        try {
-            // built by `pnpm viewer` into static/, not a module of this app
-            const code = "/viewer/ovr_web.js"
-            made = await import(/* @vite-ignore */ code)
-            await made.default()
-        } catch (e) {
-            trouble = "The 3D viewer is not part of this build."
-            return
-        }
-        try {
-            const files = await viewerState()
-            // the shots that hit the player in their last games can be played again
-            const games = ownGames(files.games ?? [], [])
-            const heads = await viewerHeads(games.map((g) => g.gameId)).catch(() => [])
-            const list = ownGames(games, heads).map((g) => ({ url: at(`games/${g.gameId}`), title: g.title }))
-            if (!gone) trainer = new made.Trainer(host, { ...viewerOptions(files, at), games: list })
-        } catch (e) {
-            trouble = `The trainer could not start: ${e}`
-        }
+        const end = await listen("dodge-closed", () => (away = false)).catch(() => null)
+        if (gone) return end?.()
+        unlisten = end
+        away = !!(await dodgeWindow().catch(() => null))
     })
     onDestroy(() => {
         gone = true
-        trainer?.destroy()
-        trainer = null
+        unlisten?.()
     })
+
+    async function popOut() {
+        trouble = ""
+        const was = away
+        // (one 3D picture at a time)
+        away = true
+        try {
+            await popOutDodge()
+        } catch (e) {
+            away = was
+            trouble = `The window could not be opened: ${e}`
+        }
+    }
+    const back = async () => (await dodgeWindow())?.close()
 </script>
 
-<div class="trainer">
-    {#if trouble}
+<div class="page">
+    {#if away}
         <div class="empty">
-            <div class="empty-icon"><TriangleAlert size={24} aria-hidden="true" /></div>
-            <h2>Nothing to show</h2>
-            <p>{trouble}</p>
+            <div class="empty-icon"><Footprints size={24} aria-hidden="true" /></div>
+            <h2>In its own window</h2>
+            <p>The dodge trainer is as large there as your game.</p>
+            <div class="row">
+                <button class="btn btn-primary" on:click={popOut}>Go there</button>
+                <button class="btn" on:click={back}>Play here</button>
+            </div>
         </div>
+    {:else if away === false}
+        <Trainer />
+        <button class="btn out" on:click={popOut} title="Play in its own window, as large as your game">
+            <PictureInPicture2 size={16} strokeWidth={1.75} aria-hidden="true" /> As large as the game
+        </button>
+        {#if trouble}<p class="trouble">{trouble}</p>{/if}
     {/if}
-    <div class="host" class:hidden={!!trouble} bind:this={host}></div>
 </div>
 
 <style>
     /* the whole page, without its margins */
-    .trainer {
+    .page {
+        position: relative;
         height: calc(100% + var(--page-pad-y) + var(--sp-12));
         margin: calc(-1 * var(--page-pad-y)) calc(-1 * var(--page-pad-x)) calc(-1 * var(--sp-12));
         display: flex;
         flex-direction: column;
     }
-    .host {
-        flex: 1;
-        min-height: 0;
+    .empty {
+        margin: auto;
     }
-    .hidden {
+    .row {
+        display: flex;
+        justify-content: center;
+        gap: var(--sp-2);
+        margin-top: var(--sp-3);
+    }
+    .out {
+        position: absolute;
+        top: var(--sp-3);
+        right: var(--sp-3);
+    }
+    /* not in the way of a round */
+    .page:has(:global(.ovr-train.playing)) .out {
         display: none;
     }
-    .trainer > .empty {
-        margin: auto;
+    .trouble {
+        position: absolute;
+        top: 56px;
+        right: var(--sp-3);
+        color: var(--danger);
     }
 </style>

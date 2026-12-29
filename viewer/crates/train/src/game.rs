@@ -27,6 +27,17 @@ const REACT_FIRST: f64 = 360.;
 /// One enemy rests for so long after a cast.
 const REST: f64 = 900.;
 const FOE_SPEED: f64 = 335.;
+/// Who has stood for longer than this waits for the shots instead of walking. Walking takes back half its time of it, so that one step aside from
+/// standing is not enough, and no more than this counts.
+const IDLE_MS: f64 = 250.;
+const STOOD_MOST: f64 = 800.;
+/// Out of sight to the side of the player, and the brush somebody comes out of is this far away.
+const UNSEEN: f64 = 1700.;
+const BRUSH: std::ops::Range<f64> = 800.0..1600.;
+/// So long after they came they cast.
+const COMING: f64 = 700.;
+/// What a dodged shot is worth, more for each one before it in a row and when it was close.
+const POINTS: u32 = 100;
 const FLASH: f64 = 400.;
 /// (short: here it is to be practised)
 pub const FLASH_AGAIN: f64 = 20_000.;
@@ -111,6 +122,8 @@ pub struct Foe {
     /// Stands and casts until then, and does not cast again before.
     busy: f64,
     ready: f64,
+    /// When they came to where they are; None: not there yet.
+    pub came: Option<u32>,
     /// Around the player: the direction it likes, and when it takes another.
     side: f64,
     turns: f64,
@@ -123,7 +136,8 @@ impl Foe {
 /// What happened in a step, for sounds and words.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    Dodged { close: bool },
+    /// `points`: none for who waited for it.
+    Dodged { close: bool, points: u32 },
     Hit { by: String, why: Why },
     Level(u32),
     Over,
@@ -136,6 +150,8 @@ pub struct Under {
     pub how: Way,
     /// It would have hit somebody who did nothing.
     pub threat: bool,
+    /// The player stood and waited when it began.
+    idle: bool,
     seen: Seen,
     /// The least it was off by.
     gap: f64,
@@ -163,6 +179,11 @@ pub struct Game {
     pub habit: Habit,
     level: u32,
     lives: u32,
+    points: u32,
+    /// Where somebody can come out of a brush.
+    brush: Vec<At>,
+    /// How long the player has stood of late, in ms.
+    stood: f64,
     next: f64,
     safe: f64,
     flash: f64,
@@ -185,12 +206,13 @@ impl Game {
                     let side = turn + foes.len() as f64 / names.len().min(5) as f64 * std::f64::consts::TAU;
                     let at = spot(MIDDLE, side, 750., &*open);
                     let walk = Walker { at, to: at, speed: FOE_SPEED };
-                    foes.push(Foe { champion: shot.champion, name: shot.name, walk, shots: vec![shot.clone()], busy: 0., ready: 0., side, turns: 0. })
+                    foes.push(Foe { champion: shot.champion, name: shot.name, walk, shots: vec![shot.clone()], busy: 0., ready: 0., came: None, side, turns: 0. })
                 }
                 None => {}
             }
         }
         let level = if let Mode::Practice(l) = s.mode { l.clamp(1, LEVELS) } else { 1 };
+        foes.iter_mut().take(awake(level)).for_each(|f| f.came = Some(0));
         Game {
             open,
             mode: s.mode,
@@ -204,12 +226,27 @@ impl Game {
             habit: Habit::default(),
             level,
             lives: LIVES,
+            points: 0,
+            brush: vec![],
+            stood: 0.,
             next: LEAD_IN,
             safe: 0.,
             flash: 0.,
             blinks: vec![],
             dice,
         }
+    }
+    /// Those who come later come out of one of these places if it is near.
+    pub fn with_brush(mut self, middles: &[At]) -> Game {
+        self.brush = middles.iter().filter(|p| far(MIDDLE, **p) < ARENA + UNSEEN && (self.open)(**p, **p)).copied().collect();
+        self
+    }
+    pub fn points(&self) -> u32 {
+        self.points
+    }
+    /// The player stands and waits for the shots: dodging them so is worth nothing, and they come faster.
+    pub fn idle(&self) -> bool {
+        self.stood > IDLE_MS
     }
     pub fn now(&self) -> f64 {
         self.now.into()
@@ -297,6 +334,9 @@ impl Game {
         self.now += STEP;
         let now = self.now();
         self.me.step(f64::from(STEP), &*self.open);
+        let more = if !self.me.stands() { -f64::from(STEP) / 2. } else if now > LEAD_IN { f64::from(STEP) } else { 0. };
+        self.stood = (self.stood + more).clamp(0., STOOD_MOST);
+        self.foes_come();
         self.foes_walk(now);
         self.shots_fly(was, now, events);
         if self.over() {
@@ -313,18 +353,33 @@ impl Game {
         if now >= self.next {
             let pause = pause(self.level);
             // (nobody can shoot yet: soon again)
+            let pause = if self.idle() { pause * WAITED } else { pause };
             self.next = now + if self.cast(now) { pause * self.dice.between(0.75, 1.25) } else { 60. };
         }
     }
+    /// Whoever is new at this level comes out of a brush, or from beside the picture.
+    fn foes_come(&mut self) {
+        let (me, now) = (self.me.at, self.now);
+        for i in 0..self.awake() {
+            if self.foes[i].came.is_some() {
+                continue;
+            }
+            let taken = |p: &At| self.foes.iter().any(|f| f.came.is_some() && far(f.walk.at, *p) < 300.);
+            let near = self.brush.iter().filter(|p| BRUSH.contains(&far(me, **p)) && !taken(p)).min_by(|a, b| far(me, **a).total_cmp(&far(me, **b)));
+            let at = near.copied().unwrap_or_else(|| spot(me, self.foes[i].side, UNSEEN, &*self.open));
+            let f = &mut self.foes[i];
+            f.walk = Walker { at, to: at, ..f.walk };
+            f.side = (at[0] - me[0]).atan2(at[1] - me[1]);
+            (f.came, f.turns, f.ready) = (Some(now), 0., f64::from(now) + COMING);
+        }
+    }
     fn foes_walk(&mut self, now: f64) {
-        let awake = self.awake();
-        for (i, f) in self.foes.iter_mut().enumerate() {
+        for f in self.foes.iter_mut().filter(|f| f.came.is_some()) {
             if now < f.busy {
                 continue;
             }
-            // those who do not play yet stay farther away
             let reach = f.shots.iter().map(Shot::range).fold(f64::MAX, f64::min);
-            let off = if i < awake { (reach * 0.72).clamp(500., 800.) } else { 1050. };
+            let off = (reach * 0.72).clamp(500., 800.);
             let d = far(f.walk.at, self.me.at);
             if now >= f.turns || d < off * 0.6 || d > off * 1.5 {
                 f.turns = now + self.dice.between(900., 2200.);
@@ -336,7 +391,7 @@ impl Game {
     }
     /// One enemy begins a cast, if one can that the player has a chance against.
     fn cast(&mut self, now: f64) -> bool {
-        let me = self.me;
+        let (me, idle) = (self.me, self.idle());
         let who = Target { at: me.at, goes: me.goes(), speed: me.speed };
         let can: Vec<usize> = (0..self.awake()).filter(|i| now >= self.foes[*i].ready).collect();
         if can.is_empty() {
@@ -364,7 +419,7 @@ impl Game {
         f.busy = live.goes.max(now + 250.);
         f.ready = f.busy + REST;
         let seen = Seen { began: now, latest, stood: me.at, out: !on, was_out: !on, first: None };
-        self.under.push(Under { live, foe: i, how, threat, seen, gap: f64::MAX });
+        self.under.push(Under { live, foe: i, how, threat, idle, seen, gap: f64::MAX });
         true
     }
     fn shots_fly(&mut self, was: f64, now: f64, events: &mut Vec<Event>) {
@@ -401,7 +456,9 @@ impl Game {
                 self.habit.right += u32::from(aside > 30.);
                 let close = u.gap < CLOSE;
                 self.tally.dodged(&u.live.shot, &u.seen, close);
-                events.push(Event::Dodged { close });
+                let points = if u.idle { 0 } else { POINTS + 10 * (self.tally.row - 1).min(10) + if close { POINTS / 2 } else { 0 } };
+                self.points += points;
+                events.push(Event::Dodged { close, points });
             }
             self.past.push(Past { live: u.live, foe: u.foe, hit: None });
         }
@@ -451,8 +508,10 @@ fn react(level: u32) -> f64 {
     REACT_FIRST + (REACT - REACT_FIRST) * k
 }
 fn awake(level: u32) -> usize {
-    [1, 2, 2, 3, 3, 4, 4, 5, 5, 5][(level.clamp(1, LEVELS) - 1) as usize]
+    level.clamp(1, 5) as usize
 }
+/// Between two shots at who waits for them there is so much of the usual pause.
+const WAITED: f64 = 0.7;
 /// Milliseconds between two shots.
 fn pause(level: u32) -> f64 {
     (2000. * 0.85f64.powi(level as i32 - 1)).max(450.)
@@ -480,6 +539,11 @@ pub(crate) mod tests {
     pub fn round(mode: Mode, shots: &[&str], seed: u64) -> Game {
         let s = Settings { mode, speed: 350., shots: shots.iter().map(|t| named(t)).collect(), seed };
         Game::new(&s, Box::new(|_, _| true))
+    }
+    /// Nobody shoots.
+    pub fn quiet(mut g: Game) -> Game {
+        g.next = f64::MAX;
+        g
     }
     const FIVE: [&str; 6] = ["ball", "slow", "bolt", "dart", "blast", "hook"];
     /// Plays a player that dodges by `play`, called at each frame.
@@ -543,11 +607,64 @@ pub(crate) mod tests {
     fn it_gets_harder() {
         assert!((1..LEVELS).all(|l| pause(l + 1) < pause(l) && awake(l + 1) >= awake(l)));
         assert_eq!((awake(1), awake(LEVELS)), (1, 5));
-        let mut g = round(Mode::Survive, &FIVE, 1);
-        // (out of everybody's reach for this test)
-        g.next = f64::MAX;
+        let mut g = quiet(round(Mode::Survive, &FIVE, 1));
         let v = g.go_on(LEVEL_MS * 2. + 100.);
         assert_eq!((v, g.level()), (vec![Event::Level(2), Event::Level(3)], 3));
+    }
+    #[test]
+    fn every_level_brings_one_more() {
+        let brush = [[MIDDLE[0] + 1000., MIDDLE[1]], [MIDDLE[0], MIDDLE[1] + 300.], [MIDDLE[0], MIDDLE[1] + 1200.]];
+        let mut g = quiet(round(Mode::Survive, &FIVE, 1).with_brush(&brush));
+        let here = |g: &Game| g.foes.iter().filter(|f| f.came.is_some()).count();
+        assert_eq!(here(&g), 1);
+        for level in 2..=5 {
+            g.go_on(LEVEL_MS * f64::from(level - 1) + 5. - g.now());
+            assert_eq!((g.level(), here(&g)), (level, level as usize));
+            let new = &g.foes[level as usize - 1];
+            assert_eq!(new.came, Some(g.now() as u32));
+            assert!(far(new.walk.at, brush[0]).min(far(new.walk.at, brush[2])) < 10., "out of a brush that is not too near");
+        }
+        let mut open = quiet(round(Mode::Survive, &FIVE, 1));
+        open.go_on(LEVEL_MS + 5.);
+        assert!((far(open.foes[1].walk.at, open.me.at) - UNSEEN).abs() < 10., "no brush: from beside the picture");
+        g.go_on(4000.);
+        assert!(g.foes.iter().all(|f| far(f.walk.at, g.me.at) < 1300.), "they come near");
+        assert_eq!(here(&round(Mode::Practice(3), &FIVE, 1)), 3);
+    }
+    #[test]
+    fn who_waits_for_the_shots_gets_less_than_half_for_them() {
+        let run = |seed: u64, walks: bool| {
+            let (mut g, mut aside) = (round(Mode::Practice(2), &FIVE, seed), sidesteps(200.));
+            let mut away = 0.;
+            play(&mut g, 60, |g| {
+                aside(g);
+                // on the way back and forth between two places
+                if walks && g.me.stands() {
+                    away = 300. - away;
+                    g.go([MIDDLE[0] + away, MIDDLE[1]]);
+                }
+            });
+            (g.points(), g.tally.dodged + g.tally.hit)
+        };
+        // (of several rounds: a single one may be lucky)
+        let all = |walks: bool| (1..=5).map(|seed| run(seed, walks)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        let (still, walking) = (all(false), all(true));
+        assert!(walking.0 > 10_000 && still.0 * walking.1 * 2 < walking.0 * still.1, "{still:?} {walking:?}");
+        assert!(still.1 > walking.1, "and they come faster: {still:?} {walking:?}");
+    }
+    #[test]
+    fn nobody_is_idle_before_the_first_shot() {
+        let mut g = round(Mode::Practice(1), &[], 1);
+        g.go_on(LEAD_IN - 100.);
+        assert!(!g.idle());
+        g.go_on(1000.);
+        assert!(g.idle());
+        g.go([MIDDLE[0] + 100., MIDDLE[1]]);
+        g.go_on(100.);
+        assert!(g.idle(), "one step is not enough");
+        g.go([MIDDLE[0] + 1000., MIDDLE[1]]);
+        g.go_on(1200.);
+        assert!(!g.idle());
     }
     #[test]
     fn every_shot_comes_at_who_stands_still() {

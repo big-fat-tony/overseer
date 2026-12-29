@@ -377,6 +377,7 @@ pub fn run(context: tauri::Context, version: Version) {
             reveal_in_explorer,
             replay_trouble,
             replay_retry,
+            application::dodge_trainer::dodge_screen,
             viewer_state,
             viewer_heads,
             viewer_before,
@@ -460,7 +461,7 @@ pub fn run(context: tauri::Context, version: Version) {
             } = &event
             {
                 if label == "main" {
-                    for label in ["player", "replay"] {
+                    for label in ["player", "replay", "dodge"] {
                         if let Some(popped) = app.get_webview_window(label) {
                             let _ = popped.destroy();
                         }

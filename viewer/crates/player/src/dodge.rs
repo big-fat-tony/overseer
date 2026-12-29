@@ -126,6 +126,16 @@ fn shot<'a>(r: &'a Replay, d: &Dodge, from: Point, to: Point, t: f64) -> Option<
         .flat_map(|p| &p.s.projectiles)
         .find(|p| d.by.is_none_or(|b| b == p.by) && p.t <= d.t1 + 50 && p.t + FLOWN_MS > d.t && same(p.from, from) && same(p.to, to))
 }
+/// What flies along a piece of the ground of `d`, whom it hit at `me` at `t1`, and its speed from there to them, units a second. None: nothing flies, all
+/// of it is taken at `t1`.
+pub fn flight<'a>(r: &'a Replay, d: &Dodge, (from, to, half): (Point, Point, u16), me: At) -> Option<(&'a Projectile, f64)> {
+    let p = shot(r, d, from, to, d.t1 as f64)?;
+    let took = d.t1 as f64 - p.t as f64;
+    let usual = p.speed as f64;
+    // (some get faster or slower on their way, and some leave only as they hit)
+    let speed = reach(from, to, half as f64, me).filter(|_| took > 50.).map_or(usual, |(a, b)| (usual * took / 1000.).clamp(a.max(1.), b.max(1.)) / took * 1000.);
+    (speed > 0.).then_some((p, speed))
+}
 /// Whose spell it is, and on which key: as the list says, else as the shot does.
 pub fn whose(r: &Replay, d: &Dodge) -> Option<(u8, u8)> {
     d.by.zip(d.slot).or_else(|| d.shapes.iter().find_map(|s| shot(r, d, s.0, s.1, d.t1 as f64)).map(|p| (p.by, p.slot)))

@@ -445,7 +445,8 @@ impl<'a> Of<'a> {
         let end = (t + AHEAD).min(r.end() as f64 - 1.);
         let past = r.dealt(by, t - BACK as f64, t);
         // (what is not loaded yet is not there)
-        let next = r.dealt(by, t, end).filter(|h| h.t as f64 > t);
+        // (and one who is out of sight now is not told by a ground that waits for him, though he comes into sight with the hit)
+        let next = r.dealt(by, t, end).filter(|h| h.t as f64 > t && self.sees(h.to, t));
         let of = |n: &str| self.spell(n).map(|s| s.root.as_str()).filter(|r| !r.is_empty());
         past.chain(next)
             // (a hit out of sight tells nothing)

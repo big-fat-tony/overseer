@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "dodge",
+  "description": "The dodge trainer's own window: it tells the main window that it closes, and has two buttons",
+  "windows": [
+    "dodge"
+  ],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-close",
+    "core:window:allow-destroy",
+    "core:window:allow-minimize"
+  ]
+}

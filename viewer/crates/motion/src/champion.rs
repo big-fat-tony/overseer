@@ -3,6 +3,7 @@ use crate::clips::{moment, Clips, Gait, Gaits, Stand};
 use crate::{blended, mixed, turned, Options, BLEND, BLEND_QUICK};
 use ovr_player::format::{Attack, Cast, Ms, Team, PLACE_MS, PLAYERS, SLOT_OTHER};
 use ovr_player::{ChampionBody, Replay};
+use ovr_scene::name_hash;
 use ovr_scene::stage::{Act, Actor, Stage};
 use std::rc::Rc;
 
@@ -18,6 +19,10 @@ const SHAPES: [(&str, &str, &str); 1] = [("jayce", "jayceismelee", "ranged_")];
 /// Champions with another body: (name, buff while they have it, whose model it is).
 const BODIES: [(&str, &str, &str); 3] =
     [("elise", "eliser", "elisespider"), ("gnar", "gnartransform", "gnarbig"), ("shyvana", "shyvanartransform", "shyvanadragon")];
+/// Orianna's ball is a part of her body on all her skins: its bones, the unit it is while it lies somewhere, and the spells it flies with.
+const BALL: [&str; 3] = ["balldown", "ballupper", "ball_main"];
+const BALL_LIES: &str = "oriannaball";
+const BALL_FLIES: [&str; 2] = ["orianaizuna", "orianaredact"];
 
 /// What a champion does. The same thing at two moments is equal.
 #[derive(Clone, Copy)]
@@ -182,6 +187,12 @@ fn has(b: &ChampionBody, buff: &str, t: f64) -> bool {
 /// Whose body a champion has at `t`, if not its own.
 fn body(b: &ChampionBody, name: &str, t: f64) -> Option<&'static str> {
     BODIES.iter().find(|x| x.0 == name && has(b, x.1, t)).map(|x| x.2)
+}
+/// Is the ball of champion `h` out on the map?
+fn ball_is_out(r: &Replay, h: u8, t: f64) -> bool {
+    let flies = |s: &str| BALL_FLIES.iter().any(|x| s.eq_ignore_ascii_case(x));
+    let lies = |n: &Option<String>| n.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(BALL_LIES));
+    r.units(t).any(|u| u.unit.owner == Some(h) && lies(&u.unit.name)) || r.shots(t).any(|s| s.shot.by == h && flies(&s.shot.spell))
 }
 
 fn clips<'a>(o: &Options<'a>, name: &str, file: &str, b: &ChampionBody, t: f64) -> Clips<'a> {
@@ -416,7 +427,7 @@ pub fn champions(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
             alpha: if stealth { 0.45 } else { 1. },
             tint: if frozen.is_some() { [1., 0.85, 0.4] } else { [1.; 3] },
             outline: (o.follow == Some(h as u8)).then_some([1., 0.85, 0.4]),
-            parts: vec![],
+            parts: if name == "orianna" && ball_is_out(r, h as u8, t) { BALL.map(|b| (name_hash(b), false)).to_vec() } else { vec![] },
             speed: Some(b.walked(t).1 as f32),
         });
     }

@@ -550,5 +550,11 @@ fn main() {
     });
     let mut all = Sum::default();
     sums.collect::<Vec<_>>().into_iter().for_each(|s| all.add(s));
-    print!("{}", all.tell().0);
+    let (words, good) = all.tell();
+    print!("{words}");
+    // (as if all ground were seen, something has to differ)
+    if good == control() {
+        eprintln!("{}", if good { "the control finds nothing" } else { "a team is told something of somebody it does not see" });
+        std::process::exit(1);
+    }
 }

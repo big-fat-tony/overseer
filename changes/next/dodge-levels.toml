@@ -1,0 +1,5 @@
+kind = "new"
+text = "Dodge trainer: level 1 has one enemy, and every level brings one more, out of a brush. You get points for every shot you dodge on the move, more in a row and for close ones. Shots you dodge from standing give none, and they come faster. Your rounds are kept: the ten best, and how you do over time."
+where = "Dodge trainer, Your rounds"
+test = "Play until level 5. Is it one enemy more each time? Stand still for a moment: does it feel right that it tells you to move?"
+known = "Rounds from before this version are not in the list. The list is yours alone, on this computer."

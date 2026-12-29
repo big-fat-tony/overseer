@@ -15,6 +15,16 @@ export function byOwner(/** @type {Game[]} */ games) {
     return { own: others.length ? games.filter((g) => !others.includes(g)) : games, others }
 }
 
+/** The user's last games for a list to choose from, the newest first: "Ashe and Braum vs Jinx and Lux, 31 min". */
+export function ownGames(/** @type {Game[]} */ games, /** @type {Head[]} */ heads, most = 20) {
+    const known = new Map(heads.map((h) => [h.gameId, h]))
+    const title = (/** @type {Head | undefined} */ h) => h && [lanes(h.champions), `${Math.round(h.seconds / 60)} min`].filter(Boolean).join(", ")
+    return [...byOwner(games).own]
+        .sort((a, b) => b.gameId - a.gameId)
+        .slice(0, most)
+        .map((g) => ({ ...g, title: title(known.get(g.gameId)) || `Game ${g.gameId}` }))
+}
+
 /** The bottom lanes, which is what overseer is about: "Ashe and Braum vs Jinx and Lux". */
 export function lanes(/** @type {string[]} */ champions) {
     if (champions.length !== 10) return ""

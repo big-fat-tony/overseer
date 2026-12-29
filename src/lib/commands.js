@@ -29,6 +29,11 @@ export function viewerState() {
     return invoke("viewer_state");
 }
 
+/** How large the game's picture is: { width, height, windowed }, or null when League is not found. */
+export function dodgeScreen() {
+    return invoke("dodge_screen");
+}
+
 /** Patch, length and champions of these decoded games. */
 export function viewerHeads(games) {
     return invoke("viewer_heads", { games });

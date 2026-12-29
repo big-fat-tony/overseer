@@ -1,0 +1,5 @@
+kind = "new"
+text = "Look like in the game on whom they hit: Akshan Q R, Ambessa Q E R, Fizz R, Gangplank Q, Kled E R, Lee Sin R, Nidalee Q, Orianna R, Qiyana Q, Quinn W, Renata Glasc E, Shen E, Talon R, Teemo Q, Vi R, Vladimir R and Wukong E."
+where = "3D replay, spells"
+test = "Look at one of them in a fight. Can you still see who is hit, and does the look belong to that spell?"
+known = "Of Qiyana Q only the one with rock. Mostly only the hit is new, not what is on the ground. Judged by eye, not next to the game."

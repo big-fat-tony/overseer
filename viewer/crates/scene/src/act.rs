@@ -86,6 +86,13 @@ impl Model {
                 now.shown[i] = *on;
             }
         }
+        if who.parts.iter().any(|p| !p.1) {
+            for (b, p) in self.skeleton.bones.iter().zip(&mut now.pose) {
+                if who.parts.contains(&(name_hash(&b.name), false)) {
+                    p.scale = [0.; 3];
+                }
+            }
+        }
         now
     }
     /// Which of the clips it chooses from `clip` is at a speed, and whether the speed and the round had a say in it.
@@ -325,7 +332,13 @@ mod tests {
     /// Moves both bones to `x`, one second long, there from the first frame on; `ramp`: from 0 to x.
     fn anim(x: f32, ramp: bool) -> Animation {
         let at = if ramp { (0..11).map(|i| [x * i as f32 / 10., 0., 0.]).collect() } else { vec![[x, 0., 0.]] };
-        Animation { frames: 11, rate: 10., adds: false, tracks: (0..2).map(|bone| Track { bone, at: at.clone(), ..Default::default() }).collect(), ..Default::default() }
+        Animation {
+            frames: 11,
+            rate: 10.,
+            adds: false,
+            tracks: (0..2).map(|bone| Track { bone, at: at.clone(), ..Default::default() }).collect(),
+            ..Default::default()
+        }
     }
     fn clip(name: &str, play: Play, loops: bool) -> Clip {
         Clip { id: name_hash(name), name: Some(name.into()), play, loops, parts: vec![] }
@@ -451,6 +464,20 @@ mod tests {
         assert_eq!(m.pose(&a).shown, [true, false]);
         a.parts = vec![(name_hash("knife"), true), (name_hash("body"), false)];
         assert_eq!(m.pose(&a).shown, [false, true]);
+    }
+    #[test]
+    fn a_hidden_bone_takes_along_what_hangs_on_it() {
+        let (m, mut a) = (model(), who(&["Idle1"], 0.));
+        let far = |a: &Actor| {
+            let mut v = vec![];
+            m.skeleton.skin(&m.pose(a).pose, &mut v);
+            v.iter().map(|b| (0..3).map(|r| apply(b, [1., 2., 3.])[r] - apply(b, [0.; 3])[r]).map(f32::abs).sum::<f32>()).collect::<Vec<_>>()
+        };
+        assert_eq!(far(&a), [6., 6.]);
+        a.parts = vec![(name_hash("B1"), false)];
+        assert_eq!(far(&a), [6., 0.]);
+        a.parts = vec![(name_hash("B0"), false)];
+        assert_eq!(far(&a), [0., 0.]);
     }
     #[test]
     fn stands_and_turns_on_the_map() {

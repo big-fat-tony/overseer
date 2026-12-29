@@ -1,4 +1,4 @@
-//! What the player chose, and the best rounds: kept as one line of words.
+//! What the player chose: kept as one line of words.
 use crate::book::{Shot, PLAYED};
 use crate::game::{cast_of_five, Mode, Settings, LEVELS};
 
@@ -19,19 +19,20 @@ pub struct Setup {
     /// Shows where a shot will go. Not as in the game.
     pub ways: bool,
     pub locked: bool,
-    /// Milliseconds and shots dodged of the best round.
-    pub best: (u32, u32),
+    /// Champions played in another skin than the usual one, and its number.
+    pub skins: Vec<(String, u32)>,
 }
 impl Default for Setup {
     fn default() -> Setup {
-        Setup { survive: true, level: 3, me: "Ashe".into(), speed: 1, foes: vec![], ways: false, locked: true, best: (0, 0) }
+        Setup { survive: true, level: 3, me: "Ashe".into(), speed: 1, foes: vec![], ways: false, locked: true, skins: vec![] }
     }
 }
 impl Setup {
     pub fn words(&self) -> String {
         let flag = |b: bool| u8::from(b);
-        let Setup { level, me, speed, best, .. } = self;
-        format!("survive={} level={level} me={me} speed={speed} foes={} ways={} locked={} time={} dodged={}", flag(self.survive), self.foes.join(","), flag(self.ways), flag(self.locked), best.0, best.1)
+        let Setup { level, me, speed, .. } = self;
+        let skins: Vec<String> = self.skins.iter().map(|(c, n)| format!("{c}:{n}")).collect();
+        format!("survive={} level={level} me={me} speed={speed} foes={} ways={} locked={} skins={}", flag(self.survive), self.foes.join(","), flag(self.ways), flag(self.locked), skins.join(","))
     }
     /// What cannot be read stays as usual.
     pub fn parse(s: &str) -> Setup {
@@ -46,9 +47,8 @@ impl Setup {
                 "level" => x.level = n.unwrap_or(x.level).clamp(1, LEVELS),
                 "speed" => x.speed = n.map_or(x.speed, |n| n as usize).min(SPEEDS.len() - 1),
                 "me" if PLAYED.iter().any(|p| p.0 == v) => x.me = v.into(),
+                "skins" => x.skins = v.split(',').filter_map(|s| s.split_once(':')).filter_map(|(c, n)| Some((c.into(), n.parse().ok()?))).collect(),
                 "foes" => x.foes = v.split(',').filter(|f| !f.is_empty()).take(5).map(String::from).collect(),
-                "time" => x.best.0 = n.unwrap_or(0),
-                "dodged" => x.best.1 = n.unwrap_or(0),
                 _ => {}
             }
         }
@@ -57,6 +57,16 @@ impl Setup {
     /// The champion played, id and name.
     pub fn played(&self) -> (&'static str, &'static str) {
         PLAYED.iter().find(|p| p.0 == self.me).copied().unwrap_or(PLAYED[0])
+    }
+    /// The number of the skin the champion played wears.
+    pub fn skin(&self) -> u32 {
+        self.skins.iter().find(|s| s.0 == self.me).map_or(0, |s| s.1)
+    }
+    pub fn wear(&mut self, skin: u32) {
+        self.skins.retain(|s| s.0 != self.me);
+        if skin > 0 {
+            self.skins.push((self.me.clone(), skin));
+        }
     }
     /// Chooses one more who shoots, or no longer; false: there are five already.
     pub fn toggle(&mut self, foe: &str) -> bool {
@@ -75,14 +85,6 @@ impl Setup {
         let mode = if self.survive { Mode::Survive } else { Mode::Practice(self.level) };
         Settings { mode, speed: SPEEDS[self.speed].0, shots, seed }
     }
-    /// Notes a round of [`Mode::Survive`]; true: it was the longest so far.
-    pub fn note(&mut self, ms: u32, dodged: u32) -> bool {
-        let better = ms > self.best.0;
-        if better {
-            self.best = (ms, dodged);
-        }
-        better
-    }
 }
 
 #[cfg(test)]
@@ -91,7 +93,7 @@ mod tests {
     use crate::book::book;
     #[test]
     fn is_the_same_after_a_restart() {
-        let x = Setup { survive: false, level: 7, me: "Jhin".into(), speed: 2, foes: vec!["Lux".into(), "Leona".into()], ways: true, locked: false, best: (61_000, 40) };
+        let x = Setup { survive: false, level: 7, me: "Jhin".into(), speed: 2, foes: vec!["Lux".into(), "Leona".into()], ways: true, locked: false, skins: vec![("Jhin".into(), 4), ("Ashe".into(), 43)] };
         assert_eq!(Setup::parse(&x.words()), x);
         assert_eq!(Setup::parse(&Setup::default().words()), Setup::default());
     }
@@ -101,6 +103,19 @@ mod tests {
         assert_eq!(Setup::parse("level=99").level, LEVELS);
     }
     #[test]
+    fn every_champion_keeps_their_skin() {
+        let mut x = Setup::default();
+        x.wear(43);
+        x.me = "Jinx".into();
+        assert_eq!(x.skin(), 0);
+        x.wear(4);
+        x.wear(37);
+        x.me = "Ashe".into();
+        assert_eq!((x.skin(), x.skins.len()), (43, 2));
+        x.wear(0);
+        assert_eq!((x.skin(), x.skins.len()), (0, 1));
+    }
+    #[test]
     fn at_most_five_enemies() {
         let mut x = Setup::default();
         assert!(["Lux", "Ezreal", "Jhin", "Brand", "Karthus"].iter().all(|f| x.toggle(f)) && !x.toggle("Ashe"));
@@ -108,11 +123,5 @@ mod tests {
         let s = x.settings(&book(&Default::default()), 1);
         assert!(s.shots.iter().all(|s| x.foes.iter().any(|f| f == s.champion)) && s.shots.len() == 4);
         assert!(Setup::default().settings(&book(&Default::default()), 1).shots.len() == 5);
-    }
-    #[test]
-    fn keeps_the_longest_round() {
-        let mut x = Setup::default();
-        assert!(x.note(30_000, 9) && !x.note(20_000, 12));
-        assert_eq!(x.best, (30_000, 9));
     }
 }

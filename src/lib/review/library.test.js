@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { byOwner, choices, lanes, pick, rows } from "./library.js"
+import { byOwner, choices, lanes, ownGames, pick, rows } from "./library.js"
 
 const TEN = ["Riven", "Kha'Zix", "Ahri", "Ashe", "Braum", "Garen", "Vi", "Zed", "Jinx", "Lux"]
 const head = (/** @type {number} */ gameId, patch = "16.24", champions = TEN) => ({ gameId, patch, seconds: 1800, champions, blueWon: true })
@@ -14,6 +14,13 @@ describe("byOwner", () => {
         const { own, others } = byOwner([game(4, "own"), game(3, "unknown"), game(2, "other", "Gold"), game(1, "own")])
         expect(own.map((g) => g.gameId)).toEqual([4, 1])
         expect(others.map((g) => g.gameId)).toEqual([3, 2])
+    })
+})
+
+describe("ownGames", () => {
+    it("lists the user's last games, the newest first", () => {
+        const all = [game(3, "own"), game(5, "own"), game(4, "other"), game(6, "own")]
+        expect(ownGames(all, [head(5)], 2).map((g) => [g.gameId, g.title])).toEqual([[6, "Game 6"], [5, "Ashe and Braum vs Jinx and Lux, 30 min"]])
     })
 })
 

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Orianna has only one ball: while it lies somewhere or flies, no second one floats beside her."
+where = "3D replay, champions"
+test = "Watch Orianna throw her ball. Is it gone from her side until it comes back?"
+known = "While the ball is on a teammate it still shows beside Orianna."

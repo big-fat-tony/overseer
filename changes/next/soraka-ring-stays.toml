@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The ring of Soraka's E stays on the ground for the whole 1.5 seconds."
+where = "3D replay, spells"
+test = "Watch Soraka cast E. Does the ring stay until it roots whoever is still inside?"
+known = "The time is from the game's own files."

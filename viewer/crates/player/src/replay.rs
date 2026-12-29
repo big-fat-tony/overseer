@@ -17,6 +17,7 @@ fn during(v: &[(Ms, Ms)], t: Ms) -> bool {
 /// Steps of PLACE_MS in a segment.
 pub(crate) const STEPS: usize = (SEGMENT_MS / PLACE_MS) as usize;
 /// A segment with its rows unpacked; in `s` itself these are empty then, see [`unpacked`].
+#[derive(Clone)]
 pub(crate) struct Part {
     pub s: Segment,
     pub champions: Vec<ChampionRows>,
@@ -25,12 +26,14 @@ pub(crate) struct Part {
     /// Where a unit is in `units`.
     pub unit: HashMap<Who, usize>,
 }
+#[derive(Clone)]
 pub(crate) struct UnitRows {
     pub strikes: Vec<(Ms, Who)>,
     pub swings: Vec<Swing>,
     /// Units walked until the start of each leg.
     pub walked: Vec<f64>,
 }
+#[derive(Clone)]
 pub(crate) struct ChampionRows {
     pub places: Vec<Point>,
     /// Units walked until each place.

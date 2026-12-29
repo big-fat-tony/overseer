@@ -134,6 +134,17 @@ fn a_hit_out_of_sight_draws_nothing() {
     assert_eq!(at(NORTH, BLUE, 2620.).shapes, at(WEST, BLUE, 2620.).shapes);
 }
 #[test]
+fn a_ground_does_not_wait_for_a_hit_on_somebody_out_of_sight() {
+    // (they are hurt at 2.6 s, and are seen again just then)
+    let shapes = |there, seen, view| seen_at(&played_seen(there, 5, seen), view, 2450., Some(1000.)).shapes;
+    let back = || vec![(0, 2000), (2550, 9000)];
+    assert_eq!(shapes([100, 0], back(), BLUE), shapes(WEST, back(), BLUE));
+    // in sight all the time it does wait
+    let always = || vec![(0, 9000)];
+    let ground = |there| shapes(there, always(), BLUE).into_iter().filter(|d| matches!(d.shape, Shape::Disc { radius: 300., .. })).collect::<Vec<_>>();
+    assert_ne!(ground([100, 0]), ground(WEST));
+}
+#[test]
 fn what_he_put_down_is_not_told_to_those_who_do_not_see_it() {
     let r = |view, seen: Vec<(Ms, Ms)>| {
         let thing = Unit { seen: [vec![], seen], ..super::borne::thing("Ball", 1000, None, vec![]) };

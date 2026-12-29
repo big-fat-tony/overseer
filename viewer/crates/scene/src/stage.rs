@@ -37,7 +37,7 @@ pub struct Actor {
     pub tint: [f32; 3],
     /// Edge glow (the one followed, or under the pointer).
     pub outline: Option<[f32; 3]>,
-    /// Parts shown or hidden whatever the clip says, by [`crate::name_hash`] of their names.
+    /// Parts shown or hidden whatever the clip says, by [`crate::name_hash`] of their names. A bone that is hidden takes along whatever hangs on it.
     pub parts: Vec<(u32, bool)>,
     /// Map units a second, for models that run differently when fast; None: not known, an ordinary speed is taken.
     pub speed: Option<f32>,

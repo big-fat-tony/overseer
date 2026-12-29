@@ -110,6 +110,12 @@ impl Book {
     pub fn champion(&self, id: &str) -> Option<JsValue> {
         self.0.borrow().champions.iter().find(|c| c.0 == id).map(|c| c.1.clone())
     }
+    /// The name of a skin by its number.
+    pub fn skin(&self, champion: &str, skin: u32) -> Option<String> {
+        let all: js_sys::Array = at(&self.champion(champion)?, &["skins"]).dyn_into().ok()?;
+        let one = all.iter().find(|s| number(s, &["num"]) == Some(skin.into()))?;
+        words(&one, &["name"])
+    }
     /// Q W E R: 0-3
     pub fn ability(&self, champion: &str, k: usize) -> Option<JsValue> {
         let v = at(&self.champion(champion)?, &["spells", &k.to_string()]);

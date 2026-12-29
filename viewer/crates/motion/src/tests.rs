@@ -227,6 +227,34 @@ fn another_body_while_the_buff_lasts() {
     assert_eq!(model("Jayce", "jayceismelee", 2010.), "champion/jayce_0", "the same body, other clips");
 }
 #[test]
+fn her_body_goes_without_the_ball_that_lies_elsewhere() {
+    let champion = || Champion { places: Places::new(&vec![[0, 0]; N + 1]), ..Default::default() };
+    let hidden = |who: &str, owner: u8, t: f64| {
+        let players = [who, "Test"].map(|c| Player { champion: c.into(), ..Default::default() }).to_vec();
+        let tables = Tables { players: vec![PlayerTable::default(); 2], ..Default::default() };
+        let ball = Unit { owner: Some(owner), ..borne::thing("OriannaBall", 2000, Some(5000), vec![]) };
+        let part = Segment { t0: 0, champions: vec![champion(), champion()], units: vec![ball], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[part])).unwrap();
+        let (timings, index) = (Timings::default(), Index::default());
+        let o = Options {
+            timings: &timings,
+            index: &index,
+            model: &|_| None,
+            things: &[],
+            ground: &|_, _| 0.,
+            view: None,
+            follow: None,
+            colours: Default::default(),
+            bare: &[],
+            lit: &|_, _| false,
+        };
+        stage(&r, t, &o).actors.iter().find(|a| a.id == 0).unwrap().parts.len()
+    };
+    assert_eq!([1990., 2010., 5010.].map(|t| hidden("Orianna", 0, t)), [0, 3, 0]);
+    assert_eq!((hidden("Orianna", 1, 2010.), hidden("Test", 0, 2010.)), (0, 0), "somebody else's ball, and somebody without one");
+}
+#[test]
 fn dies_stays_and_comes_back() {
     with(|at| {
         let a = |t| who(&at(t), 0).clone();

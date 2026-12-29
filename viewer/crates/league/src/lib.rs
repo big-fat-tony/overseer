@@ -1,6 +1,7 @@
 //! What a pack may have of the game for the dodge trainer: the sounds of the skill shots and the cursor. They are the game's files, so they are part
 //! of a private pack, made there, and never of this repository. Without them the trainer is silent and has the usual cursor.
 pub mod cursor;
+pub mod ears;
 pub mod sounds;
 
 /// Where they are in a pack. (A name there has small letters, digits, `_` and `-`.)

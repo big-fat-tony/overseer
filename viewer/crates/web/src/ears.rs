@@ -1,0 +1,79 @@
+//! What makes sounds in the page.
+use crate::log;
+use ovr_league::ears::{Matters, Voices};
+use std::cell::RefCell;
+use wasm_bindgen::prelude::*;
+use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState};
+
+/// One audio of a sound: how loud, and so many seconds later.
+pub struct Piece<'a>(pub &'a AudioBuffer, pub f64, pub f64);
+
+pub struct Ears {
+    context: AudioContext,
+    voices: RefCell<Voices<Vec<AudioBufferSourceNode>>>,
+}
+impl Ears {
+    /// `most`: so many sounds at once.
+    pub fn new(most: usize) -> Option<Ears> {
+        Some(Ears { context: AudioContext::new().map_err(|e| log(&e)).ok()?, voices: RefCell::new(Voices::new(most)) })
+    }
+    pub fn context(&self) -> &AudioContext {
+        &self.context
+    }
+    /// A browser only lets it sound after a click.
+    pub fn wake(&self) {
+        if !self.awake() {
+            drop(self.context.resume());
+        }
+    }
+    pub fn awake(&self) -> bool {
+        self.context.state() == AudioContextState::Running
+    }
+    /// All goes silent at once, and goes on from there with `wake`.
+    pub fn hush(&self) {
+        drop(self.context.suspend());
+    }
+    /// `gain`: 1 is as loud as the audio. `side`: -1 (left) to 1.
+    #[allow(deprecated)]
+    pub fn play(&self, pieces: &[Piece], gain: f64, side: f64, m: Matters) {
+        if gain <= 0. || pieces.is_empty() {
+            return;
+        }
+        let now = self.context.current_time();
+        let mut voices = self.voices.borrow_mut();
+        let Some(gone) = voices.room(now, m) else { return };
+        gone.iter().flatten().for_each(|s| drop(s.stop()));
+        let go = || {
+            let (volume, pan) = (self.context.create_gain()?, self.context.create_stereo_panner()?);
+            volume.gain().set_value(gain as f32);
+            pan.pan().set_value(side as f32);
+            volume.connect_with_audio_node(&pan)?.connect_with_audio_node(&self.context.destination())?;
+            let one = |Piece(audio, loud, later): &Piece| {
+                let source = self.context.create_buffer_source()?;
+                source.set_buffer(Some(audio));
+                if *loud == 1. {
+                    source.connect_with_audio_node(&volume)?;
+                } else {
+                    let own = self.context.create_gain()?;
+                    own.gain().set_value(*loud as f32);
+                    source.connect_with_audio_node(&own)?.connect_with_audio_node(&volume)?;
+                }
+                source.start_with_when(if *later > 0. { now + later } else { 0. })?;
+                Ok::<_, JsValue>(source)
+            };
+            pieces.iter().map(one).collect::<Result<Vec<_>, _>>()
+        };
+        match go() {
+            Ok(all) => {
+                let long = pieces.iter().map(|p| p.0.duration() + p.2).fold(0., f64::max);
+                voices.add(now + long, m, all);
+            }
+            Err(e) => log(&e),
+        }
+    }
+}
+impl Drop for Ears {
+    fn drop(&mut self) {
+        drop(self.context.close());
+    }
+}

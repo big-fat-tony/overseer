@@ -12,6 +12,7 @@ pub mod lane;
 pub mod moment;
 pub mod rounds;
 pub mod setup;
+pub mod silent;
 pub mod shot;
 pub mod skins;
 pub mod tally;

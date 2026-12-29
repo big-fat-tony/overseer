@@ -32,6 +32,7 @@ use web_sys::{Element, HtmlElement, HtmlSelectElement, KeyboardEvent, MouseEvent
 
 mod look;
 mod own;
+mod cursor;
 mod sound;
 
 const KEPT: &str = "ovr-train";
@@ -279,7 +280,10 @@ impl App {
             "speed" => self.set(|s| s.speed = of.parse().unwrap_or(s.speed)),
             "me" => self.set(|s| s.me = of.into()),
             "skin" => self.set(|s| s.wear(of.parse().unwrap_or(0))),
-            "sound" => self.set(|s| s.sound = of.parse().unwrap_or(s.sound)),
+            "sound" => {
+                self.set(|s| s.sound = of.parse().unwrap_or(s.sound));
+                self.sound.sample(LOUD[self.setup.sound].0);
+            }
             "ways" => self.set(|s| s.ways = !s.ways),
             "locked" => self.set(|s| s.locked = !s.locked),
             "foe" => self.set(|s| {
@@ -407,9 +411,15 @@ impl App {
             w.renderer.resize((size[0], size[1]));
             self.dirty = true;
         }
-        if self.named.take() && matches!(self.phase, Phase::Setup | Phase::Look) {
-            self.dirty = true;
-            return self.show_again();
+        if self.named.take() {
+            if matches!(self.phase, Phase::Setup | Phase::Look | Phase::Paused) {
+                self.dirty = true;
+                return self.show_again();
+            }
+            let why = self.sound.why_silent(LOUD[self.setup.sound].0);
+            if self.phase == Phase::Playing && !why.is_empty() {
+                self.said = Some((why.into(), false, at + 4000.));
+            }
         }
         if self.own.on && self.own.early && !w.waits() && matches!(self.phase, Phase::Setup | Phase::Coming) {
             self.lay_out_own(None);
@@ -540,6 +550,7 @@ impl App {
             Phase::Coming => drop(text(p, "p", "", "Loading the champions")),
             Phase::Paused => {
                 text(p, "h2", "", "Paused");
+                self.say_why_silent(p);
                 let row = add(p, "div", "ovr-train-go");
                 button(&row, "go", "Go on", "main");
                 button(&row, "end", "End the round", "");
@@ -549,6 +560,12 @@ impl App {
             Phase::Rounds => self.show_rounds(p),
             Phase::Look => self.show_look(p),
             Phase::Playing => {}
+        }
+    }
+    fn say_why_silent(&self, p: &Element) {
+        let why = self.sound.why_silent(LOUD[self.setup.sound].0);
+        if !why.is_empty() {
+            text(p, "span", "ovr-train-foes", why);
         }
     }
     fn show_setup(&self, p: &Element) {
@@ -562,10 +579,9 @@ impl App {
             add(&grid, "div", "ovr-train-pick")
         };
         let sound = || {
-            if self.sound.some() {
-                let e = line("Sound");
-                LOUD.iter().enumerate().for_each(|(i, x)| pick(&e, &format!("sound {i}"), x.1, s.sound == i));
-            }
+            let e = line("Sound");
+            LOUD.iter().enumerate().for_each(|(i, x)| pick(&e, &format!("sound {i}"), x.1, s.sound == i));
+            self.say_why_silent(&e);
         };
         let e = line("Round");
         let own = self.own.on;
@@ -964,6 +980,9 @@ impl Trainer {
         l.on(&stage, "pointerdown", move |e: PointerEvent| {
             f(&mut |a| {
                 a.pointer = p(&e);
+                if a.phase == Phase::Playing {
+                    a.sound.wake();
+                }
                 if e.button() == 2 && a.phase == Phase::Playing {
                     let _ = a.stage.set_pointer_capture(e.pointer_id());
                     a.order(true);

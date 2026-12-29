@@ -13,6 +13,7 @@ mod book;
 #[cfg(feature = "count")]
 mod count;
 mod dom;
+mod ears;
 mod helpers;
 mod hud;
 mod icons;

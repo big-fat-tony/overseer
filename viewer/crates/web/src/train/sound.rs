@@ -1,31 +1,39 @@
 //! The game's own sounds and its cursor, if the pack has them (`ovr_league`).
+use super::cursor::put_cursor;
 use crate::dom::*;
+use crate::ears::{Ears, Piece};
 use crate::{load, option};
 use ovr_league::cursor::{side, Picture};
+use ovr_league::ears::{ears, Matters};
 use ovr_league::sounds::{unpack, Kind};
 use ovr_league::{listed, sounds_file, CURSOR, FLASH, LIST};
 use ovr_train::book::Shot;
 use ovr_train::heard::Heard;
+use ovr_train::setup::volume;
+use ovr_train::silent::{why_silent, Sounds};
 use ovr_train::At;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use wasm_bindgen::{prelude::*, Clamped, JsCast};
+use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
-use web_sys::{AudioBuffer, AudioContext, Blob, HtmlElement, ImageData, Url};
+use web_sys::{AudioBuffer, HtmlElement, Url};
 
-/// As loud as this if the game's settings are not known.
-const USUAL: f64 = 0.3;
 /// Those of one shot; empty: there are none, or they are still on their way.
 type Takes = Vec<(Kind, AudioBuffer)>;
 
 /// So often it looks whether the pack has come.
 const LOOK_AGAIN_MS: i32 = 10_000;
 
+/// So long after a click it has to be awake.
+const AWAKE_MS: i32 = 1000;
+/// A sample that takes longer to come is not heard any more.
+const SAMPLE_MS: f64 = 5000.;
+
 pub struct Sound {
     pack: Rc<Pack>,
-    /// How loud the game is.
-    game: f64,
+    /// See `setup::volume`.
+    volume: f64,
     /// The moment of the round until which all was heard.
     pub until: f64,
 }
@@ -35,10 +43,22 @@ struct Pack {
     from: String,
     /// What it has for the trainer. Until its list is here, and if there is none: nothing.
     has: RefCell<HashSet<String>>,
+    /// Whether it has sounds; None: not known yet.
+    there: Cell<Option<bool>>,
+    /// Some of the last ones could not be read.
+    unread: Cell<bool>,
+    /// It may be heard now.
+    on: Cell<bool>,
+    /// And the browser does not let it.
+    asleep: Cell<bool>,
+    /// So loud a sample is to be heard, if it is here by this time.
+    sample: Cell<Option<(f64, f64)>>,
+    /// Is set when there is something new to say of the sounds.
+    news: Rc<Cell<bool>>,
     /// Those of the shots of the round, for when the list comes.
     wanted: RefCell<Vec<String>>,
-    /// Made with the first sound: a page that is silent needs none.
-    ears: RefCell<Option<AudioContext>>,
+    /// Made with the first click or the first sound.
+    ears: RefCell<Option<Rc<Ears>>>,
     had: RefCell<HashMap<String, Takes>>,
     /// The address of the cursor's picture.
     cursor: RefCell<Option<String>>,
@@ -47,31 +67,91 @@ impl Pack {
     fn sounds(&self) -> bool {
         self.has.borrow().iter().any(|f| f != CURSOR)
     }
+    fn ears(&self) -> Option<Rc<Ears>> {
+        let mut e = self.ears.borrow_mut();
+        if e.is_none() {
+            *e = Ears::new(usize::MAX).map(Rc::new);
+        }
+        e.clone()
+    }
     /// Gets those that are there, each once.
     fn get(self: &Rc<Self>) {
         for k in self.wanted.take() {
             if !self.has.borrow().contains(&k) || self.had.borrow().contains_key(&k) {
                 continue;
             }
-            if self.ears.borrow().is_none() {
-                *self.ears.borrow_mut() = AudioContext::new().ok();
-            }
-            let Some(ears) = self.ears.borrow().clone() else { return };
+            let Some(ears) = self.ears() else { return };
             self.had.borrow_mut().insert(k.clone(), vec![]);
             let me = self.clone();
             spawn_local(async move {
-                let Some(all) = me.file(&k).await.and_then(|b| unpack(&b)) else { return };
                 let made = |(k, w): (Kind, ovr_league::sounds::Wave)| {
-                    let b = ears.create_buffer(1, w.samples.len() as u32, w.rate as f32).ok()?;
+                    let b = ears.context().create_buffer(1, w.samples.len() as u32, w.rate as f32).ok()?;
                     b.copy_to_channel(&w.samples, 0).ok()?;
                     Some((k, b))
                 };
-                me.had.borrow_mut().insert(k, all.into_iter().filter_map(made).collect());
+                let all = |b: Vec<u8>| unpack(&b)?.into_iter().map(made).collect::<Option<Takes>>();
+                match me.file(&k).await.and_then(|b| all(b).ok_or_else(|| format!("{k} is no file of sounds, or not whole"))) {
+                    Ok(all) => {
+                        me.had.borrow_mut().insert(k, all);
+                        me.play_sample();
+                    }
+                    Err(e) => {
+                        log(&e.into());
+                        // (the next round tries again)
+                        me.had.borrow_mut().remove(&k);
+                        me.unread.set(true);
+                        me.news.set(true);
+                    }
+                }
             });
         }
     }
-    async fn file(&self, name: &str) -> Option<Vec<u8>> {
-        load::fetch(&format!("{}/{name}", self.from)).await.ok()
+    /// If one is asked for and here.
+    fn play_sample(&self) {
+        if self.had.borrow().get(FLASH).is_some_and(|all| !all.is_empty()) {
+            if let Some((gain, _)) = self.sample.take().filter(|s| now() < s.1) {
+                self.play(FLASH, Kind::Cast, gain, 0., 1.);
+            }
+        }
+    }
+    /// `near`: how loud for being this far away; `gain`: with it.
+    fn play(&self, of: &str, kind: Kind, gain: f64, side: f64, near: f64) {
+        let had = self.had.borrow();
+        let (Some(all), Some(e)) = (had.get(of), &*self.ears.borrow()) else { return };
+        let of: Vec<&AudioBuffer> = all.iter().filter(|t| t.0 == kind).map(|t| &t.1).collect();
+        if of.is_empty() {
+            return;
+        }
+        let one = of[(js_sys::Math::random() * of.len() as f64) as usize % of.len()];
+        e.play(&[Piece(one, 1., 0.)], gain, side, Matters(0, near));
+    }
+    fn wake(self: &Rc<Self>) {
+        self.on.set(true);
+        let Some(e) = self.ears() else { return };
+        e.wake();
+        let me = self.clone();
+        spawn_local(async move {
+            if !e.awake() {
+                pause(AWAKE_MS).await;
+            }
+            let asleep = me.on.get() && !e.awake();
+            if me.asleep.replace(asleep) != asleep {
+                me.news.set(true);
+                if asleep {
+                    log(&"The browser keeps the trainer's sound asleep after a click".into());
+                }
+            }
+        });
+    }
+    async fn file(&self, name: &str) -> Result<Vec<u8>, String> {
+        load::fetch(&format!("{}/{name}", self.from)).await
+    }
+    async fn get_cursor(&self, stage: &HtmlElement, wide: usize) {
+        let Some(p) = self.file(CURSOR).await.ok().and_then(|b| Picture::unpack(&b)) else { return };
+        match put_cursor(stage, &p.sized(wide)).await {
+            Ok(url) => *self.cursor.borrow_mut() = Some(url),
+            Err(e) => log(&e),
+        }
     }
 }
 async fn pause(ms: i32) {
@@ -83,106 +163,90 @@ fn key(s: Option<&Shot>) -> String {
     s.map_or(FLASH.into(), |s| sounds_file(s.champion, &s.spell, &s.missile))
 }
 impl Sound {
-    /// `came`: is set when it turns out that the pack has sounds.
-    pub fn new(options: &JsValue, stage: &HtmlElement, came: Rc<Cell<bool>>) -> Sound {
+    /// `news`: is set when there is something new to say of the sounds.
+    pub fn new(options: &JsValue, stage: &HtmlElement, news: Rc<Cell<bool>>) -> Sound {
         let from = option(options, "assets").and_then(|v| v.as_string()).map(|u| u.trim_end_matches('/').to_string());
-        let number = |name: &str, usual: f64| option(options, name).and_then(|v| v.as_f64()).unwrap_or(usual);
-        let there = from.is_some();
-        let pack = Rc::new(Pack { from: from.unwrap_or_default(), ..Default::default() });
-        if there {
-            let (pack, stage, wide) = (pack.clone(), stage.clone(), side(number("cursor", 0.5)));
+        let number = |name: &str| option(options, name).and_then(|v| v.as_f64());
+        let there = Cell::new(from.is_none().then_some(false));
+        let pack = Rc::new(Pack { from: from.unwrap_or_default(), there, news, ..Default::default() });
+        if pack.there.get().is_none() {
+            let (pack, stage, wide) = (pack.clone(), stage.clone(), side(number("cursor").unwrap_or(0.5)));
             spawn_local(async move {
-                // (after an update the pack comes a few minutes later than the app)
-                let list = loop {
-                    if let Some(list) = pack.file(LIST).await {
-                        break list;
+                let mut cursor = false;
+                // (after an update the pack comes a few minutes later than the app, and an older one has the cursor alone)
+                loop {
+                    if let Ok(list) = pack.file(LIST).await {
+                        *pack.has.borrow_mut() = listed(&list).into_iter().collect();
+                    }
+                    let there = pack.sounds();
+                    if pack.there.replace(Some(there)) != Some(there) {
+                        pack.news.set(true);
+                    }
+                    if there {
+                        pack.get();
+                    }
+                    if !cursor && pack.has.borrow().contains(CURSOR) {
+                        cursor = true;
+                        pack.get_cursor(&stage, wide).await;
+                    }
+                    if there {
+                        return;
                     }
                     pause(LOOK_AGAIN_MS).await;
                     // (the trainer is closed)
                     if Rc::strong_count(&pack) == 1 {
                         return;
                     }
-                };
-                *pack.has.borrow_mut() = listed(&list).into_iter().collect();
-                came.set(pack.sounds());
-                pack.get();
-                if !pack.has.borrow().contains(CURSOR) {
-                    return;
-                }
-                let Some(p) = pack.file(CURSOR).await.and_then(|b| Picture::unpack(&b)) else { return };
-                match put_cursor(&stage, &p.sized(wide)).await {
-                    Ok(url) => *pack.cursor.borrow_mut() = Some(url),
-                    Err(e) => log(&e),
                 }
             });
         }
-        Sound { pack, game: number("volume", USUAL), until: 0. }
+        Sound { pack, volume: volume(number("volume")), until: 0. }
     }
-    /// The pack has sounds.
-    pub fn some(&self) -> bool {
-        self.pack.sounds()
+    /// Why nothing is heard, in a sentence, or nothing. `chosen`: of `LOUD`.
+    pub fn why_silent(&self, chosen: f64) -> &'static str {
+        let p = &self.pack;
+        why_silent(Sounds { there: p.there.get(), unread: p.unread.get(), asleep: p.asleep.get() }, chosen)
     }
     /// Gets those of these shots and of Flash.
     pub fn prepare<'a>(&mut self, shots: impl Iterator<Item = &'a Shot>) {
         *self.pack.wanted.borrow_mut() = shots.filter(|s| !s.made_up).map(Some).chain([None]).map(key).collect();
-        if self.some() {
+        self.pack.unread.set(false);
+        if self.pack.sounds() {
             self.pack.get();
         }
     }
-    /// A browser only lets it sound after a click.
+    /// A browser only lets it sound after a click, so this belongs into one, also if the sounds are still on their way.
     pub fn wake(&self) {
-        self.pack.ears.borrow().iter().for_each(|e| drop(e.resume()));
+        self.pack.wake();
     }
     /// All goes silent at once.
     pub fn hush(&self) {
-        self.pack.ears.borrow().iter().for_each(|e| drop(e.suspend()));
+        self.pack.on.set(false);
+        self.pack.ears.borrow().iter().for_each(|e| e.hush());
     }
-    /// `middle`: of the picture. `loud`: next to the game's own settings.
-    pub fn play(&self, h: &Heard, middle: At, loud: f64) {
-        let (near, side) = h.ears(middle);
-        let (gain, Some(ears)) = (near * loud * self.game, &*self.pack.ears.borrow()) else { return };
-        let had = self.pack.had.borrow();
-        let Some(all) = had.get(&key(h.shot)) else { return };
-        let of: Vec<&AudioBuffer> = all.iter().filter(|t| t.0 == h.kind).map(|t| &t.1).collect();
-        if of.is_empty() || gain <= 0. {
+    /// One sound to hear how loud `chosen` is: that of Flash. In a click, as `wake`.
+    pub fn sample(&self, chosen: f64) {
+        self.pack.sample.set((chosen > 0.).then(|| (chosen * self.volume, now() + SAMPLE_MS)));
+        if chosen <= 0. {
             return;
         }
-        let one = of[(js_sys::Math::random() * of.len() as f64) as usize % of.len()];
-        let go = || {
-            let (source, volume, pan) = (ears.create_buffer_source()?, ears.create_gain()?, ears.create_stereo_panner()?);
-            source.set_buffer(Some(one));
-            volume.gain().set_value(gain as f32);
-            pan.pan().set_value(side as f32);
-            source.connect_with_audio_node(&volume)?.connect_with_audio_node(&pan)?.connect_with_audio_node(&ears.destination())?;
-            source.start()
-        };
-        let gone: Result<(), JsValue> = go();
-        gone.unwrap_or_else(|e| log(&e));
+        self.wake();
+        self.pack.play_sample();
+        self.pack.wanted.borrow_mut().push(FLASH.into());
+        if self.pack.sounds() {
+            self.pack.unread.set(false);
+            self.pack.get();
+        }
+    }
+    /// `middle`: of the picture. `chosen`: of `LOUD`.
+    pub fn play(&self, h: &Heard, middle: At, chosen: f64) {
+        let (near, side) = ears(h.at, middle);
+        self.pack.play(&key(h.shot), h.kind, near * chosen * self.volume, side, near);
     }
 }
 impl Drop for Sound {
     fn drop(&mut self) {
-        self.pack.ears.take().iter().for_each(|e| drop(e.close()));
+        self.pack.ears.take();
         self.pack.cursor.take().iter().for_each(|u| drop(Url::revoke_object_url(u)));
     }
-}
-/// The pointer over the ground looks as in the game, and is as large on the screen. Gives the address of its picture.
-async fn put_cursor(stage: &HtmlElement, p: &Picture) -> Result<String, JsValue> {
-    let c: web_sys::HtmlCanvasElement = document().create_element("canvas")?.unchecked_into();
-    c.set_width(p.wide as u32);
-    c.set_height(p.high as u32);
-    let ink: web_sys::CanvasRenderingContext2d = c.get_context("2d")?.ok_or("no canvas")?.unchecked_into();
-    ink.put_image_data(&ImageData::new_with_u8_clamped_array(Clamped(&p.rgba), p.wide as u32)?, 0., 0.)?;
-    // (its pixels are the screen's, whatever the page is scaled by)
-    let k = window().device_pixel_ratio();
-    let [x, y] = p.tip().map(|v| (v as f64 / k).round());
-    // (an address that only this page can make, and nobody else can use)
-    let made = js_sys::Promise::new(&mut |done, failed| {
-        if let Err(e) = c.to_blob(&done) {
-            let _ = failed.call1(&JsValue::NULL, &e);
-        }
-    });
-    let url = Url::create_object_url_with_blob(&JsFuture::from(made).await?.dyn_into::<Blob>()?)?;
-    stage.style().set_property("--ovr-cursor", &format!("image-set(url({url}) {k}x) {x} {y}, crosshair"))?;
-    Ok(url)
 }

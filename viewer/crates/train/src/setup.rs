@@ -6,8 +6,15 @@ use crate::game::{Mode, Settings, LEVELS};
 /// Units a second: without boots, with boots, with the fast ones.
 pub const SPEEDS: [(f64, &str); 3] = [(330., "No boots"), (355., "Boots"), (380., "Upgraded boots")];
 
-/// How loud it is, next to the game's own settings.
-pub const LOUD: [(f64, &str); 4] = [(0., "Off"), (0.5, "Quieter"), (1., "As in your game"), (2., "Louder")];
+/// How loud it is, next to [`volume`].
+pub const LOUD: [(f64, &str); 4] = [(0., "Off"), (0.5, "Quiet"), (1., "Normal"), (2., "Loud")];
+/// The volume (0 to 1) that the trainer begins with. `game`: the game's own, if known.
+/// The trainer has its own switch, so a game that is muted or hardly heard does not make it silent.
+pub fn volume(game: Option<f64>) -> f64 {
+    const USUAL: f64 = 0.3;
+    const LEAST: f64 = 0.15;
+    game.filter(|v| *v > 0.).map_or(USUAL, |v| v.clamp(LEAST, 1.))
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setup {
@@ -106,6 +113,10 @@ impl Setup {
 mod tests {
     use super::*;
     use crate::book::book;
+    #[test]
+    fn a_muted_game_does_not_silence_the_trainer() {
+        assert_eq!([None, Some(0.), Some(0.02), Some(0.5), Some(7.)].map(volume), [0.3, 0.3, 0.15, 0.5, 1.]);
+    }
     #[test]
     fn is_the_same_after_a_restart() {
         let x = Setup { survive: false, lane: Lane::Bot, level: 7, me: "Jhin".into(), speed: 2, foes: vec!["Lux".into(), "Leona".into()], ways: true, locked: false, sound: 0, skins: vec![("Jhin".into(), 4), ("Ashe".into(), 43)] };

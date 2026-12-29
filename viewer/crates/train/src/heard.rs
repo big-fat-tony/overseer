@@ -4,7 +4,7 @@ pub use ovr_league::sounds::Kind;
 use crate::book::Shot;
 use crate::game::Game;
 use crate::moment::{Came, Drill};
-use crate::{far, At};
+use crate::At;
 
 /// One sound that begins.
 #[derive(Clone, Debug, PartialEq)]
@@ -14,16 +14,6 @@ pub struct Heard<'a> {
     pub shot: Option<&'a Shot>,
     /// Where it comes from.
     pub at: At,
-}
-/// A sound this far away from the middle of the picture is heard no more; and to the side so far it is only on that side.
-const LOST: f64 = 3500.;
-const ASIDE: f64 = 1600.;
-
-impl Heard<'_> {
-    /// For ears in the middle of the picture: how loud, 0 to 1, and from which side, -1 (left) to 1.
-    pub fn ears(&self, middle: At) -> (f64, f64) {
-        ((1. - far(self.at, middle) / LOST).max(0.), ((self.at[0] - middle[0]) / ASIDE).clamp(-0.8, 0.8))
-    }
 }
 /// What began after `since`, until now.
 pub fn heard(g: &Game, since: f64) -> Vec<Heard<'_>> {
@@ -104,12 +94,5 @@ mod tests {
             v.extend(heard_again(&d, shot, since, news).iter().map(|h| h.kind));
         }
         assert_eq!(v, [Kind::Cast, Kind::Flight, Kind::Hit]);
-    }
-    #[test]
-    fn far_away_it_is_quiet() {
-        let g = round(Mode::Survive, &["bolt"], 1);
-        let shot = Some(&g.foes[0].shots()[0]);
-        let at = |x: f64| Heard { kind: Kind::Cast, shot, at: [x, 0.] }.ears([0., 0.]);
-        assert_eq!((at(0.), at(-800.).1, at(9000.)), ((1., 0.), -0.5, (0., 0.8)));
     }
 }

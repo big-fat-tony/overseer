@@ -279,7 +279,10 @@ impl App {
             "speed" => self.set(|s| s.speed = of.parse().unwrap_or(s.speed)),
             "me" => self.set(|s| s.me = of.into()),
             "skin" => self.set(|s| s.wear(of.parse().unwrap_or(0))),
-            "sound" => self.set(|s| s.sound = of.parse().unwrap_or(s.sound)),
+            "sound" => {
+                self.set(|s| s.sound = of.parse().unwrap_or(s.sound));
+                self.sound.sample(LOUD[self.setup.sound].0);
+            }
             "ways" => self.set(|s| s.ways = !s.ways),
             "locked" => self.set(|s| s.locked = !s.locked),
             "foe" => self.set(|s| {
@@ -562,8 +565,15 @@ impl App {
             add(&grid, "div", "ovr-train-pick")
         };
         let sound = || {
-            if self.sound.some() {
-                let e = line("Sound");
+            let (some, trouble) = (self.sound.some(), self.sound.trouble());
+            if !some && trouble.is_none() {
+                return;
+            }
+            let e = line("Sound");
+            if let Some(why) = trouble {
+                text(&e, "span", "ovr-train-foes", why);
+            }
+            if some {
                 LOUD.iter().enumerate().for_each(|(i, x)| pick(&e, &format!("sound {i}"), x.1, s.sound == i));
             }
         };

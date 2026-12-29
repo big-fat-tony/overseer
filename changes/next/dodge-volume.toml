@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The dodge trainer has its own volume now. It was silent when League was muted, and hardly heard when League is set very low. Pick a volume and you hear a sample. Sounds that arrive later are found by themselves, and until then the trainer says so."
+where = "Dodge trainer, Sound"
+test = "Pick Normal under Sound: do you hear your Flash? Is it as loud as you like in a round?"

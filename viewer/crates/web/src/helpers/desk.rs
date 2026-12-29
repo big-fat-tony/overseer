@@ -139,10 +139,25 @@ fn hash(x: &impl Hash) -> u64 {
     x.hash(&mut h);
     h.finish()
 }
-/// How wide words of that size are.
-pub fn width(c: &Ctx, s: &str, size: f64) -> f64 {
+thread_local! {
+    /// How wide words are, for one picture: many moments before it have the same (the font itself may arrive later).
+    static WIDE: RefCell<HashMap<(u64, String), f64>> = RefCell::default();
+}
+/// A new picture begins.
+pub fn measure_anew() {
+    WIDE.with_borrow_mut(HashMap::clear);
+}
+pub fn font(c: &Ctx, size: f64) {
     c.set_font(&format!("700 {size}px {FONT}"));
-    c.measure_text(s).map_or(0., |m| m.width())
+}
+/// How wide words of that size are. (It leaves the font as it is, or sets it.)
+pub fn width(c: &Ctx, s: &str, size: f64) -> f64 {
+    WIDE.with_borrow_mut(|all| {
+        *all.entry((size.to_bits(), s.into())).or_insert_with(|| {
+            font(c, size);
+            c.measure_text(s).map_or(0., |m| m.width())
+        })
+    })
 }
 
 /// Places all over a shape, close enough to tell whether any of it is in the picture.

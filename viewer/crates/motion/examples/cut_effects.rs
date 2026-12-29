@@ -29,6 +29,10 @@ pub fn read<T>(cache: &str, name: &str, from: fn(&[u8]) -> Result<T, String>) ->
 const AWAY: Point = [100, 14_000];
 /// Everybody whom `view` does not see at `t` does nothing, and is away from when it was seen last.
 pub fn hide(whole: &Replay, all: &[Section], t: Ms, view: Team) -> Vec<Section> {
+    hide_but(whole, all, t, view, &|_| false)
+}
+/// The same, but what of theirs flies over ground that `view` sees at `t` (`seen`) flies on.
+pub fn hide_but(whole: &Replay, all: &[Section], t: Ms, view: Team, seen: &dyn Fn(&Projectile) -> bool) -> Vec<Section> {
     let last = |seen: &[(Ms, Ms)]| if seen.iter().any(|s| s.0 <= t && t < s.1) { None } else { Some(seen.iter().filter(|s| s.1 <= t).map(|s| s.1).max()) };
     let mut all = all.to_vec();
     for s in all.iter_mut().filter_map(|s| if let Section::Segment(s) = s { Some(s) } else { None }).filter(|s| (s.t0..s.t0 + SEGMENT_MS).contains(&t)) {
@@ -45,7 +49,7 @@ pub fn hide(whole: &Replay, all: &[Section], t: Ms, view: Team) -> Vec<Section> 
             c.dashes.retain(|d| saw(d.0));
             // (what the team saw them cast it knows)
             s.casts.retain(|x| x.by != h as u8 || saw(x.t));
-            s.projectiles.retain(|x| x.by != h as u8);
+            s.projectiles.retain(|x| x.by != h as u8 || seen(x));
         }
         for u in s.units.iter_mut().filter(|u| u.team != view) {
             let Some(until) = last(&u.seen[usize::from(view == Team::Red)]) else { continue };

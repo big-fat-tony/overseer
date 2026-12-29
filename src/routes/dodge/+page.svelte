@@ -102,8 +102,8 @@
         top: var(--sp-3);
         right: var(--sp-3);
     }
-    /* not in the way of a round */
-    .page:has(:global(.ovr-train.playing)) .out {
+    /* not in the way of a round, nor over the pictures of champions and skins */
+    .page:has(:global(.ovr-train.playing), :global(.ovr-train-panel.aside.on)) .out {
         display: none;
     }
     .trouble {

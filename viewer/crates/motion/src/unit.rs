@@ -323,12 +323,18 @@ pub(crate) fn mark(o: &Options, file: &str) -> Option<f32> {
 /// Things of the game without a body. The one of the sun disc is only there to be clicked.
 const NO_BODY: [&str; 4] = ["sru_crabward", "hexgate_exit", "sruap_mapprop", "azirtowerclicker"];
 
-pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
+/// `only`: those at such a place, and only where they are, not what they do.
+pub fn units(r: &Replay, t: f64, o: &Options, only: Option<&dyn Fn([f64; 2]) -> bool>, s: &mut Stage) {
     let seen = (r, o.view);
     let ms = t.max(0.) as Ms;
     let champions = Champions::default();
     for b in r.unit_bodies(t) {
         let u = b.u;
+        let at = b.at(u.gone.map_or(t, |g| t.min(g as f64)));
+        if only.is_some_and(|near| !near(at)) {
+            continue;
+        }
+        let at = at.map(|x| x as f32);
         if let Some(v) = o.view.filter(|v| *v != u.team) {
             // a body is seen where it was seen fall
             let at = u.gone.map_or(ms, |g| ms.min(g.saturating_sub(1)));
@@ -346,6 +352,10 @@ pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
         // what has no clip for its end is gone at once
         let stays = if k.t.is_some() && !k.has("Death") { 0. } else { GONE };
         if dead.is_some_and(|d| d >= stays) {
+            continue;
+        }
+        if only.is_some() {
+            s.actors.push(Actor { id: u.id, model: file, at, scale: 1., ..Default::default() });
             continue;
         }
         let near = k.sleeps().then_some(&champions);
@@ -370,7 +380,6 @@ pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
         };
         let long = |_: &State, s: &State| if matches!(s.doing, Doing::Blow(_)) { BLEND_QUICK } else { BLEND };
         let before = |t: f64| (t >= u.born as f64).then(|| state(seen, &b, &k, (&gaits, &blows), near, t));
-        let at = b.at(u.gone.map_or(t, |g| t.min(g as f64))).map(|x| x as f32);
         if let Some(radius) = mark(o, &file).filter(|_| dead.is_none()) {
             let [r, g, b] = crate::spells::colour(o.colours.shown(u.team), 0);
             let disc = |inner, alpha| Drawn { shape: Shape::Disc { at, radius, inner, turn: 0., angle: std::f32::consts::PI }, colour: [r, g, b, alpha], glows: false, lit: 0. };
@@ -394,14 +403,24 @@ pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
     }
 }
 
-pub fn buildings(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
+/// `only`: those at such a place, and only where they are, not what they do.
+pub fn buildings(r: &Replay, t: f64, o: &Options, only: Option<&dyn Fn([f64; 2]) -> bool>, s: &mut Stage) {
     let ms = t.max(0.) as Ms;
     let all = r.tables().map_or(&[][..], |t| &t.buildings);
     for (n, thing) in o.things.iter().enumerate() {
         let at = [thing.at[0] as f64, thing.at[2] as f64];
+        if only.is_some_and(|near| !near(at)) {
+            continue;
+        }
         let near = |b: &Building| far(b.at.map(f64::from), at);
         let i = (0..all.len()).filter(|i| near(&all[*i]) < SAME).min_by(|a, b| near(&all[*a]).total_cmp(&near(&all[*b])));
         let file = thing_look(&thing.model, o.colours);
+        // (ids of units lie above 0x4000_0000, champions below 10)
+        let id = i.map_or(1000 + n as u32, |i| all[i].id);
+        if only.is_some() {
+            s.actors.push(Actor { id, model: file.into_owned(), at: at.map(|x| x as f32), height: Some(thing.at[1]), scale: thing.scale, ..Default::default() });
+            continue;
+        }
         let k = Clips { t: o.timings.of(thing.model.rsplit('/').next().unwrap_or("")), model: (o.model)(&file), ..Default::default() };
         let changed = i.and_then(|i| all[i].standing.iter().rev().find(|x| x.0 <= ms));
         let strikes = i.map_or(&[][..], |i| r.building_swings(i));
@@ -414,8 +433,7 @@ pub fn buildings(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
             }
         };
         s.actors.push(Actor {
-            // ids of units lie above 0x4000_0000, champions below 10
-            id: i.map_or(1000 + n as u32, |i| all[i].id),
+            id,
             model: file.into_owned(),
             at: at.map(|x| x as f32),
             height: Some(thing.at[1]),

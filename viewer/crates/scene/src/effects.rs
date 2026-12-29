@@ -175,7 +175,7 @@ pub struct Use {
     pub what: u32,
     pub on: On,
     pub effect: u32,
-    /// Seconds in the clip of the cast.
+    /// Seconds in the clip of the cast. Of what is seen on whom it [hits](On::Hits): above 0 it is one burst for all it hurts, see [`Use::one`].
     pub start: f32,
     /// Counted from when the cast goes off, not from when it begins. Of what is seen on whom it [hits](On::Hits): only the first time after each cast,
     /// what comes later under its name (its leftovers, an item that burns) shows nothing.
@@ -183,6 +183,12 @@ pub struct Use {
     pub goes: bool,
     /// Where on the body, in the body's own axes (x to its right, y up, z ahead).
     pub at: [f32; 3],
+}
+impl Use {
+    /// It bursts once, where the shot ended, and not on each one that is hurt.
+    pub fn one(&self) -> bool {
+        self.on == On::Hits && self.start > 0.
+    }
 }
 impl Effects {
     pub fn of(&self, what: u32, on: On) -> &[Use] {

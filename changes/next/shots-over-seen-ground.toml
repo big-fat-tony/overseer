@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "A spell that flies over ground your team sees now stays in the picture when its champion is out of sight. It shows from where it came into sight, and never where the champion is."
+where = "3D replay, spells"
+test = "Watch with your team's eyes until somebody shoots from the fog. Does the shot appear where the fog ends, and go away again where it flies into the fog?"
+known = "Which ground is seen is worked out by us. Where that is unsure, and for shots that fly in a bow, nothing is shown. Checked on recorded games, not next to the game."

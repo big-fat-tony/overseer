@@ -1,6 +1,6 @@
 //! Who wins the fight if it began now, and why: a card above the player panel (`Place::Low`). Its bottom edge never moves; it is as high as
 //! there are players and notes. What it says is in `ovr_player::fight`.
-use super::desk::width;
+use super::desk::{font, width};
 use super::{Helper, Now, Paper};
 use crate::paint::{player_team, team_colour};
 use ovr_player::calm::Place;
@@ -42,11 +42,17 @@ pub fn speaks(n: &Now) -> bool {
 }
 
 fn put(c: &Ctx, s: &str, x: f64, y: f64, size: f64, colour: &str) -> Result<(), JsValue> {
-    width(c, s, size);
+    if crate::over::is_aside() {
+        return Ok(());
+    }
+    font(c, size);
     c.set_fill_style_str(colour);
     c.fill_text(s, x, y)
 }
 fn fill(c: &Ctx, colour: &str, [x, y, w, h]: [f64; 4]) {
+    if crate::over::is_aside() {
+        return;
+    }
     c.set_fill_style_str(colour);
     c.fill_rect(x, y, w, h);
 }

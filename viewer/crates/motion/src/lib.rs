@@ -75,10 +75,19 @@ const TURN: f64 = 1000.;
 /// The picture at `t` milliseconds of game time.
 pub fn stage(r: &Replay, t: f64, o: &Options) -> Stage {
     let mut s = Stage { seconds: (t / 1000.) as f32, layer: layer(r, t), ..Default::default() };
-    champion::champions(r, t, o, &mut s);
-    unit::units(r, t, o, &mut s);
-    unit::buildings(r, t, o, &mut s);
+    champion::champions(r, t, o, true, &mut s);
+    unit::units(r, t, o, None, &mut s);
+    unit::buildings(r, t, o, None, &mut s);
     shapes::shapes(r, t, o, &mut s);
+    s
+}
+/// Only who is there, where, and how tall, as in [`stage`]: enough for the bars and words over them, and quick. What they do is not worked out.
+/// Of units and buildings only those at a place that is `near`.
+pub fn bodies(r: &Replay, t: f64, o: &Options, near: &dyn Fn([f64; 2]) -> bool) -> Stage {
+    let mut s = Stage { seconds: (t / 1000.) as f32, ..Default::default() };
+    champion::champions(r, t, o, false, &mut s);
+    unit::units(r, t, o, Some(near), &mut s);
+    unit::buildings(r, t, o, Some(near), &mut s);
     s
 }
 

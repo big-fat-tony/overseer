@@ -10,7 +10,7 @@ use crate::borne::HANGS;
 use crate::course::{bow, on_bow};
 use crate::fog::known_place;
 use crate::{far, Options};
-use ovr_player::dodge::{seen_from, Straight};
+use ovr_player::dodge::{seen_from, surely_lit, Straight};
 use ovr_player::format::{Cast, Ms, Projectile, Team, Who, AROUND_MS, FLOWN_MS, PLAYERS, SEGMENT_MS, SLOT_OTHER};
 use ovr_player::Replay;
 use ovr_scene::stage::{Drawn, Shape, Stage};
@@ -299,11 +299,10 @@ impl Paint<'_> {
         self.add(Shape::Disc { at: flat(at), radius: 1.45 * FEET, inner: 0.86, turn: 0., angle: PI }, 0.22, 0.);
         self.add(Shape::Disc { at: flat(at), radius: 1.45 * FEET, inner: 0.86, turn: PI * k, angle: PI * k }, 0.75, 0.);
     }
-    /// What flies along a lane, at `k` of its way: the way it has come, its own width under it, and the edge of all of it.
+    /// What flies along a lane, at `k` of its way: the way it has come, and its own width under it.
     fn flying(&mut self, o: &Options, from: At, to: At, half: f32, k: f64, hides: &dyn Fn(At) -> f32) {
         let long = far(from, to);
         let (at, back) = (ahead(from, to, long * k), ahead(from, to, (long * k - 2. * half as f64).max(0.)));
-        self.edge(&Ground::Lane { from, to, half }, 0.45);
         if !self.bare && half < FILLS {
             self.band(from, back, half, 0.07);
             self.add(Shape::Band { from: flat(back), to: flat(at), half }, 0.42, hides(at));
@@ -362,6 +361,32 @@ impl<'a> Of<'a> {
             a.and_then(|a| a.bend.as_ref()).map_or_else(|| ahead(from, to, far(from, to) * k), |b| on_bow(from, to, b, k))
         };
         seen_from(self.r, m, &at, m.end.map_or(t, |e| t.min(e.into())), self.lit)
+    }
+    /// The same of one whose champion they do not see: since when and from where it has been over ground they see without a break, and where it is, if
+    /// that is seen at `t`. Asks nothing of the champion, neither where they are nor what they cast, and nothing of what is to come of it: not when it
+    /// ends, not how far it goes, and not the speed in the replay if the data has one (that can be of all its way). So nothing of one that bends.
+    pub fn glimpsed(&self, m: &Projectile, t: f64) -> Option<(f64, At, At)> {
+        let (a, left) = (self.spell(&m.spell).map(|s| &s.area), f64::from(m.t));
+        if t < left || a.is_some_and(|a| a.bend.is_some()) {
+            return None;
+        }
+        let (from, to) = (m.from.map(f64::from), m.to.map(f64::from));
+        let long = far(from, to);
+        let flown = |s: f64| a.and_then(|a| a.flown(s as f32)).map_or(f64::from(m.speed) * s, f64::from).min(long);
+        let seen = |t: f64| {
+            let at = ahead(from, to, flown((t - left) / 1000.));
+            surely_lit(m, at, Some(ahead(from, to, way(a, m, t).2 * long)), t, self.lit).then_some((t, at))
+        };
+        // (one that is over was seen as it ended or never: light that comes later does not tell of it)
+        let over = m.end.map_or(left + long / f64::from(m.speed).max(1.) * 1000., f64::from);
+        let now = seen(t.min(over)).filter(|x| surely_lit(m, x.1, None, t, self.lit))?;
+        let mut since = now;
+        // (at the same times whenever it is asked)
+        while since.0 > left {
+            let Some(x) = seen((((since.0 / GLANCE).ceil() - 1.) * GLANCE).max(left)) else { break };
+            since = x;
+        }
+        Some((since.0, since.1, now.1))
     }
     /// The cast a missile of his came from, and on which key that is.
     pub fn cast_of(&self, m: &Projectile, t: f64) -> (Option<&'a Cast>, u8) {
@@ -556,7 +581,8 @@ impl<'a> Of<'a> {
         let first = self.r.shots_since(go as f64, ends).filter_map(mine).min_by_key(|x| x.0.t)?;
         // (after the next cast of the same it may be that one's)
         let again = self.casts(ends).any(|n| n.t > c.t && n.t <= first.0.t && self.spell(&n.spell).is_some_and(|x| x.root == root));
-        (!again && self.sees(self.by.into(), first.0.t as f64)).then_some(first)
+        // (one that flies in a line has its own rule for what is seen of it: another one made up beside it would be wrong for whoever sees it)
+        (!again && (waits.is_some() || line || self.sees(self.by.into(), first.0.t as f64))).then_some(first)
     }
 }
 
@@ -566,6 +592,8 @@ const LATER: Ms = 400;
 fn streaks(a: &Area) -> bool {
     a.kind == Kind::Line && a.speed.is_some()
 }
+/// Milliseconds from one look to the one before, along the way of a shot of somebody out of sight.
+const GLANCE: f64 = 25.;
 /// A missile that leaves this long after its cast goes off, in milliseconds, leaves with it.
 const IN_TIME: Ms = 60;
 /// So long after its cast goes off, in milliseconds, a leap belongs to it.
@@ -1026,6 +1054,7 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
             p.whole(&Ground::Round { at: ahead(x.from, x.to, way), radius }, t, start, at, 0.);
         } else if t < x.ends() {
             let (fast, listed) = (long / (x.ends() - x.go).max(1.), p.bare);
+            p.edge(&Ground::Lane { from: x.from, to: x.to, half: x.half }, 0.45);
             p.flying(o, x.from, x.to, x.half, a.flown(((t - x.go) / 1000.) as f32).unwrap_or(0.) as f64 / long, &|at| if listed { 0. } else { f.hides(at, fast, t) });
         }
         if t < until(x.go) {
@@ -1170,9 +1199,11 @@ pub(crate) fn line_of<'a>(r: &Replay, timings: &'a ovr_scene::Timings, m: &Proje
 }
 
 /// Missiles in the air: half their width is on the ground under them, the way they have come behind them, and the rest of it as an edge before them.
-fn missiles(f: &Of, t: f64, o: &Options, s: &mut Stage) {
+/// `known`: is their champion in the picture? If not, only what is over ground they see, and nothing before it.
+fn missiles(f: &Of, t: f64, o: &Options, known: bool, s: &mut Stage) {
     let all: Vec<_> = f.r.shots(t).filter(|x| x.shot.by == f.by).collect();
-    for x in &all {
+    let glimpses: Vec<_> = all.iter().map(|x| if known { None } else { f.glimpsed(x.shot, t) }).collect();
+    for (i, x) in all.iter().enumerate() {
         let m = x.shot;
         let spell = f.spell(&m.spell);
         let half = spell.and_then(|s| s.area.half.first().copied());
@@ -1180,27 +1211,35 @@ fn missiles(f: &Of, t: f64, o: &Options, s: &mut Stage) {
         if spell.is_some_and(|s| !s.area.flies) || (half.is_none() && m.spell.to_lowercase().contains("attack")) {
             continue;
         }
-        let Some((_, seen)) = f.comes_from(m, t) else { continue };
-        let (of, slot) = f.cast_of(m, t);
+        // (of one out of sight the piece that is seen is all of its way)
+        let glimpse = glimpses[i];
+        let Some(seen) = (if known { f.comes_from(m, t).map(|x| x.1) } else { glimpse.map(|x| x.1) }) else { continue };
+        let (of, slot) = if known { f.cast_of(m, t) } else { (None, spell.and_then(|s| s.slot).unwrap_or(m.slot)) };
         let mut p = Paint { s, colour: colour(o.colours.shown(side(f.by)), slot), edge: EDGE, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into(), faint: false };
-        let (from, to, k) = way(spell.map(|s| &s.area), m, t);
+        let (from, to, k) = glimpse.map_or_else(|| way(spell.map(|s| &s.area), m, t), |x| (x.1, x.2, 1.));
         let listed = p.bare;
         let hides = |at: At| if listed { 0. } else { f.hides(at, m.speed as f64 / 1000., t) };
         // thrown onto its area: it flies over what lies between
         let thrown =
             of.is_some_and(|c| f.spell(&c.spell).is_some_and(|s| s.area.kind == Kind::Circle) && c.aim.is_some_and(|a| far(a.map(f64::from), to) < 200.));
-        let many = all.iter().filter(|y| y.shot.t.abs_diff(m.t) < 30 && y.shot.spell == m.spell).count() > MANY;
-        let aimed = spell.is_some_and(|s| matches!(s.area.kind, Kind::Line | Kind::Circle));
+        // (of somebody out of sight only those that are seen count: else it would tell how many are still to come out of the dark)
+        let many = all.iter().zip(&glimpses).filter(|(y, g)| y.shot.t.abs_diff(m.t) < 30 && y.shot.spell == m.spell && (known || g.is_some())).count() > MANY;
+        let aimed = spell.is_some_and(|s| s.area.kind == Kind::Line || known && s.area.kind == Kind::Circle);
         if let Some(b) = spell.and_then(|s| s.area.bend.as_ref()) {
             p.shot(o, &|k| on_bow(from, to, b, k), far(from, to).max(1.), k, 25., &hides);
             continue;
         }
+        let (long, gone) = (far(from, to), far(from, seen));
+        let on = if known { ((long * k - gone) / (long - gone).max(1.)).clamp(0., 1.) } else { 1. };
+        let thin = if many || spell.is_none() { 12. } else { 20. };
         match half.filter(|h| *h > 2. && aimed && !thrown && !many) {
             Some(half) => {
-                let (long, gone) = (far(from, to), far(from, seen));
-                p.flying(o, seen, to, half, ((long * k - gone) / (long - gone).max(1.)).clamp(0., 1.), &hides)
+                if known {
+                    p.edge(&Ground::Lane { from: seen, to, half }, 0.45);
+                }
+                p.flying(o, seen, to, half, on, &hides)
             }
-            None => p.bolt(o, from, to, k, if many || spell.is_none() { 12. } else { 20. }, &hides),
+            None => p.bolt(o, from, to, k, thin, &hides),
         }
     }
 }
@@ -1450,6 +1489,7 @@ pub fn spells(r: &Replay, t: f64, o: &Options, shown: &dyn Fn(u8) -> bool, s: &m
     for (h, who) in meta.players.iter().enumerate().take(10) {
         let f = Of { r, known: o.timings.of(&who.champion.to_lowercase()), by: h as u8, view: o.view, lit: o.lit };
         if o.view.is_some_and(|v| v != side(f.by)) && !shown(f.by) {
+            missiles(&f, t, o, false, s);
             continue;
         }
         let mut casts = f.long_casts(t);
@@ -1503,7 +1543,7 @@ pub fn spells(r: &Replay, t: f64, o: &Options, shown: &dyn Fn(u8) -> bool, s: &m
             let mut p = Paint { s, colour: colour(o.colours.shown(side(f.by)), slot), edge, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into(), faint: false };
             p.whole(&Ground::Round { at, radius }, t, began, hits, 0.);
         }
-        missiles(&f, t, o, s);
+        missiles(&f, t, o, true, s);
     }
     glows(r, t, shown, s);
 }

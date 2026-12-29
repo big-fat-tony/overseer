@@ -111,7 +111,7 @@ pub struct Step<'a> {
 }
 
 /// What is about to come from the enemies of `me`, whether it would hit or not.
-fn threats<'a>(r: &'a Replay, timings: &'a Timings, me: u8, my: At, t: f64, lit: &Lit) -> Vec<Threat<'a>> {
+fn threats<'a>(r: &'a Replay, timings: &'a Timings, me: u8, t: f64, lit: &Lit) -> Vec<Threat<'a>> {
     let mut out = vec![];
     let Some(meta) = r.meta() else { return out };
     let foe = |p: u8| (p < 5) != (me < 5);
@@ -120,10 +120,10 @@ fn threats<'a>(r: &'a Replay, timings: &'a Timings, me: u8, my: At, t: f64, lit:
         let Some((half, a)) = line_of(r, timings, m).filter(|_| harms(&m.spell)) else { continue };
         // (the speed in the file is that of all its way where it came to its end: nobody knows that yet)
         let Some(speed) = a.speed.filter(|v| *v > 0.).map(f64::from) else { continue };
-        // (nor where that speed has it by now, so not `x.at`)
+        // (nor where that speed has it by now: `x.at` says only whether anybody knows where it is)
         let (from, to) = (m.from.map(f64::from), m.to.map(f64::from));
         let at = |t: f64| towards(from, to, a.flown(((t - m.t as f64) / 1000.) as f32).unwrap_or(0.).max(0.) as f64);
-        if !dodge::in_sight(r, m, &at, my, t, lit) {
+        if !dodge::in_sight(r, m, &at, a.gains.is_none().then_some(x.at), t, lit) {
             continue;
         }
         let what = What::Flies { from, to, half: half as f64, leaves: m.t as f64, speed, gains: a.gains };
@@ -233,7 +233,7 @@ pub fn way<'a>(r: &'a Replay, timings: &'a Timings, me: u8, t: f64, open: &dyn F
     let t = (t.max(0.) as Ms / PLACE_MS * PLACE_MS) as f64;
     let my = r.champions(t).into_iter().find(|c| c.player == me && !c.dead && !c.control.iter().any(|x| holds(x)))?;
     let p = my.at;
-    let coming = threats(r, timings, me, p, t, lit);
+    let coming = threats(r, timings, me, t, lit);
     if coming.is_empty() {
         return None;
     }
@@ -296,6 +296,9 @@ mod tests {
     use super::*;
     /// Nobody sees any ground.
     const DARK: &Lit = &|_, _| false;
+    /// They see the ground around 0 0, this far.
+    const EDGE: i16 = 1200;
+    const AROUND: &Lit = &|_, p| p[0].hypot(p[1]) < EDGE as f64;
     use ovr_player::format::*;
     use ovr_scene::{Kind, Spell, Timing};
 
@@ -343,7 +346,7 @@ mod tests {
     /// Milliseconds until the shot touches player 0, as the clock says.
     fn clock(gains: Option<(f32, f32)>, change: impl Fn(&mut Segment)) -> Option<f64> {
         let (r, timings) = game([0, 0], 300, false, gains, change);
-        dodge::loose(r, None, 0, 1049., &|p| crate::straight(r, timings, p), DARK).map(|x| x.1.round())
+        dodge::loose(r, None, 0, 1049., &|p| crate::straight(r, timings, p), AROUND).map(|x| x.1.round())
     }
     #[test]
     fn no_step_out_of_a_thrust_that_is_a_spin() {
@@ -381,7 +384,7 @@ mod tests {
             assert_eq!([ends(2800, 1000), ends(4800, 500), ends(1800, 2000)], [stopped; 3], "{gains:?}");
         }
         assert_eq!(clock(None, |s| s.projectiles[0].end = Some(1500)), Some(616.), "865 units at 1000 a second, 249 ms on its way");
-        // (nor is it seen sooner or later: from far away by somebody unseen)
+        // (nor is it seen sooner or later: from the dark, by somebody unseen)
         let shown = |far: i16, speed: u16| {
             let change = |s: &mut Segment| {
                 s.champions[5].seen.clear();
@@ -389,9 +392,9 @@ mod tests {
             };
             clock(None, change).is_some()
         };
-        let edge = dodge::SIGHT as i16;
-        assert_eq!([100, 1000, 3000].map(|v| shown(edge + 100, v)), [true; 3], "near enough to be seen");
-        assert_eq!([100, 1000, 3000].map(|v| shown(edge + 400, v)), [false; 3], "not yet");
+        assert_eq!([700, 1000, 1300].map(|v| shown(EDGE + 100, v)), [true; 3], "over ground they see");
+        assert_eq!([700, 1000, 1300].map(|v| shown(EDGE + 200, v)), [false; 3], "so close to the edge that it may be in the dark");
+        assert_eq!([100, 3000].map(|v| shown(EDGE + 100, v)), [false; 2], "nobody knows where it is");
     }
     #[test]
     fn whoever_would_be_hit_gets_the_way_out() {
@@ -431,11 +434,12 @@ mod tests {
                 s.champions[5].seen.clear();
                 (s.projectiles[0].from, s.projectiles[0].speed) = ([0, -far], speed);
             };
-            at([0, 0], 300, false, change).is_some()
+            let (r, timings) = game([0, 0], 300, false, None, change);
+            step(r, timings, 0, 1049., &|_, _| true, AROUND).is_some()
         };
-        let edge = dodge::SIGHT as i16;
-        assert_eq!([100, 1000, 3000].map(|v| shown(edge + 100, v)), [true; 3], "near enough to be seen");
-        assert_eq!([100, 1000, 3000].map(|v| shown(edge + 400, v)), [false; 3], "not yet");
+        assert_eq!([700, 1000, 1300].map(|v| shown(EDGE + 50, v)), [true; 3], "over ground they see");
+        assert_eq!([700, 1000, 1300].map(|v| shown(EDGE + 200, v)), [false; 3], "so close to the edge that it may be in the dark");
+        assert_eq!([100, 3000].map(|v| shown(EDGE + 50, v)), [false; 2], "nobody knows where it is");
     }
     #[test]
     fn the_way_out_of_one_is_not_into_the_other() {

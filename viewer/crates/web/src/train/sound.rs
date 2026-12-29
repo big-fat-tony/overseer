@@ -19,6 +19,9 @@ const USUAL: f64 = 0.3;
 /// Those of one shot; empty: there are none, or they are still on their way.
 type Takes = Vec<(Kind, AudioBuffer)>;
 
+/// So often it looks whether the pack has come.
+const LOOK_AGAIN_MS: i32 = 10_000;
+
 pub struct Sound {
     pack: Rc<Pack>,
     /// How loud the game is.
@@ -71,6 +74,10 @@ impl Pack {
         load::fetch(&format!("{}/{name}", self.from)).await.ok()
     }
 }
+async fn pause(ms: i32) {
+    let wait = js_sys::Promise::new(&mut |done, _| drop(window().set_timeout_with_callback_and_timeout_and_arguments_0(&done, ms)));
+    let _ = JsFuture::from(wait).await;
+}
 /// Where in the pack they are; None: those of Flash.
 fn key(s: Option<&Shot>) -> String {
     s.map_or(FLASH.into(), |s| sounds_file(s.champion, &s.spell, &s.missile))
@@ -85,7 +92,17 @@ impl Sound {
         if there {
             let (pack, stage, wide) = (pack.clone(), stage.clone(), side(number("cursor", 0.5)));
             spawn_local(async move {
-                let Some(list) = pack.file(LIST).await else { return };
+                // (after an update the pack comes a few minutes later than the app)
+                let list = loop {
+                    if let Some(list) = pack.file(LIST).await {
+                        break list;
+                    }
+                    pause(LOOK_AGAIN_MS).await;
+                    // (the trainer is closed)
+                    if Rc::strong_count(&pack) == 1 {
+                        return;
+                    }
+                };
                 *pack.has.borrow_mut() = listed(&list).into_iter().collect();
                 came.set(pack.sounds());
                 pack.get();

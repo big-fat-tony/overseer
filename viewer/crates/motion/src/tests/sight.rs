@@ -256,6 +256,102 @@ fn a_shot_from_something_unseen_shows_from_where_it_comes_into_sight() {
     assert_eq!(star_at(1700, 2000, [2000, 0], red, 3250.), nothing, "close to one of theirs, but still in the dark: nobody has seen it yet");
     assert_eq!(star_at(1700, 2000, [2000, 0], red, 3600.).1, 1, "in sight");
 }
+/// Champion 0, whom red never sees, stands at `him` and shoots north from 0 0 at 2.0 s, 1000 units a second, as far as `to`; red sees the ground between
+/// the two of `light` only.
+struct Unseen {
+    him: Point,
+    casts: bool,
+    light: [f64; 2],
+    /// From when on that ground is seen.
+    dawn: f64,
+    to: i16,
+    end: Option<Ms>,
+    /// So many more of the same, a thousand units further back each: in the dark.
+    more: i16,
+    /// From when on red does see champion 0, and that much sooner the cast, whose data then says that it waits 0.3 s.
+    seen: Option<Ms>,
+    late: Ms,
+}
+const UNSEEN: Unseen = Unseen { him: [0, 0], casts: true, light: [1500., 2500.], dawn: 0., to: 4000, end: None, more: 0, seen: None, late: 0 };
+/// From where to where its bands and its bolt go at `now`, how many other shapes there are, from where to where its look flies, and all of the picture.
+type Glimpse = (Vec<[f32; 2]>, usize, Vec<[f32; 2]>, String);
+fn glimpse(u: &Unseen, now: f64) -> Glimpse {
+    use ovr_scene::effects::{Effect, Effects, On, Use};
+    let flies = Use { what: name_hash("smissile"), on: On::Flies, effect: 0, start: 0., goes: false, at: [0.; 3] };
+    let looks = Effects { effects: vec![Effect { emitters: vec![], lasts: 5., fades: 1., faint: true }], uses: vec![flies], ..Default::default() };
+    let mut champions = vec![Champion { places: Places::new(&vec![[9000, 0]; N + 1]), ..Default::default() }; 6];
+    champions[0].places = Places::new(&vec![u.him; N + 1]);
+    champions[0].seen = u.seen.map(|t| (t, 30_000)).into_iter().collect();
+    let shot = |n: i16| Projectile { by: 0, slot: 0, t: 2000, from: [0, -1000 * n], to: [0, u.to], speed: 1000, end: u.end, spell: "smissile".into() };
+    let projectiles = (0..=u.more).map(shot).collect();
+    let cast = Cast { windup: 250, total: 250, ..north("S", 0, 1750 - u.late, 0) };
+    let segment = Segment { t0: 0, champions, casts: if u.casts { vec![cast] } else { vec![] }, projectiles, ..Default::default() };
+    let players = (0..6).map(|_| Player { champion: "a".into(), ..Default::default() }).collect();
+    let tables = Tables { players: vec![PlayerTable::default(); 6], ..Default::default() };
+    let mut r = Replay::default();
+    r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
+    let line = Area { kind: Kind::Line, half: vec![50.], range: vec![4000.], speed: Some(1000.), flies: true, ..Default::default() };
+    let mut missile = of_s("smissile", line.clone());
+    missile.root = "s".into();
+    let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", Area { delay: (u.late > 0).then_some(0.3), ..line }), missile], ..Default::default() }];
+    let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
+    let lit = |t: f64, at: [f64; 2]| t >= u.dawn && (u.light[0]..u.light[1]).contains(&at[1]);
+    let red = Some(Team::Red);
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: red, follow: None, colours: Default::default(), bare: &[], lit: &lit };
+    let mut s = stage(&r, now, &o);
+    let ways = s.shapes.iter().filter_map(|d| match d.shape {
+        Shape::Band { from, to, half: 50. } => Some([from[1], to[1]]),
+        Shape::Bolt { at, tail, .. } => Some([tail[2], at[2]]),
+        _ => None,
+    });
+    let ways: Vec<_> = ways.collect();
+    let other = s.shapes.len() - ways.len();
+    let drawn = format!("{:?}", s.shapes);
+    crate::effects::effects(&r, now, &o, &crate::effects::Looks { file: &|n| (n == "a_0").then_some(&looks), me: None, others: 1. }, &mut s);
+    (ways, other, s.effects.iter().map(|p| [p.from[2], p.at[2]]).collect(), format!("{drawn} {:?} {:?}", s.effects, s.actors))
+}
+#[test]
+fn a_shot_of_somebody_out_of_sight_shows_over_seen_ground_only() {
+    let is = |u: &Unseen, now| {
+        let (ways, other, look, _) = glimpse(u, now);
+        assert_eq!((other, ways.is_empty()), (0, look.is_empty()), "no lane and no ring, and its look with it, at {now}");
+        // neither behind it in the fog nor before it
+        assert!(ways.iter().all(|w| look[0][0] <= w[0] && w[1] <= look[0][1]), "{ways:?} {look:?} at {now}");
+        look
+    };
+    // out of the fog at 1500 and into it again at 2500
+    assert_eq!([1900., 2100., 3400., 4600., 5900.].map(|now| is(&UNSEEN, now).len()), [0; 5]);
+    assert_eq!(is(&UNSEEN, 4000.), [[1600., 2000.]], "from where it is surely in the light");
+    assert_eq!([3575., 3625., 4375., 4425.].map(|now| is(&UNSEEN, now).len()), [0, 1, 1, 0]);
+    // all of its way is seen, they are not; and none of it is
+    assert_eq!(is(&Unseen { light: [-100., 9000.], ..UNSEEN }, 3000.), [[0., 1000.]]);
+    assert!(is(&Unseen { light: [9000., 9900.], ..UNSEEN }, 4000.).is_empty());
+    // what is left of it as it ends, over seen ground or in the dark
+    let ended = |light| glimpse(&Unseen { light, end: Some(4000), ..UNSEEN }, 4200.).2.len();
+    assert_eq!([ended([1500., 2500.]), ended([0., 1500.])], [1, 0]);
+    // (and not if that ground comes into sight only after it)
+    let after = |dawn| glimpse(&Unseen { end: Some(4000), dawn, ..UNSEEN }, 4200.).2.len();
+    assert_eq!([after(3990.), after(4100.)], [1, 0]);
+}
+#[test]
+fn a_shot_that_left_out_of_sight_flies_once_when_they_come_into_it() {
+    let u = |casts| Unseen { casts, light: [-100., 9000.], seen: Some(2500), late: 200, ..UNSEEN };
+    let [with, without] = [true, false].map(|casts| glimpse(&u(casts), 3000.));
+    assert!(!without.0.is_empty());
+    assert_eq!((with.0, with.2), (without.0, without.2), "nothing made up beside it");
+}
+#[test]
+fn a_shot_of_somebody_out_of_sight_tells_neither_where_they_are_nor_what_becomes_of_it() {
+    for now in [3400., 3600., 4000., 4600.] {
+        let is = glimpse(&UNSEEN, now).3;
+        assert_eq!(is, glimpse(&Unseen { him: [3000, 700], ..UNSEEN }, now).3, "elsewhere, at {now}");
+        assert_eq!(is, glimpse(&Unseen { casts: false, ..UNSEEN }, now).3, "the cast nobody saw, at {now}");
+        assert_eq!(is, glimpse(&Unseen { to: 3000, end: Some(4900), ..UNSEEN }, now).3, "where and when it ends, at {now}");
+    }
+    for now in [3600., 4000., 4400.] {
+        assert_eq!(glimpse(&UNSEEN, now).3, glimpse(&Unseen { more: 13, ..UNSEEN }, now).3, "how many are still in the dark, at {now}");
+    }
+}
 /// Champion 0 of blue shoots north from its own place at 2.0 s, with 1000 units a second, at champion 5, who stands 3500 away: the shot and its look end at
 /// the edge of the light for red alone, but not on the last stretch before them.
 #[test]

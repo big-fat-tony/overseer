@@ -378,7 +378,8 @@ fn turn(b: &ChampionBody, t: f64) -> f64 {
     at
 }
 
-pub fn champions(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
+/// `acts`: also what they do, not only where they are.
+pub fn champions(r: &Replay, t: f64, o: &Options, acts: bool, s: &mut Stage) {
     let Some(meta) = r.meta() else { return };
     for (h, p) in meta.players.iter().enumerate().take(PLAYERS) {
         let Some(b) = r.champion_body(h as u8, t) else { continue };
@@ -397,6 +398,13 @@ pub fn champions(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
             Some(other) => (other.to_string(), crate::unit::model(o, other)),
             None => (name.clone(), model(o, &name, p.skin.unwrap_or(0))),
         };
+        if !acts {
+            // (a body stays where it fell, see below)
+            let fell = b.fell(tc.max(0.) as Ms).and_then(|d| r.champion_body(h as u8, d as f64)?.at(d as f64));
+            let at = fell.or_else(|| b.at(t)).map(|at| at.map(|x| x as f32));
+            s.actors.extend(at.map(|at| Actor { id: h as u32, model: file, at, scale: 1., ..Default::default() }));
+            continue;
+        }
         let k = clips(o, &name, &file, &b, tc);
         let gaits = Gaits::default();
         let walk = Walk::new(r, h as u8, &k, &gaits, tc);

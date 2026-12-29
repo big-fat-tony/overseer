@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "In the dodge trainer the button \"As large as the game\" no longer lies over the pictures while you choose a champion or skin."
+where = "Dodge trainer, You play, Change"
+test = "Press Change. Is the upper right corner free, and is the button back after Done?"

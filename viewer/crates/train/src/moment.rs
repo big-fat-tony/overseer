@@ -3,7 +3,7 @@
 use crate::game::{Walker, STEP};
 use crate::{ahead, far, At, BODY};
 use ovr_player::format::{holds, Dodge, Ms, Point, Projectile, Way};
-use ovr_player::{dodge, Replay, StepIn};
+use ovr_player::{dodge, dodge::Lit, Replay, StepIn};
 
 /// So long before the shot can be seen it begins, in milliseconds.
 pub const BEFORE: f64 = 3000.;
@@ -119,7 +119,7 @@ impl Moment {
         let n = ((self.ends() - self.seen) / step).ceil().max(0.) as usize;
         (1..=n + 1).map(|i| self.seen + i as f64 * step).find(|t| self.gap(t - step, *t, walk(*t)).is_some_and(|g| g < 0.))
     }
-    fn of(r: &Replay, me: u8, d: &Dodge, gains: Gains) -> Option<Moment> {
+    fn of(r: &Replay, me: u8, d: &Dodge, gains: Gains, lit: &Lit) -> Option<Moment> {
         if d.way != Way::Walk || d.t1 < d.t + TOO_SHORT || d.shapes.is_empty() {
             return None;
         }
@@ -135,18 +135,26 @@ impl Moment {
             return None;
         }
         let (speed, slowed) = speed(r, me, d.t.into(), d.t1.into());
-        let by = dodge::whose(r, d);
-        if by.is_some_and(|b| !in_sight(r, me, b.0, d.t.into(), d.t1.into())) {
+        let (by, lanes) = (dodge::whose(r, d), d.shapes.iter().map(lane).collect::<Vec<_>>());
+        if by.is_some_and(|b| !in_sight(r, me, b.0, &lanes, (d.t.into(), d.t1.into()), lit)) {
             return None;
         }
-        let m = Moment { seen: d.t.into(), hit: d.t1.into(), by, lanes: d.shapes.iter().map(lane).collect(), speed, slowed, held };
+        let m = Moment { seen: d.t.into(), hit: d.t1.into(), by, lanes, speed, slowed, held };
         // (what does not hit them on the way they took has not been understood)
         m.hits(|t| r.whereabouts(me.into(), t).unwrap_or(stood)).is_some().then_some(m)
     }
 }
-/// Whether the team of `me` sees `who` at any time from `t` until `t1`: else nothing of what they shoot is in the picture, and nobody could dodge it.
-fn in_sight(r: &Replay, me: u8, who: u8, t: f64, t1: f64) -> bool {
-    (0..).map(|i| t + 25. * f64::from(i)).take_while(|x| *x < t1).any(|x| r.visible_to(Some(ovr_player::more::team_of(me)), who.into(), x))
+/// Whether the team of `me` sees `who`, or the ground under what flies, at any time from `t` until `t1`: else nothing of it is in the picture, and nobody could
+/// dodge it.
+fn in_sight(r: &Replay, me: u8, who: u8, lanes: &[Lane], (t, t1): (f64, f64), lit: &Lit) -> bool {
+    let team = Some(ovr_player::more::team_of(me));
+    // (and as in the picture: surely, wherever near there it really is)
+    let sure = |x: f64, l: &Lane, p: At| {
+        let (long, on) = (far(l.from, l.to), far(l.from, p));
+        (-2..=2).all(|i| lit(x, ahead(l.from, l.to, (on + f64::from(i) * dodge::UNSURE / 2.).clamp(0., long))))
+    };
+    let there = |x: f64| r.visible_to(team, who.into(), x) || lanes.iter().filter_map(|l| Some((l, l.front(x)?))).any(|(l, p)| sure(x, l, p));
+    (0..).map(|i| t + 25. * f64::from(i)).take_while(|x| *x < t1).any(there)
 }
 fn has(r: &Replay, me: u8, t: f64, what: fn(&str) -> bool) -> bool {
     r.champions(t.max(0.)).iter().any(|c| c.player == me && c.control.iter().any(|x| what(x)))
@@ -176,8 +184,9 @@ fn speed(r: &Replay, me: u8, t: f64, t1: f64) -> (f64, Option<(f64, f64)>) {
     (free, end.map(|u| (of(true).unwrap_or(free * 0.7).min(free), if u >= t1 { f64::MAX } else { u })))
 }
 /// Every shot of the game that hit them though they could have seen it and walked out of it, by time.
-pub fn moments(r: &Replay, me: u8, gains: Gains) -> Vec<Moment> {
-    r.made(me).map_or(vec![], |h| h.dodge.iter().filter_map(|d| Moment::of(r, me, d, gains)).collect())
+/// `lit`: with the eyes of their team.
+pub fn moments(r: &Replay, me: u8, gains: Gains, lit: &Lit) -> Vec<Moment> {
+    r.made(me).map_or(vec![], |h| h.dodge.iter().filter_map(|d| Moment::of(r, me, d, gains, lit)).collect())
 }
 
 /// How one of them went this time.
@@ -352,6 +361,8 @@ fn film(r: &Replay, me: u8, m: &Moment) -> StepIn {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    /// Nobody sees any ground.
+    const DARK: &Lit = &|_, _| false;
     use ovr_player::format::*;
 
     /// They walk east along y = 0, 34 units a step; every shot comes from the north and hits them on the way.
@@ -390,7 +401,7 @@ pub(crate) mod tests {
         r
     }
     pub fn drill(r: &Replay) -> Drill {
-        Drill::new(r, 2, moments(r, 2, &|_| None)).unwrap()
+        Drill::new(r, 2, moments(r, 2, &|_| None, DARK)).unwrap()
     }
     fn play(d: &mut Drill, r: &Replay, mut order: impl FnMut(&mut Drill)) {
         for _ in 0..4000 {
@@ -403,18 +414,23 @@ pub(crate) mod tests {
     #[test]
     fn those_that_a_walk_would_have_been_out_of() {
         let r = game();
-        let v = moments(&r, 2, &|_| None);
+        let v = moments(&r, 2, &|_| None, DARK);
         assert_eq!(v.iter().map(|m| m.seen).collect::<Vec<_>>(), [9800., 15_000., 19_800.]);
         assert!(v[0].lanes[0].flies.is_some() && v[1].lanes[0].flies.is_none());
         assert!(v.iter().all(|m| (m.speed - 340.).abs() < 1. && m.by == Some((7, 0))));
-        assert!(moments(&r, 3, &|_| None).is_empty() && Drill::new(&r, 3, vec![]).is_none());
+        assert!(moments(&r, 3, &|_| None, DARK).is_empty() && Drill::new(&r, 3, vec![]).is_none());
     }
     #[test]
     fn a_shot_that_nobody_could_see_is_none_of_them() {
-        let list = |seen| moments(&game_seen(seen), 2, &|_| None).iter().map(|m| m.seen).collect::<Vec<_>>();
+        let list = |seen| moments(&game_seen(seen), 2, &|_| None, DARK).iter().map(|m| m.seen).collect::<Vec<_>>();
         // (who shoots comes into sight on its way, only after it, and never)
         assert_eq!(list(vec![(10_400, 10_500), (15_900, 19_000)]), [9800.]);
         assert!(list(vec![]).is_empty());
+        // (but what flies over ground they see is seen, whoever shot it)
+        let near = |y: f64| moments(&game_seen(vec![]), 2, &|_| None, &move |_, p| p[1] < y).iter().map(|m| m.seen).collect::<Vec<_>>();
+        assert_eq!((near(500.), near(-100.)), (vec![9800., 19_800.], vec![]));
+        // (the last look at it is at about y = 156: less than 100 from the edge of the light nobody is sure of it)
+        assert_eq!((near(270.), near(240.)), (vec![9800., 19_800.], vec![]));
     }
     #[test]
     fn as_fast_as_they_were_just_before() {
@@ -469,7 +485,7 @@ pub(crate) mod tests {
             let c = Champion { places: Places::new(&vec![[0, 0]; (SEGMENT_MS / PLACE_MS + 1) as usize]), control: vec![(9000, to, "stun".into())], ..Default::default() };
             r.take(Section::Segment(Segment { champions: vec![c; 10], ..Default::default() }));
             let d = Dodge { t: 10_000, t1: 11_000, by: None, slot: None, way: Way::Walk, from: [0, 0], to: None, shapes: vec![([0, 0], [0, 0], 100)], detail: String::new() };
-            super::Moment::of(&r, 0, &d, &|_| None).map(|m| m.held)
+            super::Moment::of(&r, 0, &d, &|_| None, DARK).map(|m| m.held)
         };
         assert_eq!([9500, 10_400, 10_900].map(stunned), [Some(10_000.), Some(10_400.), None]);
     }
@@ -504,7 +520,7 @@ pub(crate) mod tests {
         }
         let r = game();
         let gains = |p: &Projectile| (p.by == 7).then_some((1000., 800., 2000.));
-        assert_eq!(moments(&r, 2, &gains)[0].lanes[0].flies.unwrap().gains, Some((800., 2000.)));
+        assert_eq!(moments(&r, 2, &gains, DARK)[0].lanes[0].flies.unwrap().gains, Some((800., 2000.)));
     }
     #[test]
     fn who_does_nothing_is_hit_as_they_were() {

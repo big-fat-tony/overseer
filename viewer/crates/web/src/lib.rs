@@ -173,7 +173,8 @@ impl App {
         }
         // (also to where it already is: a moment looks the same whatever was before)
         let by = self.clock.t() - was;
-        if by <= 0. || by > STEP_MS {
+        // (seconds of the page and back again are a hair off)
+        if by <= 0. || by > STEP_MS + 1. {
             self.words_anew();
         }
         self.told = self.clock.t();

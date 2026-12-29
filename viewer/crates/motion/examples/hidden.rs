@@ -232,7 +232,51 @@ fn control() -> bool {
     static CONTROL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *CONTROL.get_or_init(|| std::env::var("CONTROL").is_ok())
 }
-/// The shots of the others in sight that begin away from them in the dark, and have flown only there until `t`, fly somewhere else in the dark.
+/// Whoever let it go was out of sight from then until `t`.
+fn unseen(r: &Replay, team: Team, p: &Projectile, t: Ms) -> bool {
+    (p.t.min(t)..t).step_by(25).chain([t]).all(|x| !r.visible_to(Some(team), p.by.into(), x.into()))
+}
+/// The shots of the others who are out of sight at `t`: those over dark ground then are not there at all (`gone`), and those over ground that `team` sees
+/// meet somebody later than they did.
+fn theirs(r: &Replay, timings: &Timings, team: Team, t: Ms, gone: bool, parts: &mut [Cow<Segment>]) -> usize {
+    let (eyes, index, mut n) = (ovr_motion::Eyes::default(), Index::default(), 0);
+    if cover().side() == 0 {
+        return 0;
+    }
+    let lit = |t: f64, at: [f64; 2]| eyes.lit(r, cover(), team, t, at);
+    let o = options(timings, &index, team, &lit);
+    let at = f64::from(t);
+    let of = |p: &Projectile| foe(team, p.by.into()) && p.t <= t && !r.visible_to(Some(team), p.by.into(), at);
+    // (one that is over stays where it ended, and was seen there then or never)
+    let long = |p: &Projectile| f64::from(p.to[0] - p.from[0]).hypot(f64::from(p.to[1] - p.from[1]));
+    let over = |p: &Projectile| at.min(p.end.map_or(f64::from(p.t) + long(p) / f64::from(p.speed).max(1.) * 1000., f64::from));
+    let places = |p: &Projectile| [ovr_motion::missile_at(r, &o, p, over(p)), ovr_motion::straight(r, timings, p).map(|s| s.at(p, over(p)))].into_iter().flatten();
+    // (dark if it is where the data has it, or where the replay has it)
+    let seen = |p: &Projectile| places(p).all(|x| lit(over(p), x) && lit(at, x));
+    // (one that arrives is where it is by when it arrives)
+    let met = |p: &Projectile| p.end.filter(|e| *e > t).is_some_and(|e| f64::from(p.speed) * f64::from(e - p.t) / 1000. < 0.9 * long(p));
+    for s in parts {
+        let change: Vec<usize> = (0..s.projectiles.len()).filter(|i| Some(&s.projectiles[*i]).is_some_and(|p| of(p) && if gone { !seen(p) } else { seen(p) && met(p) })).collect();
+        if change.is_empty() {
+            continue;
+        }
+        n += change.len();
+        let all = &mut s.to_mut().projectiles;
+        for i in change.into_iter().rev() {
+            if gone {
+                all.remove(i);
+            } else {
+                all[i].end = all[i].end.map(|e| e + 40);
+            }
+        }
+    }
+    n
+}
+fn options<'a>(timings: &'a Timings, index: &'a Index, team: Team, lit: &'a dyn Fn(f64, [f64; 2]) -> bool) -> ovr_motion::Options<'a> {
+    ovr_motion::Options { timings, index, model: &|_| None, things: &[], ground: &|_, _| 0., view: Some(team), follow: None, colours: Default::default(), bare: &[], lit }
+}
+/// The shots of the others that begin away from them in the dark, or were let go by somebody out of sight all the time since, and have flown only in the
+/// dark until `t`, fly somewhere else in the dark.
 fn starts(r: &Replay, timings: &Timings, team: Team, t: Ms, parts: &mut [Cow<Segment>]) -> usize {
     let (eyes, mut n) = (ovr_motion::Eyes::default(), 0);
     if cover().side() == 0 {
@@ -250,7 +294,7 @@ fn starts(r: &Replay, timings: &Timings, team: Team, t: Ms, parts: &mut [Cow<Seg
         let known = r.meta().and_then(|m| timings.of(&m.players.get(p.by as usize)?.champion.to_lowercase())).and_then(|k| k.spell(&p.spell));
         let at = |x: f64| if known.is_some_and(|s| s.area.gains.is_some()) { 1. } else { ((x * f64::from(p.speed) / 1000. * 2. + 100.) / long).min(1.) };
         let whole = |x: f64, k: f64| (0..=(k * long / 10.) as usize).map(|i| i as f64 * 10. / long).chain([k]).all(|k| !lit(x, [0, 1].map(|a| from[a] + (to[a] - from[a]) * k)));
-        away(p, from) && [from, to].iter().flatten().all(|v| (0. ..15_000.).contains(v)) && if p.t >= t { whole(f64::from(t), 0.) } else {
+        (away(p, from) || unseen(r, team, p, t)) && [from, to].iter().flatten().all(|v| (0. ..15_000.).contains(v)) && if p.t >= t { whole(f64::from(t), 0.) } else {
             (p.t..t).step_by(25).chain([t]).all(|x| whole(f64::from(x), at(f64::from(x - p.t))))
         }
     };
@@ -300,6 +344,31 @@ fn unnamed(g: &Game, r: &Replay, name: &str, all: &mut Sum) {
         }
     }
 }
+/// The shots of somebody out of sight that meet somebody on their way are few: they are asked for while each of them flies, not only at the moments of `one`.
+fn meets(g: &Game, r: &Replay, timings: &Timings, name: &str, all: &mut Sum) {
+    for team in [Team::Blue, Team::Red] {
+        let shots = g.parts.iter().flat_map(|s| &s.projectiles).filter(|p| foe(team, p.by.into())).filter_map(|p| Some((p, p.end.filter(|e| *e > p.t)?)));
+        let times = shots.flat_map(|(p, end)| [1, 2, 3].map(|k| (p.by, p.t + (end - p.t) * k / 4)));
+        let mut when: Vec<Ms> = times.filter(|(by, t)| !r.visible_to(Some(team), (*by).into(), f64::from(*t))).map(|x| x.1).collect();
+        when.sort_unstable();
+        when.dedup();
+        let ask = |t: Ms| {
+            let (mut sum, parts) = (Sum::default(), g.around(t));
+            let mut other = parts.clone();
+            let mut whole = g.open(r, &g.tables, &g.purses, &parts, &g.aims, &g.more);
+            whole.look_with(Some(team));
+            if theirs(&whole, timings, team, t, false, &mut other) > 0 {
+                let mut new = g.open(r, &g.tables, &g.purses, &other, &g.aims, &g.more);
+                new.look_with(Some(team));
+                for ((what, a), (_, b)) in said(&whole, timings, team, t).iter().zip(&said(&new, timings, team, t)) {
+                    sum.put(what, "whom shots meet", a, b, || format!("{team:?} at {t} in {name}"));
+                }
+            }
+            sum
+        };
+        when.into_par_iter().map(ask).collect::<Vec<_>>().into_iter().for_each(|s| all.add(s));
+    }
+}
 /// The bar of a player of the other team says something else for all of the game.
 fn their_bar(team: Team, more: &mut [Section]) -> usize {
     let mut n = 0;
@@ -334,7 +403,7 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
     let index = Index::default();
     let sees = ovr_motion::Eyes::default();
     let lit = |t: f64, at: [f64; 2]| control() || sees.lit(r, cover(), team, t, at);
-    let o = ovr_motion::Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: eyes, follow: None, colours: Default::default(), bare: &[], lit: &lit };
+    let o = options(timings, &index, team, &lit);
     let s = ovr_motion::stage(r, at, &o);
     let there = |id: Who| s.actors.iter().any(|a| a.id == id);
     let units: Vec<UnitNow> = r.units(at).filter(|u| u.seen[side(team)]).collect();
@@ -413,6 +482,13 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
         ("clock of a shot", each(&|me| format!("{:?}", ovr_player::dodge::loose(r, r.made(me), me, at, &straight, &lit).map(|x| x.1)))),
     ]
 }
+/// How many shots in the picture at `t` are of somebody `team` does not see: none in many games means that nobody looked.
+fn from_unseen(r: &Replay, timings: &Timings, team: Team, t: Ms) -> usize {
+    let (index, sees, at) = (Index::default(), ovr_motion::Eyes::default(), f64::from(t));
+    let lit = |t: f64, at: [f64; 2]| control() || sees.lit(r, cover(), team, t, at);
+    let there = |who: Who| r.visible_to(Some(team), who, at);
+    ovr_motion::effects::shots(r, at, &options(timings, &index, team, &lit), &there).iter().filter(|x| foe(team, x.by as usize) && x.by < PLAYERS as Who && !there(x.by)).count()
+}
 /// Where the smart camera stands. It is worked out from the start of the game on, so it needs all parts until then.
 fn cameras(r: &Replay, team: Team, t: Ms) -> Vec<(&'static str, String)> {
     let at = |h: u8| ovr_player::aim::Path::of(r, h, Some(team), &Default::default()).map(|p| p.at(r.looked_at(Some(team), h, f64::from(t))));
@@ -426,6 +502,8 @@ pub struct Sum {
     count: BTreeMap<&'static str, BTreeMap<&'static str, [usize; 3]>>,
     /// The first ones that differ, and which one of its kind it is.
     first: Vec<(&'static str, &'static str, usize, String)>,
+    /// Shots in the picture of somebody out of sight.
+    from_unseen: usize,
 }
 /// So many of each are written out.
 fn show() -> usize {
@@ -456,6 +534,7 @@ impl Sum {
     }
     /// `o` comes after this one.
     pub fn add(&mut self, o: Sum) {
+        self.from_unseen += o.from_unseen;
         for (what, kind, n, text) in o.first {
             let n = n + self.count.get(what).and_then(|k| k.get(kind)).map_or(0, |c| c[0]);
             if n <= show() {
@@ -476,6 +555,7 @@ impl Sum {
             let kinds = kinds.iter().map(|(k, [off, n, some])| format!("{k} {off} of {n} ({some} with something)")).collect::<Vec<_>>().join(", ");
             s += &format!("{what}: {kinds}\n");
         }
+        s += &format!("shots in the picture of somebody out of sight: {}\n", self.from_unseen);
         (s, self.count.iter().filter(|(what, _)| !what.contains("(before)")).all(|(_, k)| k.values().all(|c| c[0] == 0)))
     }
 }
@@ -494,7 +574,8 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
             let others = g.other_aims(team);
             whole.look_with(Some(team));
             let truth = said(&whole, timings, team, t);
-            for kind in ["champions", "units", "camps", "cameras", "starts", "their bar"] {
+            sum.from_unseen += from_unseen(&whole, timings, team, t);
+            for kind in ["champions", "units", "camps", "cameras", "starts", "shots in the dark", "whom shots meet", "their bar"] {
                 let camera = kind == "cameras";
                 if camera && i % 4 != 0 {
                     continue;
@@ -504,6 +585,7 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
                 let n = match kind {
                     "champions" | "cameras" => champions(team, t, &mut tables, &mut other),
                     "starts" => starts(&whole, timings, team, t, &mut other),
+                    "shots in the dark" | "whom shots meet" => theirs(&whole, timings, team, t, kind == "shots in the dark", &mut other),
                     "their bar" => their_bar(team, more.to_mut()),
                     _ => units(&whole, team, t, kind == "camps", &mut other),
                 };
@@ -534,6 +616,7 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
     let [may, there] = whose(&g);
     all.put("whose bar is in the file", "file", &may, &there, || name.into());
     unnamed(&g, r, name, &mut all);
+    meets(&g, r, timings, name, &mut all);
     (0..moments as Ms).into_par_iter().map(moment).collect::<Vec<_>>().into_iter().for_each(|s| all.add(s));
     all
 }
@@ -552,6 +635,11 @@ fn main() {
     sums.collect::<Vec<_>>().into_iter().for_each(|s| all.add(s));
     let (words, good) = all.tell();
     print!("{words}");
+    // (in so many games somebody out of sight shoots into sight)
+    if files.len() >= 20 && cover().side() > 0 && all.from_unseen == 0 {
+        eprintln!("no shot of anybody out of sight was in the picture: nothing was looked at");
+        std::process::exit(1);
+    }
     // (as if all ground were seen, something has to differ)
     if good == control() {
         eprintln!("{}", if good { "the control finds nothing" } else { "a team is told something of somebody it does not see" });

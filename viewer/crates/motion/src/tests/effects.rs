@@ -707,3 +707,16 @@ fn a_shield_is_worn_as_long_as_it_lasts_and_only_where_it_is_seen() {
     assert_eq!([3900., 4500., 5500., 6200., 6600.].map(|t| at(t, None)), [vec![], vec![(there, false)], vec![(there, false)], vec![(there, true)], vec![]]);
     assert_eq!([4500., 5500.].map(|t| at(t, Some(Team::Blue)).len()), [1, 0]);
 }
+#[test]
+fn a_shot_that_bursts_shows_one_burst_where_it_ended() {
+    // champion 5 stands at 9000, 9000 and champion 6 at 0, 0; both are hurt as the shot ends beside one of them
+    let shown = |one: f32, to: [i32; 2]| {
+        let hurt = [5, 6].map(|to| Dealt { t: 1400, to, spell: Some("S".into()) });
+        let shot = Projectile { t: 1100, by: 0, slot: 0, from: [4000, 4000], to: to.map(|x| x as _), end: Some(1400), speed: 20_000, spell: "S".into() };
+        let (r, k) = changed(Area::default(), None, None, hurt.to_vec(), |s| s.projectiles = vec![shot.clone()]);
+        let mut e = on_spell(On::Hits);
+        e.uses.iter_mut().for_each(|u| u.start = one);
+        ages(&r, &k, &e, None, 1500.).into_iter().map(|p| p.0[2] as i32).collect::<Vec<_>>()
+    };
+    assert_eq!((shown(0., [300, 300]).len(), shown(1., [300, 300]), shown(1., [8800, 8800])), (2, vec![0], vec![9000]));
+}

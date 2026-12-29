@@ -88,10 +88,11 @@ impl Places {
         }
     }
     /// What lies fixed over the picture just now. Folded or unfolded while time stands, the words are placed anew, as if it had always been so.
-    pub fn panels(&mut self, panels: &[Room]) {
+    /// (After a step in time they may be others too: that is as while it plays.)
+    pub fn panels(&mut self, t: f64, panels: &[Room]) {
         if self.panels != panels {
             self.panels = panels.to_vec();
-            if self.paused {
+            if self.paused && t == self.drawn {
                 self.clear();
             }
         }
@@ -100,7 +101,7 @@ impl Places {
     /// in the air then? What is drawn at `t` is settled on a copy (`shown`), so that it doesn't matter how often pictures are made.
     pub fn steps(&mut self, t: f64, page: [f64; 2], quiet: impl Fn(f64) -> bool) -> Vec<f64> {
         let last = (t / STEP).floor();
-        let from = if self.begun && t >= self.t && t - self.t <= JUMP && page == self.page {
+        let from = if self.begun && t >= self.t && t - self.t <= JUMP + STEP && page == self.page {
             (self.t / STEP).round() + 1.
         } else {
             self.clear();
@@ -388,7 +389,7 @@ mod tests {
     fn a_panel_folded_and_unfolded_leaves_all_as_it_was() {
         let panel = [[400., 230., 700., 300.]];
         let at = |p: &mut Places, t: f64, panels: &[Room]| {
-            p.panels(panels);
+            p.panels(t, panels);
             let with = |t: f64| (fight(t).0, [&fight(t).1, panels].concat());
             for s in p.steps(t, PAGE, |t| fight(t).0.iter().all(|n| n.rise.is_none())) {
                 p.step(s, &with(s).0, &with(s).1, PAGE, 0.);
@@ -404,6 +405,21 @@ mod tests {
             other += (open != folded) as u32;
         }
         assert!(other > 20, "{other}");
+    }
+    #[test]
+    fn a_second_further_is_only_that_second() {
+        let mut p = Places { paused: true, ..Default::default() };
+        let mut go = |t: f64, panels: &[Room]| {
+            p.panels(t, panels);
+            let steps = p.steps(t, PAGE, |_| false);
+            steps.iter().for_each(|s| drop(p.step(*s, &[], &[], PAGE, 0.)));
+            p.shown(t, &[], &[], PAGE, 0.);
+            steps.len()
+        };
+        go(20_099., &[]);
+        assert_eq!((go(21_099., &[]), go(22_098., &[[0., 0., 9., 9.]])), (10, 10));
+        // the same moment with another panel, and further than that: anew
+        assert!(go(22_098., &[]) > 20 && go(30_000., &[]) > 20);
     }
     #[test]
     fn it_looks_back_only_so_far() {

@@ -1,0 +1,5 @@
+kind = "new"
+text = "Seven more abilities look like in the game: Ambessa Q, Camille Q, Cho'Gath E, Illaoi W, Kayn W, Sett Q and Yone E."
+where = "3D replay, spells"
+test = "Watch a Cho'Gath E, an Ambessa Q and a Yone E. Do they show at the right place and moment?"
+known = "Shown only for games prepared by nightly 98 or later. The hits of Camille Q and Sett Q are not always shown. Judged by eye, not next to the game."

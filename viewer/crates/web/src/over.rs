@@ -1,6 +1,6 @@
 //! Health bars over the 3D picture, drawn as the game does.
 use ovr_player::room::{apart, pairs, Room};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use wasm_bindgen::JsValue;
 use web_sys::{CanvasRenderingContext2d as Ctx, HtmlImageElement};
 
@@ -78,6 +78,11 @@ pub enum Kind {
 thread_local! {
     /// None: nobody checks, which is always but in tests.
     static NOTED: RefCell<Option<Vec<(Kind, Room)>>> = const { RefCell::new(None) };
+    /// Only places are looked for just now: what is drawn over and over is left out, as nobody would see it.
+    static ASIDE: Cell<bool> = const { Cell::new(false) };
+}
+pub fn is_aside() -> bool {
+    ASIDE.get()
 }
 /// Notes everything from now on.
 pub fn note() {
@@ -89,7 +94,9 @@ pub fn noted() -> Vec<(Kind, Room)> {
 /// Without noting: what `f` draws is not on the picture.
 pub fn unnoted<T>(f: impl FnOnce() -> T) -> T {
     let was = NOTED.take();
+    ASIDE.set(true);
     let x = f();
+    ASIDE.set(false);
     NOTED.set(was);
     x
 }
@@ -102,6 +109,9 @@ pub fn mark(what: Kind, room: impl FnOnce() -> Room) {
 }
 
 pub fn words(c: &Ctx, s: &str, x: f64, y: f64, size: f64, colour: &str) -> Result<(), JsValue> {
+    if is_aside() {
+        return Ok(());
+    }
     c.set_font(&format!("700 {size}px {FONT}"));
     mark(Kind::Words, || {
         let w = c.measure_text(s).map_or(0., |m| m.width());
@@ -115,6 +125,9 @@ pub fn words(c: &Ctx, s: &str, x: f64, y: f64, size: f64, colour: &str) -> Resul
     c.fill_text(s, x, y)
 }
 pub fn line(c: &Ctx, a: [f64; 2], b: [f64; 2], colour: &str, width: f64) {
+    if is_aside() {
+        return;
+    }
     c.begin_path();
     c.move_to(a[0], a[1]);
     c.line_to(b[0], b[1]);
@@ -143,6 +156,9 @@ pub struct Float {
     pub alpha: f64,
 }
 fn fill(c: &Ctx, colour: &str, x: f64, y: f64, w: f64, h: f64) {
+    if is_aside() {
+        return;
+    }
     c.set_fill_style_str(colour);
     c.fill_rect(x, y, w.max(0.), h);
 }

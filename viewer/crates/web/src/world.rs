@@ -311,12 +311,14 @@ impl World {
         self.darken(r, t, sight, numbers.me);
         self.time_units(r, t);
         let mut places = std::mem::take(&mut self.places);
-        places.panels(numbers.panels);
+        places.panels(t, numbers.panels);
         // (while files arrive bodies and bars still get their size: then it is not worth looking back)
-        let steps = places.steps(t, [size.0, size.1], |s| more || self.quiet(r, s, camera, along, sight.team(), numbers));
+        let reach = self.reach(camera, size);
+        let steps = places.steps(t, [size.0, size.1], |s| more || self.quiet(r, s, camera, along, sight.team(), numbers, reach));
         self.places = places;
+        helpers::desk::measure_anew();
         for s in steps {
-            self.step(r, s, t, camera, along, sight, numbers, painter, size)?;
+            self.step(r, s, t, camera, along, sight, numbers, painter, size, reach)?;
         }
         let (renderer, own) = (&self.renderer, &self.own);
         let view = sight.team();
@@ -385,11 +387,24 @@ impl World {
         }
         camera
     }
+    /// So far from the middle of the picture something can be of which a bar or a number is in it.
+    fn reach(&self, camera: &Camera3, (w, h, ratio): (f64, f64, f64)) -> f64 {
+        /// Bars and numbers stand higher than what they belong to, and are drawn a little beyond the edge too.
+        const MORE: f64 = 900.;
+        let eye = self.eye(camera);
+        let far = |p: [f64; 2]| {
+            let at = self.renderer.unproject(&eye, p.map(|v| (v * ratio) as f32))?;
+            Some(f64::from((at[0] - camera.at[0]).hypot(at[2] - camera.at[1])))
+        };
+        // (an edge that looks past the ground: everything)
+        [[0., 0.], [w, 0.], [w, h], [0., h]].into_iter().map(|p| far(p).unwrap_or(f64::INFINITY)).fold(0., f64::max) + MORE
+    }
     /// Is no number that rises in the picture at `t`?
-    fn quiet(&self, r: &Replay, t: f64, camera: &Camera3, along: Along, team: Option<Team>, n: &Numbers) -> bool {
+    #[allow(clippy::too_many_arguments)]
+    fn quiet(&self, r: &Replay, t: f64, camera: &Camera3, along: Along, team: Option<Team>, n: &Numbers, reach: f64) -> bool {
         let champions = r.champions(t);
         let middle = along(t).unwrap_or(camera.at.map(f64::from));
-        let near = |at: Option<[f64; 2]>| at.is_some_and(|at| (at[0] - middle[0]).hypot(at[1] - middle[1]) < 2. * f64::from(camera.distance));
+        let near = |at: Option<[f64; 2]>| at.is_some_and(|at| (at[0] - middle[0]).hypot(at[1] - middle[1]) < reach);
         let of = |p: Who| r.whereabouts(p, t);
         let hits = match n.damage {
             Whose::Nobody => None,
@@ -407,7 +422,7 @@ impl World {
     }
     /// Decides at `t` where the words stand, for the pictures after it: `now`. Nothing of it stays on the picture.
     #[allow(clippy::too_many_arguments)]
-    fn step(&mut self, r: &Replay, t: f64, now: f64, camera: &Camera3, along: Along, sight: Sight, numbers: &Numbers, painter: &Painter, size: (f64, f64, f64)) -> Result<(), JsValue> {
+    fn step(&mut self, r: &Replay, t: f64, now: f64, camera: &Camera3, along: Along, sight: Sight, numbers: &Numbers, painter: &Painter, size: (f64, f64, f64), reach: f64) -> Result<(), JsValue> {
         let champions = r.champions(t);
         let camera = Self::camera_at(camera, along, t, now);
         let eye = self.eye(&camera);
@@ -426,7 +441,8 @@ impl World {
                 bare: &[],
                 lit: &|t, at| view.is_some_and(|v| self.eyes.lit(r, &self.cover, v, t, at)),
             };
-            ovr_motion::stage(r, t, &how)
+            // (nobody sees them: what they do is not worked out)
+            ovr_motion::bodies(r, t, &how, &|at| (at[0] - camera.at[0] as f64).hypot(at[1] - camera.at[1] as f64) < reach)
         };
         self.stand_in(numbers.colours, r, t, &mut stage);
         self.stage = stage;

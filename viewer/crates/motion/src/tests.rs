@@ -925,6 +925,19 @@ fn minions_and_towers_look_like_the_followed_players_side() {
     assert_eq!(models(Some(5)), ["unit/sru_orderminionranged", "unit/turret_3", "unit/turret"]);
 }
 #[test]
+fn the_quick_look_at_who_is_there_finds_the_same() {
+    let (r, timings, index) = (game(), timings(), Index::default());
+    let things = [Thing { model: "unit/turret".into(), name: "T".into(), at: [5010., 7., 5000.], turn: 1., scale: 2. }];
+    for view in [None, Some(Team::Blue), Some(Team::Red)] {
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &things, ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        let plain = |s: Stage| -> Vec<_> { s.actors.into_iter().map(|a| (a.id, a.model, a.at, a.height, a.scale)).collect() };
+        assert!(bodies(&r, 1000., &o, &|_| false).actors.iter().all(|a| a.id < 10));
+        for t in (0..600).map(|i| f64::from(i) * 100.) {
+            assert_eq!(plain(bodies(&r, t, &o, &|_| true)), plain(stage(&r, t, &o)), "{t} {view:?}");
+        }
+    }
+}
+#[test]
 fn only_the_look_goes_with_the_followed_player() {
     let plain = |follow| -> Vec<_> { seen_by(follow, 1000.).actors.into_iter().map(|a| (a.id, a.at, a.turn, a.now)).collect() };
     assert!(plain(None) == plain(Some(5)));

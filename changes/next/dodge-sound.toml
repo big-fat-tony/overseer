@@ -1,0 +1,5 @@
+kind = "new"
+text = "The dodge trainer has the game's own sounds: the cast, the shot on its way, where it lands, being hit, and your Flash, from the side they come from."
+where = "Dodge trainer; how loud, or off: Sound, before a round"
+test = "Listen for the cast before you look for it. Is it as loud as in your game?"
+known = "They come with the League models. Some shots have no hit sound yet: Lux R, Karthus Q, Zed Q. Brand W, Cassiopeia Q, Veigar W and Kog'Maw R are silent when they miss. Nobody has listened to all of them yet."

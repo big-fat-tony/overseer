@@ -101,7 +101,9 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
     let ms = t.max(0.) as Ms;
     let (recent, cast): (Vec<_>, Vec<_>) = (r.recent_shots(t, AFTER).into_iter().collect(), r.casts(t, 3000).collect());
     for h in 0..PLAYERS as u8 {
-        let Some(files) = files(r, h).filter(|_| o.view.is_none_or(|v| v == side(h)) || there(h.into())) else { continue };
+        let Some(files) = files(r, h) else { continue };
+        // (of somebody out of sight only what flies over ground they see, and nothing that tells where they are)
+        let known = o.view.is_none_or(|v| v == side(h)) || there(h.into());
         let name = &r.meta().map_or("", |m| &m.players[h as usize].champion).to_lowercase();
         let of = o.timings.of(name);
         for m in recent.iter().filter(|m| m.by == h && m.speed > 0) {
@@ -115,11 +117,12 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             let whole = m.t as f64 + far(from, to) / m.speed as f64 * 1000.;
             let end = m.end.map_or(whole, f64::from);
             let f = Of { r, known: of, by: h, view: o.view, lit: o.lit };
-            if let (Some(at), Some((start, from))) = (missile_at(r, o, m, t.min(end)), f.comes_from(m, t)) {
+            let flies = || Some((f.comes_from(m, t)?, missile_at(r, o, m, t.min(end))?));
+            if let Some(((start, from), at)) = if known { flies() } else { f.glimpsed(m, t).map(|x| ((x.0, x.1), x.2)) } {
                 // (gone before it was there: something was in its way)
                 out.push(Shot {
                     by: h.into(),
-                    slot: f.cast_of(m, t).1,
+                    slot: if known { f.cast_of(m, t).1 } else { m.slot },
                     spell,
                     files: files.clone(),
                     start,
@@ -129,6 +132,9 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
                     hits: None,
                 });
             }
+        }
+        if !known {
+            continue;
         }
         let f = Of { r, known: of, by: h, view: o.view, lit: o.lit };
         for c in cast.iter().copied().filter(|c| c.by == h && c.slot < SLOT_OTHER).chain(f.let_loose(t)) {
@@ -306,7 +312,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
             at: x.at,
             ahead: way,
             flies: true,
-            tied: r.place_of(x.by, t).map_or(x.from, |p| on(o, p, (x.from[1] - (o.ground)(x.from[0], x.from[2])) as f64)),
+            tied: r.place_of(x.by, t).filter(|_| r.visible_to(o.view, x.by, t)).map_or(x.from, |p| on(o, p, (x.from[1] - (o.ground)(x.from[0], x.from[2])) as f64)),
             strength: strong(x.by, x.hits),
             scale: 1.,
             lit: dark(r, o, x, t),
@@ -348,6 +354,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         if o.view.is_none_or(|v| v == side(h)) || there(h.into()) {
             hits(r, t, o, (h, &file, e), &|to| strong(h.into(), Some(to)), &there, s);
             struck(r, t, o, (h, &file, e), &|to| strong(h.into(), Some(to)), &there, s);
+            one_burst(r, t, o, (h, &file, e), s);
             // (what is seen where it lands stands for what flies there)
             let there = grounds(r, t, o, (h, &file, e), ally, strong(h.into(), None), s);
             heads.extend(all.iter().filter(|x| x.by == u32::from(h) && of_cast(r, o, h, x).is_some_and(|c| there.contains(&c))).map(|x| [x.at[0], x.at[2]]));
@@ -786,6 +793,33 @@ fn struck<'a>(
             });
         }
     }
+}
+/// Of a shot that bursts and hurts everybody around ([`ovr_scene::effects::Use::one`]) only one burst stays: on whom it met, the nearest to where the
+/// shot ended. Without a shot: the nearest to who sent it.
+fn one_burst(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), s: &mut Stage) {
+    let once: Vec<u32> = e.uses.iter().filter(|u| u.one()).map(|u| u.effect).collect();
+    let mine = |p: &Played| !p.flies && p.file == file && once.contains(&p.effect);
+    let when = |p: &Played| t - f64::from(p.age) * 1000.;
+    let all: Vec<_> = s.effects.iter().filter(|p| mine(p)).map(|p| (p.effect, when(p), p.from)).collect();
+    if all.len() < 2 {
+        return;
+    }
+    let far = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).hypot(a[2] - b[2]);
+    // (looked up at the time of the hit, so that it stays the same one as long as the burst lasts)
+    let ended = |at: f64| {
+        let shots = r.recent_shots(at + CLOSE, AFTER).into_iter().filter(|m| m.by == h);
+        let ends = shots.filter_map(|m| Some((f64::from(m.end?), m))).filter(|x| (x.0 - at).abs() <= CLOSE);
+        let (end, m) = ends.min_by(|a, b| (a.0 - at).abs().total_cmp(&(b.0 - at).abs()))?;
+        missile_at(r, o, m, end).map(|p| on(o, p, CHEST))
+    };
+    s.effects.retain(|p| {
+        if !mine(p) {
+            return true;
+        }
+        let to = ended(when(p)).unwrap_or(p.tied);
+        let same = all.iter().filter(|x| x.0 == p.effect && (x.1 - when(p)).abs() <= CLOSE);
+        same.map(|x| far(x.2, to)).all(|d| far(p.from, to) <= d)
+    });
 }
 /// What is seen on champions that a spell hurt: the replay names the spell.
 fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: &dyn Fn(Who) -> f32, there: &dyn Fn(Who) -> bool, s: &mut Stage) {

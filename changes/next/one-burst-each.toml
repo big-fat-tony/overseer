@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Ashe's R, Corki's R, Elise's W, Quinn's Q and Kha'Zix' W burst once, where the shot ended. Until now the burst was drawn on every unit it hurt, up to six times in the same place, and hid the champions in it."
+where = "3D replay, spells"
+test = "Watch a Corki R into a minion wave and an Ashe R into a group. Is it one burst, and can you still see who stands in it?"
+known = "Shown only for games prepared by nightly 98 or later. When the replay does not say where the shot ended, the burst is on the unit nearest to who shot."

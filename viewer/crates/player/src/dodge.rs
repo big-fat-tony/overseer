@@ -9,8 +9,6 @@ type At = [f64; 2];
 pub const AFTER: f64 = 1000.;
 /// Half as wide as a champion.
 const BODY: f64 = 65.;
-/// A champion sees so far in the open: a shot out of the fog shows from here on.
-pub const SIGHT: f64 = 1200.;
 /// The list's places are rounded.
 const SAME: f64 = 3.;
 
@@ -159,7 +157,7 @@ impl Straight {
         Some((until, self.speed * until + a / 2. * until * until, top))
     }
     /// Where `p` is at `t`, if nothing stopped it. Not where it is drawn, for the same reason.
-    fn at(&self, p: &Projectile, t: f64) -> At {
+    pub fn at(&self, p: &Projectile, t: f64) -> At {
         let s = ((t - p.t as f64) / 1000.).max(0.);
         let far = match (self.turns(), self.gains) {
             (Some((until, there, top)), _) if s > until => there + top * (s - until),
@@ -223,12 +221,21 @@ pub fn seen_from(r: &Replay, p: &Projectile, at: &dyn Fn(f64) -> At, t: f64, lit
     }
     enters(r, p, at, t, lit)
 }
-/// Can a shot be seen by somebody at `me`, whose team saw the caster as it left, or whom it is near? `at`: where it is at a time.
-pub fn in_sight(r: &Replay, p: &Projectile, at: &dyn Fn(f64) -> At, me: At, t: f64, lit: &Lit) -> bool {
+/// So far apart, in units, the place of a shot by the game's data and by the replay may be: further, and nobody knows where it is.
+pub const UNSURE: f64 = 100.;
+/// Is a shot that is at `at` over ground they see at `t`, wherever within [`UNSURE`] of that on its way it really is? `other`: where the replay has it.
+/// (Not whether the ground is seen just there: the replay's place goes by when it arrives, and must not say when it comes into sight.)
+pub fn surely_lit(p: &Projectile, at: At, other: Option<At>, t: f64, lit: &Lit) -> bool {
+    let (from, to) = (p.from.map(f64::from), p.to.map(f64::from));
+    let (long, on) = (apart(from, to).max(1.), apart(from, at));
+    let place = |i: i32| ((on + f64::from(i) * UNSURE / 2.) / long).clamp(0., 1.);
+    other.is_none_or(|o| apart(o, at) <= UNSURE) && (-2..=2).map(place).all(|k| lit(t, [0, 1].map(|i| from[i] + k * (to[i] - from[i]))))
+}
+/// Can a shot be seen by a team that saw the caster as it left, or surely sees the ground under it now? `at`: where it is at a time; `other`: as above.
+pub fn in_sight(r: &Replay, p: &Projectile, at: &dyn Fn(f64) -> At, other: Option<At>, t: f64, lit: &Lit) -> bool {
     let from = p.t.saturating_sub(300);
     let caster = r.part(t.max(0.) as Ms).and_then(|x| x.s.champions.get(p.by as usize)).is_some_and(|c| c.seen.iter().any(|s| s.0 as f64 <= t && s.1 > from));
-    // (on its way to them it only comes nearer)
-    if caster { enters(r, p, at, t, lit).is_some() } else { apart(at(t), me) < SIGHT }
+    if caster { enters(r, p, at, t, lit).is_some() } else { surely_lit(p, at(t), other, t, lit) }
 }
 /// Any other enemy shot that is about to touch `me`, and in how many milliseconds if they stay where they are. `list`: what was judged beforehand
 /// for `me`, left out here. `straight`: None for whatever is not one. `lit`: with the eyes of the team of `me`.
@@ -239,7 +246,7 @@ pub fn loose<'a>(r: &'a Replay, list: Option<&Helpers>, me: u8, t: f64, straight
         .filter(|x| (x.shot.by < 5) != (me < 5) && !listed(x.shot))
         .filter_map(|x| {
             let s = straight(x.shot)?;
-            in_sight(r, x.shot, &|t| s.at(x.shot, t), my.at, t, lit).then_some((x.shot, touches(x.shot, s, my.at, t)?))
+            in_sight(r, x.shot, &|t| s.at(x.shot, t), s.gains.is_none().then_some(x.at), t, lit).then_some((x.shot, touches(x.shot, s, my.at, t)?))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
@@ -343,10 +350,11 @@ mod tests {
         let h = Helpers { sound: vec!["a".into(), "hook".into()], ..Default::default() };
         assert!(sound(&h, "Hook") && !sound(&h, "Smoke"));
         let half = |_: &Projectile| Some(Straight { half: 70., speed: 1000., gains: None });
-        let left = |r: &Replay, me: u8, t: f64| loose(r, r.helpers().filter(|h| h.me == Some(me)), me, t, &half, &|_, _| false).map(|x| x.1.round());
+        let left = |r: &Replay, me: u8, t: f64| loose(r, r.helpers().filter(|h| h.me == Some(me)), me, t, &half, &|_, _| true).map(|x| x.1.round());
         let r = game(vec![]);
         assert_eq!((left(&r, 2, 1100.), left(&r, 3, 1100.), left(&r, 7, 1100.)), (Some(465.), None, None));
-        assert!(loose(&r, None, 2, 1100., &|_| None, &|_, _| false).is_none());
+        assert!(loose(&r, None, 2, 1100., &|_| None, &|_, _| true).is_none());
+        assert!(loose(&r, None, 2, 1100., &half, &|_, _| false).is_none(), "nobody saw who shot it, and it is in the dark");
         assert_eq!(left(&game(vec![dodge(800, 1565, [1000, 0])]), 2, 1100.), None, "the list shows it");
     }
 }

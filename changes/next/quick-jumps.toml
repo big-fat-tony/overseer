@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "Jumping around in a large fight is quicker again. Since the last nightly a jump there could take about twice as long, because Overseer looked back over the seconds before it to place the numbers. It still does, but with much less work."
+where = "3D replay, jumps in time"
+test = "Pause in a fight of many champions and jump a second forward a few times. Does each jump come at once, with the numbers in the same places as while it plays?"

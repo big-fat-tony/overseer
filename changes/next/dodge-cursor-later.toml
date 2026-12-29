@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The dodge trainer shows your game's cursor as soon as it arrives after an update, also if the trainer was already open."
+where = "Dodge trainer, during a round"
+test = "Open the trainer right after an update. Does the crosshair turn into your cursor within a few minutes?"

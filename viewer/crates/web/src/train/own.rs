@@ -74,7 +74,7 @@ impl App {
         self.sound.until = 0.;
         // (they fly as they are drawn)
         let players = g.replay.meta().map_or(&[][..], |m| &m.players);
-        g.list = moments(&g.replay, g.me, &|p| w.gains(&players.get(usize::from(p.by))?.champion, p));
+        g.list = moments(&g.replay, g.me, &|p| w.gains(&players.get(usize::from(p.by))?.champion, p), &|t, at| w.lit(&g.replay, g.me, t, at));
         self.own.drill = Drill::new(&g.replay, g.me, list.unwrap_or_else(|| g.list.clone()));
         // (the sounds of those that come)
         let players = g.replay.meta().map_or(&[][..], |m| &m.players);

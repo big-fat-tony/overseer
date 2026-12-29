@@ -1,0 +1,5 @@
+kind = "new"
+text = "More abilities look like in the game: Aatrox W, Diana Q, Fizz E and R, Gwen Q, Hecarim Q, Irelia E, Kennen W, Kha'Zix W and E, Sylas E, Tryndamere E, Urgot Q, Veigar R, Xin Zhao R. Of Fiddlesticks E, Ornn E, Smolder R, Talon Q, Viego Q and Zaahen W only the hit shows."
+where = "3D replay, spells"
+test = "Watch a Fizz R, a Diana Q and a Veigar R. Do they show at the right place and moment?"
+known = "Shown only for games prepared by nightly 98 or later. Judged by eye, not next to the game. A few of Aatrox W's hits come about 2 seconds late, as it pulls, and Kennen W also shows its hit for the passive."

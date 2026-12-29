@@ -31,6 +31,10 @@ impl World {
         let g = a.gains.filter(|g| g.0 != 0.)?;
         Some((a.speed?.into(), g.0.into(), g.1.into()))
     }
+    /// Whether the team of `me` sees this place then.
+    pub fn lit(&self, r: &Replay, me: u8, t: f64, at: [f64; 2]) -> bool {
+        self.eyes.lit(r, &self.cover, player_team(me), t, at)
+    }
     /// The numbers of the game's patch are still on their way.
     pub fn waits(&self) -> bool {
         self.patch.is_some()

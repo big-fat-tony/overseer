@@ -3,7 +3,8 @@
 
 use std::io::{self, Write};
 
-use super::format::{self, Gap, Record, Sample, Setting, Tick, Why, Window};
+use super::format::{self, Action, Gap, Key, Record, Sample, Setting, Tick, Why, Window};
+use super::keys::Keys;
 
 /// So much is lost at most if everything stops at once.
 const SAVE_MS: u32 = 5000;
@@ -38,6 +39,8 @@ pub enum Heard {
     Tick(Tick),
     Match(u64),
     Settings(Vec<(Setting, i32)>),
+    /// For whoever looks: these are the camera's keys.
+    Keys(Keys),
     Stop,
 }
 
@@ -45,6 +48,8 @@ pub trait World {
     /// Waits for the next look and says when it is: milliseconds since the run began.
     fn next(&mut self) -> u32;
     fn look(&mut self) -> Look;
+    /// The camera's keys that were down at that look; none while the game is not in front.
+    fn held(&mut self) -> Vec<Action>;
     /// What came in since it was last asked, one by one.
     fn heard(&mut self) -> Option<Heard>;
 }
@@ -90,13 +95,15 @@ struct Watcher {
     /// Where the mouse has been lying since the last of `moves`.
     rests: Option<Sample>,
     gap: Option<(u32, Why)>,
+    /// The camera's keys that are down.
+    held: Vec<Action>,
     last: Option<u32>,
     /// Ready to be saved.
     done: Vec<Record>,
 }
 
 impl Watcher {
-    fn hear(&mut self, h: Heard) {
+    fn hear(&mut self, now: u32, h: Heard) {
         match h {
             Heard::Tick(c) => {
                 self.clock.hear(c);
@@ -104,6 +111,7 @@ impl Watcher {
             }
             Heard::Match(id) => self.done.push(Record::Match(id)),
             Heard::Settings(all) => self.done.push(Record::Settings(all)),
+            Heard::Keys(k) => self.done.push(Record::Watched(now, k.known)),
             Heard::Stop => {}
         }
     }
@@ -139,6 +147,30 @@ impl Watcher {
                 self.at(Sample { t: now, x, y });
             }
         }
+    }
+
+    fn keys(&mut self, now: u32, held: Vec<Action>) {
+        // before the game has begun, or while it stands still, no key moves anything worth saving
+        let held = if self.clock.state(now).is_ok() {
+            held
+        } else {
+            Vec::new()
+        };
+        let was = std::mem::replace(&mut self.held, held);
+        let mut tell = |action, down| {
+            self.done.push(Record::Key(Key {
+                t: now,
+                action,
+                down,
+            }))
+        };
+        was.iter()
+            .filter(|a| !self.held.contains(a))
+            .for_each(|a| tell(*a, false));
+        self.held
+            .iter()
+            .filter(|a| !was.contains(a))
+            .for_each(|a| tell(*a, true));
     }
 
     fn at(&mut self, s: Sample) {
@@ -188,13 +220,15 @@ pub fn run(world: &mut dyn World, started: u64, out: &mut dyn Write) -> io::Resu
         let mut stop = false;
         while let Some(h) = world.heard() {
             stop |= h == Heard::Stop;
-            w.hear(h);
+            w.hear(now, h);
         }
         if stop {
             w.close_gap(now);
+            w.keys(now, Vec::new());
         } else {
             let look = world.look();
             w.look(now, look);
+            w.keys(now, world.held());
         }
         if stop || now.saturating_sub(saved) >= SAVE_MS {
             saved = now;

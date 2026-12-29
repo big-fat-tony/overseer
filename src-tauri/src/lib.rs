@@ -351,6 +351,7 @@ pub fn run() {
             recorder_status,
             recorder_default_folder,
             recorder_mouse_trouble,
+            recorder_mouse_keys_trouble,
             reveal_in_explorer,
             replay_trouble,
             replay_retry,

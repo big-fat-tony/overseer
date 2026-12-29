@@ -10,7 +10,8 @@ use anyhow::{anyhow, Context, Result};
 use tokio::time::{sleep, timeout};
 
 use super::files;
-use super::format::Tick;
+use super::format::{Action, Tick};
+use super::keys;
 use super::settings;
 use super::watch::{self, Heard, Look, World};
 use crate::adapters::outbound::game_window;
@@ -35,6 +36,7 @@ pub struct MouseService {
     /// Knows where League is.
     league: Arc<WadSwapService>,
     trouble: Mutex<Option<String>>,
+    keys_trouble: Arc<Mutex<Option<String>>>,
 }
 
 impl MouseService {
@@ -50,12 +52,18 @@ impl MouseService {
             lcu,
             league,
             trouble: Mutex::new(None),
+            keys_trouble: Arc::default(),
         })
     }
 
     /// Why the last game's mouse was not saved, or not to its end.
     pub fn trouble(&self) -> Option<String> {
         self.trouble.lock_or_recover().clone()
+    }
+
+    /// Why the camera's keys, or some of them, were not saved in the last game.
+    pub fn keys_trouble(&self) -> Option<String> {
+        self.keys_trouble.lock_or_recover().clone()
     }
 
     pub async fn run(self: Arc<Self>) {
@@ -104,7 +112,11 @@ impl MouseService {
             .spawn(move || look_on(file, zero, began, heard))
             .context("could not begin")?;
 
-        tauri::async_runtime::spawn(tell_settings(self.league.clone(), tell.clone()));
+        tauri::async_runtime::spawn(tell_settings(
+            self.league.clone(),
+            tell.clone(),
+            self.keys_trouble.clone(),
+        ));
         self.listen(live, zero, &tell, || thread.is_finished())
             .await;
         let _ = tell.send(Heard::Stop);
@@ -156,15 +168,28 @@ impl MouseService {
 
 /// Once, beside the rest: finding League may take a moment. Without the settings the recording is
 /// as good as it was.
-async fn tell_settings(league: Arc<WadSwapService>, tell: Sender<Heard>) {
+async fn tell_settings(
+    league: Arc<WadSwapService>,
+    tell: Sender<Heard>,
+    trouble: Arc<Mutex<Option<String>>>,
+) {
     let Some(install) = league.league_folder().await else {
+        *trouble.lock_or_recover() = keys::Keys::default().trouble();
         return;
     };
     let _ = tokio::task::spawn_blocking(move || {
-        let all = settings::read(&game_root(&install).join("Config"));
+        let config = game_root(&install).join("Config");
+        let all = settings::read(&config);
         log::info!("mouse recording: {} of League's settings", all.len());
         if !all.is_empty() {
             let _ = tell.send(Heard::Settings(all));
+        }
+        // (how many, never which)
+        let keys = keys::read(&config);
+        log::info!("mouse recording: {} camera keys known", keys.known.len());
+        *trouble.lock_or_recover() = keys.trouble();
+        if !keys.known.is_empty() {
+            let _ = tell.send(Heard::Keys(keys));
         }
     })
     .await;
@@ -210,9 +235,17 @@ impl World for Desk {
     fn look(&mut self) -> Look {
         self.mouse.look()
     }
+    fn held(&mut self) -> Vec<Action> {
+        std::mem::take(&mut self.mouse.held)
+    }
     fn heard(&mut self) -> Option<Heard> {
         match self.heard.try_recv() {
-            Ok(h) => Some(h),
+            Ok(h) => {
+                if let Heard::Keys(k) = &h {
+                    self.mouse.watch(k.clone());
+                }
+                Some(h)
+            }
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => Some(Heard::Stop),
         }

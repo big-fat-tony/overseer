@@ -2,7 +2,7 @@
     import { onMount, onDestroy } from "svelte"
     import { open } from "@tauri-apps/plugin-dialog"
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
-    import { recorderStatus, recorderDefaultFolder, recorderMouseTrouble, replayRetry, revealInExplorer } from "$lib/commands.js"
+    import { recorderStatus, recorderDefaultFolder, recorderMouseTrouble, recorderMouseKeysTrouble, replayRetry, revealInExplorer } from "$lib/commands.js"
     import { trouble } from "$lib/stores/replays.js"
     import PageHead from "$lib/components/PageHead.svelte"
     import { CircleDot, FolderOpen, Pencil, Clapperboard, TriangleAlert, RotateCw } from "@lucide/svelte"
@@ -30,6 +30,8 @@
     let status = null
     /** @type {string | null} */
     let mouseTrouble = null
+    /** @type {string | null} */
+    let keysTrouble = null
     let timer
 
     $: folder = $settings.folder || defaultFolder
@@ -43,6 +45,7 @@
     async function refresh() {
         status = await recorderStatus()
         mouseTrouble = await recorderMouseTrouble()
+        keysTrouble = await recorderMouseKeysTrouble()
     }
 
     onMount(async () => {
@@ -180,11 +183,18 @@
                            on:change={(e) => saveSetting("mouse", e.currentTarget.checked)} />
                     <span>Save where your mouse is while you play</span>
                 </label>
-                <span class="field-help">For your own replays, kept on this computer, only while the game is in front. Works with the Recorder off too. At the start of a recording it also saves a few settings of the game: size and side of the minimap, size of the HUD, resolution, window mode and camera settings.</span>
+                <span class="field-help">For your own replays, kept on this computer, only while the game is in front. Works with the Recorder off too. At the start of a recording it also saves a few settings of the game: size and side of the minimap, size of the HUD, resolution, window mode, camera settings and how fast the camera scrolls.</span>
+                <span class="field-help">It also saves when you press one of the game's keys for the camera (to yourself, to a teammate, lock): what the key does and when, not which key it is. No other key is looked at, except Shift, Ctrl or Alt if yours needs it. If you also type with such a key, like the space bar or a letter, typing it in the game's chat counts too.</span>
                 {#if mouseTrouble}
                     <div class="notice warn" role="status">
                         <TriangleAlert size={16} aria-hidden="true" />
                         <span>The mouse of your last game was not saved to the end: {mouseTrouble}.</span>
+                    </div>
+                {/if}
+                {#if mouse && keysTrouble}
+                    <div class="notice warn" role="status">
+                        <TriangleAlert size={16} aria-hidden="true" />
+                        <span>In your last game, {keysTrouble}. Those were not saved.</span>
                     </div>
                 {/if}
             </div>

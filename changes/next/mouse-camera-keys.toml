@@ -1,0 +1,5 @@
+kind = "better"
+text = "If you save your mouse: Overseer now also saves your camera's scroll speed, and when you press your camera keys (to yourself, to a teammate, lock). Only what the key does and when, never which key, and no others. To save none of it, turn the switch off."
+where = "Recorder, Settings, \"Save where your mouse is while you play\""
+test = "Play a game with the switch on. Did you notice anything in the game? Afterwards, does the page say that camera keys could not be read?"
+known = "This is for showing your own camera in the 3D replay later; the replay does not use it yet. Older recordings don't have it. If you also type with such a key, like the space bar or a letter, typing it in the game's chat counts too."

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use super::files;
-use super::format::{self, Gap, Record, Sample, Tick, Why, Window};
+use super::format::{self, Action, Gap, Key, Record, Sample, Tick, Why, Window};
 use super::watch::{self, place, Heard, Look, World};
 use ovr_mouse::{Spot, Track};
 
@@ -20,6 +20,8 @@ struct Play<L, G> {
     look: L,
     /// What the game's clock says; None: no answer.
     game: G,
+    /// The camera's keys that are down.
+    held: fn(u32) -> Vec<Action>,
     told: VecDeque<Heard>,
 }
 
@@ -44,6 +46,9 @@ impl<L: Fn(u32) -> Look, G: Fn(u32) -> Option<u32>> World for Play<L, G> {
     fn look(&mut self) -> Look {
         (self.look)(self.now)
     }
+    fn held(&mut self) -> Vec<Action> {
+        (self.held)(self.now)
+    }
     fn heard(&mut self) -> Option<Heard> {
         self.told.pop_front()
     }
@@ -60,6 +65,7 @@ fn play(
         end,
         look,
         game,
+        held: |_| Vec::new(),
         told: VecDeque::from([Heard::Match(42)]),
     };
     let mut file = Vec::new();
@@ -123,6 +129,12 @@ fn every_record_comes_back() {
             why: Why::Stalled,
         }),
         Record::Settings(format::SETTINGS.map(|s| (s, i32::MAX - s as i32)).to_vec()),
+        Record::Watched(9, format::ACTIONS.to_vec()),
+        Record::Key(Key {
+            t: u32::MAX,
+            action: Action::Lock,
+            down: true,
+        }),
     ];
     let file = [format::head(), format::block(&all)].concat();
     assert_eq!(format::read(&file).unwrap(), (all.to_vec(), file.len()));
@@ -247,6 +259,9 @@ fn a_computer_that_slept_leaves_a_gap() {
         fn look(&mut self) -> Look {
             self.0.look()
         }
+        fn held(&mut self) -> Vec<Action> {
+            self.0.held()
+        }
         fn heard(&mut self) -> Option<Heard> {
             self.0.heard()
         }
@@ -256,6 +271,7 @@ fn a_computer_that_slept_leaves_a_gap() {
         end: 20_000,
         look: right,
         game: Some,
+        held: |_| Vec::new(),
         told: VecDeque::new(),
     };
     let mut file = Vec::new();
@@ -295,6 +311,7 @@ fn a_full_disk_ends_it_with_an_error() {
         end: 60_000,
         look: right,
         game: Some,
+        held: |_| Vec::new(),
         told: VecDeque::new(),
     };
     assert!(watch::run(&mut world, 1, &mut Full(2000)).is_err());
@@ -381,6 +398,7 @@ fn the_games_settings_are_saved_and_change_nothing_else() {
         end: 20_000,
         look: right,
         game: Some,
+        held: |_| Vec::new(),
         told: VecDeque::from([Heard::Match(42), Heard::Settings(settings.clone())]),
     };
     let mut file = Vec::new();
@@ -395,5 +413,40 @@ fn the_games_settings_are_saved_and_change_nothing_else() {
         without,
         format::read(&play(1, 20_000, right, Some)).unwrap().0
     );
+    near(&Track::read(&file).unwrap(), 10_000, 1000.);
+}
+
+#[test]
+fn the_cameras_keys_are_saved_as_what_they_do() {
+    let mut world = Play {
+        now: 0,
+        end: 20_000,
+        look: right,
+        // stands still from 15 s on
+        game: |t: u32| Some(t.min(15_000)),
+        held: |t| match t {
+            5000..5100 => vec![Action::Centre],
+            // before the game stood still, until after
+            14_000.. => vec![Action::Ally2],
+            _ => vec![],
+        },
+        told: VecDeque::new(),
+    };
+    let mut file = Vec::new();
+    watch::run(&mut world, 1, &mut file).unwrap();
+    let all = format::read(&file).unwrap().0;
+    let keys: Vec<_> = all
+        .iter()
+        .filter_map(|r| match r {
+            Record::Key(k) => Some((k.t / 500, k.action, k.down)),
+            _ => None,
+        })
+        .collect();
+    let (centre, ally) = (Action::Centre, Action::Ally2);
+    assert_eq!(
+        keys[..3],
+        [(10, centre, true), (10, centre, false), (28, ally, true)]
+    );
+    assert!(keys.len() == 4 && !keys[3].2 && keys[3].0 < 40, "{keys:?}");
     near(&Track::read(&file).unwrap(), 10_000, 1000.);
 }

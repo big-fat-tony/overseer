@@ -40,7 +40,7 @@ impl Track {
                 continue;
             };
             match r {
-                Record::Run(_) | Record::Match(_) | Record::Settings(_) => {}
+                Record::Run(_) | Record::Match(_) | Record::Settings(_) | Record::Watched(..) | Record::Key(_) => {}
                 Record::Window(t, w) => run.windows.push((t, w)),
                 Record::Tick(c) => run.ticks.push(c),
                 Record::Moves(m) if m.is_empty() => {}

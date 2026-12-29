@@ -12,7 +12,7 @@ use super::format::Setting;
 use serde_json::Value;
 
 /// Where each stands in the game's files: section and name.
-const WANTED: [(Setting, &str, &str); 9] = [
+const WANTED: [(Setting, &str, &str); 10] = [
     (Setting::MinimapScale, "HUD", "MinimapScale"),
     (Setting::MinimapFlipped, "HUD", "FlipMiniMap"),
     (Setting::HudScale, "HUD", "GlobalScale"),
@@ -26,6 +26,7 @@ const WANTED: [(Setting, &str, &str); 9] = [
         "HUD",
         "DynamicCameraLockMode",
     ),
+    (Setting::ScrollSpeed, "HUD", "MapScrollSpeed"),
 ];
 /// They are far smaller; anything larger is something else.
 const LARGEST: u64 = 4 << 20;
@@ -39,7 +40,7 @@ pub fn read(config: &Path) -> Vec<(Setting, i32)> {
     )
 }
 
-fn text(file: &Path) -> String {
+pub(super) fn text(file: &Path) -> String {
     let mut bytes = Vec::new();
     // (Windows lets others read, write and replace it meanwhile: `File::open` shares it all)
     let read = File::open(file).and_then(|f| f.take(LARGEST).read_to_end(&mut bytes));
@@ -58,7 +59,7 @@ fn find(cfg: &str, persisted: &str) -> Vec<(Setting, i32)> {
         .filter_map(|(what, section, name)| {
             let v = in_cfg(cfg, section, name)
                 .and_then(number)
-                .or_else(|| in_persisted(&persisted, section, name).and_then(number))?;
+                .or_else(|| in_persisted(&persisted, "Game.cfg", section, name).and_then(number))?;
             Some((*what, v))
         })
         .collect()
@@ -73,7 +74,7 @@ fn number(v: &str) -> Option<i32> {
 }
 
 /// `[Section]`, then `Name=value` lines.
-fn in_cfg<'a>(cfg: &'a str, section: &str, name: &str) -> Option<&'a str> {
+pub(super) fn in_cfg<'a>(cfg: &'a str, section: &str, name: &str) -> Option<&'a str> {
     let head = |l: &str| {
         l.trim()
             .strip_prefix('[')
@@ -90,7 +91,12 @@ fn in_cfg<'a>(cfg: &'a str, section: &str, name: &str) -> Option<&'a str> {
 }
 
 /// The same as lists of `{name, ...}`: files, their sections, their settings.
-fn in_persisted<'a>(all: &'a Value, section: &str, name: &str) -> Option<&'a str> {
+pub(super) fn in_persisted<'a>(
+    all: &'a Value,
+    file: &str,
+    section: &str,
+    name: &str,
+) -> Option<&'a str> {
     let named = |list: &'a Value, name: &str| {
         list.as_array()?.iter().find(|x| {
             x["name"]
@@ -98,7 +104,7 @@ fn in_persisted<'a>(all: &'a Value, section: &str, name: &str) -> Option<&'a str
                 .is_some_and(|n| n.eq_ignore_ascii_case(name))
         })
     };
-    let file = named(&all["files"], "Game.cfg")?;
+    let file = named(&all["files"], file)?;
     let section = named(&file["sections"], section)?;
     named(&section["settings"], name)?["value"].as_str()
 }
@@ -112,7 +118,7 @@ mod tests {
         {"name":"Input.ini","sections":[{"name":"HUD","settings":[{"name":"GlobalScale","value":"9"}]}]},
         {"name":"Game.cfg","sections":[
             {"name":"Chat","settings":[{"name":"Name","value":"12"}]},
-            {"name":"HUD","settings":[{"name":"MinimapScale","value":"3.0000"},{"name":"FlipMiniMap","value":"1"},{"name":"GlobalScale","value":"0.3300"},{"name":"CameraLockMode","value":"0"},{"name":"DynamicCameraLockMode","value":"2"}]}]}]}"#;
+            {"name":"HUD","settings":[{"name":"MinimapScale","value":"3.0000"},{"name":"FlipMiniMap","value":"1"},{"name":"GlobalScale","value":"0.3300"},{"name":"CameraLockMode","value":"0"},{"name":"DynamicCameraLockMode","value":"2"},{"name":"MapScrollSpeed","value":"0.5000"},{"name":"KeyboardScrollSpeed","value":"0.7000"}]}]}]}"#;
 
     #[test]
     fn only_what_places_the_minimap_and_the_hud() {
@@ -127,9 +133,10 @@ mod tests {
             (CameraLockMode, 0),
             (CameraMode, 10_000),
             (DynamicCameraLockMode, 20_000),
+            (ScrollSpeed, 5_000),
         ];
         assert_eq!(find(CFG, PERSISTED), both);
-        assert_eq!(find("", PERSISTED).len(), 5, "the other file alone");
+        assert_eq!(find("", PERSISTED).len(), 6, "the other file alone");
     }
     #[test]
     fn a_file_that_is_missing_or_different_says_nothing() {

@@ -26,6 +26,12 @@ pub fn recorder_mouse_wanted(settings: &Store<Wry>) -> bool {
         .unwrap_or(false)
 }
 
+/// Why some of the camera's keys were not saved in the last game, or null.
+#[tauri::command]
+pub fn recorder_mouse_keys_trouble(mouse: State<Arc<MouseService>>) -> Option<String> {
+    mouse.keys_trouble()
+}
+
 /// Why the last game's mouse was not saved, or null.
 #[tauri::command]
 pub fn recorder_mouse_trouble(mouse: State<Arc<MouseService>>) -> Option<String> {

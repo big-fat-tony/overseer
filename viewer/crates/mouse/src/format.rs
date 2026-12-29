@@ -87,7 +87,34 @@ pub enum Record {
     /// The game's own settings that say where the minimap and the HUD stand and how the camera is set, as they were when the run began: what was found of them, in
     /// ten-thousandths ("0.3300" is 3300).
     Settings(Vec<(Setting, i32)>),
+    /// From this time on, a press of any of these is saved: none saved means none pressed.
+    Watched(u32, Vec<Action>),
+    Key(Key),
 }
+
+/// A key of the camera went down or up. It also ends when the game is no longer in front or stands
+/// still. Typed into the game's chat it counts too: nothing tells the two apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub t: u32,
+    pub action: Action,
+    pub down: bool,
+}
+
+/// What a key does to the camera, never which key it is. The number of each is its place here;
+/// never another one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// On the own champion.
+    Centre,
+    SelectSelf,
+    Ally1,
+    Ally2,
+    Ally3,
+    Ally4,
+    Lock,
+}
+pub const ACTIONS: [Action; 7] = [Action::Centre, Action::SelectSelf, Action::Ally1, Action::Ally2, Action::Ally3, Action::Ally4, Action::Lock];
 
 /// The number of each is its place here; never another one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,8 +129,10 @@ pub enum Setting {
     CameraLockMode,
     CameraMode,
     DynamicCameraLockMode,
+    /// How fast the camera moves while the mouse is at the edge of the screen.
+    ScrollSpeed,
 }
-pub const SETTINGS: [Setting; 9] = [
+pub const SETTINGS: [Setting; 10] = [
     Setting::MinimapScale,
     Setting::MinimapFlipped,
     Setting::HudScale,
@@ -113,6 +142,7 @@ pub const SETTINGS: [Setting; 9] = [
     Setting::CameraLockMode,
     Setting::CameraMode,
     Setting::DynamicCameraLockMode,
+    Setting::ScrollSpeed,
 ];
 /// Records from this tag on have their length after it, so that an Overseer that does not know one goes on after it.
 const WITH_LENGTH: u64 = 6;
@@ -177,11 +207,28 @@ fn record(out: &mut Vec<u8>, r: &Record) {
                 number(&mut inside, *what as u64);
                 signed(&mut inside, (*v).into());
             }
-            out.push(6);
-            number(out, inside.len() as u64);
-            out.extend(inside);
+            with_length(out, 6, inside);
+        }
+        Record::Watched(t, all) => {
+            let mut inside = Vec::new();
+            number(&mut inside, (*t).into());
+            all.iter().for_each(|a| number(&mut inside, *a as u64));
+            with_length(out, 7, inside);
+        }
+        Record::Key(k) => {
+            let mut inside = Vec::new();
+            for v in [k.t, k.action as u32, k.down.into()] {
+                number(&mut inside, v.into());
+            }
+            with_length(out, 8, inside);
         }
     }
+}
+
+fn with_length(out: &mut Vec<u8>, tag: u8, inside: Vec<u8>) {
+    out.push(tag);
+    number(out, inside.len() as u64);
+    out.extend(inside);
 }
 
 /// What a file begins with.
@@ -242,7 +289,16 @@ impl Bytes<'_> {
             let len = self.number()?.try_into().ok()?;
             let (inside, rest) = self.0.split_at_checked(len)?;
             self.0 = rest;
-            return Some(if tag == 6 { Some(Record::Settings(Bytes(inside).settings()?)) } else { None });
+            let mut inside = Bytes(inside);
+            return Some(match tag {
+                6 => Some(Record::Settings(inside.settings()?)),
+                7 => Some(Record::Watched(inside.small()?, inside.actions()?)),
+                8 => {
+                    let (t, action, down) = (inside.small()?, inside.action()?, inside.number()? != 0);
+                    action.map(|action| Record::Key(Key { t, action, down }))
+                }
+                _ => None,
+            });
         }
         Some(Some(match tag {
             0 => Record::Run(self.number()?),
@@ -263,6 +319,17 @@ impl Bytes<'_> {
             5 => Record::Gap(Gap { from: self.small()?, to: self.small()?, why: *WHYS.get(self.small()? as usize)? }),
             _ => return None,
         }))
+    }
+    /// `Some(None)`: one that only a newer Overseer knows.
+    fn action(&mut self) -> Option<Option<Action>> {
+        Some(ACTIONS.get(usize::try_from(self.number()?).ok()?).copied())
+    }
+    fn actions(&mut self) -> Option<Vec<Action>> {
+        let mut all = Vec::new();
+        while !self.0.is_empty() {
+            all.extend(self.action()?);
+        }
+        Some(all)
     }
     fn settings(&mut self) -> Option<Vec<(Setting, i32)>> {
         let mut all = Vec::new();
@@ -325,7 +392,8 @@ mod tests {
         assert_eq!(read(&file), Ok((vec![], head().len())));
     }
     #[test]
-    fn every_setting_keeps_its_number() {
+    fn every_setting_and_action_keeps_its_number() {
+        assert!(ACTIONS.iter().enumerate().all(|(i, a)| *a as usize == i));
         assert!(SETTINGS.iter().enumerate().all(|(i, s)| *s as usize == i));
     }
 }

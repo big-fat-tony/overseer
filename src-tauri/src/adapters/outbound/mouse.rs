@@ -1,4 +1,5 @@
-//! Where the mouse is, while the game's window is in front. Asks Windows what any program may ask;
+//! Where the mouse is, and whether one of the camera's keys is down, while the game's window is in
+//! front. Asks Windows what any program may ask;
 //! hooks nothing and touches neither the game nor the mouse.
 
 #[cfg(windows)]
@@ -10,12 +11,14 @@ mod imp {
     use windows::Win32::UI::HiDpi::{
         GetDpiForWindow, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetClientRect, GetCursorPos, GetForegroundWindow, IsIconic,
     };
 
     use crate::adapters::outbound::game_window;
-    use crate::application::features::cursor::format::{Why, Window};
+    use crate::application::features::cursor::format::{Action, Why, Window};
+    use crate::application::features::cursor::keys::Keys;
     use crate::application::features::cursor::watch::{place, Look};
 
     /// How often to look for the game's window while another one is in front.
@@ -25,6 +28,9 @@ mod imp {
     pub struct Mouse {
         game: Option<HWND>,
         found: Instant,
+        keys: Keys,
+        /// The camera's keys that were down at the last look.
+        pub held: Vec<Action>,
     }
 
     impl Mouse {
@@ -34,10 +40,26 @@ mod imp {
             Self {
                 game: game_window::find(),
                 found: Instant::now(),
+                keys: Keys::default(),
+                held: Vec::new(),
             }
         }
 
+        pub fn watch(&mut self, keys: Keys) {
+            self.keys = keys;
+            self.keys.away();
+        }
+
         pub fn look(&mut self) -> Look {
+            let look = self.look_once();
+            if !matches!(look, Look::Here(..) | Look::Not(Why::Outside)) {
+                self.keys.away();
+                self.held.clear();
+            }
+            look
+        }
+
+        fn look_once(&mut self) -> Look {
             let front = unsafe { GetForegroundWindow() };
             if self.game != Some(front) && self.found.elapsed() >= FIND_EVERY {
                 self.game = game_window::find();
@@ -65,7 +87,11 @@ mod imp {
                 return Look::Not(Why::NoWindow);
             }
             let dpi = unsafe { GetDpiForWindow(game) };
-            // another window came in between: the place was not the game's
+            // the highest bit: down at this moment
+            self.held = self
+                .keys
+                .held(|k| unsafe { GetAsyncKeyState(k.into()) } < 0);
+            // another window came in between: neither was the game's
             if unsafe { GetForegroundWindow() } != game {
                 return Look::Not(Why::OtherWindow);
             }
@@ -83,15 +109,19 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use crate::application::features::cursor::format::Why;
+    use crate::application::features::cursor::format::{Action, Why};
+    use crate::application::features::cursor::keys::Keys;
     use crate::application::features::cursor::watch::Look;
 
-    pub struct Mouse;
+    pub struct Mouse {
+        pub held: Vec<Action>,
+    }
 
     impl Mouse {
         pub fn new() -> Self {
-            Mouse
+            Mouse { held: Vec::new() }
         }
+        pub fn watch(&mut self, _: Keys) {}
         pub fn look(&mut self) -> Look {
             Look::Not(Why::NoWindow)
         }

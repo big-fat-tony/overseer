@@ -120,6 +120,11 @@ export function recorderMouseTrouble() {
     return invoke("recorder_mouse_trouble");
 }
 
+/** Why some of the camera's keys were not saved in the last game, or null. */
+export function recorderMouseKeysTrouble() {
+    return invoke("recorder_mouse_keys_trouble");
+}
+
 /** Why replays aren't being saved ({ kind, folder, retryAt }), or null. */
 export function replayTrouble() {
     return invoke("replay_trouble");

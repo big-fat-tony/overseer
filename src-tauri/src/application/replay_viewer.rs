@@ -542,6 +542,8 @@ pub struct FileServer {
     has_password: bool,
     /// How it is with the server, in the words of the program that asks it, or "fetching" or "here".
     state: String,
+    /// What it has no files of for this version: "looks", "sounds", "chromas".
+    missing: Vec<String>,
 }
 
 /// None: the decoder on this computer can use no server, so there is nothing to set.
@@ -562,6 +564,7 @@ pub async fn viewer_file_server(app: AppHandle) -> Result<Option<FileServer>, St
         known: said.known,
         has_password,
         state: with_files(said.state, updater.files()),
+        missing: said.missing,
     }))
 }
 

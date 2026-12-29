@@ -2,7 +2,7 @@
     // The user's own server for the viewer's files. Nothing at all while the decoder can use none.
     import { onDestroy, onMount } from "svelte"
     import { viewerFileServer, viewerSetFileServer } from "$lib/commands.js"
-    import { addressFits, canSave, serverLine, toSave } from "$lib/review/fileServer.js"
+    import { addressFits, canSave, missingLine, serverLine, toSave } from "$lib/review/fileServer.js"
     import { Save } from "@lucide/svelte"
 
     /** @type {import("$lib/review/fileServer.js").FileServer} */
@@ -61,6 +61,9 @@
             <button class="btn btn-sm" type="submit" disabled={busy || !canSave(address, password, server)}><Save size={14} aria-hidden="true" />Save</button>
         </div>
         <p class="muted small" role="status">{busy ? "Checking the password." : trouble || (fits ? line.text : "The address has to begin with https://")}</p>
+        {#if !busy && server.missing.length}
+            <p class="muted small">{missingLine(server.missing)}</p>
+        {/if}
     </form>
 {/if}
 

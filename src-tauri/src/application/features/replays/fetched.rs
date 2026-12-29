@@ -88,8 +88,11 @@ pub struct ServerSays {
     pub state: String,
     /// The address that the program knows, for a user who has set none.
     pub known: Option<String>,
+    /// What it has no files of for this version: "looks", "sounds", "chromas". The others come from
+    /// there all the same.
+    pub missing: Vec<String>,
 }
-/// The state when the server takes the password and has the files.
+/// The state when the server takes the password.
 pub const REACHABLE: &str = "reachable";
 
 /// Asks about the file server. None: this decoder can use none, or is older. Waits for no turn: the
@@ -99,7 +102,14 @@ pub async fn server_state(tool: Option<&Path>, server: Option<Access>) -> Option
     let state = said.lines().last()?.trim().to_string();
     let known = said.lines().find_map(|l| l.strip_prefix("address "));
     let known = known.map(|a| a.trim().to_string());
-    (state != "no key").then_some(ServerSays { state, known })
+    let missing = said.lines().find_map(|l| l.strip_prefix("missing "));
+    let missing = missing.unwrap_or_default().split_whitespace();
+    let missing = missing.map(String::from).collect();
+    (state != "no key").then_some(ServerSays {
+        state,
+        known,
+        missing,
+    })
 }
 
 /// Calls the program and gives what it wrote. If it fails: the last line that it wrote as an
@@ -207,15 +217,16 @@ mod tests {
         use super::super::file_server::{tests::Kept, Passwords};
         let folder = with(
             "server",
-            "d=\"$(dirname \"$0\")\"; echo \"$@\" > \"$d/asked\"; cat > \"$d/read\"; [ $1 = server ] && echo address https://c.d && echo It is closed",
+            "d=\"$(dirname \"$0\")\"; echo \"$@\" > \"$d/asked\"; cat > \"$d/read\"; [ $1 = server ] && echo address https://c.d && echo missing looks chromas && echo It is closed",
         );
         let (tool, kept, all) = (folder.join("ovr"), Kept::default(), Fetched::default());
         kept.set("a.b", "a word").unwrap();
         let ashe = names(&["ashe"]);
+        let spare = spare();
         let go = || {
             all.sounds(
                 Some(&tool),
-                &spare(),
+                &spare,
                 Access::to("https://a.b/x", &kept),
                 &ashe,
             )
@@ -239,7 +250,8 @@ mod tests {
             state,
             Some(ServerSays {
                 state: closed,
-                known
+                known,
+                missing: names(&["looks", "chromas"])
             })
         );
         assert_eq!(read("asked").trim(), "server --server https://a.b/x");

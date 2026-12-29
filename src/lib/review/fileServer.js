@@ -1,10 +1,23 @@
 // The user's server for the viewer's files: what the settings say about it.
 
 /** What the backend says (`viewer_file_server`); null: this decoder can use no server.
- * `known`: the address that the decoder knows, offered while none is set.
- * @typedef {{ address: string, known: string | null, hasPassword: boolean, state: string } | null} FileServer */
+ * `known`: the address that the decoder knows, offered while none is set. `missing`: "looks", "sounds", "chromas", those that the server
+ * has no files of for this version.
+ * @typedef {{ address: string, known: string | null, hasPassword: boolean, state: string, missing: string[] } | null} FileServer */
 
 const GAME = "A game is running, so the files are fetched later"
+
+const NAMES = { looks: "spell looks", sounds: "sounds", chromas: "chromas" }
+
+/** Which parts the server lacks, "" if none.
+ * @param {string[]} missing */
+export function missingLine(missing) {
+    const names = missing.map(m => NAMES[/** @type {keyof typeof NAMES} */ (m)] ?? m)
+    const last = names.pop()
+    if (!last) return ""
+    const all = names.length ? `${names.join(", ")} or ${last}` : last
+    return `The file server has no ${all} for this version of Overseer. They come only from GitHub, if this PC has access.`
+}
 
 /** What the settings say, and whether it changes by itself, so that it has to be asked again.
  * @param {string} state in the words of the program that asks the server, or a sentence of it

@@ -16,6 +16,7 @@ export const NAV = [
         items: [
             { href: "/review", label: "Review", icon: "NotebookPen", feature: "Review" },
             { href: "/videos", label: "Videos", icon: "Clapperboard" },
+            { href: "/dodge", label: "Dodge trainer", icon: "Footprints" },
             { href: "/features/MatchStats", label: "Match Stats", icon: "ChartColumn", feature: "MatchStats" },
         ],
     },

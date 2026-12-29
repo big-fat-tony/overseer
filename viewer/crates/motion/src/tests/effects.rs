@@ -439,6 +439,25 @@ fn what_is_held_and_then_thrown_has_its_look() {
     assert_eq!([1900., 2300., 2600.].map(|t| there(true, t)), [vec![], vec![300.], vec![600.]]);
     assert!(there(false, 2300.).is_empty());
 }
+/// Charged from 1.0 s on, and the beam at 2.0 s as a part of its own, north: it has a look only under the name for parts, from the caster on, its way.
+#[test]
+fn a_part_that_is_cast_by_itself_has_its_look() {
+    let there = |name: &str, view, t| {
+        let beam = Cast { by: 0, slot: SLOT_PART, t: 2000, aim: Some([0, 900]), target: None, stopped: false, spell: "S2".into(), windup: 0, total: 0, until: None };
+        let (r, timings) = changed(Area::default(), None, None, vec![], |s| s.casts.push(beam.clone()));
+        let mut e = on_spell(On::Casts);
+        e.uses = vec![Use { what: name_hash(name), on: On::Casts, effect: 1, start: 0., goes: false, at: [0.; 3] }];
+        let index = Index::default();
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        let mut s = stage(&r, t, &o);
+        s.actors.iter_mut().for_each(|a| a.turn = std::f32::consts::PI);
+        effects(&r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| (p.at, p.ahead.map(|x| x.round() as i32), (p.age * 10.).round())).collect::<Vec<_>>()
+    };
+    assert_eq!([1900., 2200., 2600.].map(|t| there("s2/part", None, t)), [vec![], vec![([0., 0., 0.], [0, 1], 2.)], vec![]]);
+    assert!(there("s2", None, 2200.).is_empty());
+    assert!(there("s2/part", Some(Team::Red), 2200.).is_empty(), "red does not see who casts it");
+}
 /// Cast on a minion at 1.0 s with 0.2 s of windup: a summoner spell shows on it at once, for who sees it.
 #[test]
 fn a_summoner_spell_shows_on_its_target_at_once() {

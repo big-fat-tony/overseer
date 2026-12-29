@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "In a small window the numbers of health at the bottom of the 3D replay are no longer cut off by the mana bar"
+where = "3D replay, the champion's bar"
+test = "Make the replay's own window small. Can you still read health and mana?"

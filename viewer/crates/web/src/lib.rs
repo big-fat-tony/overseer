@@ -25,6 +25,7 @@ mod parts;
 mod sparks;
 mod pictures;
 mod tip;
+mod train;
 mod world;
 
 use dom::*;
@@ -822,6 +823,17 @@ impl App {
     }
     /// Brings the tooltip up to date with the pointer and the moment.
     fn look(&mut self) {
+        // (what was under it may be gone while it stands still, like the scoreboard)
+        if let Some((at, e)) = &mut self.pointer {
+            let r = e.get_bounding_client_rect();
+            if r.width() == 0. && r.height() == 0. {
+                let there = document().element_from_point(at[0] as f32, at[1] as f32).filter(|e| self.panel.root().contains(Some(e)));
+                match there {
+                    Some(new) => *e = new,
+                    None => self.pointer = None,
+                }
+            }
+        }
         let held = self.drag.is_some_and(|d| d.3 >= 1e9) || self.on_mini.is_some();
         let at = self.pointer.as_ref().filter(|_| !held && self.filled);
         let notes = tip::Notes { picked: self.panel.picked, all: self.switches.on(helpers::ALL_NOTES.id) };

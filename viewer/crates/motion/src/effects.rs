@@ -25,6 +25,8 @@ const AGAIN: Ms = 700;
 const SWING: f64 = 120.;
 /// What is worn may be seen so many milliseconds after it is gone.
 const WORN: Ms = 1000;
+/// After the name of a part that a champion casts by itself: its look where they stand then, the way it is aimed.
+pub(crate) const PART: &str = "/part";
 /// After the name of a thing: its look to the other team.
 pub const FOE: &str = "/foe";
 /// Casts are looked for this far back, twice: what the replay can be asked for at once.
@@ -488,9 +490,11 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
     let stays = |c: &Cast| of.and_then(|x| x.spell(&c.spell)).filter(|s| s.area.kind == Kind::Around && !c.stopped).and_then(|s| s.area.lasts).unwrap_or(0.);
     // (some are held for longer than the replay can be asked for at once)
     let held = (0..4).rev().map(|k| t - (k * BACK) as f64).filter(|t| *t >= 0.).flat_map(|t| r.casts(t, BACK));
-    for c in held.filter(|c| c.by == h && c.slot < SLOT_OTHER) {
+    // (a part that he casts by itself, as the beam after he charged it, has a look only under a name of its own)
+    let parts = r.cast_parts(t, BACK).map(|c| (c, Some(name_hash(&format!("{}{PART}", c.spell))))).filter(|(_, n)| n.is_some_and(|n| !e.of(n, On::Casts).is_empty()));
+    for (c, part) in held.filter(|c| c.slot < SLOT_OTHER).map(|c| (c, None)).chain(parts).filter(|c| c.0.by == h) {
         let what = name_hash(&c.spell);
-        let looks = presses::what(r, e, c, On::Casts);
+        let looks = part.unwrap_or_else(|| presses::what(r, e, c, On::Casts));
         // (a spin comes as his dash ends, and where: that is when the replay has the part of the spell that hits)
         let dash = crate::spells::in_dash(r, c).filter(|_| looks == name_hash(&format!("{}#spin", c.spell)));
         let set_out = dash.unwrap_or(c.t.into());
@@ -500,7 +504,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
         let stood = r.place_of(h.into(), set_out).filter(|_| seen(r, o, h.into(), set_out));
         // (what is cast in a direction keeps it, however he turns after it)
         let kind = of.and_then(|x| x.spell(&c.spell)).map(|s| s.area.kind);
-        let aimed = matches!(kind, Some(Kind::Line | Kind::Cone));
+        let aimed = part.is_some() || matches!(kind, Some(Kind::Line | Kind::Cone));
         // (such a look is the ground it hits, from him on: it ends at the light as that does, and so does what he left behind)
         let ground = aimed || kind == Some(Kind::Around);
         let way = stood.zip(c.aim.filter(|_| aimed)).map(|(p, a)| [a[0] as f64 - p[0], a[1] as f64 - p[1]]).filter(|w| w[0].hypot(w[1]) > 1.);

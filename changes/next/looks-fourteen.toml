@@ -1,0 +1,5 @@
+kind = "new"
+text = "Look like in the game: Singed W R, Miss Fortune E, Tristana Q, Janna E R, Annie E, Jarvan W, Riven E, Master Yi W, Nasus W, Rammus W, Kennen E, Vladimir W, Tryndamere R, Sivir E, Cho'Gath W, Galio Q, Kayle W, Mel R and Rell Q."
+where = "3D replay, spells"
+test = "Look at one of them in a fight. Can you still see who is inside, and is the look gone when the effect is over?"
+known = "What stays on a champion (Annie E, Janna E, Jarvan W, Kennen E, Master Yi W, Nasus W, Rammus W, Riven E, Sivir E, Tryndamere R, Vladimir W) shows once a game was prepared by nightly 98 or later, which Overseer does by itself. Judged by eye."

@@ -1,0 +1,13 @@
+[package]
+name = "ovr-train"
+description = "The dodge trainer: champions that cast real skill shots at the player, and what came of each"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ovr-format = { workspace = true }
+ovr-scene = { workspace = true }
+
+[dev-dependencies]
+ovr-player = { workspace = true }

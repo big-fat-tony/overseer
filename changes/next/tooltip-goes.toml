@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "A tooltip of the scoreboard in the 3D replay goes away with the scoreboard. It could stay in the picture while the mouse stood still."
+where = "3D replay, the scoreboard (Tab)"
+test = "Pause, hold Tab, point at an item until its tooltip shows, and let go of Tab without moving the mouse. Is the tooltip gone?"

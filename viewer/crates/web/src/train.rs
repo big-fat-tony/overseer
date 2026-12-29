@@ -4,7 +4,8 @@
 //! // as for Viewer; `volume` and `cursor`: how loud the game is (0 to 1) and its `CursorScale`
 //! // `skins(number of a champion)`: a promise of its skins, as the app's skins page has them
 //! // `chroma("ashe", 24)`: a promise that the pack has the file of this chroma, or why not, as words
-//! const t = new Trainer(element, { assets, pack, map, volume, cursor, skins, chroma })
+//! // `sounds(["ashe", "flash"])`: a promise of the files of these sounds that are in the pack, as `Viewer.setSounds` takes them
+//! const t = new Trainer(element, { assets, pack, map, volume, cursor, skins, chroma, sounds })
 //! t.destroy()
 //! ```
 use crate::book::Book;
@@ -26,12 +27,14 @@ use ovr_train::setup::{Setup, LOUD, SPEEDS};
 use ovr_train::{shot, At};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use farm::LastHit;
 use own::Own;
 use sound::Sound;
 use wasm_bindgen::{closure::Closure, prelude::*, JsCast};
 use web_sys::{Element, HtmlElement, HtmlSelectElement, KeyboardEvent, MouseEvent, PointerEvent, WheelEvent};
 
 mod chroma;
+mod farm;
 mod look;
 mod own;
 mod cursor;
@@ -112,6 +115,7 @@ struct App {
     /// (words, good, until)
     said: Option<(String, bool, f64)>,
     own: Own,
+    farm: LastHit,
     sound: Sound,
 }
 struct Hud {
@@ -193,6 +197,9 @@ impl App {
         if self.own.on {
             return self.lay_out_own(None);
         }
+        if self.farming() {
+            return self.lay_out_farm();
+        }
         let skin = self.dressed();
         let (Some(w), Some(floor)) = (&mut self.world, &self.floor) else { return };
         w.open_chromas(&self.dress);
@@ -244,7 +251,8 @@ impl App {
         let (what, of) = what.split_once(' ').unwrap_or((what, ""));
         match what {
             "start" | "again" => {
-                if self.own.on && self.own.drill.is_none() || self.game.is_none() && !self.own.on {
+                let there = if self.farming() { self.farm.round.is_some() } else if self.own.on { self.own.drill.is_some() } else { self.game.is_some() };
+                if !there {
                     return;
                 }
                 if what == "again" {
@@ -278,6 +286,12 @@ impl App {
                 self.lay_out_own(list);
                 self.to(Phase::Coming);
             }
+            "dodge" | "farm" => {
+                self.own.on = false;
+                self.set(|s| s.farm = what == "farm")
+            }
+            "step" => self.set(|s| s.step = of.parse().unwrap_or(s.step)),
+            "against" => self.set(|s| s.against = Some(of.to_string()).filter(|w| !w.is_empty())),
             "survive" | "practice" => {
                 self.own.on = false;
                 self.set(|s| s.survive = what == "survive")
@@ -321,7 +335,7 @@ impl App {
         self.panel.set_scroll_top(was);
     }
     fn end(&mut self) {
-        if self.own.on {
+        if self.own.on || self.farming() {
             return self.to(Phase::Over { place: None });
         }
         let Some(g) = &self.game else { return };
@@ -361,6 +375,9 @@ impl App {
     }
     /// A right click there, or the pointer moved on with the button down.
     fn order(&mut self, first: bool) {
+        if self.farming() {
+            return self.order_farm(first);
+        }
         let Some(at) = self.under(self.pointer) else { return };
         if self.own.on {
             return self.order_own(at, first);
@@ -382,6 +399,7 @@ impl App {
             return false;
         }
         match (self.phase, key.as_str()) {
+            (Phase::Playing, "s" | "a" | "d" | "f") if self.farming() => self.key_farm(&key),
             (Phase::Playing, "s") if self.own.on => {
                 self.held = None;
                 self.drill().into_iter().for_each(|d| d.stop())
@@ -464,6 +482,9 @@ impl App {
             self.go_on_own(ms, at);
             return self.say(at);
         }
+        if self.farming() {
+            return self.go_on_farm(ms, at);
+        }
         let Some(g) = &mut self.game else { return };
         for e in self.film.go_on(g, ms) {
             match e {
@@ -518,6 +539,9 @@ impl App {
         if self.own.on {
             return self.draw_own();
         }
+        if self.farming() {
+            return self.draw_farm();
+        }
         let (Some(w), Some(g)) = (&mut self.world, &self.game) else { return false };
         let t = g.shown();
         let flying = g.foes.iter().enumerate().flat_map(|(i, f)| f.shots().iter().filter(|s| !s.round() && s.area.speed.is_some()).map(move |s| ((FIRST_FOE + i) as u8, s.slot)));
@@ -549,7 +573,8 @@ impl App {
         class(&self.root, "playing", !on);
         // (lives and Flash are none of a real game's)
         class(&self.root, "own", self.own.on);
-        self.hud.keys.set(if self.own.on { "Right click walks. S stops, Esc pauses." } else { "Right click walks. S stops, Y frees the camera, Esc pauses." });
+        class(&self.root, "farm", self.farming());
+        self.hud.keys.set(if self.farming() { farm::KEYS } else if self.own.on { "Right click walks. S stops, Esc pauses." } else { "Right click walks. S stops, Y frees the camera, Esc pauses." });
         class(&self.hud.hurt, "on", false);
         if !on {
             let _ = self.root.focus();
@@ -571,6 +596,7 @@ impl App {
                 button(&row, "end", "End the round", "");
             }
             Phase::Over { .. } if self.own.on => self.show_own_result(p),
+            Phase::Over { .. } if self.farming() => self.show_farm_result(p),
             Phase::Over { place } => self.show_result(p, place),
             Phase::Rounds => self.show_rounds(p),
             Phase::Look => self.show_look(p),
@@ -585,9 +611,9 @@ impl App {
     }
     fn show_setup(&self, p: &Element) {
         let s = &self.setup;
-        text(p, "h2", "", "Dodge trainer");
+        text(p, "h2", "", if self.farming() { "Last hit trainer" } else { "Dodge trainer" });
         let real = "Shots from your own game that hit you, with the seconds before each. You walk from the moment you could see it.";
-        text(p, "p", "", if self.own.on { real } else if self.book.iter().all(|s| s.made_up) { "Made-up shots. With the League models it has the real ones." } else { "Real skill shots, as large and as fast as in the game." });
+        text(p, "p", "", if self.farming() { farm::ABOUT } else if self.own.on { real } else if self.book.iter().all(|s| s.made_up) { "Made-up shots. With the League models it has the real ones." } else { "Real skill shots, as large and as fast as in the game." });
         let grid = add(p, "div", "ovr-train-set");
         let line = |name: &str| {
             text(&grid, "span", "", name);
@@ -598,6 +624,14 @@ impl App {
             LOUD.iter().enumerate().for_each(|(i, x)| pick(&e, &format!("sound {i}"), x.1, s.sound == i));
             self.say_why_silent(&e);
         };
+        let e = line("Game");
+        pick(&e, "dodge", "Dodge", !self.farming());
+        pick(&e, "farm", "Last hit", self.farming());
+        if self.farming() {
+            self.show_farm(&line);
+            sound();
+            return self.show_farm_start(&add(p, "div", "ovr-train-go"));
+        }
         let e = line("Round");
         let own = self.own.on;
         pick(&e, "survive", "Three lives", s.survive && !own);
@@ -809,6 +843,7 @@ impl Trainer {
         let panel = add(&stage, "div", "ovr-train-panel");
         let named = Rc::new(Cell::new(false));
         let sound = Sound::new(&options, &stage, named.clone());
+        let farm = LastHit::new(&stage, &options)?;
         let app = App {
             root,
             stage,
@@ -841,6 +876,7 @@ impl Trainer {
             clicks: vec![],
             said: None,
             own: Own::new(&options),
+            farm,
             runs: option(&options, "runs").and_then(|f| f.dyn_into().ok()),
             sound,
         };
@@ -858,6 +894,9 @@ impl Trainer {
     /// For tests: how the round stands.
     pub fn stats(&self) -> JsValue {
         let a = self.app.borrow();
+        if a.farming() {
+            return a.farm_stats();
+        }
         let Some(g) = &a.game else { return JsValue::NULL };
         let shots: js_sys::Array = g.under.iter().filter(|u| u.threat).map(|u| [u.live.begins, u.live.turn(), u.live.beside(g.me.at).0].into_iter().map(JsValue::from).collect::<js_sys::Array>()).collect();
         let n = |v: f64| JsValue::from(v);

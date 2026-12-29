@@ -381,7 +381,6 @@ impl Game {
     /// One enemy begins a cast, if one can that the player has a chance against.
     fn cast(&mut self, now: f64) -> bool {
         let (me, idle) = (self.me, self.idle());
-        let who = Target { at: me.at, goes: me.goes(), speed: me.speed };
         let can: Vec<usize> = (0..self.awake()).filter(|i| now >= self.foes[*i].ready).collect();
         if can.is_empty() {
             return false;
@@ -394,16 +393,7 @@ impl Game {
             return false;
         }
         let from = f.walk.at;
-        let to = aim(&shot, from, &who, how, &self.habit);
-        // Where it would leave no way out it goes a little beside: to one side or the other, no farther than needed. It is as large and as fast as ever.
-        let side = if self.dice.roll() < 0.5 { 1. } else { -1. };
-        let most = shot.size() + BODY;
-        let beside = (0..).map(|i| f64::from(i) * ASIDE).take_while(|d| *d < most).flat_map(|d| [side * d, -side * d]);
-        let react = react(self.level);
-        let aimed = |d| Aimed::new(&shot, now, from, aside(from, to, d), &me, &*self.open);
-        // (moved, it still has to be one to get out of)
-        let fits = |(d, a): &(f64, Aimed)| a.fair(now + react) && (*d == 0. || a.threat);
-        let Some((_, Aimed { live, latest, on, threat })) = beside.map(|d| (d, aimed(d))).find(fits) else { return false };
+        let Some(Aimed { live, latest, on, threat }) = thrown(&shot, now, from, &me, (self.level, how), &self.habit, &mut self.dice, &*self.open) else { return false };
         f.walk.to = f.walk.at;
         f.busy = live.goes.max(now + 250.);
         f.ready = f.busy + REST;
@@ -455,7 +445,7 @@ impl Game {
     }
 }
 /// Units.
-const CLOSE: f64 = 35.;
+pub(crate) const CLOSE: f64 = 35.;
 /// The past is kept for so long after a shot is over.
 const KEPT: f64 = 8000.;
 
@@ -466,15 +456,30 @@ fn aside(from: At, to: At, by: f64) -> At {
     let l = far(from, to).max(1.);
     [to[0] + (to[1] - from[1]) / l * by, to[1] - (to[0] - from[0]) / l * by]
 }
+/// `shot` from `from` at the player, as an enemy of that level throws it; None: it would leave no way out.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn thrown(shot: &Shot, now: f64, from: At, me: &Walker, (level, how): (u32, Way), habit: &Habit, dice: &mut Dice, open: &dyn Fn(At, At) -> bool) -> Option<Aimed> {
+    let who = Target { at: me.at, goes: me.goes(), speed: me.speed };
+    let to = aim(shot, from, &who, how, habit);
+    // Where it would leave no way out it goes a little beside: to one side or the other, no farther than needed. It is as large and as fast as ever.
+    let side = if dice.roll() < 0.5 { 1. } else { -1. };
+    let most = shot.size() + BODY;
+    let beside = (0..).map(|i| f64::from(i) * ASIDE).take_while(|d| *d < most).flat_map(|d| [side * d, -side * d]);
+    let react = react(level);
+    let aimed = |d| Aimed::new(shot, now, from, aside(from, to, d), me, open);
+    // (moved, it still has to be one to get out of)
+    let fits = |(d, a): &(f64, Aimed)| a.fair(now + react) && (*d == 0. || a.threat);
+    beside.map(|d| (d, aimed(d))).find(fits).map(|x| x.1)
+}
 /// What an aim would lead to.
-struct Aimed {
-    live: Live,
+pub(crate) struct Aimed {
+    pub live: Live,
     /// See [`Live::latest`].
-    latest: Option<f64>,
+    pub latest: Option<f64>,
     /// It hits somebody who goes on as they do.
-    on: bool,
+    pub on: bool,
     /// That, or somebody who stops.
-    threat: bool,
+    pub threat: bool,
 }
 impl Aimed {
     fn new(shot: &Shot, now: f64, from: At, to: At, me: &Walker, open: &dyn Fn(At, At) -> bool) -> Aimed {
@@ -492,7 +497,7 @@ impl Aimed {
         !self.threat || self.latest.is_some_and(|l| l >= until)
     }
 }
-fn react(level: u32) -> f64 {
+pub(crate) fn react(level: u32) -> f64 {
     let k = f64::from(level.clamp(1, LEVELS) - 1) / f64::from(LEVELS - 1);
     REACT_FIRST + (REACT - REACT_FIRST) * k
 }
@@ -506,7 +511,7 @@ fn pause(level: u32) -> f64 {
     (2000. * 0.85f64.powi(level as i32 - 1)).max(450.)
 }
 /// Another way than before?
-fn turned(was: &Walker, is: &Walker) -> bool {
+pub(crate) fn turned(was: &Walker, is: &Walker) -> bool {
     if was.stands() || is.stands() {
         return was.stands() != is.stands();
     }
@@ -514,7 +519,7 @@ fn turned(was: &Walker, is: &Walker) -> bool {
     a[0] * b[0] + a[1] * b[1] < 0.94 * was.speed * is.speed
 }
 /// That place, or the nearest one around it that is no wall.
-fn clear(at: At, open: &dyn Fn(At, At) -> bool) -> At {
+pub(crate) fn clear(at: At, open: &dyn Fn(At, At) -> bool) -> At {
     let around = (0..20).flat_map(|i| (0..16).map(move |a| (f64::from(i) * 50., f64::from(a) * std::f64::consts::TAU / 16.)));
     around.map(|(r, a)| [at[0] + a.sin() * r, at[1] + a.cos() * r]).find(|p| open(*p, *p)).unwrap_or(at)
 }

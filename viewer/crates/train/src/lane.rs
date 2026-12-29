@@ -118,6 +118,17 @@ pub fn five(shots: &[Shot], lane: Lane, seed: u64) -> Vec<Shot> {
     }
     shots_of(&v, shots)
 }
+/// Whether somebody stands in the bottom lane against the player who last hits: no jungler, and only whose numbers are known.
+pub fn harasses(champion: &str) -> bool {
+    roles(champion) & (MARKSMAN | SUPPORT) != 0 && crate::stats::known(champion)
+}
+/// The shots of this one, or of anybody who harasses.
+pub fn one(shots: &[Shot], who: Option<&str>, seed: u64) -> Vec<Shot> {
+    let all: Vec<&str> = names(shots).into_iter().filter(|n| harasses(n)).collect();
+    let thrown = || (!all.is_empty()).then(|| all[Dice::new(seed).pick(all.len())]);
+    let who = who.and_then(|w| all.iter().copied().find(|n| *n == w)).or_else(thrown);
+    who.map_or(vec![], |w| shots_of(&[w], shots))
+}
 /// All of them, one after the other in a thrown order.
 pub fn shuffled(shots: &[Shot], seed: u64) -> Vec<Shot> {
     let (mut v, mut dice) = (names(shots), Dice::new(seed));
@@ -142,6 +153,16 @@ mod tests {
         v.dedup();
         assert_eq!(v, ROLES.map(|r| r.0));
         assert!(v.iter().all(|n| LANES.iter().any(|l| l.0.has(n))));
+    }
+    #[test]
+    fn everybody_harasses_at_some_time_but_junglers() {
+        let all = all();
+        let mut seen: Vec<&str> = (0..2000).map(|s| one(&all, None, s)[0].champion).collect();
+        seen.sort_unstable();
+        seen.dedup();
+        assert!(seen.len() > 20 && !seen.contains(&"LeeSin") && !seen.contains(&"Zed"), "{seen:?}");
+        assert!(one(&all, Some("Lux"), 1).iter().all(|s| s.champion == "Lux"));
+        assert!(one(&[], None, 1).is_empty());
     }
     #[test]
     fn bot_is_a_marksman_and_a_support_first() {

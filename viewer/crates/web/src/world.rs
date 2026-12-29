@@ -27,6 +27,7 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlCanvasElement;
 
 mod chromas;
+pub mod farm;
 pub mod live;
 
 /// So long a number stays over a head.

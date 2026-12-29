@@ -1,0 +1,22 @@
+[package]
+name = "ovr-league"
+description = "What the installed game has for the dodge trainer: its sounds and its cursor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["read"]
+# Reading the game's own files; without it only what the page gets.
+read = ["dep:ww2ogg", "dep:lewton"]
+
+[dependencies]
+ww2ogg = { version = "0.1", optional = true }
+lewton = { version = "0.10", optional = true }
+
+# (for the example that fills a pack)
+[dev-dependencies]
+ovr-train = { workspace = true }
+ovr-scene = { workspace = true }
+xxhash-rust = { version = "0.8", features = ["xxh64"] }
+zstd = "0.13"

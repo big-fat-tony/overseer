@@ -3,6 +3,7 @@ use super::*;
 use crate::load;
 use ovr_player::format::PLAYERS;
 use ovr_player::Colours;
+use ovr_train::heard::heard_again;
 use ovr_train::moment::{moments, Drill, Lane, Moment, Came};
 
 #[derive(Default)]
@@ -69,10 +70,16 @@ impl App {
         w.as_before();
         w.prepare(&g.replay);
         self.own.early = w.waits();
+        self.book = w.book();
+        self.sound.until = 0.;
         // (they fly as they are drawn)
         let players = g.replay.meta().map_or(&[][..], |m| &m.players);
         g.list = moments(&g.replay, g.me, &|p| w.gains(&players.get(usize::from(p.by))?.champion, p));
         self.own.drill = Drill::new(&g.replay, g.me, list.unwrap_or_else(|| g.list.clone()));
+        // (the sounds of those that come)
+        let players = g.replay.meta().map_or(&[][..], |m| &m.players);
+        let whose: Vec<(&str, u8)> = g.list.iter().filter_map(|m| m.by).filter_map(|(p, slot)| Some((players.get(usize::from(p))?.champion.as_str(), slot))).collect();
+        self.sound.prepare(self.book.iter().filter(|s| whose.iter().any(|w| w.1 == s.slot && w.0.eq_ignore_ascii_case(s.champion))));
         (self.clicks, self.said, self.held) = (vec![], None, None);
         self.camera.as_in_game();
         if let Some(d) = &self.own.drill {
@@ -97,6 +104,13 @@ impl App {
             let good = matches!(c, Came::Out { .. });
             self.said = Some((format!("{}. {}", g.title(d.this()), c.words(d.this())), good, at + WORDS_MS));
         }
+        let loud = LOUD[self.setup.sound].0;
+        let whose = d.this().by.and_then(|(p, slot)| Some((&g.replay.meta()?.players.get(usize::from(p))?.champion, slot)));
+        let shot = whose.and_then(|(c, slot)| self.book.iter().find(|s| s.slot == slot && s.champion.eq_ignore_ascii_case(c)));
+        if let (Some(shot), true, true) = (shot, loud > 0., d.i == i) {
+            heard_again(d, shot, self.sound.until, news).iter().for_each(|h| self.sound.play(h, self.camera.at.map(f64::from), loud));
+        }
+        self.sound.until = d.now();
         if d.i != i {
             // (elsewhere, at another time)
             self.clicks.clear();

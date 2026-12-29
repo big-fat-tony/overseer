@@ -9,3 +9,4 @@ license.workspace = true
 ovr-format = { workspace = true }
 ovr-scene = { workspace = true }
 ovr-player = { workspace = true }
+ovr-league = { workspace = true }

@@ -1,5 +1,5 @@
-//! What the dodge trainer takes over from the game on this computer: how large its picture is.
-//! League's files are only read.
+//! What the dodge trainer takes over from the game's settings on this computer: how large its picture
+//! and its cursor are, and how loud it is. League's files are only read.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -14,13 +14,17 @@ use crate::application::features::wad_swap::service::{game_root, WadSwapService}
 /// What League keeps its numbers in.
 const ONE: i32 = 10_000;
 
-#[derive(Serialize, Debug, Default, PartialEq)]
+#[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct GameScreen {
     width: i32,
     height: i32,
     /// The game has a window that does not fill the screen.
     windowed: bool,
+    /// How loud its effects are, 0 to 1.
+    volume: Option<f64>,
+    /// How large it draws its cursor, as its settings count that.
+    cursor: Option<f64>,
 }
 
 fn screen(config: &Path) -> Option<GameScreen> {
@@ -29,10 +33,14 @@ fn screen(config: &Path) -> Option<GameScreen> {
     let (width, height) = (of(Setting::Width)?, of(Setting::Height)?);
     // (0: full screen, 1: a window, 2: without borders)
     let windowed = of(Setting::WindowMode) == Some(1);
+    let loud = |name| settings::named(config, name).filter(|v| (0. ..=1.).contains(v));
+    let volume = loud("MasterVolume").and_then(|all| Some(all * loud("SfxVolume")?));
     (width >= 640 && height >= 480).then_some(GameScreen {
         width,
         height,
         windowed,
+        volume,
+        cursor: settings::named(config, "CursorScale"),
     })
 }
 
@@ -66,6 +74,8 @@ mod tests {
                 width,
                 height,
                 windowed,
+                volume: None,
+                cursor: None,
             })
         };
         assert_eq!(
@@ -78,6 +88,10 @@ mod tests {
         );
         assert_eq!(of("[General]\nWidth=0\nHeight=0\n"), None);
         assert_eq!(of(""), None);
+        let loud =
+            "Width=800\nHeight=600\n[Volume]\nMasterVolume=0.5\nSfxVolume=0.25\nCursorScale=0.5\n";
+        let all = of(&format!("[General]\n{loud}")).unwrap();
+        assert_eq!((all.volume, all.cursor), (Some(0.125), Some(0.5)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -1,7 +1,8 @@
 //! The dodge trainer's page. The round itself is `ovr_train`; here it gets the mouse and the keys, a picture, and words around it.
 //!
 //! ```js
-//! const t = new Trainer(element, { assets, pack, map })   // as for Viewer
+//! // as for Viewer; `volume` and `cursor`: how loud the game is (0 to 1) and its `CursorScale`
+//! const t = new Trainer(element, { assets, pack, map, volume, cursor })
 //! t.destroy()
 //! ```
 use crate::book::Book;
@@ -17,15 +18,18 @@ use ovr_train::book::{Shot, PLAYED};
 use ovr_train::film::{self, Film, FIRST_FOE};
 use ovr_train::game::{Event, Game, FLASH_AGAIN, LEVELS, LIVES};
 use ovr_train::rounds::{Round, Rounds, TREND};
-use ovr_train::setup::{Setup, SPEEDS};
+use ovr_train::heard::heard;
+use ovr_train::setup::{Setup, LOUD, SPEEDS};
 use ovr_train::{shot, At};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use own::Own;
+use sound::Sound;
 use wasm_bindgen::{closure::Closure, prelude::*, JsCast};
 use web_sys::{Element, HtmlElement, HtmlSelectElement, KeyboardEvent, MouseEvent, PointerEvent, WheelEvent};
 
 mod own;
+mod sound;
 
 const KEPT: &str = "ovr-train";
 const ROUNDS: &str = "ovr-train-rounds";
@@ -92,6 +96,7 @@ struct App {
     /// (words, good, until)
     said: Option<(String, bool, f64)>,
     own: Own,
+    sound: Sound,
 }
 struct Hud {
     all: HtmlElement,
@@ -191,12 +196,20 @@ impl App {
         (self.clicks, self.said, self.held) = (vec![], None, None);
         self.camera.as_in_game();
         self.camera.look_at(g.me.at.map(|v| v as f32));
+        self.sound.prepare(g.foes.iter().flat_map(|f| f.shots()));
+        self.sound.until = 0.;
         self.game = Some(g);
         self.dirty = true;
     }
     fn to(&mut self, p: Phase) {
         self.phase = p;
         self.held = None;
+        // (what still sounds when a round is over may end)
+        match p {
+            Phase::Coming | Phase::Playing => self.sound.wake(),
+            Phase::Paused => self.sound.hush(),
+            _ => {}
+        }
         self.show_panel();
         self.dirty = true;
     }
@@ -242,6 +255,7 @@ impl App {
             "speed" => self.set(|s| s.speed = of.parse().unwrap_or(s.speed)),
             "me" => self.set(|s| s.me = of.into()),
             "skin" => self.set(|s| s.wear(of.parse().unwrap_or(0))),
+            "sound" => self.set(|s| s.sound = of.parse().unwrap_or(s.sound)),
             "ways" => self.set(|s| s.ways = !s.ways),
             "locked" => self.set(|s| s.locked = !s.locked),
             "foe" => self.set(|s| {
@@ -398,6 +412,11 @@ impl App {
         let s: Segment = self.film.segment(g);
         self.replay.take(Section::Segment(s));
         self.hud.update(g);
+        let loud = LOUD[self.setup.sound].0;
+        if loud > 0. {
+            heard(g, self.sound.until).iter().for_each(|h| self.sound.play(h, self.camera.at.map(f64::from), loud));
+        }
+        self.sound.until = g.now();
         let (me, over) = (g.me_shown(), g.over());
         self.say(at);
         self.look(me, ms);
@@ -496,6 +515,12 @@ impl App {
             text(&grid, "span", "", name);
             add(&grid, "div", "ovr-train-pick")
         };
+        let sound = || {
+            if self.sound.some() {
+                let e = line("Sound");
+                LOUD.iter().enumerate().for_each(|(i, x)| pick(&e, &format!("sound {i}"), x.1, s.sound == i));
+            }
+        };
         let e = line("Round");
         let own = self.own.on;
         pick(&e, "survive", "Three lives", s.survive && !own);
@@ -505,6 +530,7 @@ impl App {
         }
         if own {
             self.show_own(&line);
+            sound();
             return self.show_own_start(&add(p, "div", "ovr-train-go"));
         }
         if !s.survive {
@@ -529,6 +555,7 @@ impl App {
         let e = line("Help");
         pick(&e, "ways", "Show where shots will go", s.ways);
         pick(&e, "locked", "Locked camera", s.locked);
+        sound();
         let row = add(p, "div", "ovr-train-go");
         match &self.game {
             Some(g) => {
@@ -751,7 +778,9 @@ impl Trainer {
             clicks: vec![],
             said: None,
             own: Own::new(&options),
+            sound: Sound::new(&options),
         };
+        app.sound.cursor(&app.stage);
         app.show_panel();
         let mut t = Trainer { app: Rc::new(RefCell::new(app)), listeners: Listeners::default(), next: Rc::default(), handle: Rc::default() };
         t.listen();

@@ -1,0 +1,5 @@
+kind = "new"
+text = "The dodge trainer has the game's own sounds: the cast, the shot on its way, where it lands, being hit, and your Flash, from the side they come from. And its cursor is the one from your game, in your size."
+where = "Dodge trainer, Sound"
+test = "Listen for the cast before you look for it. Is it as loud as in your game? Is the cursor as large?"
+known = "Both need your League files. Some spells have no sound for one part of them. The volume and the size follow your game's settings; the size at other settings than yours is a guess."

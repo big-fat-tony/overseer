@@ -341,12 +341,12 @@ fn film(r: &Replay, me: u8, m: &Moment) -> StepIn {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ovr_player::format::*;
 
     /// They walk east along y = 0, 34 units a step; every shot comes from the north and hits them on the way.
-    fn game() -> Replay {
+    pub fn game() -> Replay {
         let x = |t: Ms| (t / PLACE_MS * 34) as i16;
         let mut r = Replay::default();
         r.take(Section::Meta(Meta { end: 2 * SEGMENT_MS, players: vec![Player::default(); 10], ..Default::default() }));
@@ -376,7 +376,7 @@ mod tests {
         r.take(Section::Helpers(Helpers { me: Some(2), dodge, ..Default::default() }));
         r
     }
-    fn drill(r: &Replay) -> Drill {
+    pub fn drill(r: &Replay) -> Drill {
         Drill::new(r, 2, moments(r, 2, &|_| None)).unwrap()
     }
     fn play(d: &mut Drill, r: &Replay, mut order: impl FnMut(&mut Drill)) {

@@ -1,0 +1,735 @@
+//! The dodge trainer's page. The round itself is `ovr_train`; here it gets the mouse and the keys, a picture, and words around it.
+//!
+//! ```js
+//! const t = new Trainer(element, { assets, pack, map })   // as for Viewer
+//! t.destroy()
+//! ```
+use crate::dom::*;
+use crate::load::{self, Pack};
+use crate::world::{self, live::Live, World};
+use crate::{icons, option, style_page};
+use ovr_motion::eye::{Camera3, FAR};
+use ovr_player::format::{Section, Segment};
+use ovr_player::Replay;
+use ovr_scene::stage::{Drawn, Shape};
+use ovr_train::book::PLAYED;
+use ovr_train::film::{self, Film, FIRST_FOE};
+use ovr_train::game::{Event, Game, FLASH_AGAIN, LEVELS, LIVES};
+use ovr_train::setup::{Setup, SPEEDS};
+use ovr_train::{shot, At};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use wasm_bindgen::{closure::Closure, prelude::*, JsCast};
+use web_sys::{Element, HtmlElement, HtmlSelectElement, KeyboardEvent, MouseEvent, PointerEvent, WheelEvent};
+
+const KEPT: &str = "ovr-train";
+/// While the button is down the champion walks after the pointer: a new order so often, in ms.
+const HELD_MS: f64 = 60.;
+const CLICK_MS: f64 = 350.;
+/// Where a shot that hit went, and why it hit, stay so long.
+const HIT_MS: f64 = 1500.;
+const HURT_MS: f64 = 300.;
+const WORDS_MS: f64 = 2600.;
+/// Within so many pixels of the edge the pointer moves a camera that is not locked.
+const EDGE: f64 = 14.;
+/// The camera can go a little farther out than the game's, and nearer.
+const ZOOM: [f32; 2] = [1200., 1.25 * FAR];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Setup,
+    /// Started, but not everybody is there yet.
+    Coming,
+    Playing,
+    Paused,
+    /// `best`: the longest round so far.
+    Over { best: bool },
+}
+
+struct App {
+    root: HtmlElement,
+    stage: HtmlElement,
+    panel: HtmlElement,
+    hud: Hud,
+    world: Option<World>,
+    floor: Option<Rc<ovr_map::Floor>>,
+    /// Why there is no picture.
+    trouble: Option<String>,
+    phase: Phase,
+    setup: Setup,
+    seed: u64,
+    replay: Replay,
+    film: Film,
+    game: Option<Game>,
+    camera: Camera3,
+    /// Where the pointer is in the picture.
+    pointer: [f64; 2],
+    /// Its right button is down, and when the last order went out.
+    held: Option<f64>,
+    centre: bool,
+    frame: f64,
+    /// The picture has to be made again though nothing goes on.
+    dirty: bool,
+    /// (moment of the round, place)
+    clicks: Vec<(f64, At)>,
+    /// (words, good, until)
+    said: Option<(String, bool, f64)>,
+}
+struct Hud {
+    all: HtmlElement,
+    level: Words,
+    time: Words,
+    dodged: Words,
+    lives: HtmlElement,
+    row: Words,
+    say: Words,
+    flash: HtmlElement,
+    flash_in: Words,
+    hurt: HtmlElement,
+}
+impl Hud {
+    fn new(stage: &Element) -> Hud {
+        let hurt = add(stage, "div", "ovr-train-hurt");
+        let all = add(stage, "div", "ovr-train-hud");
+        let top = add(&all, "div", "ovr-top");
+        let level = Words::new(add(&top, "span", "ovr-train-level"));
+        let time = Words::new(add(&top, "span", "ovr-time"));
+        let dodged = Words::new(add(&top, "span", ""));
+        let lives = add(&top, "span", "ovr-train-lives");
+        for _ in 0..LIVES {
+            add(&lives, "i", "").set_inner_html(icons::HEART);
+        }
+        let row = Words::new(add(&all, "div", "ovr-train-row"));
+        let say = Words::new(add(&all, "div", "ovr-train-say"));
+        let low = add(&all, "div", "ovr-train-low");
+        let flash = add(&low, "span", "ovr-key ovr-train-flash");
+        text(&flash, "i", "", "Flash");
+        text(&flash, "u", "", "D F");
+        let flash_in = Words::new(add(&flash, "b", ""));
+        text(&low, "span", "ovr-train-keys", "Right click walks. S stops, Y frees the camera, Esc pauses.");
+        Hud { all, level, time, dodged, lives, row, say, flash, flash_in, hurt }
+    }
+    fn update(&self, g: &Game) {
+        let practice = g.lives().is_none();
+        self.level.set(&format!("{} {}", if practice { "Practice, level" } else { "Level" }, g.level()));
+        self.time.set(&clock(g.now(), false));
+        self.dodged.set(&format!("{} dodged", g.tally.dodged));
+        class(&self.lives, "none", practice);
+        for i in 0..LIVES {
+            if let Some(e) = self.lives.children().item(i) {
+                class(&e, "lost", i >= g.lives().unwrap_or(LIVES));
+            }
+        }
+        self.row.set(&if g.tally.row >= 5 { format!("{} in a row", g.tally.row) } else { String::new() });
+        let left = g.flash_in();
+        class(&self.flash, "cooling", left > 0.);
+        style(&self.flash, "--done", &format!("{:.3}", 1. - left / FLASH_AGAIN));
+        self.flash_in.set(&if left > 0. { format!("{:.0}", (left / 1000.).ceil()) } else { String::new() });
+        class(&self.hurt, "on", g.past.iter().any(|p| p.hit.is_some_and(|h| g.now() - h < HURT_MS)));
+    }
+}
+
+fn kept() -> Setup {
+    let s = window().local_storage().ok().flatten().and_then(|s| s.get_item(KEPT).ok()?);
+    Setup::parse(&s.unwrap_or_default())
+}
+fn keep(s: &Setup) {
+    if let Ok(Some(x)) = window().local_storage() {
+        let _ = x.set_item(KEPT, &s.words());
+    }
+}
+fn seed() -> u64 {
+    (js_sys::Math::random() * 9e15) as u64
+}
+
+impl App {
+    /// A round that waits for its start: whoever is in it is fetched meanwhile.
+    fn lay_out(&mut self) {
+        let (Some(w), Some(floor)) = (&mut self.world, &self.floor) else { return };
+        let settings = self.setup.settings(&w.book(), self.seed);
+        let floor = floor.clone();
+        let mut g = Game::new(&settings, Box::new(move |a, b| floor.open(a, b)));
+        self.film = Film::default();
+        self.film.go_on(&mut g, 0.);
+        self.replay = Replay::default();
+        let mut m = film::meta(self.setup.played(), &g);
+        m.patch = w.patch().into();
+        self.replay.take(Section::Meta(m));
+        self.replay.take(Section::Tables(film::tables()));
+        self.replay.take(Section::Segment(self.film.segment(&g)));
+        w.prepare(&self.replay);
+        w.no_fog();
+        (self.clicks, self.said, self.held) = (vec![], None, None);
+        self.camera.as_in_game();
+        self.camera.look_at(g.me.at.map(|v| v as f32));
+        self.game = Some(g);
+        self.dirty = true;
+    }
+    fn to(&mut self, p: Phase) {
+        self.phase = p;
+        self.held = None;
+        self.show_panel();
+        self.dirty = true;
+    }
+    fn act(&mut self, what: &str) {
+        let (what, of) = what.split_once(' ').unwrap_or((what, ""));
+        match what {
+            "start" | "again" => {
+                if self.game.is_none() {
+                    return;
+                }
+                if what == "again" {
+                    self.lay_out();
+                }
+                self.to(Phase::Coming);
+            }
+            "others" => {
+                self.seed = seed();
+                self.lay_out();
+                if self.phase == Phase::Setup { self.show_panel() } else { self.to(Phase::Coming) }
+            }
+            "go" => self.to(Phase::Playing),
+            "end" => self.end(),
+            "setup" => {
+                self.lay_out();
+                self.to(Phase::Setup)
+            }
+            "survive" | "practice" => self.set(|s| s.survive = what == "survive"),
+            "level" => self.set(|s| s.level = of.parse().unwrap_or(s.level)),
+            "speed" => self.set(|s| s.speed = of.parse().unwrap_or(s.speed)),
+            "me" => self.set(|s| s.me = of.into()),
+            "ways" => self.set(|s| s.ways = !s.ways),
+            "locked" => self.set(|s| s.locked = !s.locked),
+            "foe" => self.set(|s| {
+                s.toggle(of);
+            }),
+            "random" => self.set(|s| s.foes.clear()),
+            _ => {}
+        }
+    }
+    fn set(&mut self, f: impl FnOnce(&mut Setup)) {
+        f(&mut self.setup);
+        self.setup.foes.sort();
+        keep(&self.setup);
+        self.lay_out();
+        self.show_panel();
+    }
+    fn end(&mut self) {
+        let Some(g) = &self.game else { return };
+        // (one that was broken off is none)
+        let best = g.over() && self.setup.note(g.now() as u32, g.tally.dodged);
+        keep(&self.setup);
+        self.to(Phase::Over { best });
+    }
+
+    /// Where on the ground the pointer is.
+    fn under(&self, p: [f64; 2]) -> Option<At> {
+        let w = self.world.as_ref()?;
+        let k = window().device_pixel_ratio();
+        let a = w.renderer.unproject(&w.eye(&self.camera), p.map(|v| (v * k) as f32))?;
+        Some([a[0].into(), a[2].into()])
+    }
+    /// A right click there, or the pointer moved on with the button down.
+    fn order(&mut self, first: bool) {
+        let Some(at) = self.under(self.pointer) else { return };
+        let Some(g) = &mut self.game else { return };
+        g.go(at);
+        self.held = Some(now());
+        if first {
+            self.clicks.push((g.now(), at));
+        }
+    }
+    fn key(&mut self, key: &str, down: bool) -> bool {
+        let key = key.to_lowercase();
+        if key == " " && self.phase == Phase::Playing {
+            self.centre = down;
+            return true;
+        }
+        if !down {
+            return false;
+        }
+        match (self.phase, key.as_str()) {
+            (Phase::Playing, "s") => self.game.iter_mut().for_each(|g| {
+                self.held = None;
+                g.stop()
+            }),
+            (Phase::Playing, "d" | "f") => {
+                let to = self.under(self.pointer);
+                if let (Some(g), Some(to)) = (&mut self.game, to) {
+                    g.flash(to);
+                }
+            }
+            (Phase::Playing, "y") => {
+                self.setup.locked = !self.setup.locked;
+                keep(&self.setup);
+            }
+            (Phase::Playing, "escape" | "p") => self.to(Phase::Paused),
+            (Phase::Paused, "escape" | "p" | "enter") => self.to(Phase::Playing),
+            (Phase::Setup, "enter") => self.act("start"),
+            (Phase::Over { .. }, "enter" | " ") => self.act("again"),
+            _ => return false,
+        }
+        true
+    }
+
+    fn frame(&mut self, at: f64) {
+        let ms = (at - self.frame).clamp(0., 50.);
+        self.frame = at;
+        let Some(w) = &mut self.world else { return };
+        let k = window().device_pixel_ratio();
+        let size = [self.stage.client_width(), self.stage.client_height()].map(|v| (f64::from(v) * k).round().max(1.) as u32);
+        if (w.canvas.width(), w.canvas.height()) != (size[0], size[1]) {
+            w.canvas.set_width(size[0]);
+            w.canvas.set_height(size[1]);
+            w.renderer.resize((size[0], size[1]));
+            self.dirty = true;
+        }
+        if self.phase == Phase::Coming && w.all_there() && !self.dirty {
+            self.to(Phase::Playing);
+        }
+        if self.phase == Phase::Playing {
+            self.go_on(ms, at);
+        }
+        if self.phase == Phase::Playing || self.dirty {
+            self.dirty = self.draw();
+        }
+    }
+    fn go_on(&mut self, ms: f64, at: f64) {
+        if self.held.is_some_and(|t| at - t >= HELD_MS) {
+            self.order(false);
+        }
+        let Some(g) = &mut self.game else { return };
+        for e in self.film.go_on(g, ms) {
+            match e {
+                Event::Hit { by, why } => self.said = Some((format!("{by}. {}", why.words()), false, at + WORDS_MS)),
+                Event::Dodged { close: true } => self.said = Some(("Close one.".into(), true, at + 700.)),
+                Event::Level(n) => self.said = Some((format!("Level {n}"), true, at + 1200.)),
+                _ => {}
+            }
+        }
+        let s: Segment = self.film.segment(g);
+        self.replay.take(Section::Segment(s));
+        self.hud.update(g);
+        if self.said.as_ref().is_some_and(|s| s.2 < at) {
+            self.said = None;
+        }
+        let (words, good) = self.said.as_ref().map_or(("", true), |s| (&s.0, s.1));
+        self.hud.say.set(words);
+        class(self.hud.say.element(), "good", good);
+        if self.setup.locked || self.centre {
+            self.camera.look_at(g.me_shown().map(|v| v as f32));
+        } else {
+            let (x, y) = (f64::from(self.stage.client_width()), f64::from(self.stage.client_height()));
+            let side = |v: f64, long: f64| f32::from(u8::from(v >= long - EDGE)) - f32::from(u8::from(v < EDGE));
+            let way = [side(self.pointer[0], x), -side(self.pointer[1], y)];
+            if way != [0.; 2] {
+                self.camera.push(way, ms);
+            }
+        }
+        if g.over() {
+            self.end();
+        }
+    }
+    /// True: it has to be made again.
+    fn draw(&mut self) -> bool {
+        let (Some(w), Some(g)) = (&mut self.world, &self.game) else { return false };
+        let t = g.shown();
+        let flying = g.foes.iter().enumerate().flat_map(|(i, f)| f.shots().iter().filter(|s| !s.round() && s.area.speed.is_some()).map(move |s| ((FIRST_FOE + i) as u8, s.slot)));
+        let bare: Vec<(u8, u8)> = if self.setup.ways { vec![] } else { flying.collect() };
+        self.clicks.retain(|c| t - c.0 < CLICK_MS);
+        let mut shapes: Vec<Drawn> = self.clicks.iter().map(|c| ring(c.1, 60. * (1. - (t - c.0) / CLICK_MS) + 10., [0.24, 0.86, 0.59, 0.9])).collect();
+        for p in g.past.iter().filter(|p| p.hit.is_some_and(|h| t - h < HIT_MS)) {
+            shapes.push(ground(&p.live, 0.3 * (1. - (t - p.hit.unwrap_or(t)) / HIT_MS)));
+        }
+        if w.plain() {
+            // (a shot of the pack shows how wide it is)
+            let round = |u: &ovr_train::game::Under| Some(disc(u.live.at(t)?, u.live.shot.size(), 0., [1., 0.45, 0.35, 0.45]));
+            shapes.extend(g.under.iter().filter_map(round));
+        }
+        if g.safe() {
+            shapes.push(ring(g.me_shown(), 90., [0.95, 0.95, 1., 0.5]));
+        }
+        w.draw_live(&self.replay, t, &self.camera, Live { bare: &bare, shapes, me: 0 })
+    }
+
+    fn show_panel(&self) {
+        let p = &self.panel;
+        p.set_text_content(None);
+        let on = !matches!(self.phase, Phase::Playing);
+        class(p, "on", on);
+        class(&self.hud.all, "on", matches!(self.phase, Phase::Playing | Phase::Paused));
+        class(&self.root, "playing", !on);
+        class(&self.hud.hurt, "on", false);
+        if !on {
+            let _ = self.root.focus();
+            return;
+        }
+        if let Some(why) = &self.trouble {
+            text(p, "h2", "", "The trainer cannot start");
+            text(p, "p", "", why);
+            return;
+        }
+        match self.phase {
+            Phase::Setup => self.show_setup(p),
+            Phase::Coming => drop(text(p, "p", "", "Loading the champions")),
+            Phase::Paused => {
+                text(p, "h2", "", "Paused");
+                let row = add(p, "div", "ovr-train-go");
+                button(&row, "go", "Go on", "main");
+                button(&row, "end", "End the round", "");
+            }
+            Phase::Over { best } => self.show_result(p, best),
+            Phase::Playing => {}
+        }
+    }
+    fn show_setup(&self, p: &Element) {
+        let s = &self.setup;
+        text(p, "h2", "", "Dodge trainer");
+        text(p, "p", "", "Real skill shots, as large and as fast as in the game.");
+        let grid = add(p, "div", "ovr-train-set");
+        let line = |name: &str| {
+            text(&grid, "span", "", name);
+            add(&grid, "div", "ovr-train-pick")
+        };
+        let e = line("Round");
+        pick(&e, "survive", "Three lives", s.survive);
+        pick(&e, "practice", "Endless practice", !s.survive);
+        if !s.survive {
+            let e = line("Level");
+            (1..=LEVELS).for_each(|l| pick(&e, &format!("level {l}"), &l.to_string(), s.level == l));
+        }
+        let e = line("You play");
+        let list = add(&e, "select", "");
+        let _ = list.set_attribute("aria-label", "Champion");
+        for (id, name) in PLAYED {
+            let o = text(&list, "option", "", name);
+            let _ = o.set_attribute("value", id);
+        }
+        list.unchecked_ref::<HtmlSelectElement>().set_value(&s.me);
+        SPEEDS.iter().enumerate().for_each(|(i, x)| pick(&e, &format!("speed {i}"), x.1, s.speed == i));
+        let e = line("Enemies");
+        pick(&e, "random", "Any five", s.foes.is_empty());
+        let mut names: Vec<(&str, &str)> = ovr_train::book::book(&Default::default()).iter().map(|x| (x.champion, x.name)).collect();
+        names.dedup();
+        names.iter().for_each(|(id, name)| pick(&e, &format!("foe {id}"), name, s.foes.iter().any(|f| f == id)));
+        let e = line("Help");
+        pick(&e, "ways", "Show where shots will go", s.ways);
+        pick(&e, "locked", "Locked camera", s.locked);
+        let row = add(p, "div", "ovr-train-go");
+        match &self.game {
+            Some(g) => {
+                button(&row, "start", "Start", "main");
+                let names: Vec<&str> = g.foes.iter().map(|f| f.name).collect();
+                text(&row, "span", "ovr-train-foes", &format!("Against {}", names.join(", ")));
+                if s.foes.is_empty() {
+                    button(&row, "others", "Others", "").insert_adjacent_html("afterbegin", icons::SHUFFLE).unwrap_or_default();
+                }
+            }
+            None => drop(text(&row, "span", "", "Loading the map")),
+        }
+        if s.best.0 > 0 {
+            text(p, "p", "", &format!("Your best: {} with {} dodged.", clock(s.best.0.into(), false), s.best.1));
+        }
+    }
+    fn show_result(&self, p: &Element, best: bool) {
+        let Some(g) = &self.game else { return };
+        let t = &g.tally;
+        text(p, "h2", "", &format!("You {} {}", if g.lives().is_some() { "lasted" } else { "practised for" }, clock(g.now(), false)));
+        if best {
+            text(p, "p", "good", "Your longest round so far.");
+        }
+        let facts = add(p, "div", "ovr-train-facts");
+        let fact = |v: String, name: &str| {
+            let e = add(&facts, "div", "");
+            text(&e, "b", "", &v);
+            text(&e, "span", "", name);
+        };
+        fact(t.share().map_or("-".into(), |s| format!("{s}%")), &format!("dodged, {} of {}", t.dodged, t.dodged + t.hit));
+        fact(t.reaction().map_or("-".into(), |r| format!("{r:.0} ms")), "until you turned");
+        fact(t.best_row.to_string(), "most in a row");
+        let lessons = t.lessons(&g.habit);
+        if !lessons.is_empty() {
+            let list = add(p, "ul", "");
+            lessons.iter().for_each(|l| drop(text(&list, "li", "", l)));
+        }
+        let shots = t.shots();
+        if shots.len() > 1 {
+            let table = add(p, "div", "ovr-train-shots");
+            for (title, dodged, hit) in shots.iter().take(8) {
+                let e = add(&table, "div", "");
+                text(&e, "span", "", title);
+                text(&e, "b", if *hit > 0 { "bad" } else { "good" }, &format!("{dodged} of {}", dodged + hit));
+            }
+        }
+        let row = add(p, "div", "ovr-train-go");
+        button(&row, "again", "Again", "main").insert_adjacent_html("afterbegin", icons::AGAIN).unwrap_or_default();
+        if self.setup.foes.is_empty() {
+            button(&row, "others", "New enemies", "").insert_adjacent_html("afterbegin", icons::SHUFFLE).unwrap_or_default();
+        }
+        button(&row, "setup", "Change the round", "");
+    }
+}
+fn button(parent: &Element, act: &str, words: &str, more: &str) -> HtmlElement {
+    let b = text(parent, "button", &format!("ovr-train-btn {more}"), words);
+    let _ = b.set_attribute("type", "button");
+    let _ = b.set_attribute("data-do", act);
+    b
+}
+fn pick(parent: &Element, act: &str, words: &str, on: bool) {
+    let b = button(parent, act, words, "pick");
+    class(&b, "on", on);
+    let _ = b.set_attribute("aria-pressed", if on { "true" } else { "false" });
+}
+fn disc(at: At, radius: f64, inner: f32, colour: [f32; 4]) -> Drawn {
+    Drawn { shape: Shape::Disc { at: at.map(|v| v as f32), radius: radius as f32, inner, turn: 0., angle: std::f32::consts::PI }, colour, glows: false, lit: 0. }
+}
+fn ring(at: At, radius: f64, colour: [f32; 4]) -> Drawn {
+    disc(at, radius, (1. - 8. / radius as f32).max(0.4), colour)
+}
+/// The ground a shot takes.
+fn ground(l: &shot::Live, alpha: f64) -> Drawn {
+    let colour = [1., 0.35, 0.37, alpha as f32];
+    if l.shot.round() {
+        return disc(l.to, l.shot.size(), 0., colour);
+    }
+    Drawn { shape: Shape::Band { from: l.from.map(|v| v as f32), to: l.to.map(|v| v as f32), half: l.shot.size() as f32 }, colour, glows: false, lit: 0. }
+}
+
+type Next = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
+#[wasm_bindgen]
+pub struct Trainer {
+    app: Rc<RefCell<App>>,
+    listeners: Listeners,
+    next: Next,
+    handle: Rc<Cell<i32>>,
+}
+#[wasm_bindgen]
+impl Trainer {
+    /// `options`: `assets`, `pack`, `map` and `view` as for `Viewer`.
+    #[wasm_bindgen(constructor)]
+    pub fn new(host: HtmlElement, options: JsValue) -> Result<Trainer, JsValue> {
+        let words = |k: &str| option(&options, k).and_then(|v| v.as_string());
+        host.set_text_content(None);
+        style_page()?;
+        let root = add(&host, "div", "ovr ovr-slim ovr-train");
+        root.set_tab_index(-1);
+        let stage = add(&root, "div", "ovr-stage");
+        let hud = Hud::new(&stage);
+        let panel = add(&stage, "div", "ovr-train-panel");
+        let app = App {
+            root,
+            stage,
+            panel,
+            hud,
+            world: None,
+            floor: None,
+            trouble: None,
+            phase: Phase::Setup,
+            setup: kept(),
+            seed: seed(),
+            replay: Replay::default(),
+            film: Film::default(),
+            game: None,
+            camera: Camera3::default(),
+            pointer: [0.; 2],
+            held: None,
+            centre: false,
+            frame: now(),
+            dirty: false,
+            clicks: vec![],
+            said: None,
+        };
+        app.show_panel();
+        let mut t = Trainer { app: Rc::new(RefCell::new(app)), listeners: Listeners::default(), next: Rc::default(), handle: Rc::default() };
+        t.listen();
+        t.run()?;
+        t.get_map(words("map"));
+        t.get_world(words("assets").map(|u| u.trim_end_matches('/').to_string()), words("pack"), words("view").as_deref() == Some("webgl"));
+        Ok(t)
+    }
+    pub fn destroy(mut self) {
+        self.stop();
+    }
+    /// For tests: how the round stands.
+    pub fn stats(&self) -> JsValue {
+        let a = self.app.borrow();
+        let Some(g) = &a.game else { return JsValue::NULL };
+        let shots: js_sys::Array = g.under.iter().filter(|u| u.threat).map(|u| [u.live.begins, u.live.turn(), u.live.beside(g.me.at).0].into_iter().map(JsValue::from).collect::<js_sys::Array>()).collect();
+        let n = |v: f64| JsValue::from(v);
+        crate::object(&[("t", n(g.now())), ("playing", (a.phase == Phase::Playing).into()), ("dodged", n(g.tally.dodged.into())), ("hit", n(g.tally.hit.into())), ("level", n(g.level().into())), ("shots", shots.into())])
+    }
+}
+impl Drop for Trainer {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+impl Trainer {
+    fn stop(&mut self) {
+        let _ = window().cancel_animation_frame(self.handle.get());
+        self.listeners = Listeners::default();
+        self.next.borrow_mut().take();
+        if let Ok(mut a) = self.app.try_borrow_mut() {
+            a.root.remove();
+            if let Some(mut w) = a.world.take() {
+                w.as_before();
+                world::park(w);
+            }
+        }
+    }
+    fn get_map(&self, url: Option<String>) {
+        let app = Rc::downgrade(&self.app);
+        wasm_bindgen_futures::spawn_local(async move {
+            let file = match &url {
+                Some(u) => load::fetch(u).await.and_then(|b| ovr_map::RiftMap::decode(&b)).map_err(|e| log(&e.into())).ok(),
+                None => None,
+            };
+            let floor = ovr_map::Floor::new(&file.unwrap_or_else(ovr_own::rift::map));
+            if let Some(app) = app.upgrade() {
+                let mut a = app.borrow_mut();
+                a.floor = Some(Rc::new(floor));
+                a.lay_out();
+                a.show_panel();
+            }
+        });
+    }
+    fn get_world(&self, url: Option<String>, version: Option<String>, only_webgl: bool) {
+        let app = Rc::downgrade(&self.app);
+        wasm_bindgen_futures::spawn_local(async move {
+            let put = |c: &web_sys::HtmlCanvasElement| {
+                let stage = app.upgrade()?.borrow().stage.clone();
+                stage.insert_before(c, stage.first_child().as_ref()).ok()
+            };
+            let made = match world::unpark(url.as_deref(), version.as_deref(), only_webgl).await {
+                Some(w) => put(&w.canvas).map(|_| w).ok_or(String::new()),
+                None => {
+                    let c: web_sys::HtmlCanvasElement = document().create_element("canvas").expect("a canvas").unchecked_into();
+                    if put(&c).is_none() {
+                        return;
+                    }
+                    World::new(c.clone(), url.map(Pack::new), version, only_webgl).await.inspect_err(|_| c.remove())
+                }
+            };
+            // (closed meanwhile: the picture goes too)
+            let Some(app) = app.upgrade() else { return };
+            let mut a = app.borrow_mut();
+            match made {
+                Ok(w) if !a.root.is_connected() => world::park(w),
+                Ok(w) => {
+                    a.world = Some(w);
+                    a.lay_out();
+                }
+                Err(e) => {
+                    log(&format!("no 3D picture: {e}").into());
+                    a.trouble = Some("It needs a graphics card, and none could be used.".into());
+                }
+            }
+            a.show_panel();
+        });
+    }
+    fn run(&self) -> Result<(), JsValue> {
+        let (app, next, handle) = (Rc::downgrade(&self.app), Rc::downgrade(&self.next), self.handle.clone());
+        let c = Closure::<dyn FnMut(f64)>::new(move |_: f64| {
+            if let Some(f) = next.upgrade() {
+                if let Some(c) = &*f.borrow() {
+                    handle.set(window().request_animation_frame(c.as_ref().unchecked_ref()).unwrap_or(0));
+                }
+            }
+            if let Some(app) = app.upgrade() {
+                app.borrow_mut().frame(now());
+            }
+        });
+        self.handle.set(window().request_animation_frame(c.as_ref().unchecked_ref())?);
+        *self.next.borrow_mut() = Some(c);
+        Ok(())
+    }
+    fn listen(&mut self) {
+        let (root, stage) = {
+            let a = self.app.borrow();
+            (a.root.clone(), a.stage.clone())
+        };
+        let act = {
+            let app = Rc::downgrade(&self.app);
+            move |f: &mut dyn FnMut(&mut App)| {
+                // (taking a button out of the page can tell of a lost focus at once)
+                if let Some(app) = app.upgrade() {
+                    if let Ok(mut a) = app.try_borrow_mut() {
+                        f(&mut a);
+                    }
+                }
+            }
+        };
+        let l = &mut self.listeners;
+        let place = {
+            let stage = stage.clone();
+            move |e: &MouseEvent| {
+                let r = stage.get_bounding_client_rect();
+                [f64::from(e.client_x()) - r.left(), f64::from(e.client_y()) - r.top()]
+            }
+        };
+        let f = act.clone();
+        l.on(&root, "click", move |e: MouseEvent| {
+            let on = e.target().and_then(|t| t.dyn_into::<Element>().ok()).and_then(|t| t.closest("[data-do]").ok().flatten());
+            if let Some(what) = on.and_then(|x| x.get_attribute("data-do")) {
+                f(&mut |a| a.act(&what));
+            }
+        });
+        let f = act.clone();
+        l.on(&root, "change", move |e: web_sys::Event| {
+            if let Some(s) = e.target().and_then(|t| t.dyn_into::<HtmlSelectElement>().ok()) {
+                f(&mut |a| a.act(&format!("me {}", s.value())));
+            }
+        });
+        l.on(&root, "contextmenu", |e: MouseEvent| e.prevent_default());
+        let (f, p) = (act.clone(), place.clone());
+        l.on(&stage, "pointerdown", move |e: PointerEvent| {
+            f(&mut |a| {
+                a.pointer = p(&e);
+                if e.button() == 2 && a.phase == Phase::Playing {
+                    let _ = a.stage.set_pointer_capture(e.pointer_id());
+                    a.order(true);
+                }
+            })
+        });
+        let (f, p) = (act.clone(), place);
+        l.on(&stage, "pointermove", move |e: PointerEvent| f(&mut |a| a.pointer = p(&e)));
+        for name in ["pointerup", "pointercancel"] {
+            let f = act.clone();
+            // (another button that goes up while this one is down is no `pointerup`)
+            l.on(&stage, name, move |_: PointerEvent| f(&mut |a| a.held = None));
+        }
+        let f = act.clone();
+        l.on(&stage, "wheel", move |e: WheelEvent| {
+            f(&mut |a| {
+                if a.phase == Phase::Playing {
+                    e.prevent_default();
+                    a.camera.zoom(if e.delta_y() < 0. { 1.1 } else { 1. / 1.1 });
+                    a.camera.distance = a.camera.distance.clamp(ZOOM[0], ZOOM[1]);
+                }
+            })
+        });
+        for (name, down) in [("keydown", true), ("keyup", false)] {
+            let f = act.clone();
+            l.on(&window(), name, move |e: KeyboardEvent| {
+                let on_button = e.target().and_then(|t| t.dyn_into::<Element>().ok()).is_some_and(|t| ["BUTTON", "SELECT", "INPUT"].contains(&t.tag_name().as_str()));
+                if e.ctrl_key() || e.meta_key() || e.alt_key() || e.repeat() {
+                    return;
+                }
+                f(&mut |a| {
+                    // (on a button enter and space press the button)
+                    if !(on_button && a.phase != Phase::Playing && matches!(e.key().as_str(), "Enter" | " ")) && a.key(&e.key(), down) {
+                        e.prevent_default();
+                    }
+                });
+            });
+        }
+        let f = act;
+        l.on(&window(), "blur", move |_: web_sys::Event| {
+            f(&mut |a| {
+                if a.phase == Phase::Playing {
+                    a.to(Phase::Paused);
+                }
+            })
+        });
+    }
+}

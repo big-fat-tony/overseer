@@ -25,6 +25,8 @@ use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlCanvasElement;
 
+pub mod live;
+
 const YOU: &str = "#3ddc97";
 /// So long a number stays over a head.
 const GOLD_MS: Ms = 1600;

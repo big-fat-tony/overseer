@@ -2,8 +2,10 @@
 pub use ovr_league::sounds::Kind;
 
 use crate::book::Shot;
+use crate::farm::Farm;
 use crate::game::Game;
 use crate::moment::{Came, Drill};
+use crate::shot::Live;
 use crate::At;
 
 /// One sound that begins.
@@ -15,16 +17,20 @@ pub struct Heard<'a> {
     /// Where it comes from.
     pub at: At,
 }
+fn of(l: &Live, hit: Option<f64>, me: At, since: f64, now: f64) -> Vec<Heard<'_>> {
+    let leaves = if l.flies() { l.leaves() } else { l.goes };
+    let lands = (!l.flies()).then_some(l.ends);
+    let all = [(Kind::Cast, Some(l.begins), l.from), (Kind::Flight, Some(leaves), l.from), (Kind::Land, lands, l.to), (Kind::Hit, hit, me)];
+    all.into_iter().filter(|x| x.1.is_some_and(|t| t > since && t <= now)).map(|(kind, _, at)| Heard { kind, shot: Some(&l.shot), at }).collect()
+}
+/// The shots of a round of last hitting.
+pub fn heard_farm(g: &Farm, since: f64) -> Vec<Heard<'_>> {
+    let of = |l, hit| of(l, hit, g.fight.me.walk.at, since, g.now());
+    g.under.iter().flat_map(|u| of(&u.live, None)).chain(g.past.iter().flat_map(|p| of(&p.live, p.hit))).collect()
+}
 /// What began after `since`, until now.
 pub fn heard(g: &Game, since: f64) -> Vec<Heard<'_>> {
-    let new = |t: f64| t > since && t <= g.now();
-    let of = |l, hit: Option<f64>| {
-        let l: &crate::shot::Live = l;
-        let leaves = if l.flies() { l.leaves() } else { l.goes };
-        let lands = (!l.flies()).then_some(l.ends);
-        let all = [(Kind::Cast, Some(l.begins), l.from), (Kind::Flight, Some(leaves), l.from), (Kind::Land, lands, l.to), (Kind::Hit, hit, g.me.at)];
-        all.into_iter().filter(|x| x.1.is_some_and(new)).map(|(kind, _, at)| Heard { kind, shot: Some(&l.shot), at }).collect::<Vec<_>>()
-    };
+    let of = |l, hit| of(l, hit, g.me.at, since, g.now());
     // (a key goes down between two moments, so it counts from the one before)
     let flash = g.blinks.iter().filter(|b| (since..g.now()).contains(&f64::from(b.0))).map(|b| Heard { kind: Kind::Cast, shot: None, at: b.1 });
     g.under.iter().flat_map(|u| of(&u.live, None)).chain(g.past.iter().flat_map(|p| of(&p.live, p.hit))).chain(flash).collect()

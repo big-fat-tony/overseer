@@ -16,11 +16,11 @@ const AHEAD: usize = 12;
 const STEPS: usize = (SEGMENT_MS / PLACE_MS) as usize;
 const _: () = assert!(PLACE_MS.is_multiple_of(STEP), "each place falls on a step of the round");
 
-fn point(p: At) -> Point {
+pub(crate) fn point(p: At) -> Point {
     p.map(|x| x.round().clamp(-32000., 32000.) as i16)
 }
 /// Which way from north to the east, in tenths of a degree.
-fn turn(from: At, to: At) -> i32 {
+pub(crate) fn turn(from: At, to: At) -> i32 {
     ((to[0] - from[0]).atan2(to[1] - from[1]).to_degrees() * 10.).round() as i32
 }
 
@@ -42,7 +42,7 @@ pub fn tables() -> Tables {
 
 /// One champion's past.
 #[derive(Default)]
-struct Track {
+pub(crate) struct Track {
     /// At each PLACE_MS since the start.
     places: Vec<At>,
     /// Which of them are a blink's end.
@@ -51,6 +51,27 @@ struct Track {
     walked: f64,
 }
 impl Track {
+    /// Where somebody is at a step of the round. `jumped`: there from the last place on; `looks`: which way, if not the one they walk.
+    pub(crate) fn note(&mut self, now: Ms, w: &Walker, jumped: bool, looks: Option<i32>) {
+        let at = (now / PLACE_MS) as usize;
+        if self.places.len() <= at {
+            self.places.push(w.at);
+            if now.is_multiple_of(SEGMENT_MS) {
+                let last = &self.places[self.places.len().saturating_sub(STEPS + 1)..];
+                self.walked += last.windows(2).map(|p| far(p[0], p[1])).filter(|d| *d < 150.).sum::<f64>();
+            }
+        }
+        if jumped {
+            // it is there from the last place on: shown at once, and not a moment too late
+            self.places[at] = w.at;
+            self.jumps.push(at);
+        }
+        match looks {
+            Some(way) => self.looks(now, way),
+            None if !w.stands() => self.looks(now, turn(w.at, w.to)),
+            None => {}
+        }
+    }
     fn looks(&mut self, t: Ms, way: i32) {
         if self.look.back().is_none_or(|l| l.1 != way) {
             self.look.push_back((t, way));
@@ -61,7 +82,7 @@ impl Track {
         }
     }
     /// As a segment wants it, at `now` with the way it is on.
-    fn champion(&self, now: Ms, w: &Walker) -> Champion {
+    pub(crate) fn champion(&self, now: Ms, w: &Walker) -> Champion {
         let first = (now / SEGMENT_MS) as usize * STEPS;
         let mut v: Vec<Point> = self.places.iter().skip(first).map(|p| point(*p)).collect();
         let (last, gone) = (self.places.last().copied().unwrap_or(w.at), now % PLACE_MS);
@@ -114,26 +135,9 @@ impl Film {
         self.blinks = g.blinks.len();
         let walks = std::iter::once(&g.me).chain(g.foes.iter().map(|f| &f.walk));
         for (i, (k, w)) in self.tracks.iter_mut().zip(walks).enumerate() {
-            let at = (now / PLACE_MS) as usize;
-            if k.places.len() <= at {
-                k.places.push(w.at);
-                if now.is_multiple_of(SEGMENT_MS) {
-                    let last = &k.places[k.places.len().saturating_sub(STEPS + 1)..];
-                    k.walked += last.windows(2).map(|p| far(p[0], p[1])).filter(|d| *d < 150.).sum::<f64>();
-                }
-            }
             let came = i.checked_sub(1).is_some_and(|f| g.foes[f].came.is_some_and(|c| c > 0 && (c.div_ceil(PLACE_MS) * PLACE_MS) == now));
-            if i == 0 && blinked || came {
-                // it is there from the last place on: shown at once, and not a moment too late
-                k.places[at] = w.at;
-                k.jumps.push(at);
-            }
             let cast = i.checked_sub(1).and_then(|f| g.under.iter().rev().find(|u| u.foe == f && now < u.live.goes as Ms));
-            match cast {
-                Some(u) => k.looks(now, turn(u.live.from, u.live.to)),
-                None if !w.stands() => k.looks(now, turn(w.at, w.to)),
-                None => {}
-            }
+            k.note(now, w, i == 0 && blinked || came, cast.map(|u| turn(u.live.from, u.live.to)));
         }
     }
     /// The segment the round is in, as far as it goes.
@@ -180,7 +184,7 @@ fn ward(id: Who, at: At) -> Unit {
         seen: Default::default(),
     }
 }
-fn cast(l: &Live, foe: usize) -> Cast {
+pub(crate) fn cast(l: &Live, foe: usize) -> Cast {
     let windup = l.shot.cast.round() as u16;
     Cast {
         by: (FIRST_FOE + foe) as u8,
@@ -196,12 +200,12 @@ fn cast(l: &Live, foe: usize) -> Cast {
     }
 }
 /// What goes off together with it and has the look: as a replay has it, a cast of its own.
-fn along(l: &Live, foe: usize) -> Option<Cast> {
+pub(crate) fn along(l: &Live, foe: usize) -> Option<Cast> {
     let (spell, windup) = l.shot.part.clone()?;
     let windup = windup.round() as u16;
     Some(Cast { slot: SLOT_PART, t: (l.goes as Ms).saturating_sub(windup.into()), spell, windup, total: windup, ..cast(l, foe) })
 }
-fn shot(l: &Live, foe: usize, hit: Option<f64>) -> Projectile {
+pub(crate) fn shot(l: &Live, foe: usize, hit: Option<f64>) -> Projectile {
     let Shot { slot, area, missile, .. } = &l.shot;
     Projectile {
         by: (FIRST_FOE + foe) as u8,

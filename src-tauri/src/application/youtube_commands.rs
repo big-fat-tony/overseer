@@ -4,6 +4,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::application::features::youtube::cleanup::CleanupPlan;
 use crate::application::features::youtube::metadata::ReviewNote;
+use crate::application::features::youtube::retry::Note;
 use crate::application::features::youtube::service::{
     CleanupDone, RecordingRow, ReviewOnVideo, YouTubeService, YouTubeStatus,
 };
@@ -158,8 +159,19 @@ pub fn youtube_reupload(path: String, yt: State<Arc<YouTubeService>>) -> bool {
 }
 
 #[tauri::command]
-pub fn youtube_retry(path: String, yt: State<Arc<YouTubeService>>) -> bool {
-    yt.retry(&path)
+pub fn youtube_retry(path: String, anyway: bool, yt: State<Arc<YouTubeService>>) -> bool {
+    yt.retry(&path, anyway)
+}
+
+#[tauri::command]
+pub fn youtube_retry_all(yt: State<Arc<YouTubeService>>) -> usize {
+    yt.retry_all()
+}
+
+/// What the video list says about every upload that is not done.
+#[tauri::command]
+pub fn youtube_upload_notes(yt: State<Arc<YouTubeService>>) -> Vec<Note> {
+    yt.notes()
 }
 
 #[tauri::command]

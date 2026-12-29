@@ -16,6 +16,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use super::metadata::VideoMeta;
+use super::retry::Listed;
 
 const INSERT_URL: &str =
     "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status";
@@ -114,8 +115,9 @@ pub fn classify(status: StatusCode, body: &str) -> UploadError {
         (403, "rateLimitExceeded" | "userRateLimitExceeded") => UploadError::Retry(text),
         (401, _) => UploadError::Auth(text),
         (404 | 410, _) => UploadError::SessionGone,
-        (408 | 429, _) => UploadError::Retry(text),
-        (s, _) if s >= 500 => UploadError::Retry(text),
+        (s, _) if s == 408 || s == 429 || s >= 500 => {
+            UploadError::Retry(format!("YouTube answered {s}: {text}"))
+        }
         _ => UploadError::Fatal(text),
     }
 }
@@ -292,6 +294,49 @@ pub async fn video_statuses(
         }
     }
     Ok(out)
+}
+
+/// The channel's latest uploads, to see whether one got through that gave no answer. 2 quota units.
+pub async fn latest(http: &Client, token: &str) -> Result<Vec<Listed>, UploadError> {
+    let get = |query: String| async move {
+        let resp = http
+            .get(format!("https://www.googleapis.com/youtube/v3/{query}"))
+            .bearer_auth(token)
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await
+            .map_err(net)?;
+        let status = resp.status();
+        let body = resp.text().await.map_err(net)?;
+        if status.is_success() {
+            return Ok(serde_json::from_str(&body).unwrap_or(Value::Null));
+        }
+        Err(match classify(status, &body) {
+            UploadError::SessionGone => UploadError::Fatal(format!("YouTube answered {status}")),
+            e => e,
+        })
+    };
+    let channel: Value = get("channels?part=contentDetails&mine=true".into()).await?;
+    let list = channel
+        .pointer("/items/0/contentDetails/relatedPlaylists/uploads")
+        .and_then(Value::as_str)
+        .ok_or_else(|| UploadError::Fatal("YouTube gave no list of uploads".into()))?;
+    let query = format!("playlistItems?part=snippet&maxResults=50&playlistId={list}");
+    Ok(listed(&get(query).await?))
+}
+
+fn listed(v: &Value) -> Vec<Listed> {
+    let items = v.get("items").and_then(Value::as_array);
+    let one = |i: &Value| {
+        let s = |p: &str| i.pointer(p).and_then(Value::as_str);
+        let at = chrono::DateTime::parse_from_rfc3339(s("/snippet/publishedAt")?).ok()?;
+        Some((
+            s("/snippet/resourceId/videoId")?.to_string(),
+            s("/snippet/title")?.to_string(),
+            at.timestamp(),
+        ))
+    };
+    items.into_iter().flatten().filter_map(one).collect()
 }
 
 /// Why a video's description could not be changed.
@@ -635,6 +680,16 @@ mod tests {
             classify(StatusCode::BAD_REQUEST, bad),
             UploadError::Fatal("Invalid title (invalidTitle)".into())
         );
+    }
+
+    #[test]
+    fn the_latest_uploads_are_read() {
+        let v = json!({ "items": [
+            { "snippet": { "title": "Jinx vs Ashe", "publishedAt": "1970-01-01T01:00:00Z", "resourceId": { "videoId": "abc" } } },
+            { "snippet": { "title": "no id" } },
+        ]});
+        assert_eq!(listed(&v), [("abc".into(), "Jinx vs Ashe".into(), 3600)]);
+        assert!(listed(&Value::Null).is_empty());
     }
 
     #[test]

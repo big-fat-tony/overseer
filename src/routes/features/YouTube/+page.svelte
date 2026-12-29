@@ -4,6 +4,7 @@
     import { ask } from "@tauri-apps/plugin-dialog"
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
     import { keyStatus } from "$lib/youtube/riotKey.js"
+    import { retryUpload } from "$lib/youtube/retry.js"
     import {
         youtubeStatus,
         youtubeSaveClient,
@@ -12,7 +13,6 @@
         youtubeSignOut,
         youtubeRecordings,
         youtubeUpload,
-        youtubeRetry,
         youtubeReupload,
         youtubeRemove,
         youtubePlay,
@@ -464,7 +464,7 @@
                                     <button class="btn btn-sm" on:click={() => upload(row)}><Upload size={14} aria-hidden="true" />Upload</button>
                                 {/if}
                                 {#if row.upload?.state === "failed"}
-                                    <button class="btn btn-sm" on:click={() => run(() => youtubeRetry(row.path))}><RotateCw size={14} aria-hidden="true" />Retry</button>
+                                    <button class="btn btn-sm" on:click={() => run(() => retryUpload(row.note))}><RotateCw size={14} aria-hidden="true" />Retry</button>
                                 {/if}
                                 <span class="icons">
                                     {#if row.upload?.state === "done" && row.exists}

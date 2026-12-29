@@ -13,6 +13,8 @@ pub struct RecorderState {
     pub last_file: Option<String>,
     /// Outcome of the last recording, or why it failed.
     pub last_message: Option<String>,
+    /// Why the next recording may not fit on its drive, for the player.
+    pub room: Option<String>,
 }
 
 pub struct RecorderStatus {
@@ -29,6 +31,7 @@ impl RecorderStatus {
                 current_file: None,
                 last_file: None,
                 last_message: None,
+                room: None,
             }),
             exiting: AtomicBool::new(false),
         }
@@ -57,7 +60,13 @@ impl RecorderStatus {
         s.current_file = current.map(|p| p.display().to_string());
     }
 
+    /// None: there is room for the next recording.
+    pub fn room(&self, warning: Option<String>) {
+        self.state.lock().unwrap().room = warning;
+    }
+
     pub fn off(&self) {
+        self.room(None);
         self.set_state("off", None);
     }
 

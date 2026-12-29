@@ -1,0 +1,5 @@
+kind = "new"
+text = "Overseer warns you before a game, and again when it starts, if your drive has too little room for the recording. If only the video itself fits, it is kept whole, and its chapters stay in a small file beside it."
+where = "At the top of Overseer, and under Game Recorder"
+test = "Only when your drive is nearly full: does the warning come before you play, and is the free space it names what Windows says?"
+known = "What a recording needs is taken from the largest of your last 20. The warning is in Overseer's window and on the taskbar, not over the game."

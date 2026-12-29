@@ -1,13 +1,16 @@
 <script>
     // Find a recording: one search box, a row of quick filters, and the matching games.
-    import { onMount } from "svelte"
+    import { onDestroy, onMount } from "svelte"
     import { openUrl } from "@tauri-apps/plugin-opener"
-    import { youtubeRecordings, youtubePlay, revealInExplorer, youtubeRebuildDetails } from "$lib/commands.js"
+    import {
+        youtubeRecordings, youtubePlay, revealInExplorer, youtubeRebuildDetails, youtubeRetryAll, youtubeUploadNotes,
+    } from "$lib/commands.js"
+    import { retryUpload } from "$lib/youtube/retry.js"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
     import PageHead from "$lib/components/PageHead.svelte"
     import ReviewButton from "$lib/components/review/ReviewButton.svelte"
     import {
-        Clapperboard, Search, X, Play, ExternalLink, FolderOpen, CircleX, CircleDot, Clock, ListRestart, CircleCheck, LoaderCircle,
+        Clapperboard, Search, X, Play, ExternalLink, FolderOpen, CircleX, CircleDot, Clock, ListRestart, RotateCw, CircleCheck, LoaderCircle,
     } from "@lucide/svelte"
     import {
         filterVideos, DEFAULT_FILTERS, DATE_RANGES, SORTS, POSITION_LABELS,
@@ -37,7 +40,41 @@
             error = String(e)
         }
         loaded = true
+        look()
     })
+
+    // what the uploads say, every 2 seconds; the list is read again when one of them gets further
+    /** @type {any[]} */
+    let notes = []
+    /** @type {string | null} */
+    let stages = null
+    /** @type {any} */
+    let timer
+    let gone = false
+    async function look() {
+        clearTimeout(timer)
+        try {
+            notes = await youtubeUploadNotes()
+            const now = notes.map((n) => n.kind + n.path).join()
+            if (stages !== null && stages !== now) rows = await youtubeRecordings()
+            stages = now
+        } catch {
+            // the next look may work
+        }
+        clearTimeout(timer)
+        if (!gone) timer = setTimeout(look, 2000)
+    }
+    onDestroy(() => {
+        gone = true
+        clearTimeout(timer)
+    })
+    $: noteOf = new Map(notes.map((n) => [n.path, n]))
+    $: failed = notes.filter((n) => n.all).length
+
+    async function retry(/** @type {any} */ note) {
+        await retryUpload(note)
+        await look()
+    }
 
     $: localStorage.setItem(SAVED, JSON.stringify(filters))
     $: shown = filterVideos(rows, filters)
@@ -187,6 +224,10 @@
                         ({Math.round((wins / (wins + losses)) * 100)}%)
                     </span>
                 {/if}
+                {#if failed > 1}
+                    <button class="btn btn-sm" on:click={() => act(async () => { await youtubeRetryAll(); await look() })}>
+                        <RotateCw size={14} aria-hidden="true" />Retry all failed ({failed})</button>
+                {/if}
             </div>
 
             {#if !shown.length}
@@ -203,6 +244,7 @@
                     {@const info = r.info ?? {}}
                     {@const opp = opponentOf(r)}
                     {@const k = kda(r)}
+                    {@const note = r.upload && noteOf.get(r.upload.path)}
                     <li class="list-row video" class:win={res === "win"} class:loss={res === "loss"}>
                         <span class="row-lead"><Clapperboard size={16} strokeWidth={1.75} aria-hidden="true" /></span>
                         <div class="main">
@@ -227,6 +269,9 @@
                                 {#if info.account}<span title="Account">{info.account}</span>{/if}
                                 <span>{gb(r.size)}</span>
                             </div>
+                            {#if note?.why}
+                                <div class="why" class:bad={note.kind === "failed" || note.kind === "asks"}>{note.why}</div>
+                            {/if}
                         </div>
                         <div class="actions">
                             <ReviewButton gameId={info.gameId} video={r.path} kind="btn-sm row-action" />
@@ -251,10 +296,12 @@
                             {#if r.url}
                                 <button class="btn btn-sm btn-ghost" on:click={() => act(() => openUrl(r.url))}
                                         title="Open on YouTube"><ExternalLink size={14} aria-hidden="true" />YouTube</button>
-                            {:else if uploadState(r) === "failed"}
-                                <span class="chip upload-failed" title={r.upload?.message ?? ""}><CircleX size={14} aria-hidden="true" />Upload failed</span>
-                            {:else if uploadState(r) === "queued"}
-                                <span class="chip"><Clock size={14} aria-hidden="true" />Queued</span>
+                            {:else if note?.kind === "failed" || note?.kind === "asks"}
+                                <button class="chip upload-failed" title={note.why} on:click={() => act(() => retry(note))}>
+                                    <RotateCw size={14} aria-hidden="true" />{note.label}</button>
+                            {:else if note}
+                                <span class="chip num" title={note.why}>
+                                    {#if note.kind === "working"}<LoaderCircle size={14} class="spin" aria-hidden="true" />{:else}<Clock size={14} aria-hidden="true" />{/if}{note.label}</span>
                             {/if}
                         </div>
                     </li>
@@ -352,6 +399,14 @@
         display: flex;
         gap: var(--sp-1);
         align-items: center;
+    }
+    .why {
+        font-size: var(--fs-sm);
+        color: var(--text-muted);
+        overflow-wrap: anywhere;
+    }
+    .why.bad {
+        color: var(--danger);
     }
     .upload-failed {
         color: var(--danger);

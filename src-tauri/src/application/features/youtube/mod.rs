@@ -9,6 +9,7 @@ pub mod overlay;
 pub mod probe;
 pub mod relay;
 pub mod render;
+pub mod retry;
 pub mod riot;
 pub mod service;
 pub mod stream;

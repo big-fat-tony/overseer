@@ -1,0 +1,5 @@
+kind = "new"
+text = "Click \"Upload failed\" on a game to upload it again, or \"Retry all failed\" for all of them. The row says why it failed, for example a full drive. Nothing goes up twice without asking you."
+where = "Videos"
+test = "Click \"Upload failed, retry\" on a game. Does the row show waiting, then the progress, and then the YouTube button?"
+known = "Making the copy for YouTube needs free space of about twice the recording, for a few minutes. With too little, the row says how much is missing and the upload waits."

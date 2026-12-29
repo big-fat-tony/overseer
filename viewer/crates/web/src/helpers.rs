@@ -155,6 +155,11 @@ impl Switches {
         let kept = |key| Switches::storage().and_then(|s| s.get_item(key).ok()?).unwrap_or_default();
         Switches(ovr_player::switches::Switches::parse(&kept(KEPT)), Own::kept(&kept(KEPT_RANK)), Card::default(), kept(KEPT_SIDE) != "closed")
     }
+    /// Nothing is on, whatever is kept.
+    pub fn none() -> Switches {
+        let all: Vec<String> = known().map(|h| format!("{}:0", h.id)).collect();
+        Switches(ovr_player::switches::Switches::parse(&all.join(" ")), Own::kept(""), Card::default(), false)
+    }
     pub fn opened(&mut self, on: bool) {
         self.2.opened = on;
     }

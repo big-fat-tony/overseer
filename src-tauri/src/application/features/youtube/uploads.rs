@@ -5,6 +5,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+use super::retry;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UploadState {
@@ -64,6 +66,21 @@ pub struct UploadEntry {
     /// Where the uploaded video's game clock reads 0:00, so the review's moments link into it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_start_s: Option<f64>,
+    /// Of `bytes_sent`, what YouTube said it has.
+    #[serde(default)]
+    pub arrived: u64,
+    /// When the upload session was opened, Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_at: Option<i64>,
+    /// The session is gone after (nearly) all was sent: the video may be on YouTube.
+    #[serde(default)]
+    pub unsure: bool,
+    /// The video YouTube no longer showed: looked for once more before it goes up again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<String>,
+    /// The user wants it uploaded though the video is much shorter than the game.
+    #[serde(default)]
+    pub short_ok: bool,
 }
 
 /// An edited copy of a recording (see `edit.rs`) and how it maps onto the recording.
@@ -88,6 +105,17 @@ impl UploadEntry {
     pub fn url(&self) -> Option<String> {
         self.video_id.as_ref().map(|id| video_url(id))
     }
+
+    /// Forget the upload session, but not that all of it may have got through.
+    fn drop_session(&mut self) {
+        let incomplete = self.arrived == self.bytes_sent && self.arrived < self.size;
+        // the count is kept every 15 seconds: near the end is the end
+        if self.session_uri.take().is_some() && !incomplete {
+            self.unsure |= self.bytes_sent > 0 && self.bytes_sent >= self.size / 10 * 9;
+        }
+        self.bytes_sent = 0;
+        self.arrived = 0;
+    }
 }
 
 pub fn video_url(id: &str) -> String {
@@ -102,9 +130,6 @@ pub enum Enqueued {
     AlreadyQueued,
     AlreadyUploaded(String),
 }
-
-/// Failures in a row after which an upload stops retrying by itself.
-pub const MAX_AUTO_ATTEMPTS: u32 = 5;
 
 /// The channel of an old upload YouTube does not show to the signed-in channel.
 pub const OTHER_CHANNEL: &str = "other";
@@ -155,6 +180,12 @@ impl UploadBook {
             if matches!(e.state, UploadState::Uploading | UploadState::Processing) {
                 e.state = UploadState::Queued;
             }
+            // (older versions kept the video's address only in the message)
+            if e.state == UploadState::Failed && e.was.is_none() {
+                let m = e.message.as_deref().unwrap_or("");
+                let id = m.split_once("(was https://www.youtube.com/watch?v=");
+                e.was = id.map(|(_, id)| id.trim_end_matches(')').to_string());
+            }
         }
     }
 
@@ -192,9 +223,7 @@ impl UploadBook {
                 .filter(|e| e.channel.is_none() && e.state != UploadState::Done)
             {
                 e.channel = channel.clone();
-                if e.session_uri.take().is_some() {
-                    e.bytes_sent = 0;
-                }
+                e.drop_session();
             }
         }
         self.channel = channel;
@@ -236,12 +265,10 @@ impl UploadBook {
                     e.state = UploadState::Queued;
                     e.attempts = 0;
                     e.retry_after = None;
-                    e.message = None;
-                    if e.size != size {
+                    if e.size != size && e.edit.is_none() {
                         // the file changed: its old session cannot be resumed
+                        e.drop_session();
                         e.size = size;
-                        e.bytes_sent = 0;
-                        e.session_uri = None;
                     }
                     Enqueued::Requeued
                 }
@@ -266,6 +293,11 @@ impl UploadBook {
             checked: false,
             review: None,
             game_start_s: None,
+            arrived: 0,
+            opened_at: None,
+            unsure: false,
+            was: None,
+            short_ok: false,
         });
         Enqueued::Added
     }
@@ -317,21 +349,38 @@ impl UploadBook {
         }
     }
 
-    pub fn set_session(&mut self, path: &str, uri: Option<String>) {
+    pub fn open_session(&mut self, path: &str, uri: String, now: i64) {
         if let Some(e) = self.get_mut(path) {
-            e.session_uri = uri;
+            e.session_uri = Some(uri);
+            e.opened_at = Some(now);
             e.bytes_sent = 0;
+            e.arrived = 0;
         }
     }
 
+    pub fn drop_session(&mut self, path: &str) {
+        if let Some(e) = self.get_mut(path) {
+            e.drop_session();
+        }
+    }
+
+    /// So much was sent; what of it arrived is not known yet.
     pub fn progress(&mut self, path: &str, sent: u64) {
         if let Some(e) = self.get_mut(path) {
-            let sent = sent.min(e.size);
-            if sent > e.bytes_sent {
+            e.bytes_sent = sent.min(e.size);
+        }
+    }
+
+    /// YouTube says it has so much.
+    pub fn arrived(&mut self, path: &str, offset: u64) {
+        if let Some(e) = self.get_mut(path) {
+            let offset = offset.min(e.size);
+            if offset > e.arrived {
                 // data got through, so earlier failures no longer count
                 e.attempts = 0;
             }
-            e.bytes_sent = sent;
+            e.arrived = offset;
+            e.bytes_sent = offset;
         }
     }
 
@@ -374,7 +423,7 @@ impl UploadBook {
                         "{why} (was {})",
                         e.video_id.as_deref().map(video_url).unwrap_or_default()
                     ));
-                    e.video_id = None;
+                    e.was = e.video_id.take();
                     e.bytes_sent = 0;
                     e.session_uri = None;
                     e.finished_at = None;
@@ -387,6 +436,13 @@ impl UploadBook {
         gone
     }
 
+    /// The earlier video is no longer on YouTube, asked once more.
+    pub fn really_gone(&mut self, path: &str) {
+        if let Some(e) = self.get_mut(path) {
+            e.was = None;
+        }
+    }
+
     pub fn done(&mut self, path: &str, video_id: &str, now: i64) {
         if let Some(e) = self.get_mut(path) {
             e.state = UploadState::Done;
@@ -394,25 +450,26 @@ impl UploadBook {
             e.video_id = Some(video_id.to_string());
             e.bytes_sent = e.size;
             e.session_uri = None;
+            e.unsure = false;
+            e.was = None;
             e.message = None;
             e.retry_after = None;
             e.finished_at = Some(now);
         }
     }
 
-    /// A failure worth retrying: back off 1, 2, 4… minutes (at most 30), then give up.
+    /// A failure: tried again after a while if it may pass by itself (see [`retry::pause`]),
+    /// else it waits for the user.
     pub fn retry_later(&mut self, path: &str, message: &str, now: i64) {
         if let Some(e) = self.get_mut(path) {
             e.attempts += 1;
             e.message = Some(message.to_string());
-            if e.attempts >= MAX_AUTO_ATTEMPTS {
-                e.state = UploadState::Failed;
-                e.retry_after = None;
-            } else {
-                e.state = UploadState::Queued;
-                let wait = (60i64 << (e.attempts - 1)).min(30 * 60);
-                e.retry_after = Some(now + wait);
-            }
+            let wait = retry::pause(retry::reason(message), e.attempts);
+            e.retry_after = wait.map(|s| now + s);
+            e.state = match wait {
+                Some(_) => UploadState::Queued,
+                None => UploadState::Failed,
+            };
         }
     }
 
@@ -460,10 +517,22 @@ impl UploadBook {
         }
     }
 
-    /// Back to the queue, now.
-    pub fn retry(&mut self, path: &str) -> bool {
+    /// Every failed upload back to the queue (see [`retry::in_all`]). Returns how many.
+    pub fn retry_all(&mut self) -> usize {
+        let failed = self.mine().filter(|e| retry::in_all(e));
+        let paths: Vec<String> = failed.map(|e| e.path.clone()).collect();
+        paths.iter().filter(|p| self.retry(p, false)).count()
+    }
+
+    /// Back to the queue, now. `anyway`: the user's yes to what the row asked.
+    pub fn retry(&mut self, path: &str, anyway: bool) -> bool {
         match self.get_mut(path) {
             Some(e) if matches!(e.state, UploadState::Failed | UploadState::Queued) => {
+                if anyway && e.message.as_deref() == Some(retry::UNSURE) {
+                    e.unsure = false;
+                } else if anyway {
+                    e.short_ok = true;
+                }
                 e.state = UploadState::Queued;
                 e.attempts = 0;
                 e.retry_after = None;
@@ -560,7 +629,7 @@ mod tests {
             "Riot did not accept the API key; paste a fresh one",
             1000,
         );
-        for _ in 0..MAX_AUTO_ATTEMPTS {
+        for _ in 0..retry::MAX_AUTO_ATTEMPTS {
             b.retry_later("b.mp4", "editing the video: Riot's API answered 503", 5);
         }
         assert_eq!(b.get("b.mp4").unwrap().state, UploadState::Failed);
@@ -629,7 +698,7 @@ mod tests {
     fn queued_while_signed_out_goes_to_the_next_channel() {
         let mut b = UploadBook::default();
         b.enqueue("a.mp4", 10, "private", 1);
-        b.set_session("a.mp4", Some("https://upload/session".into()));
+        b.open_session("a.mp4", "https://upload/session".into(), 1);
         b.progress("a.mp4", 4);
         b.set_channel(Some("UC_new".into()));
         let e = b.get("a.mp4").unwrap();
@@ -697,7 +766,8 @@ mod tests {
         assert!(e.message.as_deref().unwrap().starts_with("too long"));
         assert!(b.unchecked_ids().is_empty());
 
-        assert!(b.retry(P));
+        assert_eq!(b.retry_all(), 0, "not with all: YouTube took it off");
+        assert!(b.retry(P, false));
         assert_eq!(b.next_ready(3).map(|e| e.path.as_str()), Some(P));
     }
 
@@ -760,7 +830,7 @@ mod tests {
         assert_eq!(b.get(P).unwrap().retry_after, Some(1060));
         b.retry_later(P, "HTTP 503", 1000);
         assert_eq!(b.get(P).unwrap().retry_after, Some(1120));
-        for _ in 0..3 {
+        for _ in 2..retry::MAX_AUTO_ATTEMPTS {
             b.retry_later(P, "HTTP 503", 1000);
         }
         let e = b.get(P).unwrap();
@@ -768,7 +838,7 @@ mod tests {
         assert_eq!(e.message.as_deref(), Some("HTTP 503"));
         assert!(b.next_ready(i64::MAX).is_none());
 
-        assert!(b.retry(P));
+        assert!(b.retry(P, false));
         let e = b.get(P).unwrap();
         assert_eq!(
             (e.state, e.attempts, e.retry_after),
@@ -780,14 +850,15 @@ mod tests {
     fn only_new_data_resets_the_attempt_count() {
         let mut b = UploadBook::default();
         b.enqueue(P, 10, "private", 0);
-        b.retry_later(P, "timeout", 0);
-        b.progress(P, 0);
+        b.retry_later(P, "network: timeout", 0);
+        b.progress(P, 5);
+        b.arrived(P, 0);
         assert_eq!(
             b.get(P).unwrap().attempts,
             1,
             "no new data: the failure still counts"
         );
-        b.progress(P, 50);
+        b.arrived(P, 50);
         let e = b.get(P).unwrap();
         assert_eq!((e.attempts, e.bytes_sent), (0, 10));
     }
@@ -796,7 +867,7 @@ mod tests {
     fn failed_upload_requeues_and_keeps_its_session_unless_the_file_changed() {
         let mut b = UploadBook::default();
         b.enqueue(P, 10, "private", 0);
-        b.set_session(P, Some("https://upload/session".into()));
+        b.open_session(P, "https://upload/session".into(), 1);
         b.progress(P, 4);
         b.fail(P, "bad request");
         assert_eq!(b.enqueue(P, 10, "private", 1), Enqueued::Requeued);
@@ -820,7 +891,7 @@ mod tests {
         let mut b = UploadBook::default();
         b.enqueue(P, 10, "unlisted", 0);
         b.start(P, "Jinx");
-        b.set_session(P, Some("https://upload/session".into()));
+        b.open_session(P, "https://upload/session".into(), 1);
         b.save(&file).unwrap();
 
         let loaded = UploadBook::load(&file).unwrap();
@@ -829,6 +900,59 @@ mod tests {
         assert_eq!(e.session_uri.as_deref(), Some("https://upload/session"));
         assert_eq!(e.privacy, "unlisted");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_upload_that_may_be_there_is_not_forgotten() {
+        let unsure = |sent: u64, arrived: Option<u64>| {
+            let mut b = UploadBook::default();
+            b.enqueue(P, 100, "private", 0);
+            b.open_session(P, "https://upload/session".into(), 1);
+            b.progress(P, sent);
+            if let Some(n) = arrived {
+                b.arrived(P, n);
+            }
+            b.drop_session(P);
+            assert_eq!(b.get(P).unwrap().bytes_sent, 0);
+            b.get(P).unwrap().unsure
+        };
+        assert!(unsure(100, None) && unsure(95, None));
+        assert!(!unsure(50, None), "half of it is no video");
+        assert!(!unsure(100, Some(95)), "YouTube says it lacks the end");
+        assert!(unsure(100, Some(100)));
+
+        let mut b = UploadBook::default();
+        b.enqueue(P, 100, "private", 0);
+        b.entries[0].unsure = true;
+        b.fail(P, retry::UNSURE);
+        assert_eq!(b.retry_all(), 0, "the user decides");
+        assert!(b.retry(P, false) && b.get(P).unwrap().unsure);
+        assert!(b.retry(P, true) && !b.get(P).unwrap().unsure);
+    }
+
+    #[test]
+    fn failures_of_an_older_version_can_be_retried() {
+        let old = |path: &str, message: &str| {
+            format!(
+                r#"{{"path":"{path}","state":"failed","privacy":"unlisted","size":10,"bytesSent":0,"message":{message},"queuedAt":1}}"#
+            )
+        };
+        let text = [
+            old("a.mp4", "null"),
+            old("b.mp4", r#""editing the video: no space left""#),
+            old(
+                "c.mp4",
+                r#""gone (was https://www.youtube.com/watch?v=vid42)""#,
+            ),
+        ]
+        .join(",");
+        let mut b: UploadBook =
+            serde_json::from_str(&format!(r#"{{"entries":[{text}]}}"#)).unwrap();
+        b.recover();
+        assert_eq!(b.get("c.mp4").unwrap().was.as_deref(), Some("vid42"));
+        assert_eq!(b.retry_all(), 2);
+        let e = b.next_ready(2).unwrap();
+        assert_eq!((e.path.as_str(), e.privacy.as_str()), ("a.mp4", "unlisted"));
     }
 
     #[test]

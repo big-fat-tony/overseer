@@ -1,5 +1,6 @@
 pub mod data_dragon_api;
 pub mod data_dragon_champion_resolver;
+pub(crate) mod drive_room;
 pub(crate) mod ffmpeg_chapter_writer;
 pub(crate) mod game_window;
 pub(crate) mod ingame_api_client;

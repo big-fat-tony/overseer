@@ -83,7 +83,8 @@ impl App {
     }
     /// The champion in the middle of what the panel leaves free.
     pub(super) fn stand_beside(&mut self) {
-        let Some(me) = self.game.as_ref().map(|g| g.me.at) else { return };
+        let me = if self.farming() { self.farm.round.as_ref().map(|g| g.fight.me.walk.at) } else { self.game.as_ref().map(|g| g.me.at) };
+        let Some(me) = me else { return };
         self.camera.look_at(me.map(|v| v as f32));
         let [w, h] = [self.stage.client_width(), self.stage.client_height()].map(f64::from);
         let free = f64::from(self.panel.offset_left());

@@ -18,6 +18,7 @@
     import UpdateProgress from '$lib/components/UpdateProgress.svelte'
     import QueueHeldToast from '$lib/components/QueueHeldToast.svelte'
     import ReplayBlockedToast from '$lib/components/ReplayBlockedToast.svelte'
+    import NoRoomToast from '$lib/components/NoRoomToast.svelte'
     import TitleBar from '$lib/components/TitleBar.svelte'
     import {
         House, Clapperboard, ChartColumn, CircleCheckBig, Timer, Swords, Hexagon, Backpack,
@@ -116,6 +117,7 @@
         <UpdateProgress />
         <QueueHeldToast />
         <ReplayBlockedToast />
+        <NoRoomToast />
         {#if nested}
             <div class="crumbs"><Breadcrumbs /></div>
         {/if}

@@ -15,11 +15,16 @@ use super::chapters::{self, Roster};
 use super::config::RecorderConfig;
 use super::game_info;
 use super::replay;
+use super::room;
 use super::status::RecorderStatus;
+use crate::adapters::outbound::drive_room;
 use crate::adapters::outbound::ffmpeg_chapter_writer::embed_chapters;
 use crate::adapters::outbound::game_window;
 use crate::adapters::outbound::live_client_api::LiveClientApi;
 use crate::domain::ports::LcuApiPort;
+
+/// How often it looks whether the next recording fits on its drive.
+const ROOM_EVERY: Duration = Duration::from_secs(20);
 
 /// The feature was turned off, or overseer is closing.
 struct StopSignal {
@@ -85,8 +90,13 @@ pub async fn run(
     let live = LiveClientApi::new();
     log::info!("recorder: waiting for a game");
     status.waiting();
+    let mut looked: Option<Instant> = None;
 
     while !stop.is_set() {
+        if looked.is_none_or(|t| t.elapsed() >= ROOM_EVERY) {
+            look_for_room(&config, &status).await;
+            looked = Some(Instant::now());
+        }
         if let Ok(me) = live.active_player_name().await {
             if game_window::exists() {
                 let cfg = config.lock().unwrap().clone();
@@ -96,6 +106,7 @@ pub async fn run(
                     // the client cannot be asked: record rather than miss a ranked game
                     _ => None,
                 };
+                look_for_room(&config, &status).await;
                 let result = match skip {
                     Some(name) => {
                         log::info!("recorder: not recording {name}: ranked games only");
@@ -142,6 +153,7 @@ pub async fn run(
                     },
                 }
                 status.waiting();
+                looked = None;
                 // one recording per game: wait for the window to close
                 while !stop.is_set() && game_window::exists() {
                     sleep(Duration::from_secs(2)).await;
@@ -154,6 +166,17 @@ pub async fn run(
 
     status.off();
     log::info!("recorder: stopped");
+}
+
+/// Tells the player when the next recording may not fit.
+async fn look_for_room(config: &Mutex<RecorderConfig>, status: &RecorderStatus) {
+    let cfg = config.lock().unwrap().clone();
+    let warning = tokio::task::spawn_blocking(move || room::warning(&cfg)).await;
+    let warning = warning.ok().flatten();
+    if let Some(w) = warning.as_ref().filter(|_| status.get().room.is_none()) {
+        log::warn!("recorder: {w}");
+    }
+    status.room(warning);
 }
 
 /// Download the replay of the game just recorded at `video` and link it to the recording.
@@ -292,10 +315,13 @@ async fn record_game(
     }
     let meta = chapters::to_ffmetadata(&chapters, duration);
     let video = path.clone();
-    let message = match tokio::task::spawn_blocking(move || embed_chapters(&video, &meta)).await? {
-        Ok(()) => format!("Saved {} with {count} chapters", path.display()),
-        Err(e) => format!("Saved {} without chapters: {e:#}", path.display()),
-    };
+    let message =
+        match tokio::task::spawn_blocking(move || embed_chapters(&video, &meta, drive_room::free))
+            .await?
+        {
+            Ok(()) => format!("Saved {} with {count} chapters", path.display()),
+            Err(e) => format!("Saved {} without chapters: {e:#}", path.display()),
+        };
     Ok((path, message))
 }
 

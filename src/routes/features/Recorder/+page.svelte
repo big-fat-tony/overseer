@@ -82,6 +82,13 @@
                         </div>
                         <span></span>
                     </li>
+                    {#if status.room}
+                        <li class="list-row">
+                            <span class="row-lead"><TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" /></span>
+                            <div class="row-main"><span class="row-title">{status.room}</span></div>
+                            <span></span>
+                        </li>
+                    {/if}
                     {#if status.lastMessage}
                         <li class="list-row">
                             <span class="row-lead"><Clapperboard size={16} strokeWidth={1.75} aria-hidden="true" /></span>

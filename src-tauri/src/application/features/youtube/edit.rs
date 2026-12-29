@@ -9,8 +9,11 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use crate::application::features::recorder::game_info::EditMark;
 
@@ -53,9 +56,51 @@ fn tool(name: &str) -> Command {
     cmd
 }
 
+/// As [`run`], but ended at once when `stop` is set.
+fn run_until(mut cmd: Command, what: &str, stop: &AtomicBool) -> Result<String> {
+    let out = output_until(&mut cmd, stop);
+    if stop.load(Ordering::SeqCst) {
+        bail!("{what}: stopped");
+    }
+    text_of(out, what)
+}
+
+fn output_until(cmd: &mut Command, stop: &AtomicBool) -> std::io::Result<Output> {
+    let pipes = cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = pipes.stdin(Stdio::null()).spawn()?;
+    // both pipes are read all the time, or a full one would hold the program up
+    fn read(pipe: Option<impl Read>) -> Vec<u8> {
+        let mut v = Vec::new();
+        let _ = pipe.map(|mut p| p.read_to_end(&mut v));
+        v
+    }
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    std::thread::scope(|s| {
+        let (stdout, stderr) = (s.spawn(|| read(out)), s.spawn(|| read(err)));
+        let status = loop {
+            if stop.load(Ordering::SeqCst) {
+                let _ = child.kill();
+                break child.wait()?;
+            }
+            match child.try_wait()? {
+                Some(status) => break status,
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        Ok(Output {
+            status,
+            stdout: stdout.join().unwrap_or_default(),
+            stderr: stderr.join().unwrap_or_default(),
+        })
+    })
+}
+
 fn run(mut cmd: Command, what: &str) -> Result<String> {
-    let out = cmd
-        .output()
+    text_of(cmd.output(), what)
+}
+
+fn text_of(out: std::io::Result<Output>, what: &str) -> Result<String> {
+    let out = out
         .map_err(|e| anyhow!("{what}: could not start ({e}); is ffmpeg installed and on PATH?"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -113,7 +158,7 @@ pub fn probe(src: &Path) -> Result<VideoInfo> {
 }
 
 /// Times of all keyframes, in seconds.
-pub fn keyframes(src: &Path) -> Result<Vec<f64>> {
+pub fn keyframes(src: &Path, stop: &AtomicBool) -> Result<Vec<f64>> {
     let mut cmd = tool("ffprobe");
     cmd.args([
         "-v",
@@ -128,7 +173,7 @@ pub fn keyframes(src: &Path) -> Result<Vec<f64>> {
         "csv=p=0",
     ])
     .arg(src);
-    let mut kf: Vec<f64> = run(cmd, "listing keyframes")?
+    let mut kf: Vec<f64> = run_until(cmd, "listing keyframes", stop)?
         .lines()
         .filter_map(|l| l.trim().trim_end_matches(',').parse().ok())
         .collect();
@@ -266,6 +311,8 @@ pub struct Job<'a> {
     pub chapters: Vec<(f64, String)>,
     /// Written into the edited video as its [`TAG`].
     pub mark: EditMark,
+    /// Set when the work is to end: a game starts.
+    pub stop: &'a AtomicBool,
 }
 
 fn secs(t: f64) -> String {
@@ -432,7 +479,7 @@ pub fn make(job: &Job, info: &VideoInfo) -> Result<()> {
     } else {
         cmd.args(["-f", "mpegts"]).arg(parts_dir.join("p000.ts"));
     }
-    run(cmd, "splitting the video")?;
+    run_until(cmd, "splitting the video", job.stop)?;
     let part = |i: usize| parts_dir.join(format!("p{i:03}.ts"));
     if !part(starts.len() - 1).is_file() {
         bail!("splitting the video gave fewer pieces than planned");
@@ -492,7 +539,7 @@ pub fn make(job: &Job, info: &VideoInfo) -> Result<()> {
                     "0",
                 ])
                 .arg(&out);
-            match run(cmd, &format!("encoding with {}", enc[1])) {
+            match run_until(cmd, &format!("encoding with {}", enc[1]), job.stop) {
                 Ok(_) => {
                     last_err = None;
                     break;
@@ -554,7 +601,7 @@ pub fn make(job: &Job, info: &VideoInfo) -> Result<()> {
         // the tag is not one MP4 knows: written as a custom key
         .args(["-movflags", "+faststart+use_metadata_tags"])
         .arg(job.out);
-        run(cmd, "joining the video").map(|_| ())
+        run_until(cmd, "joining the video", job.stop).map(|_| ())
     };
     mux(0.0)?;
     let lead = start_time(job.out, Some("v:0")).unwrap_or(0.0);
@@ -686,6 +733,28 @@ mod tests {
         kf.extend_from_slice(extra);
         kf.sort_by(f64::total_cmp);
         kf
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_program_ends_when_it_is_told_to() {
+        let sh = |script: &str| {
+            let mut c = Command::new("sh");
+            c.args(["-c", script]);
+            c
+        };
+        let go = AtomicBool::new(false);
+        assert_eq!(run_until(sh("echo done"), "x", &go).unwrap(), "done\n");
+        assert!(run_until(sh("echo no >&2; exit 1"), "x", &go).is_err());
+        let started = std::time::Instant::now();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(30));
+                go.store(true, Ordering::SeqCst);
+            });
+            assert!(run_until(sh("exec sleep 5"), "x", &go).is_err());
+        });
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

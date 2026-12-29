@@ -25,8 +25,9 @@ use super::oauth::{self, vault, SignedOut};
 use super::overlay;
 use super::probe;
 use super::render;
+use super::retry::{self, Note, Uploader};
 use super::riot::{self, RiotError};
-use super::upload::{self, SnippetError, Step, UploadError};
+use super::upload::{self, SnippetError, Step, UploadError, VideoCheck};
 use super::uploads::Edited;
 use super::uploads::{
     is_riot_message, next_quota_reset, same_path, video_url, Enqueued, UploadBook, UploadEntry,
@@ -35,6 +36,7 @@ use super::uploads::{
 use crate::application::features::recorder::config::default_folder;
 use crate::application::features::recorder::game_info::{self, EditMark, GameInfo};
 use crate::application::features::recorder::status::RecorderStatus;
+use crate::domain::gameflow::in_game;
 use crate::domain::match_stats::MatchRecord;
 use crate::domain::match_stats_store::MatchStatsStore;
 use crate::domain::ports::{ChampionResolverPort, LcuApiPort};
@@ -54,6 +56,8 @@ enum Lookup {
         lp_pending: bool,
         game_id: i64,
         champion_id: i64,
+        /// How long the game was.
+        duration_s: f64,
     },
 }
 
@@ -187,6 +191,8 @@ pub struct RecordingRow {
     /// Still being recorded.
     pub recording: bool,
     pub upload: Option<UploadEntry>,
+    /// What the row says about the upload, until it is done.
+    pub note: Option<Note>,
     pub url: Option<String>,
     /// A ranked game; None when its queue is not known.
     pub ranked: Option<bool>,
@@ -233,6 +239,8 @@ pub struct YouTubeService {
     /// Held while a recording is edited and replaced, so two never work on one file.
     editing: tokio::sync::Mutex<()>,
     local: Mutex<Vec<LocalEdit>>,
+    /// A game runs, says the League client, recorded or not.
+    in_game: AtomicBool,
 }
 
 fn now() -> i64 {
@@ -302,6 +310,7 @@ impl YouTubeService {
             wake: Notify::new(),
             editing: tokio::sync::Mutex::new(()),
             local: Mutex::new(Vec::new()),
+            in_game: AtomicBool::new(false),
         })
     }
 
@@ -378,6 +387,51 @@ impl YouTubeService {
         self.store.set(EDITED_KEY, Value::Object(m));
     }
 
+    /// A game is played or recorded, and uploads are not to run beside it.
+    fn waits_for_game(&self) -> bool {
+        let in_game = self.in_game.load(Ordering::SeqCst);
+        retry::waits(self.recorder.busy(), in_game, self.config().while_playing)
+    }
+
+    /// Without a League client there is no game.
+    async fn look_for_game(&self) {
+        let phase = self.lcu.get("/lol-gameflow/v1/gameflow-phase");
+        let phase = tokio::time::timeout(Duration::from_secs(2), phase).await;
+        let on = matches!(phase, Ok(Ok(p)) if in_game(p.as_str().unwrap_or("")));
+        self.in_game.store(on, Ordering::SeqCst);
+    }
+
+    /// What the video list says about every upload that is not done.
+    pub fn notes(&self) -> Vec<Note> {
+        let u = self.uploader();
+        let book = self.book.lock_or_recover();
+        book.mine().filter_map(|e| retry::note(e, &u)).collect()
+    }
+
+    fn uploader(&self) -> Uploader {
+        let mut u = Uploader {
+            now: now(),
+            running: self.running.load(Ordering::SeqCst),
+            signed_in: self.signed_in.load(Ordering::SeqCst),
+            game: self.waits_for_game(),
+            at_work: Vec::new(),
+        };
+        for slot in [&self.current, &self.preparing] {
+            if let Some(p) = slot.lock_or_recover().clone() {
+                let percent = p.sent * 100 / p.total.max(1);
+                u.at_work.push((p.path, p.stage, percent));
+            }
+        }
+        u
+    }
+
+    /// A line in the uploads' log, beside the upload book.
+    fn note_down(&self, path: &str, what: &str, why: &str) {
+        let attempt = (self.book.lock_or_recover().get(path)).map_or(0, |e| e.attempts + 1);
+        let file = self.book_path.with_extension("log");
+        retry::log(&file, Path::new(path), attempt, what, why);
+    }
+
     pub fn status(&self) -> YouTubeStatus {
         let cfg = self.config();
         let channel = self.store.get(CHANNEL_KEY).unwrap_or(Value::Null);
@@ -407,7 +461,7 @@ impl YouTubeService {
             privacy: cfg.privacy,
             auto_upload: cfg.auto_upload,
             running: self.running.load(Ordering::SeqCst),
-            paused_for_game: self.recorder.busy() && !cfg.while_playing,
+            paused_for_game: self.waits_for_game(),
             queued,
             current: self.current.lock_or_recover().clone(),
             preparing: self.preparing.lock_or_recover().clone(),
@@ -869,10 +923,16 @@ impl YouTubeService {
         ok
     }
 
-    pub fn retry(&self, path: &str) -> bool {
-        let ok = self.edit_book(|b| b.retry(path));
+    pub fn retry(&self, path: &str, anyway: bool) -> bool {
+        let ok = self.edit_book(|b| b.retry(path, anyway));
         self.wake();
         ok
+    }
+
+    pub fn retry_all(&self) -> usize {
+        let n = self.edit_book(|b| b.retry_all());
+        self.wake();
+        n
     }
 
     /// Take an upload off the queue; one in progress stops after its current chunk.
@@ -922,6 +982,7 @@ impl YouTubeService {
         files.truncate(200);
 
         let book = self.book.lock_or_recover().clone();
+        let uploader = self.uploader();
         let edited_files = self.edited_files();
         let cfg = self.config();
         let local = self.local.lock_or_recover().clone();
@@ -969,6 +1030,7 @@ impl YouTubeService {
                 has_summary: summary.is_some(),
                 recording: recording.as_deref().is_some_and(|c| same_path(c, &path)),
                 url: upload.as_ref().and_then(UploadEntry::url),
+                note: upload.as_ref().and_then(|e| retry::note(e, &uploader)),
                 upload,
                 path,
                 ranked,
@@ -996,6 +1058,7 @@ impl YouTubeService {
                     has_summary: game_info::read(p).is_some(),
                     recording: false,
                     url: e.url(),
+                    note: retry::note(e, &uploader),
                     upload: Some(e.clone()),
                     ranked: None,
                     edited: false,
@@ -1093,7 +1156,7 @@ impl YouTubeService {
             let kf = if info.edited.is_some() {
                 Vec::new()
             } else {
-                edit::keyframes(&probe_path)?
+                edit::keyframes(&probe_path, &AtomicBool::new(false))?
             };
             Ok((info, kf))
         })
@@ -1187,6 +1250,7 @@ impl YouTubeService {
                 lp_pending: enrich::lp_pending(rec),
                 game_id: rec.game_id,
                 champion_id: rec.me.champion_id,
+                duration_s: rec.duration_s as f64,
             };
         }
         Lookup::NotFound
@@ -1230,8 +1294,8 @@ impl YouTubeService {
                 }
             }
 
-            let ready = self.signed_in.load(Ordering::SeqCst)
-                && (self.config().while_playing || !self.recorder.busy());
+            self.look_for_game().await;
+            let ready = self.signed_in.load(Ordering::SeqCst) && !self.waits_for_game();
             let next = if ready {
                 self.book
                     .lock_or_recover()
@@ -1247,14 +1311,20 @@ impl YouTubeService {
                         self.upload_one(&path, &stop).await;
                         done.store(true, Ordering::SeqCst);
                     },
-                    self.prepare_next(&path, &done)
+                    self.prepare_next(&path, &done),
+                    async {
+                        while !done.load(Ordering::SeqCst) {
+                            tokio::time::sleep(Duration::from_secs(1)).await;
+                            self.look_for_game().await;
+                        }
+                    }
                 );
                 *self.current.lock_or_recover() = None;
                 continue;
             }
 
             // recordings to edit on disk only (the Edit button), between uploads
-            if self.config().while_playing || !self.recorder.busy() {
+            if !self.waits_for_game() {
                 if let Some(path) = self.next_local(now()) {
                     self.edit_local_one(&path).await;
                     *self.current.lock_or_recover() = None;
@@ -1275,14 +1345,20 @@ impl YouTubeService {
     /// the edited video. None: not to be uploaded now (waiting, failed; the book says which).
     async fn prepare(&self, path: &str) -> Option<(UploadEntry, GameInfo, PathBuf)> {
         let file = PathBuf::from(path);
-        if let Err(e) = std::fs::metadata(&file) {
-            self.edit_book(|b| b.fail(path, &format!("cannot read the file: {e}")));
+        let entry = self.book.lock_or_recover().get(path).cloned()?;
+        if self.settled(path, &entry).await {
             return None;
         }
-        let entry = match self.book.lock_or_recover().get(path).cloned() {
-            Some(e) => e,
-            None => return None,
+        let entry = self.book.lock_or_recover().get(path).cloned()?;
+        let unfit = match std::fs::File::open(&file).and_then(|mut f| retry::playable(&mut f)) {
+            Ok(true) => None,
+            Ok(false) => Some("the video file has no index: it was not finished".to_string()),
+            Err(e) => Some(format!("cannot read the file: {e}")),
         };
+        if let Some(m) = unfit {
+            self.stopped(path, UploadError::Fatal(m));
+            return None;
+        }
         // already replaced by its edited version? (also brings its summary onto that timeline)
         let f = file.clone();
         let mark = tokio::task::spawn_blocking(move || edit_mark(&f))
@@ -1356,6 +1432,15 @@ impl YouTubeService {
             .await
             .ok()
             .and_then(|r| r.ok());
+        let game_s = match lookup {
+            Lookup::Found { duration_s, .. } => duration_s,
+            Lookup::NotFound => 0.0,
+        };
+        let short = duration.and_then(|d| retry::too_short(d, game_s));
+        if let Some(m) = short.filter(|_| !entry.short_ok) {
+            self.stopped(path, UploadError::Fatal(m));
+            return None;
+        }
         if duration.is_some_and(|d| d > 15.0 * 60.0) && !self.long_uploads_ok().await {
             self.edit_book(|b| {
                 b.defer(
@@ -1397,7 +1482,12 @@ impl YouTubeService {
                 }
                 Ok(None) => {}
                 Err(EditWait::Later(m)) => {
-                    self.edit_book(|b| b.defer(path, &m, now() + 10 * 60));
+                    let full = retry::reason(&m) == retry::Reason::DiskFull;
+                    let wait = if full { 60 } else { 10 * 60 };
+                    if entry.message.as_ref() != Some(&m) {
+                        self.note_down(path, "waits", &m);
+                    }
+                    self.edit_book(|b| b.defer(path, &m, now() + wait));
                     return None;
                 }
                 Err(EditWait::Soon(m)) => {
@@ -1406,6 +1496,7 @@ impl YouTubeService {
                 }
                 Err(EditWait::Failed(m)) => {
                     log::warn!("youtube: editing {path}: {m}");
+                    self.note_down(path, "failed", &format!("editing the video: {m}"));
                     self.edit_book(|b| {
                         b.retry_later(path, &format!("editing the video: {m}"), now())
                     });
@@ -1414,6 +1505,59 @@ impl YouTubeService {
             }
         }
         Some((entry, info, upload_file))
+    }
+
+    /// What an earlier try left open is settled first, so that nothing goes up twice. True:
+    /// there is nothing to upload now, as YouTube has it or that can't be told.
+    async fn settled(&self, path: &str, entry: &UploadEntry) -> bool {
+        let begun = entry.session_uri.is_some() && entry.bytes_sent > 0;
+        if !begun && !entry.unsure && entry.was.is_none() {
+            return false;
+        }
+        let mut found = self.find(path).await;
+        if matches!(found, Err(UploadError::Auth(_))) {
+            self.forget_token().await;
+            found = self.find(path).await;
+        }
+        match found {
+            Ok(None) => return false,
+            Ok(Some(id)) => self.uploaded(path, &id).await,
+            Err(e) => self.stopped(path, e),
+        }
+        true
+    }
+
+    /// The video an earlier try became. An error too when that can't be told.
+    async fn find(&self, path: &str) -> Result<Option<String>, UploadError> {
+        let entry = || self.book.lock_or_recover().get(path).cloned();
+        let Some(e) = entry() else { return Ok(None) };
+        let token = self.token().await?;
+        if let Some(id) = e.was {
+            let checks = upload::video_checks(&self.http, &token, std::slice::from_ref(&id))
+                .await
+                .map_err(|e| UploadError::Retry(format!("{e:#}")))?;
+            if !matches!(checks.get(&id), Some(VideoCheck::Gone(_)) | None) {
+                return Ok(Some(id));
+            }
+            self.edit_book(|b| b.really_gone(path));
+        }
+        if let Some(uri) = e.session_uri {
+            match upload::query(&self.http, &token, &uri, e.size).await {
+                Ok(Step::Done(id)) => return Ok(Some(id)),
+                Ok(Step::Next(o)) => self.edit_book(|b| b.arrived(path, o)),
+                Err(UploadError::SessionGone) => self.edit_book(|b| b.drop_session(path)),
+                Err(e) => return Err(e),
+            }
+        }
+        let Some(e) = entry().filter(|e| e.unsure) else {
+            return Ok(None);
+        };
+        let list = upload::latest(&self.http, &token).await?;
+        let since = e.opened_at.unwrap_or(e.queued_at);
+        match retry::same_video(&list, e.title.as_deref().unwrap_or(""), since) {
+            Some(id) => Ok(Some(id)),
+            None => Err(UploadError::Fatal(retry::UNSURE.into())),
+        }
     }
 
     /// Takes an upload off the queue if it was cancelled (✕) while its edit was being made.
@@ -1461,7 +1605,7 @@ impl YouTubeService {
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        if !(self.config().while_playing || !self.recorder.busy()) {
+        if self.waits_for_game() {
             return;
         }
         let next = self
@@ -1501,11 +1645,15 @@ impl YouTubeService {
         if entry.size != size {
             // a different file than the session was opened for: start over
             self.edit_book(|b| {
-                b.set_session(path, None);
+                b.drop_session(path);
                 if let Some(e) = b.entries.iter_mut().find(|e| same_path(&e.path, path)) {
                     e.size = size;
                 }
             });
+        }
+        if (self.book.lock_or_recover().get(path)).is_some_and(|e| e.unsure) {
+            self.stopped(path, UploadError::SessionGone);
+            return;
         }
         let mut meta = metadata::build(&info);
         // reviewed before it went up: the review goes in now
@@ -1533,74 +1681,81 @@ impl YouTubeService {
             .upload_loop(path, &upload_file, size, &meta, &entry.privacy, stop)
             .await
         {
-            Ok(Some(id)) => {
-                log::info!("youtube: uploaded {path}: {}", video_url(&id));
-                let edited = self
-                    .book
-                    .lock_or_recover()
-                    .get(path)
-                    .and_then(|e| e.edit.clone());
+            Ok(Some(id)) => self.uploaded(path, &id).await,
+            Ok(None) => {} // paused or cancelled; the book says which
+            Err(e) => self.stopped(path, e),
+        }
+    }
+
+    /// It is on YouTube: its thumbnail, and the edited copy goes.
+    async fn uploaded(&self, path: &str, id: &str) {
+        log::info!("youtube: uploaded {path}: {}", video_url(id));
+        self.note_down(path, "uploaded", "");
+        let edited = self
+            .book
+            .lock_or_recover()
+            .get(path)
+            .and_then(|e| e.edit.clone());
+        self.edit_book(|b| {
+            b.done(path, id, now());
+            b.set_edit(path, None);
+        });
+        if let Some(thumb) = edited.as_ref().and_then(|e| e.thumb.clone()) {
+            let result = match self.access_token().await {
+                Ok(token) => upload::set_thumbnail(&self.http, &token, id, Path::new(&thumb)).await,
+                Err(e) => Err(format!("{e:#}")),
+            };
+            if let Err(m) = result {
+                log::warn!("youtube: thumbnail for {id}: {m}");
                 self.edit_book(|b| {
-                    b.done(path, &id, now());
-                    b.set_edit(path, None);
+                    if let Some(e) = b.entries.iter_mut().find(|e| same_path(&e.path, path)) {
+                        e.message = Some(format!("Uploaded, but the thumbnail was not set: {m}"));
+                    }
                 });
-                if let Some(thumb) = edited.as_ref().and_then(|e| e.thumb.clone()) {
-                    let result = match self.access_token().await {
-                        Ok(token) => {
-                            upload::set_thumbnail(&self.http, &token, &id, Path::new(&thumb)).await
-                        }
-                        Err(e) => Err(format!("{e:#}")),
-                    };
-                    if let Err(m) = result {
-                        log::warn!("youtube: thumbnail for {id}: {m}");
+            } else {
+                log::info!("youtube: thumbnail set for {id}");
+            }
+        }
+        if let Some(e) = edited {
+            // a copy uploaded because the recording could not be replaced before: try
+            // again now, so the recording on disk is the uploaded video
+            let e = if !e.in_place && self.config().edit_in_place() {
+                match self.put_in_place(path, e.clone()).await {
+                    Ok(placed) => {
+                        let size = std::fs::metadata(path).map(|m| m.len()).ok();
                         self.edit_book(|b| {
-                            if let Some(e) = b.entries.iter_mut().find(|e| same_path(&e.path, path))
+                            if let Some(x) = b.entries.iter_mut().find(|x| same_path(&x.path, path))
                             {
-                                e.message =
-                                    Some(format!("Uploaded, but the thumbnail was not set: {m}"));
+                                x.size = size.unwrap_or(x.size);
                             }
                         });
-                    } else {
-                        log::info!("youtube: thumbnail set for {id}");
+                        placed
+                    }
+                    Err(m) => {
+                        self.edit_book(|b| {
+                            if let Some(x) =
+                                b.entries.iter_mut().find(|x| same_path(&x.path, path))
+                            {
+                                x.message = Some(format!(
+                                    "Uploaded, but the recording on disk was not replaced with the edited video: {m}"
+                                ));
+                            }
+                        });
+                        e
                     }
                 }
-                if let Some(e) = edited {
-                    // a copy uploaded because the recording could not be replaced before: try
-                    // again now, so the recording on disk is the uploaded video
-                    let e = if !e.in_place && self.config().edit_in_place() {
-                        match self.put_in_place(path, e.clone()).await {
-                            Ok(placed) => {
-                                let size = std::fs::metadata(path).map(|m| m.len()).ok();
-                                self.edit_book(|b| {
-                                    if let Some(x) =
-                                        b.entries.iter_mut().find(|x| same_path(&x.path, path))
-                                    {
-                                        x.size = size.unwrap_or(x.size);
-                                    }
-                                });
-                                placed
-                            }
-                            Err(m) => {
-                                self.edit_book(|b| {
-                                    if let Some(x) =
-                                        b.entries.iter_mut().find(|x| same_path(&x.path, path))
-                                    {
-                                        x.message = Some(format!(
-                                            "Uploaded, but the recording on disk was not replaced with the edited video: {m}"
-                                        ));
-                                    }
-                                });
-                                e
-                            }
-                        }
-                    } else {
-                        e
-                    };
-                    remove_edited(&e);
-                }
-            }
-            Ok(None) => {} // paused or cancelled; the book says which
-            Err(UploadError::Quota(m)) => {
+            } else {
+                e
+            };
+            remove_edited(&e);
+        }
+    }
+
+    /// What becomes of an upload that stopped.
+    fn stopped(&self, path: &str, why: UploadError) {
+        self.note_down(path, "failed", &why.to_string());
+        match why {
+            UploadError::Quota(m) => {
                 let until = next_quota_reset(now());
                 let local = chrono::DateTime::from_timestamp(until, 0)
                     .map(|t| t.with_timezone(&chrono::Local).format("%H.%M").to_string())
@@ -1616,17 +1771,21 @@ impl YouTubeService {
                     )
                 });
             }
-            Err(UploadError::Fatal(m)) => {
+            UploadError::Fatal(m) => {
                 log::error!("youtube: {path}: {m}");
                 self.edit_book(|b| b.fail(path, &m));
             }
-            Err(UploadError::Auth(m)) if !self.signed_in.load(Ordering::SeqCst) => {
+            UploadError::Auth(m) if !self.signed_in.load(Ordering::SeqCst) => {
                 self.edit_book(|b| {
                     b.defer(path, &format!("Sign in to YouTube to continue. {m}"), now())
                 });
             }
-            Err(e) => {
-                log::warn!("youtube: {path}: {e}; will retry");
+            // all of it may be there: that is looked up before anything else (see `settled`)
+            UploadError::SessionGone => {
+                self.edit_book(|b| b.defer(path, "Looking for it on your channel", now()))
+            }
+            e => {
+                log::warn!("youtube: {path}: {e}");
                 self.edit_book(|b| b.retry_later(path, &e.to_string(), now()));
             }
         }
@@ -1758,7 +1917,7 @@ impl YouTubeService {
         };
         self.edit_book(|b| {
             b.set_edit(path, Some(edited.clone()));
-            b.set_session(path, None);
+            b.drop_session(path);
         });
         shift_info(info, edited.cut, edited.game_start);
         Ok(Some(edited))
@@ -1773,18 +1932,48 @@ impl YouTubeService {
         thumbnail: bool,
     ) -> Result<Edited, EditWait> {
         let src = PathBuf::from(path);
+        let at = src.clone();
+        let lacks = tokio::task::spawn_blocking(move || retry::lacks_room(&at)).await;
+        if let Ok(Some(m)) = lacks {
+            return Err(EditWait::Later(m));
+        }
         let known_start = info.game_start_s;
         let chapters: Vec<(f64, String)> = info
             .chapters
             .iter()
             .map(|c| (c.start, c.title.clone()))
             .collect();
-        tokio::task::spawn_blocking(move || {
-            make_edited(&src, known_start, chapters, page, thumbnail)
-        })
-        .await
-        .map_err(|e| EditWait::Failed(e.to_string()))?
-        .map_err(|e| EditWait::Failed(format!("{e:#}")))
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let mut work = tokio::task::spawn_blocking(move || {
+            let made = make_edited(&src, known_start, chapters, page, thumbnail, &stopped);
+            if made.is_err() {
+                // half a copy on a full drive leaves no room for the next
+                let (dir, stem) = (edit_dir(&src), file_stem(&src));
+                let _ = std::fs::remove_dir_all(dir.join(&stem));
+                let _ = std::fs::remove_file(dir.join(format!("{stem}.thumb.jpg")));
+                let _ = edit::edited_name(&src).map(|n| std::fs::remove_file(dir.join(n)));
+            }
+            made
+        });
+        // a game that starts now needs the drive and the processor for itself
+        let made = loop {
+            tokio::select! {
+                made = &mut work => break made,
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                    self.look_for_game().await;
+                    if self.waits_for_game() {
+                        stop.store(true, Ordering::SeqCst);
+                    }
+                }
+            }
+        };
+        let made = made.map_err(|e| EditWait::Failed(e.to_string()))?;
+        if made.is_err() && stop.load(Ordering::SeqCst) {
+            log::info!("youtube: {path}: a game started; its copy is made after it");
+            return Err(EditWait::Soon("Goes on after the game".into()));
+        }
+        made.map_err(|e| EditWait::Failed(format!("{e:#}")))
     }
 
     /// Replace the recording with an edited copy, once the copy checks out. Err: why not; the
@@ -2178,6 +2367,16 @@ impl YouTubeService {
         Ok(st)
     }
 
+    async fn token(&self) -> Result<String, UploadError> {
+        self.access_token().await.map_err(|e| {
+            if e.downcast_ref::<SignedOut>().is_some() {
+                UploadError::Auth(e.to_string())
+            } else {
+                UploadError::Retry(format!("{e:#}"))
+            }
+        })
+    }
+
     /// Ok(Some(id)) when done, Ok(None) when paused or cancelled.
     async fn upload_loop(
         &self,
@@ -2192,16 +2391,7 @@ impl YouTubeService {
         let mut session_restarted = false;
 
         loop {
-            let token = match self.access_token().await {
-                Ok(t) => t,
-                Err(e) => {
-                    return Err(if e.downcast_ref::<SignedOut>().is_some() {
-                        UploadError::Auth(e.to_string())
-                    } else {
-                        UploadError::Retry(format!("{e:#}"))
-                    })
-                }
-            };
+            let token = self.token().await?;
             let result = self
                 .send(path, file, size, meta, privacy, &token, stop)
                 .await;
@@ -2214,7 +2404,15 @@ impl YouTubeService {
                     auth_retried = true;
                 }
                 Err(UploadError::SessionGone) => {
-                    self.edit_book(|b| b.set_session(path, None));
+                    self.edit_book(|b| b.drop_session(path));
+                    if self
+                        .book
+                        .lock_or_recover()
+                        .get(path)
+                        .is_some_and(|e| e.unsure)
+                    {
+                        return Err(UploadError::SessionGone);
+                    }
                     if session_restarted {
                         return Err(UploadError::Retry(
                             "the upload session expired twice".into(),
@@ -2250,7 +2448,7 @@ impl YouTubeService {
             },
             None => {
                 let uri = upload::start_session(&self.http, token, meta, privacy, size).await?;
-                self.edit_book(|b| b.set_session(path, Some(uri.clone())));
+                self.edit_book(|b| b.open_session(path, uri.clone(), now()));
                 (uri, 0)
             }
         };
@@ -2264,7 +2462,7 @@ impl YouTubeService {
                 stage: None,
             };
             *self.current.lock_or_recover() = Some(progress(offset, 0.0));
-            self.edit_book(|b| b.progress(path, offset));
+            self.edit_book(|b| b.arrived(path, offset));
 
             let cancelled = {
                 let mut c = self.cancel.lock_or_recover();
@@ -2288,8 +2486,8 @@ impl YouTubeService {
                 });
                 return Ok(None);
             }
-            if self.recorder.busy() && !self.config().while_playing {
-                self.edit_book(|b| b.defer(path, "Paused while a game is recorded", now()));
+            if self.waits_for_game() {
+                self.edit_book(|b| b.defer(path, "Paused while a game is played", now()));
                 return Ok(None);
             }
             if offset >= size {
@@ -2339,7 +2537,7 @@ impl YouTubeService {
                                 break Some(Err(UploadError::Retry("the upload stalled for 2 minutes".into())));
                             }
                             let cancel = self.cancel.lock_or_recover().as_deref().is_some_and(|p| same_path(p, path));
-                            if cancel || stop.load(Ordering::SeqCst) || (self.recorder.busy() && !self.config().while_playing) {
+                            if cancel || stop.load(Ordering::SeqCst) || self.waits_for_game() {
                                 break None;
                             }
                         }
@@ -2353,6 +2551,7 @@ impl YouTubeService {
                 n as f64 / 1e6,
                 n as f64 / 1e6 / secs.max(0.001)
             );
+            self.edit_book(|b| b.progress(path, offset + n));
 
             let step = match outcome {
                 Some(r) => r,
@@ -2570,12 +2769,13 @@ fn make_edited(
     chapters: Vec<(f64, String)>,
     page: Option<Page>,
     thumbnail: bool,
+    stop: &AtomicBool,
 ) -> Result<Edited> {
     let info = edit::probe(src)?;
     if info.edited.is_some() {
         bail!("{} is already edited", src.display());
     }
-    let kf = edit::keyframes(src)?;
+    let kf = edit::keyframes(src, stop)?;
     let cut = edit::cut_point(&kf, known_start);
     // older recordings: the scene-change keyframe is where the game clock starts
     let game_start = known_start.or(if cut > 0.0 { Some(cut) } else { None });
@@ -2671,6 +2871,7 @@ fn make_edited(
         blur,
         chapters: shifted,
         mark: EditMark { cut, game_start },
+        stop,
     };
     let made = edit::make(&job, &info);
     let _ = std::fs::remove_dir_all(&work);
@@ -2852,7 +3053,14 @@ mod edit_tests {
         let chapters = vec![(0.0, "Start".to_string()), (5.0, "Kill".to_string())];
         let (mark, copy) = std::thread::scope(|s| {
             let mark = s.spawn(|| edit_mark(&video));
-            let copy = make_edited(&video, Some(3.0), chapters.clone(), None, false);
+            let copy = make_edited(
+                &video,
+                Some(3.0),
+                chapters.clone(),
+                None,
+                false,
+                &AtomicBool::new(false),
+            );
             (mark.join().unwrap(), copy.unwrap())
         });
         assert_eq!(mark, None);
@@ -2874,7 +3082,14 @@ mod edit_tests {
             let info = s.spawn(|| edit::probe(&video));
             let marks = s.spawn(|| probe::probe(&video));
             let again = s.spawn(|| edit_mark(&video));
-            let twice = make_edited(&video, Some(3.0), chapters, None, false);
+            let twice = make_edited(
+                &video,
+                Some(3.0),
+                chapters,
+                None,
+                false,
+                &AtomicBool::new(false),
+            );
             let (info, marks) = (info.join().unwrap(), marks.join().unwrap());
             (info, marks, again.join().unwrap(), twice)
         });
@@ -2954,6 +3169,7 @@ mod edit_tests {
                 chapters,
                 Some((data, lane, notices)),
                 true,
+                &AtomicBool::new(false),
             )
         })
         .await

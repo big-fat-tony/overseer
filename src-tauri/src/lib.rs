@@ -418,6 +418,8 @@ pub fn run(context: tauri::Context, version: Version) {
             youtube_cleanup_preview,
             youtube_cleanup,
             youtube_retry,
+            youtube_retry_all,
+            youtube_upload_notes,
             youtube_reupload,
             youtube_edit_locally,
             youtube_video_source,

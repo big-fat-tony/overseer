@@ -237,8 +237,18 @@ export function youtubeReupload(path) {
     return invoke("youtube_reupload", { path });
 }
 
-export function youtubeRetry(path) {
-    return invoke("youtube_retry", { path });
+/** `anyway`: the user's yes to what the row asked. */
+export function youtubeRetry(path, anyway = false) {
+    return invoke("youtube_retry", { path, anyway });
+}
+
+export function youtubeRetryAll() {
+    return invoke("youtube_retry_all");
+}
+
+/** What each upload that is not done says: [{ path, kind, label, why, question, all }]. */
+export function youtubeUploadNotes() {
+    return invoke("youtube_upload_notes");
 }
 
 export function youtubeRemove(path) {

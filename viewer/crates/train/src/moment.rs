@@ -82,14 +82,14 @@ impl Moment {
         m.hits(|t| r.whereabouts(me.into(), t).unwrap_or(stood)).is_some().then_some(m)
     }
 }
-/// How fast they walked when it came: the last second they walked before `t`, for it changes with boots, slows and what makes them run.
+/// How fast they walked when it came: the last time before `t` that three steps in a row were as long. One in which they stopped or turned is shorter
+/// than they were fast.
 fn speed(r: &Replay, me: u8, t: f64) -> f64 {
     const LOOK: f64 = 100.;
     let at = |i: i32| r.whereabouts(me.into(), (t - f64::from(i) * LOOK).max(0.));
-    let steps = (0..60).filter_map(|i| Some(far(at(i)?, at(i + 1)?) * 1000. / LOOK));
-    let mut v: Vec<f64> = steps.filter(|v| (200. ..600.).contains(v)).take(10).collect();
-    v.sort_by(f64::total_cmp);
-    if v.len() < 5 { USUAL } else { v[v.len() / 2] }
+    let steps: Vec<f64> = (0..80).map(|i| at(i).zip(at(i + 1)).map_or(0., |(a, b)| far(a, b) * 1000. / LOOK)).collect();
+    let even = |v: &&[f64]| v.iter().all(|x| (200. ..600.).contains(x) && (x - v[0]).abs() < 25.);
+    steps.windows(3).find(even).map_or(USUAL, |v| v.iter().sum::<f64>() / 3.)
 }
 /// Every shot of the game that hit them though a walk would have been out of it, by time.
 pub fn moments(r: &Replay, me: u8) -> Vec<Moment> {
@@ -324,6 +324,20 @@ mod tests {
         r.take(Section::Meta(Meta { end: SEGMENT_MS, players: vec![Player::default(); 10], ..Default::default() }));
         r.take(Section::Segment(Segment { champions: vec![Champion { places: Places::new(&places), ..Default::default() }; 10], ..Default::default() }));
         assert_eq!([9000., 11_500., 15_000., 29_000.].map(|t| speed(&r, 0, t).round()), [250., 400., 400., USUAL]);
+    }
+    #[test]
+    fn who_stops_and_turns_is_not_slower() {
+        // 350 a second, but every third step is cut short
+        let mut x = 0;
+        let mut step = |s: Ms| {
+            x += if s < 100 { 35 } else { [35, 35, 12][s as usize % 3] };
+            [x, 0]
+        };
+        let places: Vec<Point> = (0..=SEGMENT_MS / PLACE_MS).map(&mut step).collect();
+        let mut r = Replay::default();
+        r.take(Section::Meta(Meta { end: SEGMENT_MS, players: vec![Player::default(); 10], ..Default::default() }));
+        r.take(Section::Segment(Segment { champions: vec![Champion { places: Places::new(&places), ..Default::default() }; 10], ..Default::default() }));
+        assert_eq!(speed(&r, 0, 15_000.).round(), 350.);
     }
     #[test]
     fn who_does_nothing_is_hit_as_they_were() {

@@ -137,8 +137,8 @@ const LANDS: f32 = 0.6;
 const SPEED: f32 = 1500.;
 const REACH: f32 = 3000.;
 
-/// Seconds of the windup, where nobody measured it. The data's are made for replays: some spells are noted there only when they go off, so that all of their windup is in the delay
-/// after that, or nowhere.
+/// Seconds of the windup, where nobody measured it. The data's are made for replays: some spells are noted there only when they go off, so that all of
+/// their windup is in the delay after that, or nowhere.
 fn windup(s: &Spell, form: Form) -> f32 {
     let cast = if s.area.at_once { 0. } else { s.cast.filter(|c| (0. ..=1.5).contains(c)).unwrap_or(0.) };
     let delay = s.area.delay.filter(|_| form != Circle).unwrap_or(0.);
@@ -177,10 +177,12 @@ fn whole(a: &Area, form: Form, part: Option<&Area>) -> Area {
 fn of_pack(known: &Timing, &(champion, name, slot, form): &Row) -> Option<Shot> {
     let kind = if form == Circle { Kind::Circle } else { Kind::Line };
     let one = |s: &Spell| {
-        // (some missiles only have the spell's name in theirs)
         let flies = |m: &&Spell| m.area.flies && m.name != s.name;
-        let of_it = known.spells.iter().filter(flies).find(|m| !m.root.is_empty() && m.root == s.root);
-        let part = of_it.or_else(|| known.spells.iter().filter(flies).find(|m| m.name.starts_with(&s.name)));
+        let of_it = |m: &&Spell| !m.root.is_empty() && m.root == s.root;
+        // (some missiles only have the spell's name in theirs: "brandw" is not in that of "brandwildfire")
+        let named = |m: &&Spell| m.name.strip_prefix(s.name.as_str()).is_some_and(|x| x.starts_with("mis"));
+        let mut parts = known.spells.iter().filter(flies);
+        let part = if s.name.ends_with("missile") { None } else { parts.clone().find(of_it).or_else(|| parts.find(named)) };
         let area = whole(&s.area, form, part.map(|m| &m.area));
         let missile = part.map_or(&s.name, |m| &m.name).clone();
         let measured = known.windup_without_replay(&s.name).filter(|w| *w > 0.);
@@ -342,6 +344,14 @@ mod tests {
         (t.characters[0].spells[1].name, t.characters[0].spells[1].root) = ("wholemissile".into(), "wholemissile".into());
         let s = only(&t);
         assert_eq!((s.missile.as_str(), s.area.speed), ("wholemissile", Some(900.)));
+        t.characters[0].spells[1].name = "wholeother".into();
+        assert_eq!(only(&t).missile, "whole", "another spell that begins alike");
+    }
+    #[test]
+    fn a_missile_is_its_own() {
+        let mut t = pack("lux", 0, 0.5, line(), Some(line()));
+        t.characters[0].spells[0].name = "wholemissile".into();
+        assert_eq!(only(&t).missile, "wholemissile");
     }
     #[test]
     fn a_shot_without_an_end_flies_far() {

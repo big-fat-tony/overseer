@@ -82,14 +82,14 @@ impl Moment {
         m.hits(|t| r.whereabouts(me.into(), t).unwrap_or(stood)).is_some().then_some(m)
     }
 }
-/// How fast they walked around that time.
+/// How fast they walked when it came: the last second they walked before `t`, for it changes with boots, slows and what makes them run.
 fn speed(r: &Replay, me: u8, t: f64) -> f64 {
     const LOOK: f64 = 100.;
-    let at = |i: i32| r.whereabouts(me.into(), (t + f64::from(i) * LOOK).max(0.));
-    let mut v: Vec<f64> = (-40..5).filter_map(|i| Some(far(at(i)?, at(i + 1)?) * 1000. / LOOK)).filter(|v| (250. ..600.).contains(v)).collect();
+    let at = |i: i32| r.whereabouts(me.into(), (t - f64::from(i) * LOOK).max(0.));
+    let steps = (0..60).filter_map(|i| Some(far(at(i)?, at(i + 1)?) * 1000. / LOOK));
+    let mut v: Vec<f64> = steps.filter(|v| (200. ..600.).contains(v)).take(10).collect();
     v.sort_by(f64::total_cmp);
-    // (in a corner a step is shorter than it was)
-    if v.len() < 5 { USUAL } else { v[v.len() * 3 / 4] }
+    if v.len() < 5 { USUAL } else { v[v.len() / 2] }
 }
 /// Every shot of the game that hit them though a walk would have been out of it, by time.
 pub fn moments(r: &Replay, me: u8) -> Vec<Moment> {
@@ -314,6 +314,16 @@ mod tests {
         assert!(v[0].lanes[0].flies.is_some() && v[1].lanes[0].flies.is_none());
         assert!(v.iter().all(|m| (m.speed - 340.).abs() < 1. && m.by == Some((7, 0))));
         assert!(moments(&r, 3).is_empty() && Drill::new(&r, 3, vec![]).is_none());
+    }
+    #[test]
+    fn as_fast_as_they_were_just_before() {
+        // 250 a second for ten seconds, then 400, and at 13 s they stand
+        let x = |t: Ms| (t.min(10_000) / 4 + t.clamp(10_000, 13_000).saturating_sub(10_000) * 2 / 5) as i16;
+        let places: Vec<Point> = (0..=SEGMENT_MS / PLACE_MS).map(|s| [x(s * PLACE_MS), 0]).collect();
+        let mut r = Replay::default();
+        r.take(Section::Meta(Meta { end: SEGMENT_MS, players: vec![Player::default(); 10], ..Default::default() }));
+        r.take(Section::Segment(Segment { champions: vec![Champion { places: Places::new(&places), ..Default::default() }; 10], ..Default::default() }));
+        assert_eq!([9000., 11_500., 15_000., 29_000.].map(|t| speed(&r, 0, t).round()), [250., 400., 400., USUAL]);
     }
     #[test]
     fn who_does_nothing_is_hit_as_they_were() {

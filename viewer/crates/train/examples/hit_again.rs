@@ -1,4 +1,4 @@
-//! The shots of a decoded game that hit its player though a walk would have been out of them: `cargo run -p ovr-train --example moments -- game.ovr`.
+//! The shots of a decoded game that hit its player though a walk would have been out of them: `cargo run -p ovr-train --example hit_again -- game.ovr`.
 //! `--made-up game.ovr` writes a small game that nobody played, to try the page with.
 use ovr_player::format::*;
 use ovr_player::Replay;

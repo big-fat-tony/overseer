@@ -41,6 +41,7 @@ mod replay;
 pub mod room;
 pub mod shown;
 pub mod start;
+mod step_in;
 pub mod switches;
 pub mod told;
 #[cfg(test)]
@@ -62,3 +63,4 @@ pub use lasting::Lasts;
 pub use own::{Bar, Now};
 pub use ovr_format as format;
 pub use replay::Replay;
+pub use step_in::StepIn;

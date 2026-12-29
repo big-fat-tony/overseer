@@ -1,0 +1,173 @@
+//! A piece of a game in which somebody else walks as one of the champions: all the others do what they did.
+use crate::replay::{far, STEPS};
+use crate::Replay;
+use ovr_format::*;
+use std::sync::Arc;
+
+type At = [f64; 2];
+
+pub struct StepIn {
+    pub replay: Replay,
+    who: u8,
+    /// From then on they walk as told.
+    since: Ms,
+}
+fn point(p: At) -> Point {
+    p.map(|x| x.round().clamp(-32000., 32000.) as i16)
+}
+impl StepIn {
+    /// `who` is somebody else's from `since` to `until`. What `shots` says of a projectile flies on instead of ending where it hit.
+    pub fn new(of: &Replay, who: u8, since: Ms, until: Ms, shots: impl Fn(&Projectile) -> bool) -> StepIn {
+        let mut r = Replay::default();
+        r.take(Section::Meta(of.meta().cloned().unwrap_or_default()));
+        r.take(Section::Tables(of.tables().cloned().unwrap_or_default()));
+        // (what is seen at a moment asks some seconds before it)
+        for k in (since / SEGMENT_MS).saturating_sub(1)..=until / SEGMENT_MS + 1 {
+            r.share(of, k * SEGMENT_MS);
+        }
+        for p in r.parts.values_mut() {
+            let p = Arc::make_mut(p);
+            for x in p.s.projectiles.iter_mut().filter(|x| shots(x)) {
+                x.end = None;
+            }
+        }
+        StepIn { replay: r, who, since }
+    }
+    /// From now on they do nothing of what they did: no blink, no spell, no blow, and nothing done to them.
+    fn free(&mut self) {
+        let since = self.since;
+        let before = |v: &mut Vec<(Ms, Ms)>| {
+            v.retain(|x| x.0 < since);
+            v.iter_mut().for_each(|x| x.1 = x.1.min(since));
+        };
+        for p in self.replay.parts.values_mut().map(Arc::make_mut) {
+            p.s.casts.retain(|c| c.by != self.who || c.t < since);
+            p.s.projectiles.retain(|x| x.by != self.who || x.t < since);
+            let (t0, Some(c), Some(rows)) = (p.s.t0, p.s.champions.get_mut(self.who as usize), p.champions.get_mut(self.who as usize)) else { continue };
+            c.jumps.retain(|j| t0 + *j as Ms * PLACE_MS <= since);
+            c.attacks.retain(|a| a.t < since);
+            c.dealt.retain(|d| d.t < since);
+            c.control.retain(|x| x.0 < since);
+            c.control.iter_mut().for_each(|x| x.1 = x.1.min(since));
+            c.dashes.retain(|x| x.0 < since);
+            c.dashes.iter_mut().for_each(|x| x.1 = x.1.min(since));
+            c.recall.retain(|x| x.0 < since);
+            before(&mut c.frozen);
+            rows.look.retain(|x| x.0 <= since);
+        }
+    }
+    /// They take over at this moment.
+    pub fn take_over(&mut self, t: Ms) {
+        self.since = t;
+        self.free();
+    }
+    /// They are at `at` at `t`, and `ahead` says where they will be so many milliseconds later.
+    pub fn walk(&mut self, t: f64, at: At, ahead: impl Fn(f64) -> At) {
+        let step = f64::from(PLACE_MS);
+        let now = (t / step) as usize;
+        let gone = t - now as f64 * step;
+        // on a straight line from the last known place through where they are now
+        let last = self.replay.step(self.who, now).map_or(at, |p| p.map(f64::from));
+        let next = if gone < 1. { ahead(step) } else { [0, 1].map(|i| last[i] + (at[i] - last[i]) * step / gone) };
+        if gone < 1. {
+            self.put(now, at);
+        }
+        self.put(now + 1, next);
+        for i in 2..12 {
+            self.put(now + i, ahead(i as f64 * step - gone));
+        }
+        let to = ahead(200.);
+        if (to[0] - at[0]).hypot(to[1] - at[1]) > 1. {
+            let turn = ((to[0] - at[0]).atan2(to[1] - at[1]).to_degrees() * 10.).round() as i32;
+            for (k, p) in self.replay.parts.iter_mut().filter(|(k, _)| **k >= t as Ms / SEGMENT_MS) {
+                let look = &mut Arc::make_mut(p).champions[self.who as usize].look;
+                let from = (t as Ms).max((k * SEGMENT_MS).saturating_sub(AROUND_MS));
+                if look.last().is_none_or(|l| l.1 != turn && l.0 <= from) {
+                    look.push((from, turn));
+                }
+            }
+        }
+    }
+    fn put(&mut self, step: usize, at: At) {
+        let put = |r: &mut Replay, k: usize, i: usize| {
+            let Some(rows) = r.parts.get_mut(&(k as u32)).and_then(|p| Arc::make_mut(p).champions.get_mut(self.who as usize)) else { return };
+            if i >= rows.places.len() {
+                return;
+            }
+            rows.places[i] = point(at);
+            if i > 0 {
+                rows.walked[i] = rows.walked[i - 1] + far(rows.places[i - 1], rows.places[i]);
+            }
+        };
+        let (k, i) = (step / STEPS, step % STEPS);
+        put(&mut self.replay, k, i);
+        // (a segment also has the first place of the next one)
+        if i == 0 && k > 0 {
+            put(&mut self.replay, k - 1, STEPS);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game() -> Replay {
+        // two of them walk to the east, 30 units a step
+        let part = |k: u32| {
+            let places: Vec<Point> = (0..=STEPS).map(|i| [((k as usize * STEPS + i) * 30) as i16, 5]).collect();
+            let c = Champion { places: Places::new(&places), jumps: vec![40], control: vec![(k * SEGMENT_MS + 3000, k * SEGMENT_MS + 9000, "stun".into())], ..Default::default() };
+            Segment { t0: k * SEGMENT_MS, champions: vec![c; 10], ..Default::default() }
+        };
+        let mut r = Replay::default();
+        r.take(Section::Meta(Meta { end: 3 * SEGMENT_MS, players: vec![Player::default(); 10], ..Default::default() }));
+        (0..3).for_each(|k| r.take(Section::Segment(part(k))));
+        r
+    }
+    fn at(r: &Replay, who: u8, t: f64) -> [f64; 2] {
+        r.whereabouts(who as Who, t).unwrap()
+    }
+
+    #[test]
+    fn only_one_of_them_goes_another_way() {
+        let r = game();
+        let mut s = StepIn::new(&r, 2, 3500, 6000, |_| false);
+        assert_eq!(at(&s.replay, 2, 3500.), at(&r, 2, 3500.), "as it was until somebody else takes over");
+        s.take_over(3500);
+        // to the north from there, 300 units a second, in steps that are no steps of the replay
+        let start = at(&r, 2, 3500.);
+        let north = |t: f64| [start[0], start[1] + 0.3 * (t - 3500.)];
+        let mut t = 3500.;
+        while t < 5000. {
+            s.walk(t, north(t), |ms| north(t + ms));
+            let p = at(&s.replay, 2, t);
+            assert!((p[0] - north(t)[0]).abs() < 2. && (p[1] - north(t)[1]).abs() < 2., "{p:?} at {t}");
+            t += 17.;
+        }
+        assert_eq!(at(&s.replay, 3, 4000.), at(&r, 3, 4000.));
+        assert_eq!(at(&r, 2, 4000.), [1200., 5.], "the game itself stays");
+        assert!(s.replay.champions(4500.)[2].control.is_empty() && !s.replay.champions(4500.)[3].control.is_empty());
+        assert!(!s.replay.champions(3200.)[2].control.is_empty(), "what was before stays");
+    }
+    #[test]
+    fn it_goes_on_over_the_border_of_two_segments() {
+        let r = game();
+        let t0 = f64::from(SEGMENT_MS) - 250.;
+        let mut s = StepIn::new(&r, 0, t0 as Ms, t0 as Ms + 2000, |_| false);
+        s.take_over(t0 as Ms);
+        for i in 0..40 {
+            let t = t0 + 25. * f64::from(i);
+            s.walk(t, [100., 100. + t - t0], |ms| [100., 100. + t - t0 + ms]);
+            let p = at(&s.replay, 0, t);
+            assert!((p[0] - 100.).abs() < 2. && (p[1] - 100. - (t - t0)).abs() < 2., "{p:?} at {t}");
+        }
+    }
+    #[test]
+    fn a_shot_flies_on() {
+        let mut r = game();
+        let hook = |by| Projectile { by, slot: 0, t: 61_000, from: [0, 0], to: [1000, 0], speed: 1000, end: Some(61_300), spell: String::new() };
+        r.take(Section::Segment(Segment { t0: 2 * SEGMENT_MS, projectiles: vec![hook(7), hook(8)], champions: vec![Champion::default(); 10], ..Default::default() }));
+        let s = StepIn::new(&r, 0, 60_500, 63_000, |p| p.by == 7);
+        assert_eq!(s.replay.shots(61_500.).map(|x| x.shot.by).collect::<Vec<_>>(), [7]);
+    }
+}

@@ -65,6 +65,22 @@ impl Afar for Outside {
 pub async fn fetch(url: &str) -> Result<Vec<u8>, String> {
     Ok(buffer(url).await?.to_vec())
 }
+/// A file piece by piece as it comes; `each` says whether to go on.
+pub async fn pieces(url: &str, mut each: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
+    let r: Response = JsFuture::from(window().fetch_with_str(url)).await.map_err(words)?.dyn_into().map_err(words)?;
+    if !r.ok() {
+        return Err(format!("the server answered {}", r.status()));
+    }
+    let reader: web_sys::ReadableStreamDefaultReader = r.body().ok_or("the answer is empty")?.get_reader().dyn_into().map_err(|_| "no reader")?;
+    loop {
+        let part = JsFuture::from(reader.read()).await.map_err(words)?;
+        let Some(b) = js_sys::Reflect::get(&part, &"value".into()).ok().and_then(|v| v.dyn_into::<js_sys::Uint8Array>().ok()) else { return Ok(()) };
+        if !each(&b.to_vec()) {
+            let _ = reader.cancel();
+            return Err("it was broken off".into());
+        }
+    }
+}
 /// Runs from now on, whether or not somebody waits for it yet.
 pub fn ahead<T: 'static>(f: impl Future<Output = T> + 'static) -> impl Future<Output = T> {
     let done = Rc::new(RefCell::new(None));

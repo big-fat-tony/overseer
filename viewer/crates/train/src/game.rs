@@ -84,7 +84,7 @@ impl Walker {
         [p[0] - self.at[0], p[1] - self.at[1]]
     }
     /// One step; along a wall where one is in the way.
-    fn step(&mut self, ms: f64, open: &dyn Fn(At, At) -> bool) {
+    pub(crate) fn step(&mut self, ms: f64, open: &dyn Fn(At, At) -> bool) {
         let (from, p) = (self.at, self.after(ms));
         if open(from, p) {
             self.at = p;

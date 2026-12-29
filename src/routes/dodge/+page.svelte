@@ -3,8 +3,9 @@
     // web/src/train.rs, WebAssembly), which loads only when this page or a replay opens.
     import { onMount, onDestroy } from "svelte"
     import { convertFileSrc } from "@tauri-apps/api/core"
-    import { viewerState } from "$lib/commands.js"
+    import { viewerHeads, viewerState } from "$lib/commands.js"
     import { viewerOptions } from "$lib/review/prepare.js"
+    import { ownGames } from "$lib/review/library.js"
     import { TriangleAlert } from "@lucide/svelte"
 
     /** @type {HTMLElement} */
@@ -32,7 +33,11 @@
         }
         try {
             const files = await viewerState()
-            if (!gone) trainer = new made.Trainer(host, viewerOptions(files, at))
+            // the shots that hit the player in their last games can be played again
+            const games = ownGames(files.games ?? [], [])
+            const heads = await viewerHeads(games.map((g) => g.gameId)).catch(() => [])
+            const list = ownGames(games, heads).map((g) => ({ url: at(`games/${g.gameId}`), title: g.title }))
+            if (!gone) trainer = new made.Trainer(host, { ...viewerOptions(files, at), games: list })
         } catch (e) {
             trouble = `The trainer could not start: ${e}`
         }

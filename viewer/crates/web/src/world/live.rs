@@ -47,7 +47,36 @@ impl World {
         };
         let mut stage = ovr_motion::stage(r, t, &how);
         self.sparks.add(&self.renderer, r, t, &how, None, 0., &mut stage);
-        stage.shapes.extend(live.shapes);
+        self.show(r, stage, live.shapes, colours, camera, t);
+        more || self.renderer.stats().waiting > 0
+    }
+    /// A real game as one of its players sees it, without bars and helpers.
+    pub fn draw_as(&mut self, r: &Replay, t: f64, camera: &Camera3, me: u8, colours: Colours, shapes: Vec<Drawn>) -> bool {
+        let more = self.tend(camera);
+        let more = self.sparks.tend(&mut self.renderer, r, more, true) || more;
+        let team = player_team(me);
+        self.darken(r, t, Sight::Team(team), Some(me));
+        self.time_units(r, t);
+        let (renderer, own, eyes, cover) = (&self.renderer, &self.own, &self.eyes, &self.cover);
+        let how = ovr_motion::Options {
+            timings: &self.timings,
+            index: &self.index,
+            model: &|m| renderer.model(m).or_else(|| renderer.model(own.get(m)?.as_deref()?)),
+            things: &self.things,
+            ground: &|x, z| renderer.ground(x, z),
+            view: Some(team),
+            follow: None,
+            colours,
+            bare: &[],
+            lit: &|t, at| eyes.lit(r, cover, team, t, at),
+        };
+        let mut stage = ovr_motion::stage(r, t, &how);
+        self.sparks.add(&self.renderer, r, t, &how, Some(me), 0., &mut stage);
+        self.show(r, stage, shapes, colours, camera, t);
+        more || self.renderer.stats().waiting > 0
+    }
+    fn show(&mut self, r: &Replay, mut stage: Stage, shapes: Vec<Drawn>, colours: Colours, camera: &Camera3, t: f64) {
+        stage.shapes.extend(shapes);
         if let Some(p) = &self.pack {
             want_actors(p, &stage, camera);
             want_things(p, &self.things, colours, camera);
@@ -59,7 +88,6 @@ impl World {
         if std::mem::take(&mut self.fresh) {
             self.pack.iter().for_each(Pack::no_longer_idle);
         }
-        more || self.renderer.stats().waiting > 0
     }
     /// Every champion of the last picture could be drawn.
     pub fn all_there(&self) -> bool {

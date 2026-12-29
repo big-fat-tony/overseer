@@ -19,8 +19,11 @@ use ovr_train::setup::{Setup, SPEEDS};
 use ovr_train::{shot, At};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use own::Own;
 use wasm_bindgen::{closure::Closure, prelude::*, JsCast};
 use web_sys::{Element, HtmlElement, HtmlSelectElement, KeyboardEvent, MouseEvent, PointerEvent, WheelEvent};
+
+mod own;
 
 const KEPT: &str = "ovr-train";
 /// While the button is down the champion walks after the pointer: a new order so often, in ms.
@@ -75,6 +78,7 @@ struct App {
     clicks: Vec<(f64, At)>,
     /// (words, good, until)
     said: Option<(String, bool, f64)>,
+    own: Own,
 }
 struct Hud {
     all: HtmlElement,
@@ -146,6 +150,9 @@ fn seed() -> u64 {
 impl App {
     /// A round that waits for its start: whoever is in it is fetched meanwhile.
     fn lay_out(&mut self) {
+        if self.own.on {
+            return self.lay_out_own(None);
+        }
         let (Some(w), Some(floor)) = (&mut self.world, &self.floor) else { return };
         self.book = w.book();
         let settings = self.setup.settings(&self.book, self.seed);
@@ -177,7 +184,7 @@ impl App {
         let (what, of) = what.split_once(' ').unwrap_or((what, ""));
         match what {
             "start" | "again" => {
-                if self.game.is_none() {
+                if self.own.on && self.own.drill.is_none() || self.game.is_none() && !self.own.on {
                     return;
                 }
                 if what == "again" {
@@ -196,7 +203,23 @@ impl App {
                 self.lay_out();
                 self.to(Phase::Setup)
             }
-            "survive" | "practice" => self.set(|s| s.survive = what == "survive"),
+            "moments" => {
+                self.own.on = true;
+                if self.own.came.is_none() {
+                    self.own.want = Some(0);
+                }
+                self.lay_out();
+                self.show_panel();
+            }
+            "missed" => {
+                let list = self.own.drill.as_ref().map(|d| d.missed());
+                self.lay_out_own(list);
+                self.to(Phase::Coming);
+            }
+            "survive" | "practice" => {
+                self.own.on = false;
+                self.set(|s| s.survive = what == "survive")
+            }
             "level" => self.set(|s| s.level = of.parse().unwrap_or(s.level)),
             "speed" => self.set(|s| s.speed = of.parse().unwrap_or(s.speed)),
             "me" => self.set(|s| s.me = of.into()),
@@ -217,6 +240,9 @@ impl App {
         self.show_panel();
     }
     fn end(&mut self) {
+        if self.own.on {
+            return self.to(Phase::Over { best: false });
+        }
         let Some(g) = &self.game else { return };
         // (one that was broken off is none)
         let best = g.over() && self.setup.note(g.now() as u32, g.tally.dodged);
@@ -234,6 +260,9 @@ impl App {
     /// A right click there, or the pointer moved on with the button down.
     fn order(&mut self, first: bool) {
         let Some(at) = self.under(self.pointer) else { return };
+        if self.own.on {
+            return self.order_own(at, first);
+        }
         let Some(g) = &mut self.game else { return };
         g.go(at);
         self.held = Some(now());
@@ -251,11 +280,15 @@ impl App {
             return false;
         }
         match (self.phase, key.as_str()) {
+            (Phase::Playing, "s") if self.own.on => {
+                self.held = None;
+                self.drill().into_iter().for_each(|d| d.stop())
+            }
             (Phase::Playing, "s") => self.game.iter_mut().for_each(|g| {
                 self.held = None;
                 g.stop()
             }),
-            (Phase::Playing, "d" | "f") => {
+            (Phase::Playing, "d" | "f") if !self.own.on => {
                 let to = self.under(self.pointer);
                 if let (Some(g), Some(to)) = (&mut self.game, to) {
                     g.flash(to);
@@ -300,6 +333,10 @@ impl App {
         if self.held.is_some_and(|t| at - t >= HELD_MS) {
             self.order(false);
         }
+        if self.own.on {
+            self.go_on_own(ms, at);
+            return self.say(at);
+        }
         let Some(g) = &mut self.game else { return };
         for e in self.film.go_on(g, ms) {
             match e {
@@ -312,34 +349,45 @@ impl App {
         let s: Segment = self.film.segment(g);
         self.replay.take(Section::Segment(s));
         self.hud.update(g);
+        let (me, over) = (g.me_shown(), g.over());
+        self.say(at);
+        self.look(me, ms);
+        if over {
+            self.end();
+        }
+    }
+    fn say(&mut self, at: f64) {
         if self.said.as_ref().is_some_and(|s| s.2 < at) {
             self.said = None;
         }
         let (words, good) = self.said.as_ref().map_or(("", true), |s| (&s.0, s.1));
         self.hud.say.set(words);
         class(self.hud.say.element(), "good", good);
-        if self.setup.locked || self.centre {
-            self.camera.look_at(g.me_shown().map(|v| v as f32));
-        } else {
-            let (x, y) = (f64::from(self.stage.client_width()), f64::from(self.stage.client_height()));
-            let side = |v: f64, long: f64| f32::from(u8::from(v >= long - EDGE)) - f32::from(u8::from(v < EDGE));
-            let way = [side(self.pointer[0], x), -side(self.pointer[1], y)];
-            if way != [0.; 2] {
-                self.camera.push(way, ms);
-            }
+    }
+    /// The camera follows the player, or goes where the pointer pushes it.
+    fn look(&mut self, me: At, ms: f64) {
+        if self.setup.locked || self.centre || self.own.on {
+            self.camera.look_at(me.map(|v| v as f32));
+            return;
         }
-        if g.over() {
-            self.end();
+        let (x, y) = (f64::from(self.stage.client_width()), f64::from(self.stage.client_height()));
+        let side = |v: f64, long: f64| f32::from(u8::from(v >= long - EDGE)) - f32::from(u8::from(v < EDGE));
+        let way = [side(self.pointer[0], x), -side(self.pointer[1], y)];
+        if way != [0.; 2] {
+            self.camera.push(way, ms);
         }
     }
     /// True: it has to be made again.
     fn draw(&mut self) -> bool {
+        if self.own.on {
+            return self.draw_own();
+        }
         let (Some(w), Some(g)) = (&mut self.world, &self.game) else { return false };
         let t = g.shown();
         let flying = g.foes.iter().enumerate().flat_map(|(i, f)| f.shots().iter().filter(|s| !s.round() && s.area.speed.is_some()).map(move |s| ((FIRST_FOE + i) as u8, s.slot)));
         let bare: Vec<(u8, u8)> = if self.setup.ways { vec![] } else { flying.collect() };
         self.clicks.retain(|c| t - c.0 < CLICK_MS);
-        let mut shapes: Vec<Drawn> = self.clicks.iter().map(|c| ring(c.1, 60. * (1. - (t - c.0) / CLICK_MS) + 10., [0.24, 0.86, 0.59, 0.9])).collect();
+        let mut shapes = clicks(&self.clicks, t);
         for p in g.past.iter().filter(|p| p.hit.is_some_and(|h| t - h < HIT_MS)) {
             shapes.push(ground(&p.live, 0.3 * (1. - (t - p.hit.unwrap_or(t)) / HIT_MS)));
         }
@@ -361,6 +409,8 @@ impl App {
         class(p, "on", on);
         class(&self.hud.all, "on", matches!(self.phase, Phase::Playing | Phase::Paused));
         class(&self.root, "playing", !on);
+        // (lives and Flash are none of a real game's)
+        class(&self.root, "own", self.own.on);
         class(&self.hud.hurt, "on", false);
         if !on {
             let _ = self.root.focus();
@@ -380,6 +430,7 @@ impl App {
                 button(&row, "go", "Go on", "main");
                 button(&row, "end", "End the round", "");
             }
+            Phase::Over { .. } if self.own.on => self.show_own_result(p),
             Phase::Over { best } => self.show_result(p, best),
             Phase::Playing => {}
         }
@@ -387,15 +438,24 @@ impl App {
     fn show_setup(&self, p: &Element) {
         let s = &self.setup;
         text(p, "h2", "", "Dodge trainer");
-        text(p, "p", "", if self.book.iter().all(|s| s.made_up) { "Made-up shots. With the League models it has the real ones." } else { "Real skill shots, as large and as fast as in the game." });
+        let real = "Shots from your own game that hit you, with the seconds before each. You walk from the moment you could see it.";
+        text(p, "p", "", if self.own.on { real } else if self.book.iter().all(|s| s.made_up) { "Made-up shots. With the League models it has the real ones." } else { "Real skill shots, as large and as fast as in the game." });
         let grid = add(p, "div", "ovr-train-set");
         let line = |name: &str| {
             text(&grid, "span", "", name);
             add(&grid, "div", "ovr-train-pick")
         };
         let e = line("Round");
-        pick(&e, "survive", "Three lives", s.survive);
-        pick(&e, "practice", "Endless practice", !s.survive);
+        let own = self.own.on;
+        pick(&e, "survive", "Three lives", s.survive && !own);
+        pick(&e, "practice", "Endless practice", !s.survive && !own);
+        if !self.own.games.is_empty() {
+            pick(&e, "moments", "Shots that hit you", own);
+        }
+        if own {
+            self.show_own(&line);
+            return self.show_own_start(&add(p, "div", "ovr-train-go"));
+        }
         if !s.survive {
             let e = line("Level");
             (1..=LEVELS).for_each(|l| pick(&e, &format!("level {l}"), &l.to_string(), s.level == l));
@@ -485,6 +545,9 @@ fn pick(parent: &Element, act: &str, words: &str, on: bool) {
 fn disc(at: At, radius: f64, inner: f32, colour: [f32; 4]) -> Drawn {
     Drawn { shape: Shape::Disc { at: at.map(|v| v as f32), radius: radius as f32, inner, turn: 0., angle: std::f32::consts::PI }, colour, glows: false, lit: 0. }
 }
+fn clicks(v: &[(f64, At)], t: f64) -> Vec<Drawn> {
+    v.iter().map(|c| ring(c.1, 60. * (1. - (t - c.0) / CLICK_MS) + 10., [0.24, 0.86, 0.59, 0.9])).collect()
+}
 fn ring(at: At, radius: f64, colour: [f32; 4]) -> Drawn {
     disc(at, radius, (1. - 8. / radius as f32).max(0.4), colour)
 }
@@ -541,6 +604,7 @@ impl Trainer {
             dirty: false,
             clicks: vec![],
             said: None,
+            own: Own::new(&options),
         };
         app.show_panel();
         let mut t = Trainer { app: Rc::new(RefCell::new(app)), listeners: Listeners::default(), next: Rc::default(), handle: Rc::default() };
@@ -640,6 +704,8 @@ impl Trainer {
             }
             if let Some(app) = app.upgrade() {
                 app.borrow_mut().frame(now());
+                let want = app.borrow_mut().own.want.take();
+                want.into_iter().for_each(|i| own::choose(&app, i));
             }
         });
         self.handle.set(window().request_animation_frame(c.as_ref().unchecked_ref())?);
@@ -680,7 +746,10 @@ impl Trainer {
         let f = act.clone();
         l.on(&root, "change", move |e: web_sys::Event| {
             if let Some(s) = e.target().and_then(|t| t.dyn_into::<HtmlSelectElement>().ok()) {
-                f(&mut |a| a.act(&format!("me {}", s.value())));
+                match s.get_attribute("data-of") {
+                    Some(_) => f(&mut |a| a.own.want = s.value().parse().ok()),
+                    None => f(&mut |a| a.act(&format!("me {}", s.value()))),
+                }
             }
         });
         l.on(&root, "contextmenu", |e: MouseEvent| e.prevent_default());

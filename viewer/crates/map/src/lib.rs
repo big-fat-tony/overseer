@@ -63,12 +63,20 @@ impl RiftMap {
 }
 
 impl RiftMap {
-    /// The middle of every brush; one that is bent around its middle has none.
+    /// The middle of every brush; of one that is bent around its middle, the middle of its widest part at that height.
     pub fn brush_middles(&self) -> Vec<[f64; 2]> {
         let middle = |o: &Vec<Point>| {
             let n = o.len().max(1) as f64;
             let m = [0, 1].map(|k| o.iter().map(|p| f64::from(p[k])).sum::<f64>() / n);
-            inside(std::slice::from_ref(o), m[0] as f32, m[1] as f32).then_some(m)
+            if inside(std::slice::from_ref(o), m[0] as f32, m[1] as f32) {
+                return Some(m);
+            }
+            // where its edges cross that height, from left to right: it lies between each two
+            let edges = o.iter().zip(o.iter().cycle().skip(1)).map(|(a, b)| (a.map(f64::from), b.map(f64::from)));
+            let mut x: Vec<f64> = edges.filter(|(a, b)| (a[1] > m[1]) != (b[1] > m[1])).map(|(a, b)| a[0] + (m[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])).collect();
+            x.sort_by(f64::total_cmp);
+            let widest = x.as_chunks::<2>().0.iter().max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))?;
+            Some([(widest[0] + widest[1]) / 2., m[1]])
         };
         self.brush.iter().filter_map(middle).collect()
     }
@@ -210,6 +218,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_bent_brush_has_a_middle_too() {
+        let square = vec![[0, 0], [100, 0], [100, 100], [0, 100]];
+        // (open to the right, its lower arm the longer one)
+        let bent = vec![[0, 0], [400, 0], [400, 50], [60, 50], [60, 350], [200, 350], [200, 400], [0, 400]];
+        let m = RiftMap { min: [0, 0], max: [500, 500], walls: vec![], brush: vec![square, bent.clone(), vec![]], water: vec![] };
+        let at = m.brush_middles();
+        assert_eq!(at, [[50., 50.], [30., 200.]]);
+        assert!(inside(&[bent], 30., 200.));
+    }
     #[test]
     fn roundtrip() {
         for m in [sample(), RiftMap::default()] {

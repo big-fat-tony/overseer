@@ -452,7 +452,7 @@ pub fn run(context: tauri::Context, version: Version) {
         .build(context)
         .expect("error while building overseer")
         .run(|app, event| {
-            // The pop-out video belongs to the main window: it goes when the main window does.
+            // The pop-out video and replay belong to the main window: they go when it does.
             if let tauri::RunEvent::WindowEvent {
                 label,
                 event: tauri::WindowEvent::Destroyed,
@@ -460,8 +460,10 @@ pub fn run(context: tauri::Context, version: Version) {
             } = &event
             {
                 if label == "main" {
-                    if let Some(player) = app.get_webview_window("player") {
-                        let _ = player.destroy();
+                    for label in ["player", "replay"] {
+                        if let Some(popped) = app.get_webview_window(label) {
+                            let _ = popped.destroy();
+                        }
                     }
                 }
             }

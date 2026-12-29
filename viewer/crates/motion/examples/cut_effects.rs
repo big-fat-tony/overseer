@@ -40,6 +40,7 @@ pub fn hide(whole: &Replay, all: &[Section], t: Ms, view: Team) -> Vec<Section> 
             places[from..].fill(AWAY);
             c.places = Places::new(&places);
             c.attacks.clear();
+            c.dashes.retain(|d| until.is_some_and(|u| d.0 <= u));
             // (what the team saw them cast it knows)
             s.casts.retain(|x| x.by != h as u8 || until.is_some_and(|u| x.t <= u));
             s.projectiles.retain(|x| x.by != h as u8);

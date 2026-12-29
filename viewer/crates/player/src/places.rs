@@ -15,8 +15,8 @@ pub struct Note {
     pub size: [f64; 2],
     /// So far up or down it may go to find room; without room it is left out.
     pub far: f64,
-    /// So far up it will still go by itself.
-    pub rise: f64,
+    /// So far up it will still go by itself; None: it is no number that rises and goes.
+    pub rise: Option<f64>,
 }
 /// Free space around words.
 const GAP: f64 = 2.;
@@ -111,8 +111,8 @@ impl Places {
                 !taken.iter().any(|t| meet(&r, &t.0))
             };
             let new = match k.off {
-                // (a number that has risen most of its way is gone before a glide is worth it)
-                Some(o) if n.rank == Rank::Number && n.rise < 0.8 * n.size[1] || free(o) => Some(o),
+                // (a number that has risen most of its way is gone before a glide is worth it; a word that stands there would stay covered)
+                Some(o) if n.rise.is_some_and(|r| r < 0.8 * n.size[1]) || free(o) => Some(o),
                 None if t - k.since < WAIT => None,
                 // near to where it was; first where it can stay for as long as it rises
                 was => nearest(n, was.unwrap_or(0.), true, &room, &taken, page).or_else(|| nearest(n, was.unwrap_or(0.), false, &room, &taken, page)),
@@ -125,7 +125,7 @@ impl Places {
                 k.from = o;
             }
             if let (Some(o), Some(now)) = (k.off, k.now(t)) {
-                taken.push((room(y(o)), (n.rise > 0.).then_some(n.rise)));
+                taken.push((room(y(o)), n.rise.filter(|r| *r > 0.)));
                 *left -= (!n.rank.first()) as usize;
                 out[i] = Some([x, y(now)]);
             }
@@ -135,7 +135,7 @@ impl Places {
 }
 /// The free place nearest to `was`, up or down. `whole`: free for all of its way up, not only now.
 fn nearest(n: &Note, was: f64, whole: bool, room: &impl Fn(f64) -> Room, taken: &[(Room, Option<f64>)], page: [f64; 2]) -> Option<f64> {
-    let half = n.size[1] / 2.;
+    let (half, rise) = (n.size[1] / 2., n.rise.unwrap_or(0.));
     let start = (n.at[1] + was).min(page[1] - half).max(half);
     let sides = room(0.);
     // from where to where its middle can't be
@@ -143,8 +143,8 @@ fn nearest(n: &Note, was: f64, whole: bool, room: &impl Fn(f64) -> Room, taken: 
     for (t, rises) in taken.iter().filter(|(t, _)| sides[0] < t[2] && t[0] < sides[2]) {
         let now = [t[1] - half - AIR, t[3] + half + AIR];
         match rises {
-            None => shut.push([now[0], now[1] + if whole { n.rise } else { 0. }]),
-            Some(r) => shut.extend([now, now.map(|y| y - r + n.rise)]),
+            None => shut.push([now[0], now[1] + if whole { rise } else { 0. }]),
+            Some(r) => shut.extend([now, now.map(|y| y - r + rise)]),
         }
     }
     let slide = |down: bool| {
@@ -177,7 +177,7 @@ mod tests {
     use super::*;
     const PAGE: [f64; 2] = [1000., 600.];
     fn note(id: u64, rank: Rank, x: f64, y: f64) -> Note {
-        Note { id, rank, at: [x, y], size: [80., 16.], far: 60., rise: 0. }
+        Note { id, rank, at: [x, y], size: [80., 16.], far: 60., rise: None }
     }
     fn settle(notes: &[Note], taken: &[Room], busy: f64) -> Vec<Option<[f64; 2]>> {
         Places::default().settle(0., notes, taken, PAGE, busy)
@@ -212,7 +212,7 @@ mod tests {
         for i in 0..3000 {
             let v = |k: usize| ((i * 7919 + k * 104_729) % 100_003) as f64 / 100_003.;
             let bars: Vec<Room> = (0..8).map(|b| [300., 200. + 90. * v(b), 700., 206. + 90. * v(b) + v(b + 9)]).collect();
-            let n = Note { size: [80. * v(21), 13. * v(22) + 5.], far: 200., rise: 40. * v(23), ..note(0, Rank::Fight, 500., 240. + 20. * v(20)) };
+            let n = Note { size: [80. * v(21), 13. * v(22) + 5.], far: 200., rise: Some(40. * v(23)), ..note(0, Rank::Fight, 500., 240. + 20. * v(20)) };
             settle(&[n], &bars, 0.);
         }
     }
@@ -270,6 +270,19 @@ mod tests {
         assert!(y.iter().all(|y| y.abs() <= wish.far) && y[1] - y[0] > wish.far);
     }
     #[test]
+    fn a_word_under_a_panel_is_left_out_played_or_jumped_to() {
+        // the word of a ping comes to lie under the champion's bar, which is too high to go round
+        let (ping, bar) = (|y: f64| note(7, Rank::Number, 500., y), [[300., 480., 700., 600.]]);
+        let mut p = Places::default();
+        assert!(p.settle(0., &[ping(460.)], &bar, PAGE, 0.)[0].is_some());
+        assert_eq!((p.settle(30., &[ping(570.)], &bar, PAGE, 0.), settle(&[ping(570.)], &bar, 0.)), (vec![None], vec![None]));
+        // a number at the end of its way stays the moment it still has
+        let end = |y: f64| Note { rise: Some(0.), ..ping(y) };
+        p.clear();
+        p.settle(0., &[end(460.)], &bar, PAGE, 0.);
+        assert!(p.settle(30., &[end(570.)], &bar, PAGE, 0.)[0].is_some());
+    }
+    #[test]
     fn a_pause_ends_a_glide() {
         let mut p = Places::default();
         let mut at = |t: f64, b: f64, paused: bool| {
@@ -295,7 +308,7 @@ mod tests {
     fn numbers_do_not_catch_up() {
         // the older one is nearly up, the younger one rises after it: apart now and at the end
         let mut p = Places::default();
-        let n = |id: u64, up: f64| Note { rise: 44. - up, ..note(id, Rank::Number, 500., 300. - up) };
+        let n = |id: u64, up: f64| Note { rise: Some(44. - up), ..note(id, Rank::Number, 500., 300. - up) };
         let mut was = None;
         for s in 0..20 {
             let up = |age: f64| 44. * (1. - (1. - age).powi(2));
@@ -309,7 +322,7 @@ mod tests {
     }
     #[test]
     fn room_for_all_of_the_way_up() {
-        let n = Note { rise: 40., ..note(0, Rank::Number, 500., 300.) };
+        let n = Note { rise: Some(40.), ..note(0, Rank::Number, 500., 300.) };
         // a bar 25 above: it would run into it, so it begins over it or low enough
         let y = settle(&[n], &[[450., 262., 550., 268.]], 0.)[0].unwrap()[1];
         assert!(y + 8. <= 262. || y - 8. - 40. >= 268., "{y}");

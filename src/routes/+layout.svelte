@@ -52,7 +52,7 @@
         localStorage.setItem('sidebar.compact', compact ? '1' : '0')
     }
 
-    // The in-game HUD and the pop-out video are their own windows: just the page, none of the
+    // The in-game HUD, the pop-out video and the pop-out replay are their own windows: just the page, none of the
     // app around it.
     const hud = window.location.pathname.startsWith('/hud') || window.location.pathname.startsWith('/player')
 

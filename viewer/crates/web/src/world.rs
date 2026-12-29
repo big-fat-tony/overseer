@@ -745,6 +745,12 @@ pub fn park(w: World) {
         window().clear_timeout_with_handle(old);
     }
 }
+/// Lets go of the one that was kept, now: another window shows the replay and needs the graphics card.
+pub fn let_go() {
+    if let Some((_, timer)) = PARKED.take() {
+        window().clear_timeout_with_handle(timer);
+    }
+}
 /// The one that was kept, if it is of the same pack and the graphics card still has it.
 pub async fn unpark(address: Option<&str>, version: Option<&str>, only_webgl: bool) -> Option<World> {
     let (mut w, timer) = PARKED.take()?;

@@ -1,29 +1,35 @@
 //! What lies over the picture only for a while: the scoreboard, and the timeline with its buttons.
 use crate::room::Room;
 
-/// A press of Tab shorter than this leaves the scoreboard open; a longer one shows it only as long as it lasts, like in the game.
+/// A press of Tab that ends sooner than this after the first picture with the scoreboard leaves the scoreboard open; a longer one shows it only as long as it lasts, like in the game.
 const SHORT_MS: f64 = 300.;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Board {
     on: bool,
-    /// The key is down: since when, and how it was before.
-    held: Option<(f64, bool)>,
+    /// The key is down: since when there are pictures with it, and how it was before.
+    held: Option<(Option<f64>, bool)>,
 }
 impl Board {
     pub fn on(&self) -> bool {
         self.on
     }
     /// (a key that is held says so again and again)
-    pub fn down(&mut self, now: f64) {
+    pub fn down(&mut self) {
         if self.held.is_none() {
-            self.held = Some((now, self.on));
+            self.held = Some((None, self.on));
             self.on = true;
+        }
+    }
+    /// A picture is made. (When it is slow a short press looks long: it counts from here.)
+    pub fn frame(&mut self, now: f64) {
+        if let Some((since, _)) = &mut self.held {
+            since.get_or_insert(now);
         }
     }
     pub fn up(&mut self, now: f64) {
         if let Some((since, was)) = self.held.take() {
-            self.on = now - since < SHORT_MS && !was;
+            self.on = since.is_none_or(|s| now - s < SHORT_MS) && !was;
         }
     }
     /// The window lost the keys: nobody will say that this one was let go.
@@ -94,16 +100,27 @@ pub fn wants_bar(at: [f64; 2], size: [f64; 2], tall: f64, [maps, bars]: [&[Room]
 
 /// The game's MinimapScale at its largest, in ten-thousandths, as it is saved.
 pub const LARGEST: i32 = 30_000;
-/// How wide the small map and each of the four teammates above it are, in pixels of a picture of this size, as large as the game has them on a screen that
-/// fits into it. The game's own files draw the map 310 and a teammate 72 wide on a screen 1200 high. At the largest setting the map is half as large again, as
+pub struct Corner {
+    /// How wide the small map is, in pixels.
+    pub map: f64,
+    /// And each of the four teammates above it.
+    pub mate: f64,
+    /// A pixel of the game's own drawing, for the bar of the followed champion and for the score.
+    pub one: f64,
+}
+/// So wide and high is the followed champion's bar in that drawing.
+pub const BAR: [f64; 2] = [888., 170.];
+/// How large what the game has over its picture is in a picture of this size: as large as on a screen that fits into it. The game's own files draw the map 310 and a teammate 72 wide on a screen 1200 high. At the largest setting the map is half as large again, as
 /// pictures of the game show; that 1.0 is the drawn size and that it goes evenly between them is assumed. How the HUD's own setting changes the
 /// teammates is not known, so it does not.
-pub fn corner(scale: i32, [w, h]: [f64; 2]) -> [f64; 2] {
+pub fn corner(scale: i32, [w, h]: [f64; 2]) -> Corner {
     let one = h.min(w * 9. / 16.) / 1200.;
     let times = 0.75 + 0.25 * f64::from(scale.clamp(0, LARGEST)) / 10_000.;
     // (still to be read in a small picture)
     let map = (310. * times * one).max(100.).min(0.45 * h);
-    [map.round(), (72. * one).max(40.).min(map / 4.).floor()]
+    // (a smaller bar can't be read, and beside the map there has to be room for it)
+    let bar = one.max(0.54).min((w - map - 16.) / BAR[0]).max(0.2);
+    Corner { map: map.round(), mate: (72. * one).max(40.).min(map / 4.).floor(), one: bar }
 }
 
 #[cfg(test)]
@@ -126,11 +143,15 @@ mod tests {
     }
     #[test]
     fn the_small_map_is_as_large_as_in_the_game() {
-        assert_eq!(corner(LARGEST, [1920., 1080.]), [419., 64.], "21.8 % of the width");
-        assert_eq!(corner(10_000, [1920., 1080.]), [279., 64.]);
-        assert_eq!(corner(LARGEST, [900., 1000.])[0], 196., "of a screen that fits into the picture");
-        assert_eq!(corner(0, [480., 263.]), [100., 25.]);
-        assert_eq!(corner(90_000, [1920., 1080.]), corner(LARGEST, [1920., 1080.]));
+        let of = |scale: i32, size: [f64; 2]| {
+            let c = corner(scale, size);
+            (c.map, c.mate, (c.one * 100.).round())
+        };
+        assert_eq!(of(LARGEST, [1920., 1080.]), (419., 64., 90.), "21.8 % of the width");
+        assert_eq!(of(10_000, [1920., 1080.]), (279., 64., 90.));
+        assert_eq!(of(LARGEST, [900., 1000.]), (196., 40., 54.), "of a screen that fits into the picture");
+        assert_eq!(of(0, [480., 263.]), (100., 25., 41.), "the bar ends before the map");
+        assert_eq!(of(90_000, [1920., 1080.]), of(LARGEST, [1920., 1080.]));
     }
     #[test]
     fn the_pointer_asks_for_it_low_in_the_picture_but_not_on_the_small_map() {
@@ -147,28 +168,36 @@ mod tests {
     #[test]
     fn the_scoreboard_is_there_while_tab_is_held_and_stays_after_a_short_press() {
         let mut b = Board::default();
-        b.down(0.);
-        b.down(500.);
+        b.down();
+        b.frame(10.);
+        b.down();
+        b.frame(500.);
         assert!(b.on());
         b.up(2000.);
         assert!(!b.on(), "held");
-        b.down(3000.);
+        b.down();
+        b.frame(3010.);
         b.up(3100.);
         assert!(b.on(), "a short press");
-        b.down(4000.);
+        b.down();
         b.up(4100.);
         assert!(!b.on(), "the next one");
+        b.down();
+        b.frame(5600.);
+        b.up(5610.);
+        assert!(b.on(), "short, though the first picture took 600 ms");
+        assert!(b.close());
         b.up(4200.);
         assert!(!b.on(), "let go without having been pressed here");
     }
     #[test]
     fn a_window_that_is_left_with_tab_down_does_not_keep_it_open() {
         let mut b = Board::default();
-        b.down(0.);
+        b.down();
         b.lost();
         assert!(!b.on());
         b.toggle();
-        b.down(10.);
+        b.down();
         b.lost();
         assert!(b.on(), "it was open before");
         assert!(b.close() && !b.close());

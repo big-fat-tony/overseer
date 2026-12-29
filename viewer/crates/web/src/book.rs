@@ -121,6 +121,10 @@ impl Book {
         let paid = ovr_player::bar::paid_from_bar(&words(&d, &["costType"])?, &bar);
         number(&d, &["cost", &rank.checked_sub(1)?.to_string()]).filter(|c| paid && *c > 0.)
     }
+    /// How often it can be learned.
+    pub fn ranks(&self, champion: &str, k: usize) -> Option<u8> {
+        number(&self.ability(champion, k)?, &["maxrank"]).map(|n| n as u8)
+    }
     /// By its picture: "SummonerFlash.png"
     pub fn summoner(&self, file: &str) -> Option<JsValue> {
         let v = at(&self.0.borrow().summoners, &[file.trim_end_matches(".png")]);

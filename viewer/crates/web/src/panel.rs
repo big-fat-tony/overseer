@@ -76,18 +76,22 @@ impl Whose {
             Whose::Nobody => Whose::Own,
         }
     }
-    fn words(self) -> &'static str {
+    pub fn words(self) -> &'static str {
         match self {
             Whose::Own => "own",
             Whose::All => "all",
             Whose::Nobody => "off",
         }
     }
+    pub fn of(words: &str) -> Option<Whose> {
+        [Whose::Own, Whose::All, Whose::Nobody].into_iter().find(|w| w.words() == words)
+    }
 }
-/// The part of the height of a picture that the followed champion's own bar covers at its bottom, by the sizes in style.css.
+/// The part of the height of a picture that the followed champion's own bar covers at its bottom.
 pub fn covered(w: i32, h: i32) -> f64 {
-    let bar = if w <= 760 || h <= 330 { 70. } else if w <= 890 { 90. } else { 112. };
-    (bar / f64::from(h.max(1))).min(0.45)
+    use ovr_player::shown::{corner, BAR, LARGEST};
+    let one = corner(LARGEST, [f64::from(w), f64::from(h)]).one;
+    (BAR[1] * one / f64::from(h.max(1))).min(0.45)
 }
 /// How the one followed is looked at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,7 +244,10 @@ pub struct Panel {
     time: Words,
     total: Words,
     kills: [Words; 2],
-    towers: [Words; 2],
+    /// How often the followed one killed, died and helped, and its creep score.
+    own: [(HtmlElement, Words); 2],
+    /// In the list of players, under each team's name.
+    towers: Vec<Words>,
     play: HtmlElement,
     playing: Option<bool>,
     speeds: Vec<(f64, HtmlElement)>,
@@ -463,14 +470,22 @@ impl Panel {
         root.set_tab_index(0);
         let stage = add(root, "div", "ovr-stage");
         let top = add(&stage, "div", "ovr-top");
-        let team = |c: &str| {
-            let e = add(&top, "span", &format!("ovr-team {c}"));
-            tip(&e, if c == "blue" { "team 0" } else { "team 1" });
-            (Words::new(add(&e, "b", "")), Words::new(add(&e, "small", "")))
+        let score = |class: &str, icon: &str| {
+            let e = add(&top, "span", class);
+            e.set_inner_html(icon);
+            e
         };
-        let (kb, tb) = team("blue");
-        let time = Words::new(text(&top, "span", "ovr-time", "0:00"));
-        let (kr, tr) = team("red");
+        let both = score("ovr-kills", icons::SWORDS);
+        let kills = ["blue", "red"].map(|c| {
+            let e = add(&both, "b", &format!("ovr-team {c}"));
+            tip(&e, if c == "blue" { "team 0" } else { "team 1" });
+            Words::new(e)
+        });
+        let own = [("ovr-own-kda", icons::SWORD), ("ovr-own-cs", icons::AXE)].map(|(class, icon)| {
+            let e = score(class, icon);
+            (e.clone(), Words::new(add(&e, "b", "")))
+        });
+        let time = Words::new(add(&score("ovr-time", icons::CLOCK), "b", ""));
         let camps = Words::new(add(&stage, "div", "ovr-camps"));
         tip(camps.element(), "say When the next dragon, voidgrubs, herald and Baron come");
         let column = add(&stage, "div", "ovr-feed");
@@ -575,7 +590,7 @@ impl Panel {
         let all = button(icons::MAP, "Whole map (M)", "all");
         button(icons::INFO, "Keys, and what this replay does not know (I)", "about");
         Panel {
-            root: root.clone(), fold, stage, menu, mouse, parts, side, mini, hud, mates, bar, track, marks, done, head, there, time, total, kills: [kb, kr], towers: [tb, tr], play, playing: None, speeds, speed, sights, heads: vec![], colours: Colours::default(), all, camera, view: "", back,
+            root: root.clone(), fold, stage, menu, mouse, parts, side, mini, hud, mates, bar, track, marks, done, head, there, time, total, kills, own, towers: vec![], play, playing: None, speeds, speed, sights, heads: vec![], colours: Colours::default(), all, camera, view: "", back,
             say, note, about, board: (board, table), feed, deals: None, deals_told, camps, numbers, rows: vec![], lanes: vec![], lanes_open: false,
             now: Words::new(document().create_element("p").expect("p").unchecked_into()),
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
@@ -594,6 +609,7 @@ impl Panel {
         self.clear_words();
         self.rows.clear();
         self.heads.clear();
+        self.towers.clear();
         self.lane = (None, None);
         self.lanes.clear();
         // (in a low window they lie over the advice: not in the next game too)
@@ -653,9 +669,10 @@ impl Panel {
     /// The small map as large and on the side as in the player's own game.
     pub fn show_corner(&self, scale: i32, left: bool) {
         let size = [f64::from(self.stage.client_width()), f64::from(self.stage.client_height())];
-        let [map, mate] = ovr_player::shown::corner(scale, size);
-        style(&self.stage, "--mini", &format!("{map}px"));
-        style(&self.stage, "--mate", &format!("{mate}px"));
+        let c = ovr_player::shown::corner(scale, size);
+        for (k, v) in [("--mini", c.map), ("--mate", c.mate), ("--h", c.one)] {
+            style(&self.stage, k, &format!("{v:.3}px"));
+        }
         class(&self.stage, "ovr-left", left);
     }
     pub fn show_board(&self, on: bool) {
@@ -676,8 +693,11 @@ impl Panel {
             let _ = self.root.focus();
         }
     }
-    pub fn close_about(&self) {
+    /// False: it was not open.
+    pub fn close_about(&self) -> bool {
+        let open = self.about.class_list().contains("on");
         class(&self.about, "on", false);
+        open
     }
 
     /// Once meta, tables and coach have arrived.
@@ -702,7 +722,9 @@ impl Panel {
                     None => "",
                 };
                 let side = player_team(i as u8);
-                let head = Words::new(add(&board, "div", &format!("ovr-side-name {team}")));
+                let name = add(&board, "div", &format!("ovr-side-name {team}"));
+                let head = Words::new(add(&name, "span", ""));
+                self.towers.push(Words::new(add(&name, "small", "")));
                 head.set(&format!("{}{won}", self.colours.name(side)));
                 self.heads.push((side, won, head));
             }
@@ -1144,6 +1166,17 @@ impl Panel {
         self.fill_times();
         self.filter();
     }
+    /// Which moments the list has: the tool and the kind, as `take_up` wants them.
+    pub fn choice(&self) -> [String; 2] {
+        [self.chosen.tool.clone(), self.jump.map_or(self.chosen.kind.clone(), Jump::id)]
+    }
+    /// The same again in another viewer; a tool that this game does not have changes nothing.
+    pub fn take_up(&mut self, [tool, kind]: [&str; 2]) {
+        if tool.is_empty() || self.tools.iter().any(|t| t.0 == tool) {
+            self.set_tool(tool);
+            self.set_kind(kind);
+        }
+    }
     /// The notes in the list.
     fn shown(&self) -> impl Iterator<Item = &Listed> {
         self.listed.iter().filter(|l| l.heard && self.chosen.shows(&l.tool, &l.name, l.mark))
@@ -1233,8 +1266,8 @@ impl Panel {
         style(&self.head, "left", &share(c.t()));
         style(&self.done, "width", &share(c.t()));
         style(&self.there, "width", &share(loaded as f64));
-        self.time.set(&clock(c.t(), !c.playing()));
-        self.total.set(&format!("{} / {}", clock(c.t(), false), clock(c.end(), false)));
+        self.time.set(&clock(c.t(), false));
+        self.total.set(&format!("{} / {}", clock(c.t(), !c.playing()), clock(c.end(), false)));
         if self.playing != Some(c.playing()) {
             self.playing = Some(c.playing());
             self.play.set_inner_html(if c.playing() { icons::PAUSE } else { icons::PLAY });
@@ -1338,7 +1371,17 @@ impl Panel {
             let down = r.buildings(t).filter(|b| b.building.team != team && !matches!(b.building.kind, BuildingKind::Crystal | BuildingKind::Fountain) && !b.standing).count();
             let gold: Option<i32> = scores.iter().skip(first).take(5).map(|s| s.gold).sum();
             let gold = gold.map_or("gold ?".into(), |g| format!("{:.1}k", g as f64 / 1000.));
-            self.towers[k].set(&format!("{gold}, {down} {}", if down == 1 { "tower" } else { "towers" }));
+            if let Some(w) = self.towers.get(k) {
+                w.set(&format!("{gold}, {down} {}", if down == 1 { "tower" } else { "towers" }));
+            }
+        }
+        let me = follow.and_then(|p| Some((p, scores.get(p as usize)?)));
+        for ((e, w), (what, words)) in self.own.iter().zip([("kda", me.map(|m| m.1.kda())), ("cs", me.map(|m| m.1.cs.to_string()))]) {
+            class(e, "on", me.is_some());
+            w.set(&words.unwrap_or_default());
+            if let Some((p, _)) = me {
+                tip(e, &format!("{what} {p}"));
+            }
         }
         // (the words of the others come last in the file)
         if turned || r.heard(follow) != self.made || r.goal(follow) != self.goal.as_ref().map(|g| g.set) || r.start_here(follow) != self.start || r.ask_whom(follow) != self.asks || r.kept_from(follow) != self.kept {

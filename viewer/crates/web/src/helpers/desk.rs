@@ -72,7 +72,7 @@ impl Desk {
     #[track_caller]
     pub fn put(&self, rank: Rank, at: [f64; 2], size: [f64; 2], far: f64, alpha: f64, draw: impl Fn(&Ctx, [f64; 2]) -> Result<(), JsValue> + 'static) {
         let id = self.id("");
-        self.add(Note { id, rank, at, size, far, rise: 0. }, alpha, draw);
+        self.add(Note { id, rank, at, size, far, rise: None }, alpha, draw);
     }
     fn add(&self, mut n: Note, alpha: f64, draw: impl Fn(&Ctx, [f64; 2]) -> Result<(), JsValue> + 'static) {
         // (two of the same, as two hits for as much at the same time: the first, the second)
@@ -90,13 +90,13 @@ impl Desk {
     pub fn say(&self, c: &Ctx, rank: Rank, s: impl Into<String>, at: [f64; 2], size: f64, colour: &'static str, alpha: f64) {
         let s = s.into();
         let (id, wide) = (self.id(&s), width(c, &s, size));
-        self.add(Note { id, rank, at, size: [wide + 2., size], far: 3.5 * size, rise: 0. }, alpha, move |c, p| words(c, &s, p[0], p[1], size, colour));
+        self.add(Note { id, rank, at, size: [wide + 2., size], far: 3.5 * size, rise: None }, alpha, move |c, p| words(c, &s, p[0], p[1], size, colour));
     }
     /// A number over a head.
     pub fn float(&self, c: &Ctx, f: Float) {
         let Float { id, at, text, colour, size, alpha, rise } = f;
         let wide = width(c, &text, size);
-        self.add(Note { id: hash(&id), rank: Rank::Number, at, size: [wide + 2., size], far: 3.5 * size, rise }, alpha, move |c, p| {
+        self.add(Note { id: hash(&id), rank: Rank::Number, at, size: [wide + 2., size], far: 3.5 * size, rise: Some(rise) }, alpha, move |c, p| {
             words(c, &text, p[0], p[1], size, colour)
         });
     }

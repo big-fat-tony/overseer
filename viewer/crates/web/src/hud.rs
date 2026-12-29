@@ -17,6 +17,8 @@ struct Key {
     left: Words,
     /// One mark for each rank.
     rank: HtmlElement,
+    /// In mana, where the champion has it.
+    cost: Words,
 }
 struct Bar {
     now: HtmlElement,
@@ -124,8 +126,8 @@ pub struct Hud {
     face: Picture,
     face_e: HtmlElement,
     level: Words,
-    /// The way to the next level, a thin line beside it.
-    xp: (HtmlElement, HtmlElement),
+    /// The way to the next level, a bow beside it.
+    xp: HtmlElement,
     dead: Words,
     passive: Picture,
     channel: HtmlElement,
@@ -141,15 +143,19 @@ pub struct Hud {
     hp: Bar,
     mana: Bar,
     items: Vec<Picture>,
-    kda: Words,
-    cs: Words,
+    /// In hand.
     gold: Words,
     /// (what is told there now, where)
     deals: (Vec<Deal>, HtmlElement),
 }
-fn bar(parent: &HtmlElement, class: &str) -> Bar {
-    let e = add(parent, "div", class);
-    Bar { now: add(&e, "i", ""), shield: add(&e, "i", ""), words: Words::new(add(&e, "b", "")) }
+/// Where the game's own files have it (UI.wad, `clientstates/gameplay/ux/lol/playerframe/uibase` and `playerinventory/uibase`): left, top, width and height on
+/// a screen of 1600 x 1200, on which this bar begins at FROM.
+fn put(e: HtmlElement, [x, y, w, h]: [i32; 4]) -> HtmlElement {
+    const FROM: [i32; 2] = [312, 1030];
+    for (k, v) in [("left", x - FROM[0]), ("top", y - FROM[1]), ("width", w), ("height", h)] {
+        style(&e, k, &format!("calc({v} * var(--h))"));
+    }
+    e
 }
 impl Bar {
     fn set(&self, now: Option<i32>, full: Option<i32>, shield: i32) {
@@ -179,34 +185,40 @@ pub fn item_picture(r: &Replay, icons: &str, item: u32) -> String {
 impl Hud {
     pub fn new(stage: &HtmlElement) -> Hud {
         let root = add(stage, "div", "ovr-hud");
-        let face_e = add(&root, "div", "ovr-hud-face");
-        let (level, dead) = (Words::new(add(&face_e, "b", "")), Words::new(add(&face_e, "i", "")));
-        let line = add(&root, "div", "ovr-hud-xp");
-        let xp = (line.clone(), add(&line, "u", ""));
-        let mid = add(&root, "div", "ovr-hud-mid");
-        let channel = add(&mid, "div", "ovr-hud-channel");
+        let part = |tag: &str, class: &str, place: [i32; 4]| put(add(&root, tag, class), place);
+        part("div", "ovr-hud-plate", [470, 1040, 498, 160]);
+        part("div", "ovr-hud-plate", [973, 1040, 227, 160]);
+        let xp = part("div", "ovr-hud-xp", [325, 1040, 144, 144]);
+        let face_e = part("div", "ovr-hud-face", [335, 1050, 124, 124]);
+        let dead = Words::new(add(&face_e, "i", ""));
+        let level = Words::new(part("b", "ovr-hud-level", [416, 1152, 32, 32]));
+        let channel = add(&root, "div", "ovr-hud-channel");
         let channel_done = add(&channel, "i", "");
         let channel_words = Words::new(add(&channel, "b", ""));
-        let on = add(&mid, "div", "ovr-hud-boons");
+        let on = add(&root, "div", "ovr-hud-boons");
         let more = Words::new(add(&on, "span", "more"));
         let lasting = (RefCell::default(), on);
-        let row = add(&mid, "div", "ovr-hud-keys");
-        let passive = Picture::new(add(&row, "div", "ovr-key small"));
+        let passive = Picture::new(part("div", "ovr-key small", [489, 1054, 48, 48]));
         let keys = (0..6)
             .map(|k| {
-                let e = add(&row, "div", if k < 4 { "ovr-key" } else { "ovr-key small" });
+                let at = k as i32;
+                let e = if k < 4 { part("div", "ovr-key", [545 + 74 * at, 1054, 64, 64]) } else { part("div", "ovr-key small", [850 + 56 * (at - 4), 1054, 48, 48]) };
                 text(&e, "u", "", SLOTS[k]);
-                Key { face: Picture::new(e.clone()), left: Words::new(add(&e, "b", "")), rank: add(&e, "em", ""), e }
+                Key { face: Picture::new(e.clone()), left: Words::new(add(&e, "b", "")), rank: add(&e, "em", ""), cost: Words::new(add(&e, "small", "")), e }
             })
             .collect();
-        let (hp, mana) = (bar(&mid, "ovr-hud-bar"), bar(&mid, "ovr-hud-bar mana"));
-        let list = add(&root, "div", "ovr-hud-items");
-        let items = (0..7).map(|_| Picture::new(add(&list, "i", ""))).collect();
-        let stats = add(&root, "div", "ovr-hud-stats");
-        let kda = Words::new(add(&stats, "b", ""));
-        let (cs, gold) = (Words::new(add(&stats, "div", "")), Words::new(add(&stats, "div", "")));
+        let bar = |class: &str, y: i32| {
+            let e = part("div", class, [491, y, 461, 18]);
+            Bar { now: add(&e, "i", ""), shield: add(&e, "i", ""), words: Words::new(add(&e, "b", "")) }
+        };
+        let (hp, mana) = (bar("ovr-hud-bar", 1144), bar("ovr-hud-bar mana", 1166));
+        let item = |i: i32| if i < 6 { [990 + 54 * (i % 3), 1052 + 52 * (i / 3), 46, 46] } else { [1155, 1057, 38, 38] };
+        let items = (0..7).map(|i| Picture::new(part("i", "ovr-hud-item", item(i)))).collect();
+        let purse = part("div", "ovr-hud-gold", [989, 1158, 158, 36]);
+        purse.set_inner_html(crate::icons::COINS);
+        let gold = Words::new(add(&purse, "span", ""));
         let deals = (vec![], add(&root, "div", "ovr-hud-deals"));
-        Hud { deals, lasting, more, wide: RefCell::default(), passive, channel, channel_done, channel_words, face: Picture::new(face_e.clone()), root, face_e, level, xp, dead, keys, hp, mana, items, kda, cs, gold }
+        Hud { deals, lasting, more, wide: RefCell::default(), passive, channel, channel_done, channel_words, face: Picture::new(face_e.clone()), root, face_e, level, xp, dead, keys, hp, mana, items, gold }
     }
     /// What the followed one just bought or sold, the newest below.
     pub fn tell_deals(&mut self, r: &Replay, now: &[Deal], icons: &str) {
@@ -316,15 +328,14 @@ impl Hud {
         tip(&self.face_e, &format!("who {p}"));
         self.passive.set(&book.champion(&who.champion).and_then(|c| words(&c, &["passive", "image", "full"])).map_or(String::new(), |f| pic("passive", &f)));
         tip(self.passive.element(), &format!("passive {p}"));
-        for (e, what) in [(self.hp.words.element(), "who"), (self.mana.words.element(), "who"), (self.kda.element(), "kda"), (self.cs.element(), "cs"), (self.gold.element(), "gold")] {
+        for (e, what) in [(self.hp.words.element(), "who"), (self.mana.words.element(), "who"), (self.gold.element(), "gold")] {
             tip(e, &format!("{what} {p}"));
         }
         self.level.set(&s.level.map_or("?".into(), |l| l.to_string()));
         let way = r.own(team, p, t).and_then(|b| b.level);
-        class(&self.xp.0, "on", way.is_some());
-        tip(&self.xp.0, &format!("who {p}"));
+        class(&self.xp, "on", way.is_some());
         if let Some([had, all]) = way {
-            style(&self.xp.1, "width", &format!("{:.1}%", 100. * f64::from(had) / f64::from(all.max(1))));
+            style(&self.xp, "--had", &format!("{:.3}", f64::from(had) / f64::from(all.max(1))));
         }
         let dead = c.is_some_and(|c| c.dead);
         class(&self.face_e, "dead", dead);
@@ -343,12 +354,14 @@ impl Hud {
             let file = who.spells.get(i).map_or("", |s| s.as_str());
             k.face.set(&pic("spell", file));
             tip(&k.e, &format!("spell {p} {i}"));
-            style(&k.rank, "width", &format!("{}px", 7 * if i < 4 { r.rank(p, i as u8, known).unwrap_or(0) } else { 0 }));
+            style(&k.rank, "--n", &if i < 4 { r.rank(p, i as u8, known).unwrap_or(0) } else { 0 }.to_string());
+            style(&k.rank, "--of", &if i < 4 { book.ranks(&who.champion, i).unwrap_or(0) } else { 0 }.to_string());
             let unlearned = i < 4 && r.rank(p, i as u8, known) == Some(0);
             class(&k.e, "unlearned", unlearned);
             let last = cooling(r, p, i, t, known, &s);
             class(&k.e, "cooling", last.is_some());
             let cost = r.rank(p, i as u8, known).filter(|_| i < 4).and_then(|n| book.cost(&who.champion, i, n));
+            k.cost.set(&cost.map_or(String::new(), |c| c.round().to_string()));
             class(&k.e, "dry", cost.is_some_and(|c| r.too_little(team, p, i as u8, t, c)));
             class(&k.e, "cast", cast.contains(&(i as u8)));
             if let Some((from, to)) = last {
@@ -361,8 +374,6 @@ impl Hud {
             e.unknown(r.lacks("items") || i.is_some() && m.icons.is_empty());
             e.set(&i.map_or(String::new(), |i| pic("item", &format!("{i}.png"))));
         }
-        self.kda.set(&s.kda());
-        self.cs.set(&format!("{} CS", s.cs));
-        self.gold.set(&s.purse.map_or("gold ?".into(), |g| format!("{g} gold")));
+        self.gold.set(&s.purse.map_or("?".into(), |g| g.to_string()));
     }
 }

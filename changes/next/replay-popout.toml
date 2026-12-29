@@ -1,0 +1,5 @@
+kind = "new"
+text = "The 3D replay can go into its own window, on top of the others, like a video in a browser. It goes on from the same moment with the same player and camera, keeps its size and place, and has full screen (F) and a button for the video. Close it, and it goes on in Overseer."
+where = "3D replay, the button at the top right"
+test = "Open a game in 3D, let it play and press the button. Does it go on at the same moment? Move the window, close it and pop it out again: is it where you left it?"
+known = "One replay at a time: while the window is open, Overseer shows no 3D picture of its own, and another game you open goes into the window. Each way it takes a few seconds to load."

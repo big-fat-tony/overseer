@@ -101,6 +101,8 @@ struct App {
     fixed: Vec<Room>,
     frame: f64,
     waiting: bool,
+    /// It plays as soon as there is a picture (`setState`).
+    resume: bool,
     filled: bool,
     /// The last time told to the page.
     told: f64,
@@ -497,7 +499,7 @@ impl App {
             if e.shift_key() || !ours {
                 return false;
             }
-            self.board.down(now());
+            self.board.down();
             self.show_board();
             return true;
         }
@@ -533,10 +535,7 @@ impl App {
                 return true;
             }
             "Escape" if self.panel.parts.is_open() => Ask::Parts,
-            "Escape" => {
-                self.panel.close_about();
-                return false;
-            }
+            "Escape" => return self.panel.close_about(),
             "ArrowUp" | "ArrowDown" => {
                 self.clock.shift_speed(e.key() == "ArrowUp");
                 self.touch();
@@ -584,6 +583,7 @@ impl App {
 
     fn frame(&mut self, now: f64) {
         let real = now - std::mem::replace(&mut self.frame, now);
+        self.board.frame(now);
         let was = self.clock.t();
         self.replay.look_with(self.sight.team());
         let loaded = self.replay.loaded();
@@ -893,6 +893,14 @@ fn wasm_bytes() -> f64 {
     let m: Result<js_sys::WebAssembly::Memory, _> = wasm_bindgen::memory().dyn_into();
     m.ok().and_then(|m| m.buffer().dyn_into::<js_sys::ArrayBuffer>().ok()).map_or(0., |b| f64::from(b.byte_length()))
 }
+/// What `sight` reads.
+fn sight_word(s: Sight) -> &'static str {
+    match s {
+        Sight::Team(Team::Blue) => "blue",
+        Sight::Team(Team::Red) => "red",
+        _ => "all",
+    }
+}
 /// On which team's side a page wants to see.
 fn sight(s: &str) -> Sight {
     match s {
@@ -946,6 +954,7 @@ impl Viewer {
             fixed: vec![],
             frame: now(),
             waiting: false,
+            resume: false,
             filled: false,
             told: 0.,
             told_state: None,
@@ -1240,9 +1249,85 @@ impl Viewer {
     pub fn measure(&self, n: u32) -> f64 {
         self.with(|a| a.painter.measure(&a.view(), n.max(1)).unwrap_or(f64::NAN)).unwrap_or(f64::NAN)
     }
+    /// How it stands: the moment, who is followed, from where one looks and what is chosen, as plain values for `setState`, also of a viewer in
+    /// another window. (The switches are not in it: they are kept in the browser.)
+    pub fn state(&self) -> JsValue {
+        let made = self.with(|a| {
+            let c = a.camera3.shown(now()).0;
+            let n = |v: Option<u8>| v.map_or(JsValue::NULL, |p| p.into());
+            let camera: js_sys::Array = [c.at[0], c.at[1], c.distance, c.pitch, c.yaw].iter().map(|v| JsValue::from(f64::from(*v))).collect();
+            let [tool, kind] = a.panel.choice();
+            object(&[
+                ("time", (a.clock.t() / 1000.).into()),
+                ("playing", (a.clock.playing() || a.resume).into()),
+                ("speed", a.clock.speed().into()),
+                ("follow", n(a.following())),
+                ("last", n(a.last)),
+                ("free", c.free.into()),
+                ("camera", camera.into()),
+                ("vision", sight_word(a.sight).into()),
+                ("gold", a.gold.words().into()),
+                ("damage", a.damage.words().into()),
+                ("tool", tool.into()),
+                ("kind", kind.into()),
+            ])
+        });
+        made.unwrap_or(JsValue::NULL)
+    }
+    /// Goes on from what `state` said. After `load` is done; what is missing or not understood stays as it is.
+    #[wasm_bindgen(js_name = setState)]
+    pub fn set_state(&self, state: JsValue) {
+        let words = |k: &str| option(&state, k).and_then(|v| v.as_string());
+        let number = |k: &str| option(&state, k).and_then(|v| v.as_f64()).filter(|v| v.is_finite());
+        let yes = |k: &str| option(&state, k).is_some_and(|v| v.is_truthy());
+        let who = |k: &str| number(k).map(|v| v as u8);
+        self.with(|a| {
+            if let Some(v) = words("vision") {
+                a.sight = sight(&v);
+            }
+            a.follow(who("follow"));
+            a.last = who("last").or(a.last);
+            let seen: Vec<f32> = option(&state, "camera").map(|v| js_sys::Array::from(&v).iter().filter_map(|v| v.as_f64()).map(|v| v as f32).collect()).unwrap_or_default();
+            if let [x, z, distance, pitch, yaw] = seen[..] {
+                if seen.iter().all(|v| v.is_finite()) {
+                    let c = &mut a.camera3;
+                    c.look_at([x, z]);
+                    c.zoom(c.distance / distance.max(1.));
+                    (c.pitch, c.yaw, c.free) = (pitch.clamp(0.3, 1.56), yaw, yes("free"));
+                }
+            }
+            if let Some(w) = words("gold").and_then(|w| Whose::of(&w)) {
+                a.gold = w;
+            }
+            if let Some(w) = words("damage").and_then(|w| Whose::of(&w)) {
+                a.damage = w;
+            }
+            if let (Some(tool), Some(kind)) = (words("tool"), words("kind")) {
+                a.panel.take_up([&tool, &kind]);
+            }
+            if let Some(v) = number("speed") {
+                a.clock.set_speed(v);
+            }
+            if let Some(t) = number("time") {
+                a.seek(t * 1000.);
+            }
+            // (what plays while the picture is still on its way is missed)
+            a.resume = yes("playing") && a.comes.is_some();
+            if yes("playing") && !a.resume {
+                a.clock.play();
+            }
+            a.touch();
+        });
+    }
     /// Stops everything and empties the element. The viewer is of no use afterwards.
     pub fn destroy(mut self) {
         self.stop();
+    }
+    /// The same, and nothing is kept for the next viewer: another window takes over, and the graphics card should not hold everything twice.
+    #[wasm_bindgen(js_name = letGo)]
+    pub fn let_go(mut self) {
+        self.stop();
+        world::let_go();
     }
 }
 
@@ -1279,7 +1364,7 @@ impl Viewer {
             if let Some(w) = &mut a.world {
                 w.forget();
             }
-            (a.filled, a.waiting, a.told, a.jumped) = (false, false, 0., 0.);
+            (a.filled, a.waiting, a.resume, a.told, a.jumped) = (false, false, false, 0., 0.);
             a.panel.clear();
             a.set_mouse(None);
             a.panel.menu.close();
@@ -1317,6 +1402,9 @@ impl Viewer {
             let Some(app) = app.upgrade() else { return };
             with(&app, &tell, |a| {
                 (a.comes, a.ahead) = (None, None);
+                if std::mem::take(&mut a.resume) {
+                    a.clock.play();
+                }
                 if a.filled {
                     a.panel.note(if a.waiting { "Loading" } else { "" });
                 }

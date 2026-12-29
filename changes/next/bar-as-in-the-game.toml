@@ -1,0 +1,4 @@
+kind = "better"
+text = "The 3D replay looks more like your game: the champion's bar at the bottom and the score at the top right have the shape and size they have in League, with ability costs, experience and gold in hand. The gold and towers of each team are now on the scoreboard (Tab)."
+where = "3D replay"
+test = "Do you find abilities, items, gold and the score where you look for them in the game?"

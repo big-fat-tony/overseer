@@ -19,6 +19,9 @@
     export let start = 0
     /** The recording it was opened from. @type {string | null} */
     export let videoPath = null
+    /** How fast, and whether it plays at once: as the video that was left for it. */
+    export let speed = 1
+    export let play = false
 
     /** @type {HTMLElement} */
     let host
@@ -97,7 +100,7 @@
             viewer.on("whatif", whatIf)
             await viewer.load(at(`games/${gameId}`))
             if (gone) return
-            if (start > 0) viewer.seek(start)
+            goOn({ t: start, speed, play })
             // (what to work on comes from the games before; an older viewer doesn't know it)
             viewerBefore(gameId).then((b) => !gone && viewer?.setBefore?.(b), () => {})
             // (without the mouse the replay is as it was)
@@ -113,6 +116,25 @@
             badFile = !!viewer
             trouble = viewer ? "This game could not be opened. Its file may be damaged." : "The 3D viewer is not part of this build."
         }
+    }
+
+    /** The replay goes on where a video was left. */
+    async function goOn(/** @type {{ t: number, speed: number, play: boolean }} */ from) {
+        const to = viewer
+        if (from.t > 0) to.seek(from.t)
+        to.setSpeed(from.speed)
+        if (!from.play) return to.pause()
+        // (what plays while the 3D picture is still on its way would be missed)
+        for (let i = 0; i < 100 && !to.stats(); i++) {
+            await new Promise((done) => setTimeout(done, 200))
+            if (gone || viewer !== to || to.playing) return
+        }
+        to.play()
+    }
+    /** From the video that lies over the replay. */
+    function backTo3d(/** @type {CustomEvent} */ e) {
+        playing = null
+        goOn(e.detail)
     }
 
     function whatIf(/** @type {{ id: number, at: number, clicks: string[] }} */ q) {
@@ -246,7 +268,7 @@
 
 {#if playing}
     <VideoPlayer info={playing.info} path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
-                 on:close={() => (playing = null)} />
+                 {gameId} overReplay={ready && !trouble} on:replay={backTo3d} on:close={() => (playing = null)} />
 {/if}
 
 <style>

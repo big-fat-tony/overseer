@@ -3,7 +3,7 @@ use crate::dom::{document, now};
 use crate::pictures::Pictures;
 use ovr_map::RiftMap;
 use ovr_player::format::*;
-use ovr_player::{Camera, ChampionNow, Replay, UnitNow};
+use ovr_player::{Camera, ChampionNow, Colours, Replay, UnitNow};
 use std::cell::Cell;
 use std::f64::consts::{PI, TAU};
 use std::rc::Rc;
@@ -13,7 +13,6 @@ use web_sys::{CanvasRenderingContext2d as Ctx, CanvasWindingRule, HtmlCanvasElem
 pub const BLUE: &str = "#4aa3ff";
 pub const RED: &str = "#ff5a5f";
 const NEUTRAL: &str = "#e0b050";
-const YOU: &str = "#3ddc97";
 const INK: &str = "#0a0d11";
 const TEXT: &str = "#ece9e1";
 const FONT: &str = "Barlow, 'Segoe UI', system-ui, sans-serif";
@@ -21,18 +20,18 @@ const FONT: &str = "Barlow, 'Segoe UI', system-ui, sans-serif";
 const CAST_MS: Ms = 700;
 pub const PING_MS: Ms = 2500;
 
-pub fn team_colour(t: Team) -> &'static str {
-    match t {
+pub fn team_colour(c: Colours, t: Team) -> &'static str {
+    match c.shown(t) {
         Team::Blue => BLUE,
         Team::Red => RED,
         Team::Neutral => NEUTRAL,
     }
 }
-/// The player the coach speaks to is on the red side.
-pub fn coach_is_red(r: &Replay, follow: Option<u8>) -> bool {
-    r.spoken_to(follow).is_some_and(|p| player_team(p) == Team::Red)
+/// The player the coach speaks to is on the side that is shown red: nobody is followed, and the replay's own player is on the red side.
+pub fn coach_is_red(r: &Replay, follow: Option<u8>, colours: Colours) -> bool {
+    r.spoken_to(follow).is_some_and(|p| colours.shown(player_team(p)) == Team::Red)
 }
-/// "Ours" and "theirs" of the coach as the blue and the red side: a team has its own colour, whoever is followed.
+/// "Ours" and "theirs" of the coach as what is shown blue and red.
 pub fn by_side(t: Tone, red: bool) -> Tone {
     match t {
         Tone::Ours if red => Tone::Theirs,
@@ -155,6 +154,12 @@ pub struct View<'a> {
     pub window: Option<[[f64; 2]; 4]>,
     /// Who is followed: the coach draws for them.
     pub follow: Option<u8>,
+    pub colours: Colours,
+}
+impl View<'_> {
+    fn colour(&self, t: Team) -> &'static str {
+        team_colour(self.colours, t)
+    }
 }
 
 impl Painter {
@@ -331,7 +336,7 @@ impl Painter {
             if x.kind == BuildingKind::Fountain || !self.on_screen(p, 80.) {
                 continue;
             }
-            let colour = team_colour(x.team);
+            let colour = v.colour(x.team);
             let r = (95. * s).max(if self.mini { 3.5 } else { 5.5 });
             if !b.standing {
                 self.c.set_global_alpha(0.45);
@@ -368,7 +373,7 @@ impl Painter {
         use UnitKind::*;
         let s = v.camera.scale();
         let p = v.camera.to_screen(u.at);
-        let colour = team_colour(u.unit.team);
+        let colour = v.colour(u.unit.team);
         let size = |units: f64, least: f64| (units * s).max(least);
         let r = match u.unit.kind {
             Melee => size(48., 2.4),
@@ -441,7 +446,7 @@ impl Painter {
             self.c.move_to(p[0] - dx / l * tail, p[1] - dy / l * tail);
             self.c.line_to(p[0], p[1]);
             self.c.set_line_cap("round");
-            self.stroke(if player_team(x.shot.by) == Team::Blue { "#a9d3ff" } else { "#ffb3b0" }, (if own { 45. } else { 18. } * s).max(1.5));
+            self.stroke(if v.colours.shown(player_team(x.shot.by)) == Team::Blue { "#a9d3ff" } else { "#ffb3b0" }, (if own { 45. } else { 18. } * s).max(1.5));
             self.c.set_line_cap("butt");
         }
         Ok(())
@@ -472,8 +477,8 @@ impl Painter {
             return Ok(());
         }
         let Some(m) = v.replay.meta() else { return Ok(()) };
-        let you = m.pov == Some(x.player);
-        let colour = if you { YOU } else { team_colour(player_team(x.player)) };
+        let you = v.colours.you(m.pov) == Some(x.player);
+        let colour = if you { v.colours.own() } else { v.colour(player_team(x.player)) };
         c.set_global_alpha(if x.dead { 0.4 } else { 1. });
         self.circle(p, r)?;
         self.fill("#1f2630");
@@ -544,7 +549,7 @@ impl Painter {
             let k = (v.t - g.t as f64) / PING_MS as f64;
             self.c.set_global_alpha((1. - k).clamp(0., 1.));
             self.circle(p, 6. + 10. * (k * 3. % 1.))?;
-            self.stroke(team_colour(player_team(g.by)), 2.);
+            self.stroke(v.colour(player_team(g.by)), 2.);
             if let (Some(kind), false) = (&g.kind, self.mini) {
                 self.words(kind, [p[0], p[1] - 14.], 11., TEXT)?;
             }
@@ -555,12 +560,11 @@ impl Painter {
     /// What the coach draws.
     fn draws(&self, v: &View) -> Result<(), JsValue> {
         let s = v.camera.scale();
-        let red = coach_is_red(v.replay, v.follow);
+        let red = coach_is_red(v.replay, v.follow, v.colours);
         for d in v.replay.draws(v.follow, v.t as Ms) {
             let (line, fill) = match by_side(d.tone, red) {
                 Tone::Go => ("#3ddc97", "rgba(61,220,151,0.14)"),
                 Tone::Danger => ("#ffb347", "rgba(255,179,71,0.2)"),
-                // (by side: of the blue one, of the red one)
                 Tone::Ours => (BLUE, "rgba(74,163,255,0.12)"),
                 Tone::Theirs => (RED, "rgba(255,90,95,0.12)"),
                 Tone::Assumed => ("#c9a5ff", "rgba(201,165,255,0.12)"),

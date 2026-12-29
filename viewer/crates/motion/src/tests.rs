@@ -127,7 +127,7 @@ fn timings() -> Timings {
 fn with(f: impl Fn(&dyn Fn(f64) -> Stage)) {
     let (r, timings, index) = (game(), timings(), Index::default());
     let things = [Thing { model: "unit/turret".into(), name: "T".into(), at: [5010., 7., 5000.], turn: 0., scale: 1. }];
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &things, ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &things, ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     f(&|t| stage(&r, t, &o));
 }
 fn who(s: &Stage, id: u32) -> &Actor {
@@ -140,7 +140,7 @@ fn plays(a: &Actor, clip: &str) -> bool {
 #[test]
 fn a_jump_shows_what_playing_shows() {
     let (r, timings, index) = (game(), timings(), Index::default());
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     let forward: Vec<Stage> = (0..3750).map(|i| stage(&r, i as f64 * 16., &o)).collect();
     let fresh = game();
     for i in (0..3750).rev().step_by(37) {
@@ -201,7 +201,7 @@ fn another_body_while_the_buff_lasts() {
         let mut r = Replay::default();
         r.push(&write(&meta, &tables, None, None, &[Segment { t0: 0, champions: vec![me], ..Default::default() }])).unwrap();
         let (timings, index) = (Timings::default(), Index::default());
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         who(&stage(&r, t, &o), 0).model.clone()
     };
     assert_eq!([1990., 2010., 5010.].map(|t| model("Gnar", "gnartransform", t)), ["champion/gnar_0", "unit/gnarbig", "champion/gnar_0"]);
@@ -244,7 +244,7 @@ fn a_turret_shoots_and_falls() {
 fn only_what_a_team_sees() {
     let (r, timings, index) = (game(), timings(), Index::default());
     let seen = |view| {
-        stage(&r, 1000., &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false })
+        stage(&r, 1000., &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false })
             .actors
             .len()
     };
@@ -252,7 +252,7 @@ fn only_what_a_team_sees() {
     assert_eq!((seen(None), seen(Some(Team::Blue)), seen(Some(Team::Red))), (3, 2, 1));
     // the first one dies at 50 s where red does not see it: no body lies there for red
     let body = |view| {
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         stage(&r, 52_000., &o).actors.iter().any(|a| a.id == 0)
     };
     assert_eq!([body(None), body(Some(Team::Blue)), body(Some(Team::Red))], [true, true, false]);
@@ -280,7 +280,7 @@ fn drawn_colours(area: Area, change: impl Fn(&mut Cast, &mut Vec<Projectile>), d
     let missile = Area { kind: Kind::Line, half: vec![60.], flies: true, ..Default::default() };
     let a = Timing { name: "a".into(), spells: vec![one("s", area), one("smis", missile)], ..Default::default() };
     let (timings, index) = (Timings { patch: String::new(), characters: vec![a] }, Index::default());
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     stage(&r, t, &o).shapes
 }
 /// The same with several spells of one ability: champion 0 stands at the origin, then leaps back 100 at 1.0 s and north by 600 from 1.2 s to 1.8 s.
@@ -297,7 +297,7 @@ fn leaps_and_casts(spells: Vec<Spell>, casts: Vec<Cast>, ranks: Vec<(Ms, u8, u8)
     let mut r = Replay::default();
     r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, Some(&shown), &[segment])).unwrap();
     let (timings, index) = (Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells, ..Default::default() }] }, Index::default());
-    f(&r, &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false });
+    f(&r, &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false });
 }
 fn of_s(name: &str, area: Area) -> Spell {
     Spell { name: name.into(), root: "s".into(), slot: Some(0), area, ..Default::default() }
@@ -403,7 +403,7 @@ fn an_area_he_blinks_into_goes_with_him() {
         let area = Area { kind: Kind::Circle, radius: vec![500.], delay: Some(0.95), lasts: Some(3.), ..Default::default() };
         let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }] };
         let index = Index::default();
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         let s = stage(&r, t, &o);
         s.shapes.iter().find_map(|d| if let Shape::Disc { at, radius: 500., .. } = d.shape { Some(at) } else { None })
     };
@@ -536,7 +536,7 @@ fn a_leap_ends_at_whom_he_runs_into() {
         r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 2], ..Default::default() }, None, None, &[segment])).unwrap();
         let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", a)], ..Default::default() }];
         let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         discs(&r, &o, 1410., 200.) > 0
     };
     assert!(round(1200, Some(1400)), "in the middle of the leap");
@@ -563,7 +563,7 @@ fn a_leap_after_a_blow_flashes_as_it_hurts() {
     r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 2], ..Default::default() }, None, None, &[segment])).unwrap();
     let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", a)], ..Default::default() }];
     let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     // the brightest whole lane of the leap
     let bright = |t| {
         let of = |d: &Drawn| matches!(d.shape, Shape::Band { half: 100., .. }).then_some(d.colour[3]);
@@ -673,7 +673,7 @@ fn lands_at(area: Area, notes: &[(Ms, Ms, i16)], view: Option<Team>, change: imp
     let missile = Area { kind: Kind::Line, half: vec![60.], flies: true, ..Default::default() };
     let a = Timing { name: "a".into(), spells: vec![one("s", area), one("smis", missile)], ..Default::default() };
     let (timings, index) = (Timings { patch: String::new(), characters: vec![a] }, Index::default());
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     crate::spells::landing(&r, &o, &cast(1000), t).map(|x| x.hits)
 }
 #[test]
@@ -725,7 +725,7 @@ fn a_missile_in_the_replay_keeps_its_end() {
         let who = r.meta().unwrap().players[m.by as usize].champion.to_lowercase();
         let c = timings.characters.iter_mut().find(|c| c.name == who).unwrap();
         c.spells.push(Spell { name: "back".into(), area: area.clone(), ..Default::default() });
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         missile_at(&r, &o, m, t).unwrap()[1].round()
     };
     // 1000 units in a second: slow at first, there in time
@@ -750,7 +750,7 @@ fn units_outside_an_area() {
     let (r, timings, index) = (game(), timings(), Index::default());
     let mut t = timings;
     t.characters[1].spells[0].area = Area { kind: Kind::Line, half: vec![50.], range: vec![500.], ..Default::default() };
-    let o = Options { timings: &t, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+    let o = Options { timings: &t, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     let c = r.casts(4500., 3000).next().unwrap().clone();
     let far = |p| outside(&r, &o, &c, 4500., p).unwrap().round();
     assert_eq!((far([40., 100.]), far([80., 100.]), far([0., 600.]), far([80., 540.])), (0., 30., 100., 50.));
@@ -793,4 +793,38 @@ fn helpers_with_a_champions_name_are_not_drawn() {
     let r = game();
     assert!(crate::unit::helper(&r, "test") && crate::unit::helper(&r, "other"));
     assert!(!crate::unit::helper(&r, "sru_blue") && !crate::unit::helper(&r, "monkeyking"));
+}
+
+/// `f` with the picture at a time for whom `follow` follows.
+fn seen_by(follow: Option<u8>, t: f64) -> Stage {
+    let (r, timings, index) = (game(), timings(), Index::default());
+    let thing = |kind: &str, x| Thing { model: format!("unit/{kind}"), name: "T".into(), at: [x, 7., 5000.], turn: 1., scale: 1. };
+    let things = [thing("turret", 5010.), thing("turret_3", 9000.)];
+    let colours = Colours::of(follow);
+    stage(&r, t, &Options { timings: &timings, index: &index, model: &|_| None, things: &things, ground: &|_, _| 0., view: None, follow: None, colours, bare: &[], lit: &|_, _| false })
+}
+#[test]
+fn minions_and_towers_look_like_the_followed_players_side() {
+    let models = |follow| -> Vec<String> { seen_by(follow, 1000.).actors.into_iter().filter(|a| a.id >= 10).map(|a| a.model).collect() };
+    let of_map = ["unit/sru_chaosminionranged", "unit/turret", "unit/turret_3"];
+    assert_eq!((models(None), models(Some(0))), (of_map.map(String::from).to_vec(), of_map.map(String::from).to_vec()));
+    assert_eq!(models(Some(5)), ["unit/sru_orderminionranged", "unit/turret_3", "unit/turret"]);
+}
+#[test]
+fn only_the_look_goes_with_the_followed_player() {
+    let plain = |follow| -> Vec<_> { seen_by(follow, 1000.).actors.into_iter().map(|a| (a.id, a.at, a.turn, a.now)).collect() };
+    assert!(plain(None) == plain(Some(5)));
+}
+#[test]
+fn a_shot_has_the_colour_of_its_side() {
+    let shot = |follow| seen_by(follow, 1650.).shapes[0].colour[..3].to_vec();
+    assert_eq!((shot(None), shot(Some(5))), (spells::colour(Team::Blue, 9).to_vec(), spells::colour(Team::Red, 9).to_vec()));
+}
+#[test]
+fn what_has_one_look_keeps_it() {
+    let red = Colours::of(Some(5));
+    for (is, shown) in [("unit/inhibitor_3", "unit/inhibitor"), ("unit/nexus", "unit/nexus_3"), ("own/turret_red", "own/turret_blue"), ("unit/sruap_turret_order5", "unit/sruap_turret_order5")] {
+        assert_eq!(thing_look(is, red), shown);
+        assert_eq!(thing_look(is, Colours::default()), is);
+    }
 }

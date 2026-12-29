@@ -1,0 +1,4 @@
+kind = "better"
+text = "Around your team's hidden wards lie thin broken yellow-green rings on the ground, as in the game, instead of the small solid circle. They come a little after the ward is put down, and the grass hides them where it is in front."
+where = "3D replay, around wards"
+test = "Look at a ward of your team. Do the rings look like those in the game?"

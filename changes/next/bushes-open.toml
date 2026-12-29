@@ -1,0 +1,4 @@
+kind = "better"
+text = "A bush opens around your team's champions, minions and wards that stand in it: the blades near them get darker and see-through, so that ward and ground show. Every other bush stays bright and solid. With both teams shown it goes by the team of the player you follow."
+where = "3D replay, bushes"
+test = "Look at a bush with a ward of your team in it, then at one without. Do both look as in the game?"

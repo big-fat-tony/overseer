@@ -59,7 +59,7 @@ pub fn shapes(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
                 if let (Some(from), Some(to)) = (r.place_of(h as u32, f as f64), r.place_for(o.view, u, t)) {
                     let k = (t - f as f64) / (hit - f) as f64;
                     let lit = dark(r, o, side(h), from, to, k, (hit - f) as f64, t);
-                    bolt(o, Flight { from, to, up: (CHEST, CHEST), k, radius: 12., colour: colour(side(h)), lit }, s);
+                    bolt(o, Flight { from, to, up: (CHEST, CHEST), k, radius: 12., colour: colour(o.colours.shown(side(h))), lit }, s);
                 }
             }
         }
@@ -73,7 +73,7 @@ pub fn shapes(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
             if let Some(to) = r.place_for(o.view, x.target, t) {
                 let (from, long) = (from(x.went), (x.hit as f64 - x.went).max(1.));
                 let k = (t - x.went) / long;
-                bolt(o, Flight { from, to, up: (up, CHEST), k, radius, colour: colour(team), lit: dark(r, o, team, from, to, k, long, t) }, s);
+                bolt(o, Flight { from, to, up: (up, CHEST), k, radius, colour: colour(o.colours.shown(team)), lit: dark(r, o, team, from, to, k, long, t) }, s);
             }
         }
     };

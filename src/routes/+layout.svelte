@@ -1,5 +1,8 @@
 <script>
     import { page } from '$app/stores'
+    import { goto } from '$app/navigation'
+    import { listen } from '@tauri-apps/api/event'
+    import { getCurrentWindow } from '@tauri-apps/api/window'
     import { features } from '$lib/stores/features.js'
     import { update } from '$lib/stores/update.js'
     import { version } from '$lib/stores/version.js'
@@ -64,6 +67,11 @@
         initReviewListener()
         initReplayTrouble()
         initChampSelectNav()
+        // the pop-out video was left for the 3D replay, which is shown here
+        listen('player-replay', (e) => {
+            goto(String(e.payload))
+            getCurrentWindow().setFocus().catch(() => {})
+        }).catch(() => {})
     }
 
     $: path = $page.url.pathname

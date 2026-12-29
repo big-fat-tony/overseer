@@ -19,13 +19,14 @@ mod step;
 mod tests;
 pub mod throws;
 mod unit;
+pub mod wards;
 
 pub use spells::{ended, missile_at, outside, shown, straight, Flight, Shown};
 pub use eyes::Eyes;
 pub use step::{step, way, Step};
 
 use ovr_player::format::{Team, Unit, What};
-use ovr_player::Replay;
+use ovr_player::{Colours, Replay};
 use ovr_scene::stage::{Act, Stage};
 use ovr_scene::{Index, Model, Thing, Timings};
 
@@ -33,6 +34,11 @@ use ovr_scene::{Index, Model, Thing, Timings};
 pub fn unit_name(u: &Unit) -> String {
     unit::name(u).into_owned()
 }
+/// Whose model it has: the name of the other side's minion where the two have changed colours.
+pub fn unit_look(u: &Unit, colours: Colours) -> String {
+    unit::looks_like(u, colours).into_owned()
+}
+pub use unit::thing_look;
 
 pub struct Options<'a> {
     /// `timings.ova`. Without it everybody still moves, but blows and clips do not fall together.
@@ -49,6 +55,8 @@ pub struct Options<'a> {
     pub view: Option<Team>,
     /// Drawn with an edge.
     pub follow: Option<u8>,
+    /// Which side has which colour, and whose minions and buildings look like whose.
+    pub colours: Colours,
     /// (player, slot) of spells whose ground somebody else draws at this moment: only what flies is drawn of them.
     pub bare: &'a [(u8, u8)],
     /// Does the team of `view` see the ground at this place then? A shot of the others that begins there, away from its champion, is drawn from where

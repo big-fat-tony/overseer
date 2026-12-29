@@ -1,16 +1,22 @@
 // The 3D viewer's page while a game is not ready yet: what `viewer_prepare` says, in words.
 
 /** Where a game is watched again in 3D. Without a game id the page asks which game it is. */
-export function replayUrl(/** @type {number | null | undefined} */ gameId, /** @type {{ video?: string, t?: number }} */ { video, t } = {}) {
+export function replayUrl(/** @type {number | null | undefined} */ gameId, /** @type {{ video?: string, t?: number, speed?: number, play?: boolean }} */ { video, t, speed, play } = {}) {
     const q = new URLSearchParams()
     if (video) q.set("video", video)
-    if (t) q.set("t", String(Math.max(0, Math.round(t))))
+    if (t && t > 0) q.set("t", String(Math.round(t * 10) / 10))
+    if (speed && speed !== 1) q.set("speed", String(speed))
+    if (play) q.set("play", "1")
     return `/review/${gameId || 0}/replay${q.size ? `?${q}` : ""}`
 }
 
 /** The other way round: what such an address asks for. `key` is another one for every other game, moment or recording. */
 export function replayAsked(/** @type {URL} */ url, /** @type {string} */ gameId) {
-    return { gameId: Number(gameId) || 0, start: Number(url.searchParams.get("t")) || 0, videoPath: url.searchParams.get("video"), key: url.pathname + url.search }
+    const q = url.searchParams
+    return {
+        gameId: Number(gameId) || 0, start: Number(q.get("t")) || 0, videoPath: q.get("video"),
+        speed: Number(q.get("speed")) || 1, play: q.get("play") === "1", key: url.pathname + url.search,
+    }
 }
 
 /** What the viewer is made with: the models and the map's ground only when they are there. `rank`: the user's tier, "" if there is none.

@@ -32,7 +32,7 @@ use ovr_player::format::{BuildingKind, Ms, Team, UnitKind, Who};
 use ovr_motion::eye::{self, Camera3};
 use ovr_player::aim::{self, from_distance};
 use ovr_player::room::{hidden, Room};
-use ovr_player::{Camera, Clock, Replay};
+use ovr_player::{Camera, Clock, Colours, Replay};
 use paint::{Ground, Painter, Sight, View};
 use panel::{Ask, Hold, Panel, Whose};
 use tip::{Over, Tip};
@@ -186,6 +186,9 @@ impl App {
     fn following(&self) -> Option<u8> {
         if self.world.is_some() { self.camera3.follow } else { self.camera.follow }
     }
+    fn colours(&self) -> Colours {
+        Colours::of(self.following()).green(self.switches.on(helpers::OWN_GREEN))
+    }
     fn follow(&mut self, p: Option<u8>) {
         match p.filter(|p| self.replay.meta().is_some_and(|m| (*p as usize) < m.players.len())) {
             Some(p) => {
@@ -321,6 +324,10 @@ impl App {
                 self.board.toggle();
                 self.show_board();
             }
+            Ask::Side => {
+                self.switches.turn_side();
+                self.panel.show_side(self.switches.side());
+            }
             Ask::Gold => self.gold = self.gold.next(),
             Ask::Damage => self.damage = self.damage.next(),
             Ask::Camera => match self.hold() {
@@ -439,6 +446,7 @@ impl App {
             "n" | "N" => Ask::Jump(true),
             "p" | "P" => Ask::Jump(false),
             "m" | "M" => Ask::ShowAll,
+            "s" | "S" => Ask::Side,
             "i" | "I" => Ask::About,
             "g" | "G" => Ask::Gold,
             "d" | "D" => Ask::Damage,
@@ -555,7 +563,7 @@ impl App {
             if t > self.told && t - self.told < LEAP_MS {
                 let events = self.replay.tables().map_or(&[][..], |x| &x.events);
                 for e in events.iter().filter(|e| (e.t as f64) > self.told && e.t as f64 <= t) {
-                    let (at, kind, words) = panel::event_for_page(&self.replay, e);
+                    let (at, kind, words) = panel::event_for_page(&self.replay, e, self.colours());
                     self.out.push(("event", object(&[("time", at.into()), ("kind", kind.into()), ("text", words.into())])));
                 }
                 // (once its story is over, as in the list: the name says how it went)
@@ -572,6 +580,7 @@ impl App {
         if self.words.0 && (now - self.words.1 >= WORDS_MS || !self.clock.playing()) {
             self.words = (false, now);
             self.panel.all_notes = self.switches.on(helpers::ALL_NOTES.id);
+            self.panel.own_green = self.switches.on(helpers::OWN_GREEN);
             self.panel.update(&self.replay, t as u32, self.jumped as u32, self.following(), self.sight.team(), &self.icons, &self.book);
             self.panel.parts.update(&self.replay, self.whose(), t as u32);
             self.switches.opened(self.panel.parts.is_open());
@@ -625,7 +634,7 @@ impl App {
         let (w, h, ratio) = size;
         let corners = [[0., 0.], [w, 0.], [w, h], [0., h]];
         let mut seen = corners.map(|p| self.camera.to_map(p));
-        let numbers = world::Numbers { gold: self.gold, damage: self.damage, me: self.replay.helped(self.following()), kept: self.replay.kept_from(self.following()), helpers: &self.switches, panels: &self.fixed, floor: self.floor.as_ref() };
+        let numbers = world::Numbers { gold: self.gold, damage: self.damage, me: self.replay.helped(self.following()), kept: self.replay.kept_from(self.following()), colours: self.colours(), helpers: &self.switches, panels: &self.fixed, floor: self.floor.as_ref() };
         let big = match &mut self.world {
             Some(x) => {
                 x.paused(!self.clock.playing());
@@ -647,7 +656,7 @@ impl App {
         let small = self.mini.paint(&View { camera: &self.mini_camera, window, ..self.view() }).and_then(|_| {
             // (nothing on the small map asks for the size of a pixel or of a spell)
             let (none, cover) = (ovr_scene::Timings::default(), ovr_scene::sight::Cover::default());
-            let now = helpers::Now { replay: &self.replay, t, me: self.replay.helped(self.following()), kept: self.replay.kept_from(self.following()), on: &self.switches, px: 1., timings: &none, cover: &cover, lit: &|_, _, _| false, step: None };
+            let now = helpers::Now { replay: &self.replay, t, me: self.replay.helped(self.following()), kept: self.replay.kept_from(self.following()), colours: self.colours(), on: &self.switches, px: 1., timings: &none, cover: &cover, lit: &|_, _, _| false, step: None };
             helpers::map(&now, self.mini.ctx(), &self.mini_camera)
         });
         for e in [big, small].into_iter().filter_map(Result::err) {
@@ -655,7 +664,7 @@ impl App {
         }
     }
     fn view(&self) -> View<'_> {
-        View { replay: &self.replay, t: self.clock.t(), camera: &self.camera, sight: self.sight, window: None, follow: self.following() }
+        View { replay: &self.replay, t: self.clock.t(), camera: &self.camera, sight: self.sight, window: None, follow: self.following(), colours: self.colours() }
     }
     /// The pointer went from one pixel to another with the map in its hand.
     fn pull(&mut self, from: [f64; 2], to: [f64; 2]) {
@@ -742,7 +751,7 @@ impl App {
         let held = self.drag.is_some_and(|d| d.3 >= 1e9) || self.on_mini.is_some();
         let at = self.pointer.as_ref().filter(|_| !held && self.filled);
         let notes = tip::Notes { picked: self.panel.picked, all: self.switches.on(helpers::ALL_NOTES.id) };
-        let told = at.and_then(|(at, e)| tip::tell(&self.over(*at, e)?, &self.replay, self.clock.t(), self.sight.team(), &self.book, &notes));
+        let told = at.and_then(|(at, e)| tip::tell(&self.over(*at, e)?, &self.replay, self.clock.t(), self.sight.team(), self.colours(), &self.book, &notes));
         let at = at.map_or([0.; 2], |x| x.0);
         self.tip.show(told, at, self.panel.root(), self.replay.meta());
     }
@@ -886,6 +895,7 @@ impl Viewer {
             on_bar: false,
             floor: None,
         };
+        app.panel.show_side(app.switches.side());
         app.switches.know_rank(words("rank").and_then(|r| ovr_player::rank_of(&r)));
         let mut v = Viewer { app: Rc::new(RefCell::new(app)), tell: Tell::default(), listeners: Listeners::default(), frame: Frame::default(), handle: Rc::default() };
         v.listen(words("keys").as_deref() == Some("page"));

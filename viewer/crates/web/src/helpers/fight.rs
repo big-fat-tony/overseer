@@ -8,6 +8,7 @@ use ovr_player::fight::{balance, damage, lines, notes, reason, settled, times, t
 use ovr_player::format::{Does, Fight, Fighter, Meta, Ms, Says, Tool, APART};
 use ovr_player::names::names;
 use ovr_player::room::Room;
+use ovr_player::Colours;
 use wasm_bindgen::JsValue;
 use web_sys::CanvasRenderingContext2d as Ctx;
 
@@ -23,7 +24,6 @@ pub const LIST: &[Helper] = &[Helper {
 const LIGHT: &str = "#ece9e1";
 const MUTED: &str = "#9aa4b0";
 const GOLD: &str = "#c8aa6e";
-const YOU: &str = "#3ddc97";
 const DARK: &str = "rgba(10,13,17,0.82)";
 const WIDTH: f64 = 250.;
 /// From the reason to the heads of the columns.
@@ -63,11 +63,11 @@ fn cut(c: &Ctx, s: &str, size: f64, room: f64) -> String {
 }
 
 /// A line with the names in the colour of their team.
-fn put_named(c: &Ctx, s: &str, m: Option<&Meta>, [x, y]: [f64; 2], size: f64, colour: &'static str) -> Result<(), JsValue> {
+fn put_named(c: &Ctx, s: &str, (m, colours): (Option<&Meta>, Colours), [x, y]: [f64; 2], size: f64, colour: &'static str) -> Result<(), JsValue> {
     let all = m.map_or(vec![(s, None)], |m| names(s, m));
     let mut at = x;
     for (piece, team) in all {
-        put(c, piece, at, y, size, team.map_or(colour, team_colour))?;
+        put(c, piece, at, y, size, team.map_or(colour, |t| team_colour(colours, t)))?;
         at += width(c, piece, size);
     }
     Ok(())
@@ -162,7 +162,7 @@ fn card(n: &Now, p: &Paper, f: &Fight, k: f64) -> Result<(), JsValue> {
         // (a long name makes it smaller: the time must not be cut off)
         let size = 11. * k;
         let fits = (inner / width(c, &s, size).max(1.)).min(1.);
-        put_named(c, &s, n.replay.meta(), [x, y], size * fits, LIGHT)?;
+        put_named(c, &s, (n.replay.meta(), n.colours), [x, y], size * fits, LIGHT)?;
         y += 14. * k;
     }
     y -= 2. * k;
@@ -189,7 +189,7 @@ fn card(n: &Now, p: &Paper, f: &Fight, k: f64) -> Result<(), JsValue> {
         if i == f.sides[0].len() {
             fill(c, "#354253", [x, y - row / 2., inner, 1.]);
         }
-        put(c, &cut(c, &name(who.player), size, 58. * k), x, y, size, if n.me == Some(who.player) { YOU } else { team_colour(player_team(who.player)) })?;
+        put(c, &cut(c, &name(who.player), size, 58. * k), x, y, size, if n.me == Some(who.player) { n.colours.own() } else { team_colour(n.colours, player_team(who.player)) })?;
         c.set_text_align("right");
         put(c, &who.hp.to_string(), health, y, size, LIGHT)?;
         put(c, &damage(f, who), hurts, y, size, if who.does == Does::Fights { LIGHT } else { MUTED })?;
@@ -198,7 +198,7 @@ fn card(n: &Now, p: &Paper, f: &Fight, k: f64) -> Result<(), JsValue> {
     }
     for s in &notes {
         y += row;
-        put_named(c, &cut(c, s, size, inner), n.replay.meta(), [x, y], size, MUTED)?;
+        put_named(c, &cut(c, s, size, inner), (n.replay.meta(), n.colours), [x, y], size, MUTED)?;
     }
     Ok(())
 }

@@ -145,7 +145,7 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
         for x in n.replay.turret_circles(&all, me, t) {
             let inside = x.circle.inside >= 0.5;
             let (s, colour) = match x.target {
-                Some(w) => (format!("Shoots at {}", name(n, me, w)), if w == me as Who { "#ff6b70" } else if (w as usize) < PLAYERS { super::more::side(w as u8) } else { "#ece9e1" }),
+                Some(w) => (format!("Shoots at {}", name(n, me, w)), if w == me as Who { "#ff6b70" } else if (w as usize) < PLAYERS { super::more::side(n.colours, w as u8) } else { "#ece9e1" }),
                 None if inside && x.idle => ("You are in its reach".into(), "#ffd933"),
                 None => continue,
             };

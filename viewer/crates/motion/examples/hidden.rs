@@ -334,7 +334,7 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
     let index = Index::default();
     let sees = ovr_motion::Eyes::default();
     let lit = |t: f64, at: [f64; 2]| control() || sees.lit(r, cover(), team, t, at);
-    let o = ovr_motion::Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: eyes, follow: None, bare: &[], lit: &lit };
+    let o = ovr_motion::Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: eyes, follow: None, colours: Default::default(), bare: &[], lit: &lit };
     let s = ovr_motion::stage(r, at, &o);
     let there = |id: Who| s.actors.iter().any(|a| a.id == id);
     let units: Vec<UnitNow> = r.units(at).filter(|u| u.seen[side(team)]).collect();

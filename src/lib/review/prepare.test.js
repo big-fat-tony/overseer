@@ -5,14 +5,16 @@ describe("replayUrl", () => {
     it("always leads somewhere", () => {
         expect(replayUrl(5)).toBe("/review/5/replay")
         expect(replayUrl(null, { video: "A:\\v\\x y.mp4" })).toBe("/review/0/replay?video=A%3A%5Cv%5Cx+y.mp4")
-        expect(replayUrl(5, { t: 61.4 })).toBe("/review/5/replay?t=61")
+        expect(replayUrl(5, { t: 61.4 })).toBe("/review/5/replay?t=61.4")
+        expect(replayUrl(5, { t: -3, speed: 1, play: false })).toBe("/review/5/replay")
     })
 })
 
 describe("replayAsked", () => {
     const asked = (/** @type {string} */ address, /** @type {string} */ id) => replayAsked(new URL(address, "tauri://localhost"), id)
     it("reads what replayUrl wrote", () => {
-        expect(asked(replayUrl(5, { t: 61.4 }), "5")).toMatchObject({ gameId: 5, start: 61, videoPath: null })
+        expect(asked(replayUrl(5, { t: 61.4 }), "5")).toMatchObject({ gameId: 5, start: 61.4, videoPath: null, speed: 1, play: false })
+        expect(asked(replayUrl(5, { t: 93, speed: 0.5, play: true }), "5")).toMatchObject({ start: 93, speed: 0.5, play: true })
         expect(asked(replayUrl(null, { video: "A:\\v\\x y.mp4" }), "0")).toMatchObject({ gameId: 0, start: 0, videoPath: "A:\\v\\x y.mp4" })
         expect(asked("/review/x/replay?t=y", "x")).toMatchObject({ gameId: 0, start: 0 })
     })

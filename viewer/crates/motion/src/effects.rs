@@ -178,7 +178,8 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             }
         }
     }
-    let mut swings = |name: &str, file: String, id: Who, all: &[Swing], stands: &dyn Fn(f64) -> At, up: f64| {
+    // (`look`: whose shot it looks like)
+    let mut swings = |name: &str, look: &str, file: String, id: Who, all: &[Swing], stands: &dyn Fn(f64) -> At, up: f64| {
         let k = Clips { t: o.timings.of(name), ..Default::default() };
         let key = |x: &Swing| x.hit.or(x.start).unwrap_or(0);
         let from = all.partition_point(|x| key(x) + AFTER <= ms);
@@ -191,7 +192,7 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             if end <= x.went {
                 continue;
             }
-            if let (Some(to), Some(spell)) = (known_place(r, o, x.target, now), attack(o, name, one.slot, None)) {
+            if let (Some(to), Some(spell)) = (known_place(r, o, x.target, now), attack(o, look, one.slot, None)) {
                 let (a, k) = (stands(x.went), (now - x.went) / (end - x.went));
                 let at = std::array::from_fn(|i| a[i] + k * (to[i] - a[i]));
                 let (from, at) = (on(o, a, up), on(o, at, up + k * (CHEST - up)));
@@ -201,11 +202,12 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
     };
     for b in r.unit_bodies(t).filter(|b| there(b.u.id) && !b.swings().is_empty()) {
         let name = unit::name(b.u);
-        swings(&name, name.to_string(), b.u.id, b.swings(), &|t| b.at(t), CHEST / 2.);
+        let look = unit::looks_like(b.u, o.colours);
+        swings(&name, &look, look.to_string(), b.u.id, b.swings(), &|t| b.at(t), CHEST / 2.);
     }
     for (i, b) in r.tables().map_or(&[][..], |t| &t.buildings).iter().enumerate().filter(|b| b.1.kind != BuildingKind::Crystal) {
-        let file = if b.team == Team::Red { "turret_3" } else { "turret" };
-        swings("turret", file.into(), b.id, r.building_swings(i), &|_| b.at.map(f64::from), TOP);
+        let file = if o.colours.shown(b.team) == Team::Red { "turret_3" } else { "turret" };
+        swings("turret", "turret", file.into(), b.id, r.building_swings(i), &|_| b.at.map(f64::from), TOP);
     }
     out
 }

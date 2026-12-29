@@ -117,6 +117,7 @@
         if (!r) return
         const vs = g.opponent ? ` vs ${champ(g.opponent.championId)}` : ""
         playing = {
+            gameId: g.gameId,
             path: r.path,
             start: videoTime(r, tMs),
             title: `${champ(g.me.championId)}${vs} · ${g.win ? "Win" : "Loss"}`,
@@ -266,7 +267,7 @@
 </div>
 
 {#if playing}
-    <VideoPlayer info={playing.info} path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
+    <VideoPlayer info={playing.info} gameId={playing.gameId} path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
                  on:close={() => (playing = null)} />
 {/if}
 

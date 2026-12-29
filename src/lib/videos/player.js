@@ -53,6 +53,7 @@ export function keyAction(e) {
         case "m": case "M": return "mute"
         case "b": case "B": return "mark"
         case "v": case "V": return "overlay"
+        case "r": case "R": return "replay"
         case "Escape": return "close"
         default: return null
     }
@@ -104,5 +105,6 @@ export const KEY_HELP = [
     ["M", "mute"],
     ["B", "add a moment here (in a review)"],
     ["V", "review overlay on / off"],
+    ["R", "this moment in the 3D replay"],
     ["Esc", "close"],
 ]

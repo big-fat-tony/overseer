@@ -5,7 +5,7 @@ use crate::paint::{nice, player_team, SLOTS};
 use crate::panel::{event_words, tool_name};
 use ovr_player::format::*;
 use ovr_player::words::{place, plain, seconds, short, thousands, with_key};
-use ovr_player::Replay;
+use ovr_player::{Colours, Replay};
 use web_sys::{Element, HtmlElement};
 
 /// What the pointer is over. A `Key` stands on the page's elements as data-tip.
@@ -96,16 +96,18 @@ pub struct Notes {
     pub all: bool,
 }
 /// `team`: with whose eyes; what that team does not know is not told.
-pub fn tell(over: &Over, r: &Replay, t: f64, team: Option<Team>, book: &Book, notes: &Notes) -> Option<Told> {
+#[allow(clippy::too_many_arguments)]
+pub fn tell(over: &Over, r: &Replay, t: f64, team: Option<Team>, colours: Colours, book: &Book, notes: &Notes) -> Option<Told> {
     match over {
-        Over::Key(k) => key(k, r, t, team, book, notes),
+        Over::Key(k) => key(k, r, t, team, colours, book, notes),
         Over::Who(w) if (*w as usize) < PLAYERS => champion(*w as u8, r, t, team, book),
-        Over::Who(w) => unit(*w, r, t),
-        Over::Building(i) => building(*i, r, t, team),
+        Over::Who(w) => unit(*w, r, t, colours),
+        Over::Building(i) => building(*i, r, t, team, colours),
         Over::Time(at) => Some(Told::new(clock(*at, false), "")),
     }
 }
-fn key(k: &str, r: &Replay, t: f64, team: Option<Team>, book: &Book, notes: &Notes) -> Option<Told> {
+#[allow(clippy::too_many_arguments)]
+fn key(k: &str, r: &Replay, t: f64, team: Option<Team>, colours: Colours, book: &Book, notes: &Notes) -> Option<Told> {
     let (what, rest) = k.split_once(' ').unwrap_or((k, ""));
     let mut n = rest.split(' ').map(|x| x.parse::<usize>().ok());
     let mut next = || n.next().flatten();
@@ -172,13 +174,13 @@ fn key(k: &str, r: &Replay, t: f64, team: Option<Team>, book: &Book, notes: &Not
         }
         "team" => {
             let first = next()? * 5;
-            let mut x = Told::new(if first == 0 { "Blue side" } else { "Red side" }, "");
+            let us = if first == 0 { Team::Blue } else { Team::Red };
+            let mut x = Told::new(colours.name(us), "");
             let all: Vec<_> = (first..first + 5).map(|p| r.score_for(team, p as u8, ms)).collect();
             x.row("Kills", all.iter().map(|s| s.kills).sum::<u32>());
             if let Some(g) = all.iter().map(|s| s.gold).sum::<Option<i32>>() {
                 x.row("Gold earned", thousands(g));
             }
-            let us = if first == 0 { Team::Blue } else { Team::Red };
             let taken = |e: &&Event| matches!(&e.what, What::Epic { team, .. } if *team == Some(us));
             for (words, is) in [("Dragons", "dragon"), ("Voidgrubs", "grub"), ("Heralds", "herald"), ("Barons", "baron")] {
                 let n = r.tables()?.events.iter().take_while(|e| e.t <= ms).filter(taken).filter(|e| matches!(&e.what, What::Epic { name, .. } if name.contains(is))).count();
@@ -190,7 +192,7 @@ fn key(k: &str, r: &Replay, t: f64, team: Option<Team>, book: &Book, notes: &Not
         }
         "mark" => {
             let e = r.tables()?.events.get(next()?)?;
-            let mut x = Told::new(event_words(r, &e.what), clock(e.t as f64, false));
+            let mut x = Told::new(event_words(r, &e.what, colours), clock(e.t as f64, false));
             for l in extra(r, e) {
                 x.muted(l);
             }
@@ -374,7 +376,7 @@ pub fn monster(name: &str) -> String {
     };
     known.into()
 }
-fn unit(id: Who, r: &Replay, t: f64) -> Option<Told> {
+fn unit(id: Who, r: &Replay, t: f64, colours: Colours) -> Option<Told> {
     use UnitKind::*;
     let u = r.units(t).find(|u| u.unit.id == id)?;
     let name = u.unit.name.as_deref().map(monster);
@@ -391,9 +393,8 @@ fn unit(id: Who, r: &Replay, t: f64) -> Option<Told> {
         _ => name?,
     };
     let side = match u.unit.team {
-        Team::Blue => "Blue",
-        Team::Red => "Red",
         Team::Neutral => "",
+        team => colours.name(team),
     };
     let mut x = Told::new(head, side);
     if let Some(p) = u.unit.owner.and_then(|o| r.meta()?.players.get(o as usize)) {
@@ -408,12 +409,12 @@ fn unit(id: Who, r: &Replay, t: f64) -> Option<Told> {
     }
     Some(x)
 }
-fn building(i: usize, r: &Replay, t: f64, team: Option<Team>) -> Option<Told> {
+fn building(i: usize, r: &Replay, t: f64, team: Option<Team>, colours: Colours) -> Option<Told> {
     let b = r.buildings(t as Ms).nth(i)?;
     let (kind, lane) = crate::panel::building_words(b.building.kind, b.building.lane);
     let name = format!("{lane}{kind}");
     let head = name[..1].to_uppercase() + &name[1..];
-    let mut x = Told::new(head, if b.building.team == Team::Blue { "Blue" } else { "Red" });
+    let mut x = Told::new(head, colours.name(b.building.team));
     if !b.standing {
         x.say("Destroyed");
         return Some(x);
@@ -423,7 +424,7 @@ fn building(i: usize, r: &Replay, t: f64, team: Option<Team>) -> Option<Told> {
     }
     let known = |w: Who| r.champions(t).iter().find(|c| Who::from(c.player) == w).is_none_or(|c| r.seen_by(team, c, t as Ms));
     if let Some(w) = b.target.filter(|w| known(*w)) {
-        let at = r.meta().and_then(|m| m.players.get(w as usize)).map(|p| p.name.clone()).or_else(|| unit(w, r, t).map(|u| u.head));
+        let at = r.meta().and_then(|m| m.players.get(w as usize)).map(|p| p.name.clone()).or_else(|| unit(w, r, t, colours).map(|u| u.head));
         if let Some(n) = at {
             x.row("Shoots at", n);
         }

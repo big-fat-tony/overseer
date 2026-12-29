@@ -1,0 +1,5 @@
+kind = "new"
+text = "Two more abilities look like in the game: Garen's ultimate, and Miss Fortune's W while it lasts."
+where = "3D replay, spells"
+test = "Look at one of them in a fight. Can you tell what was cast, and does a look cover anybody?"
+known = "Garen's sword itself does not come down, only the burst on whom it hits. The looks were judged by eye, not next to the game."

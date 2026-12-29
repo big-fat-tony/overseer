@@ -132,6 +132,8 @@ struct Use {
     glow: Option<u32>,
     clamp: [bool; 2],
     kind: Kind,
+    /// Blades that open around who stands in them.
+    brush: bool,
     group: wgpu::BindGroup,
 }
 struct Mesh {
@@ -185,7 +187,8 @@ pub struct Renderer {
     bones: wgpu::Texture,
     copies: wgpu::Buffer,
     corners: wgpu::Buffer,
-    vision: (wgpu::Texture, bool),
+    /// The light and how open the brush is; whether there is any of them.
+    vision: (wgpu::Texture, [bool; 2]),
     frame_groups: (wgpu::BindGroup, wgpu::BindGroup),
     white: wgpu::TextureView,
     light: Light,
@@ -336,7 +339,7 @@ impl Renderer {
         let globals = buffer(&device, size_of::<Globals>(), wgpu::BufferUsages::UNIFORM);
         let bones = bone_texture(&device, 16);
         let vision = vision_texture(&device, 1);
-        queue.write_texture(vision.as_image_copy(), &[255], row(1), vision.size());
+        queue.write_texture(vision.as_image_copy(), &[255, 0], row(2), vision.size());
         let white = texture(&device, (1, 1), wgpu::TextureFormat::Rgba8Unorm, 1, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
         queue.write_texture(white.as_image_copy(), &[255; 4], row(4), white.size());
         let shadow = view(&shadow);
@@ -353,7 +356,7 @@ impl Renderer {
             bones,
             copies: buffer(&device, size_of::<Copy1>() * 64, wgpu::BufferUsages::VERTEX),
             corners: buffer(&device, size_of::<shapes::Corner>() * 1024, wgpu::BufferUsages::VERTEX),
-            vision: (vision, false),
+            vision: (vision, [false; 2]),
             frame_groups,
             white: view(&white),
             light: Light {
@@ -620,7 +623,7 @@ impl Renderer {
         for (i, m) in uses.iter().enumerate() {
             let kind = Kind::of(m);
             let group = self.group(&paint, i, m.texture, m.glow, m.clamp);
-            paint.all.push(Use { texture: m.texture, glow: m.glow, clamp: m.clamp, kind, group });
+            paint.all.push(Use { texture: m.texture, glow: m.glow, clamp: m.clamp, kind, brush: m.sway > 0. && m.cutoff > 0., group });
         }
         paint
     }
@@ -673,9 +676,10 @@ impl Renderer {
         (g.low, (g.width.max(g.height).max(1) as f32 * g.cell).max(1.))
     }
     /// What is seen of the map ([`Self::vision_area`]): a square of bytes from the south west corner, row by row to the north, 0 dark to 255 seen. None: all.
-    pub fn set_vision(&mut self, seen: Option<&[u8]>) {
-        let side = seen.map_or(0, |s| s.len().isqrt()) as u32;
-        self.vision.1 = side > 0;
+    /// `open`: how open the brush is there, 255 the most. None: nowhere.
+    pub fn set_vision(&mut self, seen: Option<&[u8]>, open: Option<&[u8]>) {
+        let side = seen.or(open).map_or(0, |s| s.len().isqrt()) as u32;
+        self.vision.1 = [seen.is_some_and(|s| !s.is_empty()), open.is_some_and(|o| o.iter().any(|v| *v > 0))];
         if side == 0 {
             return;
         }
@@ -684,7 +688,9 @@ impl Renderer {
             self.vision.0 = vision_texture(&self.device, side);
             self.regroup();
         }
-        self.queue.write_texture(self.vision.0.as_image_copy(), &seen.unwrap()[..(side * side) as usize], row(side), self.vision.0.size());
+        let one = |from: Option<&[u8]>, i: usize, none: u8| from.and_then(|f| f.get(i)).copied().unwrap_or(none);
+        let both: Vec<u8> = (0..(side * side) as usize).flat_map(|i| [one(seen, i, 255), one(open, i, 0)]).collect();
+        self.queue.write_texture(self.vision.0.as_image_copy(), &both, row(side * 2), self.vision.0.size());
     }
     fn regroup(&mut self) {
         self.frame_groups = self.pipes.frame(&self.device, &self.globals, &view(&self.bones), &self.shadow, &view(&self.vision.0));
@@ -793,7 +799,7 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.frame_groups.0, &[]);
-            let high = self.draw_land(&mut pass, stage.layer, &v, &mut stats);
+            let (high, open) = self.draw_land(&mut pass, stage.layer, &v, &mut stats);
             let draw_corners = |pass: &mut wgpu::RenderPass, r: Range<u32>, stats: &mut Stats| {
                 if !r.is_empty() {
                     pass.set_pipeline(&self.pipes.shape);
@@ -821,7 +827,9 @@ impl Renderer {
             }
             if let Some(land) = &self.land {
                 self.use_land(&mut pass, land);
-                high.into_iter().for_each(|i| self.draw_pieces(&mut pass, land, i..i + 1, &mut stats));
+                // (after everybody, who shows through them)
+                open.into_iter().for_each(|r| self.draw_pieces(&mut pass, land, r, true, &mut stats));
+                high.into_iter().for_each(|i| self.draw_pieces(&mut pass, land, i..i + 1, false, &mut stats));
             }
             self.sparks.draw(&mut pass, true, &mut stats);
             draw_corners(&mut pass, low..corners.len() as u32, &mut stats);
@@ -930,11 +938,17 @@ impl Renderer {
         pass.set_index_buffer(land.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
     }
     /// Draws the map but for what hangs in the air and can be seen through: that comes after the actors, and is given back, farthest first.
-    fn draw_land(&self, pass: &mut wgpu::RenderPass, layer: u8, v: &View, stats: &mut Stats) -> Vec<usize> {
-        let Some(land) = &self.land else { return vec![] };
+    fn draw_land(&self, pass: &mut wgpu::RenderPass, layer: u8, v: &View, stats: &mut Stats) -> (Vec<usize>, Vec<Range<usize>>) {
+        let Some(land) = &self.land else { return Default::default() };
         self.use_land(pass, land);
         let bit = 1u8.checked_shl(layer as u32).unwrap_or(1);
-        let mut high = vec![];
+        let (mut high, mut open) = (vec![], vec![]);
+        let mut draw = |pass: &mut wgpu::RenderPass, r: Range<usize>, stats: &mut Stats| {
+            if self.vision.1[1] && land.mesh.paint.all[land.pieces[r.start].material as usize].brush {
+                open.push(r.clone());
+            }
+            self.draw_pieces(pass, land, r, false, stats);
+        };
         let mut run: Option<Range<usize>> = None;
         for (i, p) in land.pieces.iter().enumerate() {
             if p.layers & bit == 0 || !v.sees_box(p.low.into(), p.high.into()) {
@@ -951,21 +965,21 @@ impl Renderer {
                     Some(r.start..i + 1)
                 }
                 r => {
-                    r.into_iter().for_each(|r| self.draw_pieces(pass, land, r, stats));
+                    r.into_iter().for_each(|r| draw(pass, r, stats));
                     Some(i..i + 1)
                 }
             };
         }
-        run.into_iter().for_each(|r| self.draw_pieces(pass, land, r, stats));
+        run.into_iter().for_each(|r| draw(pass, r, stats));
         let far = |i: &usize| (Vec3::from(land.pieces[*i].low) + Vec3::from(land.pieces[*i].high)).dot(v.ahead);
         high.sort_by(|a, b| far(b).total_cmp(&far(a)));
-        high
+        (high, open)
     }
-    /// Neighbours with the same material in one go.
-    fn draw_pieces(&self, pass: &mut wgpu::RenderPass, land: &OnCard, r: Range<usize>, stats: &mut Stats) {
+    /// Neighbours with the same material in one go. `open`: only the blades that somebody stands in, and else all but them.
+    fn draw_pieces(&self, pass: &mut wgpu::RenderPass, land: &OnCard, r: Range<usize>, open: bool, stats: &mut Stats) {
         let (first, last) = (&land.pieces[r.start], &land.pieces[r.end - 1]);
         let u = &land.mesh.paint.all[first.material as usize];
-        pass.set_pipeline(self.pipes.land(u.kind));
+        pass.set_pipeline(if open { &self.pipes.open } else { self.pipes.land(u.kind) });
         pass.set_bind_group(1, &u.group, &[]);
         let indices = first.first..last.first + last.count;
         stats.draws += 1;
@@ -990,8 +1004,8 @@ impl Renderer {
             below: four(l.below, look.model_sky, 0.),
             fog: l.fog,
             more: [l.fog_from_to[0], l.fog_from_to[1], look.rim, texel],
-            vision: [low[0], low[1], 1. / whole, f32::from(self.vision.1)],
-            screen: [self.size.0 as f32, self.size.1 as f32, 0., 0.],
+            vision: [low[0], low[1], 1. / whole, f32::from(self.vision.1[0])],
+            screen: [self.size.0 as f32, self.size.1 as f32, f32::from(self.vision.1[1]), 0.],
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&x));
     }
@@ -1090,5 +1104,5 @@ fn bone_texture(device: &wgpu::Device, rows: u32) -> wgpu::Texture {
     texture(device, (ROW as u32 * 3, rows), wgpu::TextureFormat::Rgba32Float, 1, FILLED)
 }
 fn vision_texture(device: &wgpu::Device, side: u32) -> wgpu::Texture {
-    texture(device, (side, side), wgpu::TextureFormat::R8Unorm, 1, FILLED)
+    texture(device, (side, side), wgpu::TextureFormat::Rg8Unorm, 1, FILLED)
 }

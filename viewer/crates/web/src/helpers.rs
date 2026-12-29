@@ -22,7 +22,7 @@ use ovr_player::plan::long_enough;
 use ovr_player::format::{Helpers, Ms, Team, Who, PLACE_MS};
 use ovr_player::rank::Own;
 use ovr_player::room::Room;
-use ovr_player::Replay;
+use ovr_player::{Colours, Replay};
 use under::Label;
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -45,6 +45,8 @@ pub struct Helper {
 pub const SMART: &str = "camera";
 /// The pointer at the edge of the picture moves the camera.
 pub const EDGE: &str = "edge";
+/// One's own champion is green, not yellow.
+pub const OWN_GREEN: &str = "own-green";
 const VIEW: [Helper; 2] = [Helper { id: SMART, group: "Camera", name: "Smart camera", tip: "Follows as a good player looks: ahead in lane, toward the enemies in a fight, ahead of the way when walking. Off: the champion stays in the middle", on: true }, Helper { id: EDGE, group: "Camera", name: "Move at the edge", tip: "The pointer resting at the edge of the picture moves the camera, as in the game; not while it is locked on the champion", on: true }];
 /// Only the words for one's rank; the ranks to choose from stand below it.
 pub const FOR_RANK: &str = "rank";
@@ -69,10 +71,11 @@ fn known() -> impl Iterator<Item = &'static Helper> {
     all().chain([&ALL_NOTES])
 }
 const KEPT: &str = "overseer.viewer.helpers";
+const KEPT_SIDE: &str = "overseer.viewer.side";
 const KEPT_RANK: &str = "overseer.viewer.rank";
 
 /// Which are on, and the rank chosen by hand, both kept in the browser.
-pub struct Switches(ovr_player::switches::Switches, Own, Card);
+pub struct Switches(ovr_player::switches::Switches, Own, Card, bool);
 /// The card of the fight on the picture.
 #[derive(Default)]
 pub struct Card {
@@ -87,7 +90,7 @@ impl Switches {
     }
     pub fn load() -> Switches {
         let kept = |key| Switches::storage().and_then(|s| s.get_item(key).ok()?).unwrap_or_default();
-        Switches(ovr_player::switches::Switches::parse(&kept(KEPT)), Own::kept(&kept(KEPT_RANK)), Card::default())
+        Switches(ovr_player::switches::Switches::parse(&kept(KEPT)), Own::kept(&kept(KEPT_RANK)), Card::default(), kept(KEPT_SIDE) != "closed")
     }
     pub fn opened(&mut self, on: bool) {
         self.2.opened = on;
@@ -98,6 +101,16 @@ impl Switches {
     /// Leaves out the words for higher ranks, if that is on.
     pub fn leave_out(&self, r: &mut Replay) {
         r.for_my_rank(self.on(FOR_RANK), self.1.rank());
+    }
+    /// Are the notes beside the picture open? As it was left last time.
+    pub fn side(&self) -> bool {
+        self.3
+    }
+    pub fn turn_side(&mut self) {
+        self.3 = !self.3;
+        if let Some(s) = Switches::storage() {
+            let _ = s.set_item(KEPT_SIDE, if self.3 { "open" } else { "closed" });
+        }
     }
     /// What the page knows.
     pub fn know_rank(&mut self, rank: Option<u8>) {
@@ -137,6 +150,8 @@ pub struct Now<'a> {
     pub me: Option<u8>,
     /// This team's eyes are chosen and the player is of the other: helpers rest on what his team knew, so there are none.
     pub kept: Option<Team>,
+    /// Which side has which colour.
+    pub colours: Colours,
     pub on: &'a Switches,
     /// Map units a pixel of the page is wide in the middle of the picture: for lines as thin from every height.
     pub px: f64,
@@ -270,8 +285,14 @@ impl Paper<'_> {
 }
 
 /// Why there is no word for the one that is followed.
-pub fn eyes(team: Team) -> String {
-    format!("You look with {}'s eyes: no notes and helpers for the other team", if team == Team::Blue { "Blue" } else { "Red" })
+pub fn eyes(team: Team, colours: Colours) -> String {
+    let whose = match colours.name(team) {
+        "Allies" => "your team's",
+        "Enemies" => "the enemies'",
+        "Blue" => "Blue's",
+        _ => "Red's",
+    };
+    format!("You look with {whose} eyes: no notes and helpers for the other team")
 }
 /// (player, slot) of spells whose ground a helper draws at this moment, so that nobody else does.
 pub fn taken(n: &Now) -> Vec<(u8, u8)> {
@@ -291,7 +312,7 @@ pub fn shapes(n: &Now, out: &mut Ground) {
 /// What is written over the picture.
 pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     if let Some(team) = n.kept {
-        return told::corner(p, &eyes(team));
+        return told::corner(p, &eyes(team, n.colours));
     }
     ranges::write(n, p)?;
     farm::write(n, p)?;

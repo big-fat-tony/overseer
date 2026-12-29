@@ -1,0 +1,4 @@
+kind = "better"
+text = "The colours are those of your game: the team of the player you follow is blue and the other one red, also when they played on the red side. That goes for bars, minions, towers, wards, the small map, the players' list and the kill list, which now say Allies and Enemies."
+where = "3D replay and the flat map, when you follow somebody. While you follow nobody (M shows the whole map), each side of the map has its own colour as before"
+test = "Open a game that you played on the red side and follow yourself. Is anything of your team still red, or anything of theirs blue? Then follow an enemy: everything should change over."

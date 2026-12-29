@@ -40,11 +40,16 @@ pub fn hide(whole: &Replay, all: &[Section], t: Ms, view: Team) -> Vec<Section> 
             places[from..].fill(AWAY);
             c.places = Places::new(&places);
             c.attacks.clear();
-            s.casts.retain(|x| x.by != h as u8);
+            // (what the team saw them cast it knows)
+            s.casts.retain(|x| x.by != h as u8 || until.is_some_and(|u| x.t <= u));
             s.projectiles.retain(|x| x.by != h as u8);
         }
         for u in s.units.iter_mut().filter(|u| u.team != view) {
             let Some(until) = last(&u.seen[usize::from(view == Team::Red)]) else { continue };
+            // (what was destroyed in sight is known to lie there)
+            if u.gone.is_some_and(|g| g <= t && until.is_some_and(|x| x >= g)) {
+                continue;
+            }
             let t = until.unwrap_or(0);
             u.legs.retain(|l| l.t <= t);
             u.legs.push(Leg { t: t + 1, speed: 0, path: vec![AWAY], dash: true });
@@ -96,6 +101,7 @@ fn main() {
                 ground: &|_, _| 0.,
                 view,
                 follow: None,
+                colours: Default::default(),
                 bare: &[],
                 lit: &|_, _| false,
             };
@@ -142,6 +148,7 @@ fn main() {
                             ground: &|_, _| 0.,
                             view: *view,
                             follow: None,
+                            colours: Default::default(),
                             bare: &[],
                             lit: &|_, _| false,
                         };

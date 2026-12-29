@@ -1,0 +1,4 @@
+kind = "new"
+text = "You can hide the coach's notes beside the 3D replay with the small button at the edge of the picture or the S key. The game then gets the full width, and it stays that way the next time you open a replay."
+where = "3D replay"
+test = "Press S while watching a replay, then open another one. Is the picture as wide as you left it?"

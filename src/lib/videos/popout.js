@@ -1,7 +1,8 @@
 // The video popped out into its own window ("player"), so it can sit on another screen while a
 // review is written in the main window. The two talk through events:
 //   main -> player: "player-load" (a new video), "player-seek" (a second to jump to)
-//   player -> main: "player-moment" ({ videoS }: Add moment pressed), "player-closed"
+//   player -> main: "player-moment" ({ videoS }: Add moment pressed), "player-closed",
+//     "player-replay" (the address of the 3D replay at the video's moment)
 import { IS_MAC } from "$lib/platform.js"
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow"
 import { emitTo } from "@tauri-apps/api/event"
@@ -10,7 +11,7 @@ import { place } from "$lib/review/layout.js"
 export const PLAYER_LABEL = "player"
 const ARGS_KEY = "popout.player"
 
-/** What the pop-out plays: { path, start, title, chapters, canMark }. */
+/** What the pop-out plays: { path, start, title, chapters, info, gameId, canMark }. */
 export function poppedArgs() {
     try {
         return JSON.parse(localStorage.getItem(ARGS_KEY) ?? "null")

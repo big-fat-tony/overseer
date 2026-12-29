@@ -11,7 +11,8 @@ use crate::over::{self, Bar, Float, Over};
 use crate::panel::Whose;
 use crate::paint::{by_side, coach_is_red, player_team, team_colour, Painter, Sight, PING_MS};
 use ovr_player::format::*;
-use ovr_player::{ChampionNow, Replay};
+use ovr_motion::thing_look;
+use ovr_player::{ChampionNow, Colours, Replay};
 use ovr_render::{Options, Renderer, Target};
 use ovr_scene::sight::{Cover, Watcher};
 use ovr_scene::stage::{Drawn, Eye, Shape as Solid, Stage};
@@ -25,7 +26,6 @@ use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlCanvasElement;
 
-const YOU: &str = "#3ddc97";
 /// So long a number stays over a head.
 const GOLD_MS: Ms = 1600;
 const HIT_MS: Ms = 900;
@@ -40,6 +40,7 @@ pub struct Numbers<'a> {
     pub me: Option<u8>,
     /// See `helpers::Now`.
     pub kept: Option<Team>,
+    pub colours: Colours,
     pub helpers: &'a Switches,
     /// What lies fixed over the picture.
     pub panels: &'a [Room],
@@ -90,7 +91,7 @@ pub struct World {
     cover: Cover,
     eyes: ovr_motion::Eyes,
     /// What the ground's darkness was last worked out for: tenth of a second, team, how much of the game was there.
-    dark: Option<(i64, Team, Ms)>,
+    dark: Option<(i64, Team, bool, Ms)>,
     /// The map's buildings: they stand, shoot and fall as `ovr_motion` says.
     things: Vec<Thing>,
     /// None: everything is our own.
@@ -305,7 +306,7 @@ impl World {
         }
         // (the models first)
         let more = self.sparks.tend(&mut self.renderer, r, more, numbers.helpers.on("effects")) || more;
-        self.darken(r, t, sight);
+        self.darken(r, t, sight, numbers.me);
         self.time_units(r, t);
         let (renderer, own) = (&self.renderer, &self.own);
         let view = sight.team();
@@ -316,7 +317,7 @@ impl World {
         let land = helpers::Land { open: &|a, b| numbers.floor.is_none_or(|f| f.open(a, b)), lit: &lit };
         let step = self.steps.at(r, &self.timings, numbers.me, numbers.helpers, t, &land);
         let labels = self.steps.labels(r, &self.timings, numbers.me, numbers.helpers, t, &land);
-        let at = Now { replay: r, t, me: numbers.me, kept: numbers.kept, on: numbers.helpers, px, timings: &self.timings, cover: &self.cover, lit: &lit, step };
+        let at = Now { replay: r, t, me: numbers.me, kept: numbers.kept, colours: numbers.colours, on: numbers.helpers, px, timings: &self.timings, cover: &self.cover, lit: &lit, step };
         let how = ovr_motion::Options {
             timings: &self.timings,
             index: &self.index,
@@ -325,10 +326,14 @@ impl World {
             ground: &|x, z| renderer.ground(x, z),
             view,
             follow: None,
+            colours: numbers.colours,
             bare: &helpers::taken(&at),
             lit: &|t, at| view.is_some_and(|v| lit(v, t, at)),
         };
         let mut stage = ovr_motion::stage(r, t, &how);
+        // (the team whose eyes these are)
+        let ours = view.or(numbers.me.map(player_team));
+        ovr_motion::wards::rings(r, t, ours, &mut stage);
         let champions = r.champions(t);
         let busy = numbers.me.map_or(0., |me| busy(&champions, me));
         if eye.distance < 7000. {
@@ -336,7 +341,7 @@ impl World {
         }
         let mut ground = Ground::default();
         let draws = numbers.me.into_iter().flat_map(|me| r.draws(Some(me), t as Ms));
-        ground.at(Rank::Danger).extend(draws.filter_map(|d| coach_shape(d, coach_is_red(r, numbers.me))));
+        ground.at(Rank::Danger).extend(draws.filter_map(|d| coach_shape(d, coach_is_red(r, numbers.me, numbers.colours))));
         helpers::shapes(&at, &mut ground);
         let lens = self.renderer.view(&eye);
         let there = |[x, y]: [f32; 2]| {
@@ -346,9 +351,9 @@ impl World {
         stage.shapes.extend(ground.settle(busy, there));
         if let Some(p) = &self.pack {
             want_actors(p, &stage, camera);
-            want_things(p, &self.things, camera);
+            want_things(p, &self.things, numbers.colours, camera);
         }
-        self.stand_in(r, t, &mut stage);
+        self.stand_in(numbers.colours, r, t, &mut stage);
         let decided = now();
         self.renderer.draw(&stage, &eye);
         self.stage = stage;
@@ -374,7 +379,7 @@ impl World {
                 desk: &desk,
             };
             let lit = |team: Team, t: f64, at: [f64; 2]| self.eyes.lit(r, &self.cover, team, t, at);
-            helpers::write(&Now { replay: r, t, me: numbers.me, kept: numbers.kept, on: numbers.helpers, px, timings: &self.timings, cover: &self.cover, lit: &lit, step }, &paper)?;
+            helpers::write(&Now { replay: r, t, me: numbers.me, kept: numbers.kept, colours: numbers.colours, on: numbers.helpers, px, timings: &self.timings, cover: &self.cover, lit: &lit, step }, &paper)?;
         }
         desk.draw(painter.ctx(), &mut self.places, t)?;
         if std::mem::take(&mut self.fresh) {
@@ -399,7 +404,7 @@ impl World {
         }
     }
     /// Gives those whose model cannot be had one of our own.
-    fn stand_in(&mut self, r: &Replay, t: f64, stage: &mut Stage) {
+    fn stand_in(&mut self, colours: Colours, r: &Replay, t: f64, stage: &mut Stage) {
         for a in &mut stage.actors {
             let lost = self.pack.is_none() || self.failed.contains(&a.model);
             if !lost && !a.model.starts_with(OWN) || self.renderer.has_model(&a.model) {
@@ -408,12 +413,12 @@ impl World {
             let own = if a.model.starts_with(OWN) {
                 Some(a.model.clone())
             } else if a.id < PLAYERS as u32 {
-                r.meta().and_then(|m| m.players.get(a.id as usize)).map(|p| figures::champion(&p.champion, a.id >= 5))
+                r.meta().and_then(|m| m.players.get(a.id as usize)).map(|p| figures::champion(&p.champion, colours.shown(player_team(a.id as u8)) == Team::Red))
             } else if let Some(u) = r.unit_body(a.id, t).map(|b| b.u) {
-                figures::unit(&ovr_motion::unit_name(u), (u.team != Team::Neutral).then_some(u.team == Team::Red))
+                figures::unit(&ovr_motion::unit_look(u, colours), (u.team != Team::Neutral).then_some(colours.shown(u.team) == Team::Red))
             } else {
                 let b = r.tables().and_then(|t| t.buildings.iter().find(|b| b.id == a.id));
-                b.and_then(own_building)
+                b.and_then(own_building).map(|m| thing_look(&m, colours).into_owned())
             };
             if let Some(name) = &own {
                 if !self.renderer.has_model(name) {
@@ -432,7 +437,7 @@ impl World {
     }
     /// Another game comes: the darkness has to be worked out again.
     pub fn forget(&mut self) {
-        self.dark = Some((-1, Team::Neutral, 0));
+        self.dark = Some((-1, Team::Neutral, false, 0));
         self.eyes.forget();
         self.places.clear();
     }
@@ -444,20 +449,22 @@ impl World {
     pub fn jumped(&mut self) {
         self.places.clear();
     }
-    /// The ground that the chosen team doesn't see gets dark; reckoned ten times a second.
-    fn darken(&mut self, r: &Replay, t: f64, sight: Sight) {
-        let now = if let Sight::Team(team) = sight { Some(((t / 100.).floor() as i64, team, r.loaded())) } else { None };
+    /// The ground that the chosen team doesn't see gets dark, and the brush its own stand in opens; reckoned ten times a second. With both teams' eyes
+    /// nothing is dark, and the brush opens for the team of `me`.
+    fn darken(&mut self, r: &Replay, t: f64, sight: Sight, me: Option<u8>) {
+        let chosen = sight.team();
+        let now = chosen.or(me.map(player_team)).map(|team| ((t / 100.).floor() as i64, team, chosen.is_some(), r.loaded()));
         if now == self.dark || self.cover.side() == 0 {
             return;
         }
         self.dark = now;
-        let Some((_, team, _)) = now else { return self.renderer.set_vision(None) };
+        let Some((_, team, ..)) = now else { return self.renderer.set_vision(None, None) };
         let watchers: Vec<_> = r.eyes(t, team).iter().map(|e| Watcher { at: e.0.map(|v| v as f32), range: e.1 as f32, over_walls: e.2 }).collect();
-        let seen = self.cover.soft(&self.cover.seen(&watchers));
-        self.renderer.set_vision(Some(&seen));
+        let seen = chosen.map(|_| self.cover.soft(&self.cover.seen(&watchers)));
+        self.renderer.set_vision(seen.as_deref(), Some(&self.cover.soft(&self.cover.opened(&watchers))));
     }
     #[allow(clippy::too_many_arguments)]
-    fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), desk: &Desk, &Numbers { me, helpers: on, panels, .. }: &Numbers, labels: &[helpers::under::Label], follow: Option<u8>) -> Result<(), JsValue> {
+    fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), desk: &Desk, &Numbers { me, helpers: on, panels, colours, .. }: &Numbers, labels: &[helpers::under::Label], follow: Option<u8>) -> Result<(), JsValue> {
         let c = painter.ctx();
         let Some(m) = r.meta() else { return Ok(()) };
         // the bars keep their size when the camera comes nearer, as in the game; from far away they get smaller
@@ -501,18 +508,11 @@ impl World {
                     }
                     _ => continue,
                 };
-                // a ward is hard to find in the grass
-                if matches!(u.unit.kind, WardTrinket | WardStealth | WardControl | WardFarsight) {
-                    let [x, z] = u.at.map(|v| v as f32);
-                    if let (Some(p), true) = (view.pixel([x, self.renderer.ground(x, z), z].into()), self.stage.actors.iter().any(|a| a.id == u.unit.id)) {
-                        over::ring(c, p.map(|v| v as f64 / ratio), 15. * k, team_colour(u.unit.team), 2. * k)?;
-                    }
-                }
                 // (what just died has no bar, as in the game)
                 let [width, height] = over::plain_size(&bar, k);
                 if let Some(at) = place(u.unit.id, height, !matches!(bar, Bar::Ward { .. })).filter(|_| u.hp != Some(0)) {
                     unit_bars.insert(u.unit.id, [at[0].round() - width / 2., at[1].round(), width, height]);
-                    list.push(Over { at, colour: team_colour(u.unit.team), hp: u.hp.zip(u.hp_max), before: before(r, u.unit.id, t), bar });
+                    list.push(Over { at, colour: team_colour(colours, u.unit.team), hp: u.hp.zip(u.hp_max), before: before(r, u.unit.id, t), bar });
                 }
             }
             for b in r.buildings(t as Ms).filter(|b| b.standing && b.building.hp_max.is_some() && b.building.kind != BuildingKind::Fountain) {
@@ -520,7 +520,7 @@ impl World {
                 let up = if b.building.kind == BuildingKind::Crystal { 300. } else { 620. };
                 if let Some(p) = view.pixel([x, self.renderer.ground(x, z) + up, z].into()) {
                     let at = p.map(|v| v as f64 / ratio);
-                    list.push(Over { at, colour: team_colour(b.building.team), hp: b.hp.zip(b.building.hp_max), before: None, bar: Bar::Building });
+                    list.push(Over { at, colour: team_colour(colours, b.building.team), hp: b.hp.zip(b.building.hp_max), before: None, bar: Bar::Building });
                 }
             }
         }
@@ -542,7 +542,7 @@ impl World {
             // (the one that is followed has them in the panel)
             let chips = fights.filter(|_| words && !x.dead && follow != Some(x.player)).map_or(vec![], |f| helpers::above::chips(r, m, painter, f, x.player, t as Ms));
             let bar = Bar::Champion { face, name: if words { &m.players[x.player as usize].name } else { "" }, level: x.level, mana: x.mana.zip(x.mana_max), shield: x.shield.unwrap_or(0), control: if words { control } else { "" }, back, recall: x.recall.map(|r| r.0), chips };
-            list.push(Over { at, colour: if m.pov == Some(x.player) { YOU } else { team_colour(player_team(x.player)) }, hp: x.hp.zip(x.hp_max), before: before(r, x.player as Who, t), bar });
+            list.push(Over { at, colour: if colours.you(m.pov) == Some(x.player) { colours.own() } else { team_colour(colours, player_team(x.player)) }, hp: x.hp.zip(x.hp_max), before: before(r, x.player as Who, t), bar });
         }
         // the nearer ones over the farther ones
         list.sort_by(|a, b| matches!(a.bar, Bar::Champion { .. }).cmp(&matches!(b.bar, Bar::Champion { .. })).then(a.at[1].total_cmp(&b.at[1])));
@@ -571,7 +571,7 @@ impl World {
             let Some(p) = view.pixel([x, self.renderer.ground(x, z), z].into()).map(|p| p.map(|v| v as f64 / ratio)) else { continue };
             let past = ((t - g.t as f64) / PING_MS as f64).clamp(0., 1.);
             c.set_global_alpha(1. - past);
-            over::ring(c, p, (10. + 22. * (past * 3. % 1.)) * k, team_colour(player_team(g.by)), 2.5 * k)?;
+            over::ring(c, p, (10. + 22. * (past * 3. % 1.)) * k, team_colour(colours, player_team(g.by)), 2.5 * k)?;
             c.set_global_alpha(1.);
             // a kind without a name yet: the ring says it all
             if let Some(kind) = &g.kind {
@@ -696,11 +696,11 @@ fn want_actors(p: &Pack, stage: &Stage, camera: &Camera3) {
     }
 }
 /// Asks for the models of the buildings in view.
-fn want_things(p: &Pack, things: &[Thing], camera: &Camera3) {
+fn want_things(p: &Pack, things: &[Thing], colours: Colours, camera: &Camera3) {
     for t in things.iter().filter(|t| !t.model.starts_with(OWN)) {
         let d = (t.at[0] - camera.at[0]).hypot(t.at[2] - camera.at[1]);
         if d < load::VIEW {
-            p.want(&t.model, d);
+            p.want(&thing_look(&t.model, colours), d);
         }
     }
 }
@@ -719,14 +719,15 @@ fn of_game(p: &Pack, r: &Replay) -> Vec<String> {
 }
 /// Before there is a picture: asks for what will be in it.
 pub fn look_ahead(p: &Pack, r: &Replay, t: f64, camera: &Camera3) {
+    let colours = Colours::of(camera.follow);
     let index = p.index();
     if r.meta().is_none() || index.champions.is_empty() {
         return;
     }
     of_game(p, r);
-    let how = ovr_motion::Options { timings: &Timings::default(), index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+    let how = ovr_motion::Options { timings: &Timings::default(), index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours, bare: &[], lit: &|_, _| false };
     want_actors(p, &ovr_motion::stage(r, t, &how), camera);
-    want_things(p, &p.things(), camera);
+    want_things(p, &p.things(), colours, camera);
     p.send();
 }
 

@@ -52,10 +52,13 @@ impl<'a> Of<'a> {
             let all = if last < 0. { 0..0 } else { first..last as u32 + 1 };
             let one = |i: u32| {
                 let x = from + i as f64 * step;
-                // (which way he goes there, or the piece before it says nothing)
-                let (p, q) = (self.place(x)?, self.place((x + 100.).min(t.max(x)))?);
-                let way = if far(p, q) > 1. { [(q[0] - p[0]) as f32, (q[1] - p[1]) as f32] } else { [0., 1.] };
-                seen(self.r, o, self.by.into(), x).then_some((i, p, x, x + lasts, way))
+                let sees = |x: f64| seen(self.r, o, self.by.into(), x);
+                // (which way he goes there; the last one before he is out of sight: which way he came)
+                let after = (x + 100.).min(t.max(x));
+                let (from, to) = if sees(after) { (x, after) } else { (x - 100., x) };
+                let (p, a, b) = (self.place(x)?, self.place(from)?, self.place(to)?);
+                let way = if far(a, b) > 1. { [(b[0] - a[0]) as f32, (b[1] - a[1]) as f32] } else { [0., 1.] };
+                sees(x).then_some((i, p, x, x + lasts, way))
             };
             all.filter_map(one).collect::<Vec<_>>()
         };

@@ -1,0 +1,5 @@
+kind = "new"
+text = "From a video to the same moment in the 3D replay: press the 3D replay button in the video's bar, or R. It goes on at the video's speed, playing or paused as it was. If the game is not ready in 3D yet, the button offers to make it while you keep watching."
+where = "Wherever a video plays"
+test = "Pause a video at a fight and press R. Is it the same moment in 3D? Then press Watch the video: are you back where you were?"
+known = "From a video in its own window, the replay opens in Overseer's main window."

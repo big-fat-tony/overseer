@@ -2,7 +2,7 @@
 use crate::clips::{moment, Clips, Gait, Gaits, Stand};
 use crate::{blended, far, mixed, towards, turned, Options, BLEND, BLEND_QUICK};
 use ovr_player::format::{Building, Ms, Team, Unit, UnitKind, Who, AROUND_MS, PLAYERS};
-use ovr_player::{Replay, Swing, UnitBody};
+use ovr_player::{Colours, Replay, Swing, UnitBody};
 use ovr_scene::stage::{Actor, Drawn, Shape, Stage};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -21,7 +21,11 @@ pub(crate) fn model(o: &Options, name: &str) -> String {
 }
 /// The game's name of a unit's model, lower case.
 pub fn name(u: &Unit) -> Cow<'static, str> {
-    let red = u.team == Team::Red;
+    looks_like(u, Colours::default())
+}
+/// The same with the look of the other side, where the two have changed colours. What it does goes by its own name.
+pub fn looks_like(u: &Unit, colours: Colours) -> Cow<'static, str> {
+    let red = colours.shown(u.team) == Team::Red;
     let of = |blue: &'static str, chaos: &'static str| if red { chaos.into() } else { blue.into() };
     match u.kind {
         UnitKind::Melee => of("sru_orderminionmelee", "sru_chaosminionmelee"),
@@ -33,6 +37,30 @@ pub fn name(u: &Unit) -> Cow<'static, str> {
         UnitKind::WardControl => "jammerdevice".into(),
         UnitKind::WardFarsight => "bluetrinket".into(),
         _ => u.name.as_deref().unwrap_or("").to_lowercase().into(),
+    }
+}
+
+/// The game's skin of the red side's buildings.
+const CHAOS: &str = "_3";
+/// The model of a building, with the look of the other side where the two have changed colours: "unit/turret" for "unit/turret_3". What has one look
+/// for both keeps it.
+pub fn thing_look(model: &str, colours: Colours) -> Cow<'_, str> {
+    const BOTH: [&str; 3] = ["turret", "inhibitor", "nexus"];
+    if !colours.turned() {
+        return model.into();
+    }
+    if let Some((kind, side)) = model.strip_prefix("own/").and_then(|m| m.rsplit_once('_')) {
+        return match side {
+            "blue" => format!("own/{kind}_red").into(),
+            "red" => format!("own/{kind}_blue").into(),
+            _ => model.into(),
+        };
+    }
+    let file = model.rsplit('/').next().unwrap_or("");
+    match file.strip_suffix(CHAOS) {
+        Some(kind) if BOTH.contains(&kind) => model[..model.len() - CHAOS.len()].into(),
+        None if BOTH.contains(&file) => format!("{model}{CHAOS}").into(),
+        _ => model.into(),
     }
 }
 
@@ -312,7 +340,7 @@ pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
         if name.is_empty() || NO_BODY.contains(&&*name) || helper(r, &name) {
             continue;
         }
-        let file = if name == CLONE { crate::champion::model(o, CLONE, worn(r, u)) } else { model(o, &name) };
+        let file = if name == CLONE { crate::champion::model(o, CLONE, worn(r, u)) } else { model(o, &looks_like(u, o.colours)) };
         let k = Clips { t: o.timings.of(&name), model: (o.model)(&file), ..Default::default() };
         let dead = u.gone.filter(|g| *g <= ms).map(|g| t - g as f64);
         // what has no clip for its end is gone at once
@@ -344,7 +372,7 @@ pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
         let before = |t: f64| (t >= u.born as f64).then(|| state(seen, &b, &k, (&gaits, &blows), near, t));
         let at = b.at(u.gone.map_or(t, |g| t.min(g as f64))).map(|x| x as f32);
         if let Some(radius) = mark(o, &file).filter(|_| dead.is_none()) {
-            let [r, g, b] = crate::spells::colour(u.team, 0);
+            let [r, g, b] = crate::spells::colour(o.colours.shown(u.team), 0);
             let disc = |inner, alpha| Drawn { shape: Shape::Disc { at, radius, inner, turn: 0., angle: std::f32::consts::PI }, colour: [r, g, b, alpha], glows: false, lit: 0. };
             s.shapes.extend([disc(0., 0.3), disc(0.86, 0.85)]);
         }
@@ -357,7 +385,7 @@ pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
             scale: 1.,
             before: if quiet(seen, &b, &k, &gaits, near, &now, (t - BLEND, t)) { vec![] } else { blended(t, &now, long, before, |d| act(&b, &k, &gaits, d, t)) },
             now: act(&b, &k, &gaits, &now, t),
-            alpha: dead.map_or(1., |d| ((stays - d) / FADE).clamp(0., 1.)) as f32,
+            alpha: (dead.map_or(1., |d| ((stays - d) / FADE).clamp(0., 1.)) * crate::wards::solid(u, t)) as f32,
             tint: [1.; 3],
             outline: None,
             parts: vec![],
@@ -373,7 +401,8 @@ pub fn buildings(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
         let at = [thing.at[0] as f64, thing.at[2] as f64];
         let near = |b: &Building| far(b.at.map(f64::from), at);
         let i = (0..all.len()).filter(|i| near(&all[*i]) < SAME).min_by(|a, b| near(&all[*a]).total_cmp(&near(&all[*b])));
-        let k = Clips { t: o.timings.of(thing.model.rsplit('/').next().unwrap_or("")), model: (o.model)(&thing.model), ..Default::default() };
+        let file = thing_look(&thing.model, o.colours);
+        let k = Clips { t: o.timings.of(thing.model.rsplit('/').next().unwrap_or("")), model: (o.model)(&file), ..Default::default() };
         let changed = i.and_then(|i| all[i].standing.iter().rev().find(|x| x.0 <= ms));
         let strikes = i.map_or(&[][..], |i| r.building_swings(i));
         let now = match changed {
@@ -387,7 +416,7 @@ pub fn buildings(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
         s.actors.push(Actor {
             // ids of units lie above 0x4000_0000, champions below 10
             id: i.map_or(1000 + n as u32, |i| all[i].id),
-            model: thing.model.clone(),
+            model: file.into_owned(),
             at: at.map(|x| x as f32),
             height: Some(thing.at[1]),
             turn: thing.turn,

@@ -66,7 +66,7 @@ fn seen_at(r: &Replay, view: Option<Team>, t: f64, missile: Option<f32>) -> Stag
     let one = |name: &str, spells| Timing { name: name.into(), attacks: vec![shoots.clone()], spells, ..Default::default() };
     let characters = vec![one("a", vec![of_s("s", area)]), one("b", vec![]), one("sru_orderminionranged", vec![])];
     let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-    stage(r, t, &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false })
+    stage(r, t, &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false })
 }
 const NORTH: Point = [800, 3000];
 const WEST: Point = [-900, 0];
@@ -147,7 +147,7 @@ fn what_he_put_down_is_not_told_to_those_who_do_not_see_it() {
         let area = Area { kind: Kind::Around, radius: vec![300.], pet: Some(pet), ..Default::default() };
         let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }];
         let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         // (that he casts something is seen by whoever sees him: a ring at his own feet)
         discs(&r, &o, 2300., 300.) > 0
     };
@@ -165,7 +165,7 @@ fn in_the_dark(kind: UnitKind, team: Team, at: Point, view: Option<Team>, seen: 
     r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[Segment { t0: 0, champions, units: vec![thing], ..Default::default() }])).unwrap();
     let characters = vec![Timing { name: "a".into(), ..Default::default() }];
     let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-    let s = stage(&r, 2600., &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false });
+    let s = stage(&r, 2600., &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false });
     (s.actors.iter().any(|a| a.id == 0x4000_0001), format!("{:?} {:?}", s.actors, s.shapes))
 }
 #[test]
@@ -190,7 +190,7 @@ fn a_second_press_out_of_sight_is_not_told() {
         r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &[segment])).unwrap();
         let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", lies.clone()), of_s("stoggle", again.clone())], ..Default::default() }];
         let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         format!("{:?}", stage(&r, t, &o).shapes)
     };
     for t in [3400., 3600., 3990., 4050., 4600.] {
@@ -222,7 +222,7 @@ fn star_at(north_of: i16, t: Ms, from: Point, view: Option<Team>, now: f64) -> (
     let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", line), missile], ..Default::default() }];
     let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
     let lit = |_: f64, at: [f64; 2]| at[1] >= 1500.;
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &lit };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &lit };
     let looks = crate::effects::shots(&r, now, &o, &|_| true);
     let shapes = stage(&r, now, &o).shapes;
     let shapes: Vec<_> = shapes.iter().filter(|d| matches!(d.shape, Shape::Band { .. } | Shape::Bolt { .. })).collect();
@@ -264,7 +264,7 @@ fn a_shot_of_the_others_ends_at_the_light() {
         let line = Area { kind: Kind::Line, half: vec![50.], range: vec![4000.], speed: Some(1000.), flies: true, ..Default::default() };
         let characters = vec![Timing { name: "a".into(), spells: vec![of_s("smissile", line)], ..Default::default() }];
         let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare, lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare, lit: &|_, _| false };
         let mut s = stage(&r, now, &o);
         crate::effects::effects(&r, now, &o, &crate::effects::Looks { file: &|n| (n == "a_0").then_some(&looks), me: None, others: 1. }, &mut s);
         let bolts: Vec<f32> = s.shapes.iter().filter(|d| matches!(d.shape, Shape::Bolt { .. })).map(|d| d.lit).collect();
@@ -296,7 +296,7 @@ fn the_ground_of_the_others_ends_at_the_light() {
         let area = Area { kind, range: vec![1000.], radius: vec![300.], half: vec![60.], ..Default::default() };
         let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }];
         let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| true };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
         let mut s = stage(r, 2300., &o);
         let ground = |d: &&Drawn| !matches!(d.shape, Shape::Bolt { .. } | Shape::Beam { .. });
         if bare {
@@ -331,7 +331,7 @@ fn a_hit_nobody_saw_hides_no_look_and_moves_no_blow() {
         r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
         let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }];
         let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: BLUE, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: BLUE, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         let looks = Effects {
             effects: vec![Effect { emitters: vec![], lasts: 0.4, fades: 0., faint: false }],
             uses: vec![Use { what: name_hash("s"), on: On::Hits, effect: 0, start: 0., goes: false, at: [0.; 3] }],

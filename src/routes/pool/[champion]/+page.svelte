@@ -52,8 +52,8 @@
         video: data && champion ? recordingFor(g, data.recordings, champion) : null,
     }))
 
-    function watch(/** @type {any} */ video) {
-        playing = { path: video.path, start: 0, title: video.title, chapters: video.info?.chapters ?? [], info: video.info }
+    function watch(/** @type {any} */ video, /** @type {number} */ gameId) {
+        playing = { gameId, path: video.path, start: 0, title: video.title, chapters: video.info?.chapters ?? [], info: video.info }
     }
 
     const kda = (/** @type {any} */ p) => `${p.kills}/${p.deaths}/${p.assists}`
@@ -288,7 +288,7 @@
                             <span class="cluster">
                                 <ReviewButton gameId={r.g.gameId} kind="btn-sm row-action" />
                                 {#if r.video}
-                                    <button class="btn btn-sm row-action" on:click={() => watch(r.video)}>
+                                    <button class="btn btn-sm row-action" on:click={() => watch(r.video, r.g.gameId)}>
                                         <Play size={14} aria-hidden="true" />Watch
                                     </button>
                                 {/if}
@@ -307,7 +307,7 @@
 </div>
 
 {#if playing}
-    <VideoPlayer info={playing.info} path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
+    <VideoPlayer info={playing.info} gameId={playing.gameId} path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
                  on:close={() => (playing = null)} />
 {/if}
 

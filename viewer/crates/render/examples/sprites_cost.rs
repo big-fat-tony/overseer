@@ -32,6 +32,7 @@ fn main() {
         ground: &ground,
         view: None,
         follow: None,
+        colours: Default::default(),
         bare: &[],
         lit: &|_, _| false,
     };

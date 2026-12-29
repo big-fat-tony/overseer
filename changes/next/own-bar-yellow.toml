@@ -1,0 +1,4 @@
+kind = "better"
+text = "The champion you follow has a yellow bar, as in the game. Their mark on the small map and their name in the lists are yellow too. If you like green better, switch on \"Your own bar in green\"; it is remembered."
+where = "3D replay and the flat map, when you follow somebody. The choice: Helpers (H), under Picture"
+test = "Follow yourself. Do you find yourself at once, and is the yellow easy to tell from the gold numbers and the monsters' bars?"

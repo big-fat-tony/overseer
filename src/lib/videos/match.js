@@ -40,6 +40,12 @@ export function recordingFor(game, rows, champion) {
  * the recording's start.
  */
 export function videoTime(row, tMs, lead = 15) {
-    const start = row.info?.gameStartS ?? 0
-    return Math.max(0, start + tMs / 1000 - lead)
+    return Math.max(0, startOf(row) + tMs / 1000 - lead)
 }
+
+/** The other way round: seconds into the game for a second of the recording; 0 on the loading screen. */
+export function gameTime(/** @type {any} */ row, /** @type {number} */ videoS) {
+    return Math.max(0, videoS - startOf(row))
+}
+/** The recording's second the game starts at. */
+const startOf = (/** @type {any} */ row) => row?.info?.gameStartS ?? 0

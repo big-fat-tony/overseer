@@ -13,7 +13,7 @@ fn looks() -> Effects {
 #[test]
 fn a_hit_does_not_follow_into_the_fog() {
     let (r, timings, index, e) = (game(), timings(), Index::default(), looks());
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     // the turret hits champion 0 at 30.0 s, who walks on
     let hit = |seen: bool| {
         let mut s = stage(&r, 30_300., &o);
@@ -27,7 +27,7 @@ fn a_hit_does_not_follow_into_the_fog() {
 #[test]
 fn a_shot_gets_its_own_look() {
     let (r, timings, index, e) = (game(), timings(), Index::default(), looks());
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     let at = |t: f64, name: &str| {
         let mut s = stage(&r, t, &o);
         effects(&r, t, &o, &Looks { file: &|n| (n == name).then_some(&e), me: Some(1), others: 0.5 }, &mut s);
@@ -87,7 +87,7 @@ fn nothing_points_to_who_is_in_the_fog() {
     }
     let (open, fog) = (make(29_000), make(1500));
     let (timings, index, e) = (timings(), Index::default(), looks());
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: Some(Team::Blue), follow: None, bare: &[], lit: &|_, _| false };
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: Some(Team::Blue), follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     let was = fog.place_of(5, 1500.).unwrap()[0] as f32;
     assert!(open.place_of(5, 1900.).unwrap()[0] as f32 > was + 50.);
     // nine tenths of the way to where he was seen last: the streak, and the look of it
@@ -145,7 +145,7 @@ fn no_ring_for_whom_the_team_does_not_see_and_his_place_is_that_of_the_last_look
     };
     let timings = Timings { patch: String::new(), characters: vec![Timing { name: "test".into(), spells: vec![spell], ..Default::default() }] };
     let index = Index::default();
-    let o = |view| Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+    let o = |view| Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     let ring = |view| {
         let s = stage(&r, 1600., &o(view));
         s.shapes.iter().find_map(|d| if let Shape::Disc { at, radius: 95., .. } = d.shape { Some(at[0]) } else { None })
@@ -218,7 +218,7 @@ fn ages(r: &Replay, timings: &Timings, e: &Effects, view: Option<Team>, t: f64) 
 }
 fn ages_of(file: &str, r: &Replay, timings: &Timings, e: &Effects, view: Option<Team>, t: f64) -> Vec<([f32; 3], f32)> {
     let index = Index::default();
-    let o = Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+    let o = Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     let mut s = stage(r, t, &o);
     effects(r, t, &o, &Looks { file: &|n| (n == file).then_some(e), me: None, others: 1. }, &mut s);
     s.effects.iter().map(|p| (p.at, (p.age * 100.).round() / 100.)).collect()
@@ -284,7 +284,7 @@ fn a_shot_does_not_tell_how_far_one_is_who_is_out_of_sight() {
         let away = Leg { t: 1600, speed: 0, path: vec![[0, far]], dash: true };
         let (r, timings) = changed(Area::default(), None, None, vec![], |s| s.units[0].legs.push(away.clone()));
         let index = Index::default();
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         let shoots =
             Timing { attacks: vec![Strike { spell: "a".into(), clip: "Attack1".into(), cast: 0.3, total: 1.2, missile: Some(1000.) }], ..Default::default() };
         let k = crate::clips::Clips { t: Some(&shoots), ..Default::default() };
@@ -389,7 +389,7 @@ fn what_the_fallen_threw_flies_on_for_who_saw_them_fall() {
         r.push(&write(&meta, &Tables { players, ..Default::default() }, None, None, &[part])).unwrap();
         r.finish().unwrap();
         let (timings, index) = (Timings::default(), Index::default());
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: Some(Team::Red), follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: Some(Team::Red), follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         stage(&r, 3000., &o).shapes.iter().filter(|d| matches!(d.shape, Shape::Bolt { .. })).count()
     };
     assert_eq!([bolts(vec![(1000, 1600)]), bolts(vec![])], [1, 0]);
@@ -401,7 +401,7 @@ fn what_is_cast_in_a_direction_keeps_it() {
         let area = Area { kind, range: vec![900.], ..Default::default() };
         let (r, timings) = at_a_minion(area, Some(aim), None, vec![]);
         let (index, e) = (Index::default(), on_spell(On::Casts));
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         let mut s = stage(&r, 1300., &o);
         // (he has turned since)
         s.actors.iter_mut().for_each(|a| a.turn = std::f32::consts::PI);
@@ -445,7 +445,7 @@ fn a_summoner_spell_shows_on_its_target_at_once() {
     let there = |slot, view| {
         let (r, timings) = changed(Area::default(), None, Some(0x4000_1000), vec![], |s| (s.casts[0].slot, s.units[0].seen[0]) = (slot, vec![(100, 1500)]));
         let (index, e) = (Index::default(), on_spell(On::Hits));
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         let mut s = stage(&r, 1100., &o);
         effects(&r, 1100., &o, &Looks { file: &|n| (n == SHARED).then_some(&e), me: None, others: 1. }, &mut s);
         s.effects.iter().map(|p| (p.at, (p.age * 100.).round())).collect::<Vec<_>>()
@@ -466,7 +466,7 @@ fn a_teleport_ends_with_a_look_where_it_lands() {
         let (index, mut e) = (Index::default(), on_spell(On::Lands));
         e.uses.truncate(1);
         e.uses[0].what = name_hash("teleport");
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         let mut s = stage(&r, 2100., &o);
         effects(&r, 2100., &o, &Looks { file: &|n| (n == SHARED).then_some(&e), me: None, others: 1. }, &mut s);
         s.effects.iter().map(|p| (p.at, (p.age * 100.).round())).collect::<Vec<_>>()
@@ -504,7 +504,7 @@ fn a_look_left_behind_ends_at_the_light() {
             (s.champions[0].jumps, s.champions[0].seen) = (jumps.clone(), vec![(0, 30_000)]);
         });
         let (index, e) = (Index::default(), on_spell(On::Casts));
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         let mut s = stage(&r, 1300., &o);
         effects(&r, 1300., &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
         s.effects.iter().map(|p| p.lit > 0.).collect::<Vec<_>>()
@@ -552,7 +552,7 @@ fn a_spin_goes_out_with_who_is_lost_from_sight() {
     let (r, k) = a_spin(|s| s.champions[0].seen = vec![(0, 1500)]);
     let circles = |view, t| {
         let index = Index::default();
-        let o = Options { timings: &k, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &k, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         discs(&r, &o, t, 195.)
     };
     assert!(circles(Some(Team::Red), 1400.) > 0 && circles(Some(Team::Blue), 1700.) > 0);
@@ -583,7 +583,7 @@ fn orb(e: Option<&Effects>, view: Option<Team>, t: f64) -> (Vec<f32>, usize, usi
     let index = Index::default();
     let body = Model { size: ovr_scene::Size { radius: 48., ..Default::default() }, ..Default::default() };
     let model = |n: &str| n.ends_with("syndrasphere").then_some(&body);
-    let o = Options { timings: &timings, index: &index, model: &model, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+    let o = Options { timings: &timings, index: &index, model: &model, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     let mut s = stage(&r, t, &o);
     effects(&r, t, &o, &Looks { file: &|n| e.filter(|_| n == "test_0"), me: None, others: 1. }, &mut s);
     let marks = s.shapes.iter().filter(|d| matches!(d.shape, Shape::Disc { radius, at, .. } if radius == 48. && at == [0., 800.])).map(|d| d.colour[3]);
@@ -643,7 +643,7 @@ fn what_turns_with_him_goes_on_until_its_area_is_over() {
     // where he looks then, and not where he aimed
     let looks = |t| {
         let index = Index::default();
-        let o = Options { timings: &all.1, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &all.1, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         let mut s = stage(&all.0, t, &o);
         effects(&all.0, t, &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
         s.effects[0].ahead.map(f32::round)
@@ -667,7 +667,7 @@ fn a_shield_is_worn_as_long_as_it_lasts_and_only_where_it_is_seen() {
     let (timings, index, mut e) = (timings(), Index::default(), looks());
     e.uses = vec![Use { what: name_hash("shield"), on: On::Marks, effect: 0, start: 0., goes: false, at: [0., 50., 0.] }];
     let at = |t: f64, view| {
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+        let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
         let mut s = stage(&r, t, &o);
         effects(&r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
         s.effects.iter().map(|p| (p.at, p.over.is_some())).collect::<Vec<_>>()

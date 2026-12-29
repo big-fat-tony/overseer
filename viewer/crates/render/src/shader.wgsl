@@ -17,7 +17,7 @@ struct Globals {
     more: vec4f,
     // vision: south west corner, one over the size of the map, 1 if there is any
     vision: vec4f,
-    // width and height in pixels
+    // width and height in pixels; 1 if any brush is open
     screen: vec4f,
 }
 struct Material {
@@ -92,6 +92,11 @@ fn lit_by_sun(at: vec3f) -> f32 {
 fn light(at: vec2f) -> f32 {
     return select(1.0, textureSampleLevel(seen, smooth_clamp, (at - g.vision.xy) * g.vision.z, 0.0).r, g.vision.w > 0.0);
 }
+// How open the brush is there: 1 beside who stands in it.
+fn opened(at: vec2f) -> f32 {
+    return select(0.0, textureSampleLevel(seen, smooth_clamp, (at - g.vision.xy) * g.vision.z, 0.0).g, g.screen.z > 0.0);
+}
+const CLOSED: f32 = 0.02;
 fn ground_colour(i: GroundOut, t: vec4f) -> vec4f {
     // the light is painted into the pictures of the map
     var c = t.rgb * m.tint.rgb * i.colour * (1.0 - g.direction.w * (1.0 - lit_by_sun(i.at)));
@@ -111,8 +116,18 @@ fn ground_colour(i: GroundOut, t: vec4f) -> vec4f {
 @fragment fn ground_cut_f(i: GroundOut) -> @location(0) vec4f {
     let t = textureSample(picture, picture_sampler, i.uv);
     let c = ground_colour(i, t);
-    if t.a * m.tint.a < m.cutoff { discard; }
+    if t.a * m.tint.a < m.cutoff || (m.sway > 0.0 && opened(i.at.xz) > CLOSED) { discard; }
     return c;
+}
+// Blades around who stands in them: darker, and what is behind them shows through.
+@fragment fn ground_open_f(i: GroundOut) -> @location(0) vec4f {
+    let t = textureSample(picture, picture_sampler, i.uv);
+    let c = ground_colour(i, t);
+    let o = opened(i.at.xz);
+    if t.a * m.tint.a < m.cutoff * 0.5 || o <= CLOSED { discard; }
+    let soft = smoothstep(m.cutoff * 0.5, m.cutoff * 1.5, t.a * m.tint.a);
+    let a = soft * mix(1.0, 0.35, o);
+    return vec4f(c.rgb * mix(1.0, 0.6, o) * a, a);
 }
 fn sky_light(n: vec3f) -> vec3f {
     return mix(g.horizon.rgb, select(g.below.rgb, g.sky.rgb, n.y > 0.0), abs(n.y));

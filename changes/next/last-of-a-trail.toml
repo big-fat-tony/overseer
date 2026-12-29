@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "With one team's sight, the last piece of a trail such as Singed's no longer shows which way they turned out of sight"
+where = "3D replay, one team's sight, right after an enemy who lays a trail goes into the fog"
+test = "Follow somebody against Singed and watch the end of his trail as he leaves sight. Does it look like the rest of it?"

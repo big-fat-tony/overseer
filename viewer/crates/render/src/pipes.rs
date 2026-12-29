@@ -36,6 +36,8 @@ pub struct Pipes {
     land: Vec<wgpu::RenderPipeline>,
     model: Vec<wgpu::RenderPipeline>,
     ghost: Vec<wgpu::RenderPipeline>,
+    /// Brush that somebody stands in.
+    pub open: wgpu::RenderPipeline,
     pub shadow: wgpu::RenderPipeline,
     pub depth: wgpu::RenderPipeline,
     pub mark: wgpu::RenderPipeline,
@@ -189,6 +191,7 @@ impl Pipes {
             land: kinds("ground_v", ["ground_f", "ground_cut_f"], &ground, false),
             model: kinds("model_v", models, &body, false),
             ghost: kinds("model_v", models, &body, true),
+            open: make(How { vertex: "ground_v", fragment: Some("ground_open_f"), buffers: &ground, material: true, write_depth: false, ..Default::default() }, false),
             shadow: make(How { bias: 2, ..plain("shadow_v") }, true),
             depth: make(plain("depth_v"), false),
             mark: make(How { write_depth: false, compare: always, stencil: Some((always, wgpu::StencilOperation::Replace)), ..plain("depth_v") }, false),

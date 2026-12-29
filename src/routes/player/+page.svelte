@@ -40,7 +40,7 @@
 
 {#if args}
     {#key key}
-        <VideoPlayer bind:this={player} path={args.path} start={args.start} title={args.title} chapters={args.chapters ?? []} info={args.info}
+        <VideoPlayer bind:this={player} path={args.path} start={args.start} title={args.title} chapters={args.chapters ?? []} info={args.info} gameId={args.gameId ?? 0}
                      canMark={!!args.canMark} windowed on:moment={moment} on:close={close} />
     {/key}
 {:else}

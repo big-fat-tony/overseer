@@ -9,7 +9,7 @@
     import { features } from "$lib/stores/features.js"
     import { hasTimeline } from "$lib/stats/phases.js"
     import { findMistakes, csBaseline, MISTAKES } from "$lib/stats/mistakes.js"
-    import { recordingFor, videoTime } from "$lib/videos/match.js"
+    import { gameTime, recordingFor, videoTime } from "$lib/videos/match.js"
     import { clock } from "$lib/stats/format.js"
     import { splashUrl } from "$lib/championArt.js"
     import {
@@ -81,7 +81,7 @@
 
     function openPopOut(/** @type {number} */ start) {
         if (!video) return
-        popOut({ path: video.path, start, title: video.title, chapters: video.info?.chapters ?? [], info: video.info, canMark: !done }, layout.video)
+        popOut({ path: video.path, start, title: video.title, chapters: video.info?.chapters ?? [], info: video.info, gameId, canMark: !done }, layout.video)
         poppedOut = true
     }
     // time spent on this review, over every time it was open: five minutes is the budget
@@ -213,7 +213,7 @@
 
     function popVideo(/** @type {CustomEvent} */ e) {
         if (!playing) return
-        popOut({ ...playing, start: e.detail.videoS, canMark: !done }, layout.enabled ? layout.video : null)
+        popOut({ ...playing, gameId, start: e.detail.videoS, canMark: !done }, layout.enabled ? layout.video : null)
         poppedOut = true
         playing = null
     }
@@ -229,7 +229,7 @@
 
     /** "Add moment" in the docked video: a moment at that second of the game, named next. */
     function markHere(/** @type {CustomEvent} */ e) {
-        const tMs = Math.max(0, Math.round(e.detail.videoS - (video?.info?.gameStartS ?? 0)) * 1000)
+        const tMs = Math.round(gameTime(video, e.detail.videoS)) * 1000
         const id = addMoment({ tMs, title: "" })
         tick().then(() => {
             const input = /** @type {HTMLInputElement | null} */ (document.querySelector(`[data-moment="${id}"] .title`))
@@ -783,7 +783,7 @@
 
 {#if playing}
     <VideoPlayer info={playing.info} bind:this={player} path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
-                 docked canMark={!done} canPopOut on:moment={markHere} on:popout={popVideo} on:close={() => (playing = null)} />
+                 {gameId} docked canMark={!done} canPopOut on:moment={markHere} on:popout={popVideo} on:close={() => (playing = null)} />
 {/if}
 
 <style>

@@ -1,0 +1,4 @@
+kind = "better"
+text = "A ward that has gone hidden is half transparent, as in the game. Control wards and farsight wards stay solid."
+where = "3D replay, wards"
+test = "Watch a ward being put down. Does it turn half transparent after a second?"

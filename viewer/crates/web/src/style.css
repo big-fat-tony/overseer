@@ -2,12 +2,14 @@
 .ovr {
   --o-bg: var(--bg, #0a0d11); --o-1: var(--surface, #11151b); --o-2: var(--surface-2, #171c24); --o-3: var(--surface-3, #1f2630);
   --o-line: var(--border, #222a35); --o-line-2: var(--border-strong, #354253); --o-text: var(--text, #ece9e1); --o-muted: var(--text-muted, #9ba3ae);
-  --o-gold: var(--accent, #c8aa6e); --o-blue: var(--team-ally, #4aa3ff); --o-red: var(--team-enemy, #ff5a5f); --o-you: var(--team-you, #3ddc97);
+  --o-gold: var(--accent, #c8aa6e); --o-blue: var(--team-ally, #4aa3ff); --o-red: var(--team-enemy, #ff5a5f); --o-you: #f0f04a;
   --o-good: var(--win, #34c98a); --o-bad: var(--loss, #ef5a64); --o-warn: var(--warn, #f0a93b);
   --o-display: var(--font-display, "Barlow Condensed", "Barlow", "Segoe UI", sans-serif);
   display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 372px; width: 100%; height: 100%; min-height: 0; overflow: hidden;
   background: var(--o-bg); color: var(--o-text); font: 400 13px/1.4 var(--font-ui, "Barlow", "Segoe UI", system-ui, sans-serif); font-feature-settings: "tnum"; outline: none;
 }
+/* the followed player is on the red side: their team is blue and the other one red, as in the game (ovr_player::Colours) */
+.ovr.ovr-turned { --o-blue: var(--team-enemy, #ff5a5f); --o-red: var(--team-ally, #4aa3ff); }
 .ovr *, .ovr *::before { box-sizing: border-box; }
 .ovr button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; text-align: left; white-space: normal; line-height: inherit; justify-content: normal; align-items: normal; border-radius: 4px; }
 .ovr button:focus-visible, .ovr-track:focus-visible { outline: 2px solid #f2d9a0; outline-offset: 1px; }
@@ -147,6 +149,8 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 .ovr-switch[aria-checked="true"]::after, .ovr-all[aria-checked="true"]::after { background: radial-gradient(circle at 19px 50%, #16120a 4.5px, transparent 5px) var(--o-gold); }
 
 /* scoreboard and coach */
+.ovr button.ovr-fold { position: absolute; z-index: 1; right: 0; top: 40%; width: 24px; height: 40px; padding: 0; display: grid; place-items: center; background: rgba(10, 13, 17, .7); border: 1px solid var(--o-line); border-right: 0; border-radius: 6px 0 0 6px; color: var(--o-muted); }
+.ovr button.ovr-fold:hover, .ovr button.ovr-fold:focus-visible { background: var(--o-3); color: inherit; } .ovr-fold svg { width: 16px; height: 16px; }
 .ovr-side { grid-area: 1 / 2; min-height: 0; display: flex; flex-direction: column; background: var(--o-1); border-left: 1px solid var(--o-line); }
 .ovr-lane { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--o-line); font-size: 13px; } .ovr-lane:has(> .ovr-own:empty) { display: none; }
 .ovr button.ovr-own { display: block; width: 100%; } .ovr button.ovr-own.still { cursor: default; } .ovr button.ovr-own:not(.still):hover { background: var(--o-2); } .ovr-own i { flex: none; align-self: center; height: 16px; color: var(--o-muted); } .ovr-own.open i { rotate: 180deg; } .ovr-own.still i { display: none; }
@@ -253,7 +257,7 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
   .ovr-card, .ovr-whose.on { margin: 4px 8px; padding: 4px 10px; } .ovr-card h3, .ovr-chips, .ovr-next, .ovr-count, .ovr-did, .ovr-lane, .ovr button.ovr-start, .ovr button.ovr-goal { display: none; }
   .ovr-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--o-line-2) transparent; } .ovr-tools > * { flex: none; }
 }
-@media (max-height: 420px) and (max-width: 900px) { .ovr { grid-template-rows: minmax(0, 1fr) 0; } .ovr-side { display: none; } }
+@media (max-height: 420px) and (max-width: 900px) { .ovr { grid-template-rows: minmax(0, 1fr) 0; } .ovr-side, .ovr button.ovr-fold { display: none; } }
 /* (beside the notes: all buttons in one line where it can be) */
 @container ovr-stage (max-width: 1240px) { .ovr-tools { gap: 2px; } .ovr button.ovr-btn { width: 30px; height: 30px; } .ovr button.ovr-btn.ovr-numbers { padding: 0 5px; } .ovr-seg { margin-right: 4px; } .ovr .ovr-seg button { padding: 0 5px; } .ovr-at { margin: 0 6px; } }
 @container ovr-stage (max-width: 1000px) { .ovr-numbers[data-do=helpers] span { display: none; } .ovr-tools { gap: 1px; } .ovr button.ovr-btn { width: 27px; } .ovr button.ovr-btn.ovr-numbers { padding: 0 3px; gap: 3px; } .ovr-tools .ovr-numbers span { min-width: 0; } .ovr .ovr-seg button { padding: 0 3px; } .ovr-at { margin: 0 4px; font-size: 15px; } }

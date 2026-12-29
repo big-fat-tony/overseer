@@ -5,10 +5,14 @@
     // reviewing while you watch.
     import { onMount, onDestroy, createEventDispatcher } from "svelte"
     import { convertFileSrc } from "@tauri-apps/api/core"
-    import { emit, listen } from "@tauri-apps/api/event"
+    import { emit, emitTo, listen } from "@tauri-apps/api/event"
+    import { goto } from "$app/navigation"
     import { getCurrentWindow } from "@tauri-apps/api/window"
-    import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink, ListVideo, NotebookText, Layers, Radius, Zap, TriangleAlert, Trees, Waves, List, Crosshair, Radar, Tag, Target, Hourglass, Anchor, Gauge, Tent, Swords, Users, PawPrint, Eye, Dog, Sprout, Castle, Rocket, Sparkles, MapPin, Map as MapIcon, Shapes } from "@lucide/svelte"
-    import { allowVideo, hudCardsFor, youtubeVideoSource, liveOverlayReady, liveOverlayStart, liveOverlaySend, liveOverlayStop } from "$lib/commands.js"
+    import { Keyboard, Maximize2, Minimize2, X, CircleX, PanelRight, Expand, BookmarkPlus, PauseCircle, ExternalLink, Rotate3d, ListVideo, NotebookText, Layers, Radius, Zap, TriangleAlert, Trees, Waves, List, Crosshair, Radar, Tag, Target, Hourglass, Anchor, Gauge, Tent, Swords, Users, PawPrint, Eye, Dog, Sprout, Castle, Rocket, Sparkles, MapPin, Map as MapIcon, Shapes } from "@lucide/svelte"
+    import { allowVideo, hudCardsFor, youtubeVideoSource, liveOverlayReady, liveOverlayStart, liveOverlaySend, liveOverlayStop, viewerState } from "$lib/commands.js"
+    import MakeReplay from "$lib/components/review/MakeReplay.svelte"
+    import { replayUrl } from "$lib/review/prepare.js"
+    import { gameTime } from "$lib/videos/match.js"
     import ReviewOverlay from "$lib/components/ReviewOverlay.svelte"
     import { LAYERS, loadLayers, saveLayers, available } from "$lib/videos/overlay.js"
     import { createLive, applyMessage, liveOverlay, needsRestart, statusText, ratesText, liveWanted, loadLiveAuto, saveLiveAuto } from "$lib/videos/live.js"
@@ -35,6 +39,10 @@
     /** the recording's info (teams, game start): what the HUD notes are looked up by */
     /** @type {any} */
     export let info = null
+    /** the game it shows, where the page knows it and the recording may not */
+    export let gameId = 0
+    /** it lies over this game's 3D replay: that one goes on (dispatches `replay` with its moment) */
+    export let overReplay = false
     // The review overlay (rings, ability cooldowns, warnings) drawn live over the video, when the
     // recording has one (`<name>.overlay.json` beside it); each layer switches on and off.
     /** @type {any} */
@@ -327,6 +335,41 @@
         flashTimer = setTimeout(() => (flash = ""), 900)
     }
 
+    // R: this moment in the 3D replay, as fast as here, and playing or paused as here
+    $: game = info?.gameId || gameId
+    let showMake = false
+    /** The game is there in 3D; null: not known yet. @type {boolean | null} */
+    let made = null
+    $: lookFor(game)
+    async function lookFor(/** @type {number} */ id) {
+        made = null
+        if (!id) return
+        try {
+            const { games } = await viewerState()
+            if (id === game) made = games.some((/** @type {any} */ g) => g.gameId === id)
+        } catch {
+            // the replay's own page says what is wrong
+        }
+    }
+    async function toReplay() {
+        if (showMake) return (showMake = false)
+        if (game && !overReplay && !made) await lookFor(game)
+        // (which game it is, one is asked on the replay's page)
+        if (!game || overReplay || made !== false) return openReplay()
+        showMake = true
+        showHelp = showLayers = false
+        list = null
+    }
+    function openReplay() {
+        const from = { t: gameTime({ info }, video ? video.currentTime + shift : start), speed, play: !!video && !video.paused && !video.ended }
+        video?.pause()
+        showMake = false
+        if (overReplay) return dispatch("replay", from)
+        const url = replayUrl(game, { video: path, ...from })
+        if (windowed) emitTo("main", "player-replay", url).catch(() => note("The replay could not be opened"))
+        else goto(url)
+    }
+
     async function setFullscreen(/** @type {boolean} */ on) {
         try {
             await getCurrentWindow().setFullscreen(on)
@@ -437,6 +480,9 @@
             case "fullscreen":
                 setFullscreen(!fullscreen)
                 break
+            case "replay":
+                toReplay()
+                break
             case "mark":
                 mark()
                 break
@@ -448,6 +494,7 @@
                 break
             case "close":
                 if (list) list = null
+                else if (showMake) showMake = false
                 else if (showLayers) showLayers = false
                 else if (showNotes) showNotes = false
                 else if (showHelp) showHelp = false
@@ -473,6 +520,10 @@
                     <BookmarkPlus size={16} strokeWidth={1.75} aria-hidden="true" />Add moment
                 </button>
             {/if}
+            <button class="btn btn-sm mark in-3d" class:on={showMake} aria-pressed={showMake} on:click={toReplay}
+                    title={made === false && !overReplay ? "Not ready in 3D yet: make the 3D replay of this game (R)" : "This moment in the 3D replay (R)"}>
+                <Rotate3d size={16} strokeWidth={1.75} aria-hidden="true" /><span>{made === false && !overReplay ? "Make 3D replay" : "3D replay"}</span>
+            </button>
             {#if docked}
                 <button class="btn btn-ghost btn-icon btn-sm" class:on={pauseOnType} aria-pressed={pauseOnType}
                         on:click={togglePauseOnType} title="Pause while you write" aria-label="Pause while you write">
@@ -493,7 +544,7 @@
             {/if}
             {#if overlay || canLive}
                 <button class="btn btn-ghost btn-icon btn-sm" class:on={showLayers} class:off={!layers.on} aria-pressed={showLayers}
-                        on:click={() => { showLayers = !showLayers; showHelp = false; list = null }}
+                        on:click={() => { showLayers = !showLayers; showMake = showHelp = false; list = null }}
                         title="Overlay layers (V turns the overlay off and on)" aria-label="Overlay layers">
                     <Layers size={16} strokeWidth={1.75} aria-hidden="true" />
                 </button>
@@ -633,6 +684,9 @@
                 {/each}
             </div>
         {/if}
+        {#if showMake}
+            {#key game}<MakeReplay gameId={game} on:open={openReplay} />{/key}
+        {/if}
         {#if showHelp}
             <div class="help">
                 {#each KEY_HELP as [k, what]}<kbd>{k}</kbd><span>{what}</span>{/each}
@@ -683,6 +737,14 @@
     }
     .mark {
         white-space: nowrap;
+    }
+    /* beside a review the bar is short */
+    .docked .in-3d span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
     }
     .bar {
         display: flex;

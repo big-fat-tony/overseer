@@ -21,6 +21,8 @@ pub struct Cover {
 }
 /// How many squares deep the face of a wall is still seen.
 const FACE: u32 = 3;
+/// So near to somebody in the brush its blades are as open as they get, and so far away they are closed again. Measured in the game's pictures.
+const BLADES: [f32; 2] = [180., 430.];
 
 impl Cover {
     pub fn new(g: &Ground) -> Cover {
@@ -105,6 +107,29 @@ impl Cover {
         }
         out
     }
+    /// How far the brush opens around those who stand in it: 255 beside them, 0 from `BLADES` away and in every other patch. As `seen`.
+    pub fn opened(&self, watchers: &[Watcher]) -> Vec<u8> {
+        let (side, reach) = (self.side as i32, (BLADES[1] / self.cell.max(1.)) as i32 + 1);
+        let mut out = vec![0u8; self.side * self.side];
+        for w in watchers {
+            let Some(own) = self.square(w.at).filter(|i| self.patch[*i] > 0) else { continue };
+            let (home, x0, y0) = (self.patch[own], own as i32 % side, own as i32 / side);
+            // (blades lean over the edge of their patch)
+            let same = |x: i32, y: i32| (0..side).contains(&x) && (0..side).contains(&y) && self.patch[(y * side + x) as usize] == home;
+            let beside = |x: i32, y: i32| (-1..2).any(|b| (-1..2).any(|a| same(x + a, y + b)));
+            for y in (y0 - reach).max(0)..(y0 + reach + 1).min(side) {
+                for x in (x0 - reach).max(0)..(x0 + reach + 1).min(side) {
+                    let i = (y * side + x) as usize;
+                    if self.patch[i] != home && (self.patch[i] != 0 || !beside(x, y)) {
+                        continue;
+                    }
+                    let far = (self.low[0] + (x as f32 + 0.5) * self.cell - w.at[0]).hypot(self.low[1] + (y as f32 + 0.5) * self.cell - w.at[1]);
+                    out[i] = out[i].max((((BLADES[1] - far) / (BLADES[1] - BLADES[0])).clamp(0., 1.) * 255.) as u8);
+                }
+            }
+        }
+        out
+    }
     /// Does this one see that place? What `seen` says of all of them at once.
     pub fn sees(&self, w: &Watcher, at: [f32; 2]) -> bool {
         let (d, long) = ([at[0] - w.at[0], at[1] - w.at[1]], (at[0] - w.at[0]).hypot(at[1] - w.at[1]));
@@ -159,6 +184,16 @@ mod tests {
         let one = c.at(&c.seen(&[w]), what);
         assert_eq!(c.sees(&w, what), one, "asked alone it is the same: {at:?} {what:?}");
         one
+    }
+    #[test]
+    fn brush_opens_only_around_who_stands_in_it() {
+        let open = |at, what: [f32; 2]| {
+            let (c, w) = (cover(), Watcher { at, range: 600., over_walls: false });
+            c.opened(&[w])[c.square(what).unwrap()]
+        };
+        assert_eq!(open([325., 325.], [225., 325.]), 0, "beside it");
+        assert_eq!(open([225., 25.], [225., 125.]), 255);
+        assert!((1..255).contains(&open([225., 25.], [225., 375.])), "less and less");
     }
     #[test]
     fn walls_and_brush_hide() {

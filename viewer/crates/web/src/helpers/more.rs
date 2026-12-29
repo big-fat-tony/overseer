@@ -8,7 +8,7 @@ use ovr_player::format::*;
 use ovr_player::places::Places;
 use ovr_player::room::Room;
 use ovr_player::words::clock_left;
-use ovr_player::Camera;
+use ovr_player::{Camera, Colours};
 use ovr_scene::stage::{Drawn, Shape};
 use wasm_bindgen::JsValue;
 use web_sys::CanvasRenderingContext2d as Ctx;
@@ -25,9 +25,9 @@ pub const LIST: &[Helper] = &[
 const RED: [f32; 3] = [1., 0.35, 0.37];
 const GREEN: [f32; 3] = [0.24, 0.86, 0.59];
 const RED_WORDS: &str = "#ff6b6f";
-/// A player's name in the colour of their side of the map, as the bars and the small map have it.
-pub fn side(player: u8) -> &'static str {
-    if player_team(player) == Team::Blue {
+/// A player's name in the colour of their team, as the bars and the small map have it.
+pub fn side(colours: Colours, player: u8) -> &'static str {
+    if colours.shown(player_team(player)) == Team::Blue {
         "#7db8ff"
     } else {
         RED_WORDS
@@ -105,7 +105,7 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     if n.on.on("jungler") {
         if let Some(l) = n.replay.jungler(me, true).and_then(|j| n.replay.lost(j, n.ms())).filter(|l| l.ago(n.t) < MARK_MS) {
             if let Some([x, y]) = (p.pixel)(l.at, 0.) {
-                p.say(Rank::Map, format!("{} {:.0} s ago", name(n, l.player), l.ago(n.t) / 1000.), [x, y], 14., side(l.player));
+                p.say(Rank::Map, format!("{} {:.0} s ago", name(n, l.player), l.ago(n.t) / 1000.), [x, y], 14., side(n.colours, l.player));
             }
         }
     }
@@ -130,7 +130,7 @@ fn keys(n: &Now, p: &Paper, me: u8) {
     for e in n.replay.champions(n.t).iter().filter(|e| ovr_player::more::foes(me).contains(&e.player) && !e.dead && e.seen_by_enemy) {
         let all = n.replay.keys(e.player, n.ms());
         let Some([x, y]) = (p.pixel)(e.at, 0.).filter(|_| !all.is_empty()) else { continue };
-        let ours = side(e.player);
+        let ours = side(n.colours, e.player);
         let all: Vec<(u8, Ms)> = all.iter().map(|s| (s.slot, s.left)).collect();
         let wide = move |left: Ms| if left == 0 { 20. * k } else { 42. * k };
         let (w, h) = (all.iter().map(|s| wide(s.1) + 3. * k).sum::<f64>() - 3. * k, 19. * k);
@@ -216,7 +216,7 @@ fn camps(n: &Now, p: &Paper, me: u8, k: f64) -> Result<(), JsValue> {
         let Some([left, top, ..]) = p.desk.corner(size) else { break };
         plate(c, left, top, size[0], size[1], None);
         c.set_text_align("left");
-        words(c, &says, left + 7., top + 10. * k + 0.5, 14. * k, side(x.player))?;
+        words(c, &says, left + 7., top + 10. * k + 0.5, 14. * k, side(n.colours, x.player))?;
     }
     Ok(())
 }
@@ -248,14 +248,14 @@ pub fn map(n: &Now, c: &Ctx, camera: &Camera) -> Result<(), JsValue> {
         }
         let at = camera.to_screen(l.at);
         if hunter && ago < RING_MS {
-            ring(c, at, l.reach(n.t) * camera.scale(), side(l.player), 1.5)?;
+            ring(c, at, l.reach(n.t) * camera.scale(), side(n.colours, l.player), 1.5)?;
         }
         c.set_global_alpha(1. - 0.6 * ago / MARK_MS);
-        ring(c, at, 4., side(l.player), if hunter { 2. } else { 1.2 })?;
+        ring(c, at, 4., side(n.colours, l.player), if hunter { 2. } else { 1.2 })?;
         let short: String = name(n, l.player).chars().take(if hunter { 12 } else { 3 }).collect();
         // (full seconds, as in the corner)
         let says = format!("{short} {:.0}", (ago / 1000.).floor());
-        let colour = side(l.player);
+        let colour = side(n.colours, l.player);
         let (size, up) = ([width(c, &says, SMALL) + 2., SMALL], if at[1] > 16. { -10. } else { 11. });
         let room = move |p: [f64; 2]| [p[0] - size[0] / 2., p[1] - size[1] / 2., p[0] + size[0] / 2., p[1] + size[1] / 2.];
         mark(Kind::Small("wish"), || room([at[0], at[1] + up]));

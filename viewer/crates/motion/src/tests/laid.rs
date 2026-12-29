@@ -7,8 +7,12 @@ use ovr_scene::Course;
 /// Champion 0 of blue walks north, 30 units each tenth of a second, and casts at 1.0 s; red sees them until 3.0 s. `name`: of the look; it is worn or laid
 /// for 2 s.
 fn seen_by(view: Option<Team>, area: Area, name: &str, dashes: Vec<(Ms, Ms, bool)>, t: f64) -> Vec<Played> {
-    let places = Places::new(&(0..=N).map(|i| [0, i as i16 * 30]).collect::<Vec<_>>());
-    let me = Champion { places, dashes, seen: vec![(0, 3000)], mana: Steps::new([(0, 100), (1000, 87)]), ..Default::default() };
+    walks(|i| [0, i * 30], 3000, view, area, name, dashes, t)
+}
+/// The same on another way, each tenth of a second, and seen until then.
+fn walks(way: fn(i16) -> [i16; 2], until: Ms, view: Option<Team>, area: Area, name: &str, dashes: Vec<(Ms, Ms, bool)>, t: f64) -> Vec<Played> {
+    let places = Places::new(&(0..=N).map(|i| way(i as i16)).collect::<Vec<_>>());
+    let me = Champion { places, dashes, seen: vec![(0, until)], mana: Steps::new([(0, 100), (1000, 87)]), ..Default::default() };
     let aimed = Cast { aim: Some([0, 1000]), ..north("S", 0, 1000, 0) };
     let segment = Segment { t0: 0, champions: vec![me], casts: vec![aimed], ..Default::default() };
     let meta = Meta { end: 30_000, players: vec![Player { champion: "A".into(), ..Default::default() }], ..Default::default() };
@@ -16,7 +20,7 @@ fn seen_by(view: Option<Team>, area: Area, name: &str, dashes: Vec<(Ms, Ms, bool
     r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &[segment])).unwrap();
     let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }] };
     let index = Index::default();
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+    let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
     let one = |what: &str, effect| Use { what: name_hash(what), on: On::Marks, effect, start: 2., goes: false, at: [0.; 3] };
     let mut uses = vec![one(name, 0), one(&format!("{name}/foe"), 1)];
     uses.sort_by_key(|u| (u.what, u.on));
@@ -39,6 +43,14 @@ fn a_trail_is_laid_in_pieces_that_stay() {
     // the other team sees its own look, and nothing that was laid out of its sight
     assert!(at(Some(Team::Red), 2900.).iter().all(|p| p.effect == 1) && at(Some(Team::Blue), 2900.).iter().all(|p| p.effect == 0));
     assert_eq!(at(Some(Team::Red), 4900.).iter().filter(|p| p.at[2] > 900.).count(), 0);
+}
+#[test]
+fn the_last_piece_does_not_say_where_to_they_went_out_of_sight() {
+    let area = Area { kind: Kind::Line, half: vec![100.], lasts: Some(2.), course: Course::Walked, ..Default::default() };
+    // to the north, and from 2.8 s on to the east
+    let way = |i: i16| [(i - 28).max(0) * 30, i.min(28) * 30];
+    let last = |view| walks(way, 2850, Some(view), area.clone(), "s/laid", vec![], 2950.).iter().find(|p| p.at[2] == 840.).map(|p| p.ahead);
+    assert_eq!((last(Team::Blue), last(Team::Red)), (Some([30., 0.]), Some([0., 30.])));
 }
 #[test]
 fn a_leap_leaves_pieces_where_it_has_passed() {

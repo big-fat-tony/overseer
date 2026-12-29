@@ -44,7 +44,7 @@ fn ask(file: &[u8], timings: &Timings, every: usize) -> String {
     let mut r = Replay::default();
     let pushed = r.push(file).and_then(|_| r.finish());
     let index = Index::default();
-    let o = Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+    let o = Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     let mut bad = std::collections::BTreeMap::<String, (usize, usize)>::new();
     let mut took = std::collections::BTreeMap::<String, (f64, usize, f64)>::new();
     let end = r.end().max(60_000) as usize + 3000;

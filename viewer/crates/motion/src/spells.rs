@@ -34,7 +34,7 @@ const AHEAD: f64 = AROUND_MS as f64;
 /// More missiles at once than this are a wall of them: the area of the spell shows it better.
 const MANY: usize = 12;
 
-/// Q W E R, D F, and anything else (an attack): the team's side of the colours, each a bit apart.
+/// Q W E R, D F, and anything else (an attack): the team's side of the colours, each a bit apart. `team`: whose colours, see [`Options::colours`].
 pub fn colour(team: Team, slot: u8) -> [f32; 3] {
     let (blue, red): ([f32; 3], [f32; 3]) = match slot {
         0 => ([0.25, 0.6, 1.], [1., 0.33, 0.28]),
@@ -1129,7 +1129,7 @@ fn missiles(f: &Of, t: f64, o: &Options, s: &mut Stage) {
         }
         let Some((_, seen)) = f.comes_from(m, t) else { continue };
         let (of, slot) = f.cast_of(m, t);
-        let mut p = Paint { s, colour: colour(side(f.by), slot), edge: EDGE, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into(), hurt: false };
+        let mut p = Paint { s, colour: colour(o.colours.shown(side(f.by)), slot), edge: EDGE, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into(), hurt: false };
         let (from, to, k) = way(spell.map(|s| &s.area), m, t);
         let listed = p.bare;
         let hides = |at: At| if listed { 0. } else { f.hides(at, m.speed as f64 / 1000., t) };
@@ -1153,10 +1153,10 @@ fn missiles(f: &Of, t: f64, o: &Options, s: &mut Stage) {
 }
 
 /// Leaps and blinks, recall, coming back, and health that jumps.
-fn body(f: &Of, t: f64, p: &mut Paint) {
+fn body(f: &Of, t: f64, o: &Options, p: &mut Paint) {
     let Some(b) = f.r.champion_body(f.by, t) else { return };
     let slot = |at: Ms| f.casts(t).filter(|c| c.t <= at + 100 && at <= c.t + c.windup as Ms + 700).last().map_or(9, |c| c.slot);
-    let team = side(f.by);
+    let team = o.colours.shown(side(f.by));
     for d in b.c.dashes.iter().filter(|d| !d.2 && d.0 as f64 <= t && t < d.1 as f64 + FLASH) {
         if let (Some(from), Some(to)) = (f.place(d.0 as f64), f.place(t.min(d.1 as f64))) {
             p.colour = colour(team, slot(d.0));
@@ -1424,7 +1424,7 @@ pub fn spells(r: &Replay, t: f64, o: &Options, shown: &dyn Fn(u8) -> bool, s: &m
                 t,
                 rank(&f, c, t),
                 o,
-                &mut Paint { s, colour: colour(side(f.by), c.slot), edge, bare: o.bare.contains(&(f.by, c.slot)), lit: cut(o, f.by).into(), hurt: false },
+                &mut Paint { s, colour: colour(o.colours.shown(side(f.by)), c.slot), edge, bare: o.bare.contains(&(f.by, c.slot)), lit: cut(o, f.by).into(), hurt: false },
             );
         }
         for (c, slot) in f.parts(t) {
@@ -1439,15 +1439,15 @@ pub fn spells(r: &Replay, t: f64, o: &Options, shown: &dyn Fn(u8) -> bool, s: &m
                 t,
                 rank(&f, &whole, t),
                 o,
-                &mut Paint { s, colour: colour(side(f.by), slot), edge, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into(), hurt: false },
+                &mut Paint { s, colour: colour(o.colours.shown(side(f.by)), slot), edge, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into(), hurt: false },
             );
         }
         if shown(f.by) {
-            body(&f, t, &mut Paint { s, colour: [1.; 3], edge: EDGE, bare: false, lit: 0., hurt: false });
+            body(&f, t, o, &mut Paint { s, colour: [1.; 3], edge: EDGE, bare: false, lit: 0., hurt: false });
         }
         for (at, radius, began, hits, slot) in f.fallen(t, |_| true).into_iter().filter(|x| x.2 <= t) {
             let edge = if slot == 3 { 1.6 * EDGE } else { EDGE };
-            let mut p = Paint { s, colour: colour(side(f.by), slot), edge, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into(), hurt: false };
+            let mut p = Paint { s, colour: colour(o.colours.shown(side(f.by)), slot), edge, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into(), hurt: false };
             p.whole(&Ground::Round { at, radius }, t, began, hits, 0.);
         }
         missiles(&f, t, o, s);

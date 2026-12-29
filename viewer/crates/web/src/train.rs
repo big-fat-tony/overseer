@@ -118,7 +118,7 @@ impl Hud {
         class(&self.lives, "none", practice);
         for i in 0..LIVES {
             if let Some(e) = self.lives.children().item(i) {
-                class(&e, "lost", i >= g.lives().unwrap_or(LIVES));
+                class(&e, "gone", i >= g.lives().unwrap_or(LIVES));
             }
         }
         self.row.set(&if g.tally.row >= 5 { format!("{} in a row", g.tally.row) } else { String::new() });

@@ -15,8 +15,8 @@ pub const MIDDLE: At = [7400., 7400.];
 const ARENA: f64 = 1300.;
 pub const LIVES: u32 = 3;
 pub const LEVELS: u32 = 10;
-/// Until the first shot.
-const LEAD_IN: f64 = 1500.;
+/// Until the first shot: the hand comes from the button that began the round.
+const LEAD_IN: f64 = 4000.;
 /// A level lasts so long.
 const LEVEL_MS: f64 = 12_000.;
 /// After a hit nothing hits for so long.

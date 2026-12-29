@@ -1,0 +1,5 @@
+kind = "new"
+text = "Dodge trainer: walk with the right mouse button and dodge up to 50 real skill shots, as large and as fast as in your League files. It tells you why each one hit, such as \"You turned 120 ms too late\". Enemies aim ahead of you, and at the side you usually step to."
+where = "Dodge trainer in the sidebar, below Videos"
+test = "Play a few rounds with three lives. Does it feel like dodging in the game? Which shot looks or flies differently than you know it?"
+known = "There is no slow or stun after a hit, and walls do not stop you from being shot. Where your League files do not say how long a champion winds up, a general time is used."

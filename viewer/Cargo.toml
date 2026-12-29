@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/format", "crates/player", "crates/map", "crates/web", "crates/build", "crates/scene", "crates/render", "crates/motion", "crates/own", "crates/clean", "crates/mouse"]
-default-members = ["crates/format", "crates/player", "crates/map", "crates/scene", "crates/render", "crates/motion", "crates/own", "crates/clean", "crates/mouse"]
+members = ["crates/format", "crates/player", "crates/map", "crates/web", "crates/build", "crates/scene", "crates/render", "crates/motion", "crates/own", "crates/clean", "crates/mouse", "crates/train"]
+default-members = ["crates/format", "crates/player", "crates/map", "crates/scene", "crates/render", "crates/motion", "crates/own", "crates/clean", "crates/mouse", "crates/train"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,6 +17,7 @@ ovr-scene = { path = "crates/scene" }
 ovr-motion = { path = "crates/motion" }
 ovr-mouse = { path = "crates/mouse" }
 ovr-own = { path = "crates/own" }
+ovr-train = { path = "crates/train" }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 miniz_oxide = { version = "0.9", features = ["with-alloc"] }

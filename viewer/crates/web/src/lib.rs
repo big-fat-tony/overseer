@@ -25,6 +25,7 @@ mod parts;
 mod sparks;
 mod pictures;
 mod tip;
+mod train;
 mod world;
 
 use dom::*;

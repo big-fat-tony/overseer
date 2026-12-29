@@ -845,6 +845,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ovr-train"
+version = "0.1.0"
+dependencies = [
+ "ovr-format",
+ "ovr-player",
+ "ovr-scene",
+]
+
+[[package]]
 name = "ovr-web"
 version = "0.1.0"
 dependencies = [
@@ -856,6 +865,7 @@ dependencies = [
  "ovr-player",
  "ovr-render",
  "ovr-scene",
+ "ovr-train",
  "serde",
  "wasm-bindgen",
  "wasm-bindgen-futures",

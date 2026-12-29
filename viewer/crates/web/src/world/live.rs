@@ -1,0 +1,77 @@
+//! The same picture for the dodge trainer: a game that is only just happening, without bars and helpers.
+use super::*;
+use ovr_train::book::{book, teach, Shot};
+
+/// How to draw it this time.
+pub struct Live<'a> {
+    /// What is played: drawn by these numbers.
+    pub book: &'a [Shot],
+    /// (player, slot) of spells whose way is not shown.
+    pub bare: &'a [(u8, u8)],
+    /// On the ground, besides what the game shows.
+    pub shapes: Vec<Drawn>,
+}
+impl World {
+    /// The skill shots there are, with this pack's numbers.
+    pub fn book(&self) -> Vec<Shot> {
+        book(&self.installed)
+    }
+    /// The patch of the pack's numbers: a round is played on it.
+    pub fn patch(&self) -> &str {
+        &self.installed.patch
+    }
+    /// Shots have no look of their own: only the pack has them.
+    pub fn plain(&self) -> bool {
+        self.pack.is_none()
+    }
+    /// True if there is more to come and the picture should be made again.
+    pub fn draw_live(&mut self, r: &Replay, t: f64, camera: &Camera3, live: Live) -> bool {
+        let more = self.tend(camera);
+        let more = self.sparks.tend(&mut self.renderer, r, more, true) || more;
+        self.time_units(r, t);
+        teach(&mut self.timings, live.book);
+        let (renderer, own) = (&self.renderer, &self.own);
+        // (the player is the first of blue)
+        let colours = Colours::of(Some(0));
+        let how = ovr_motion::Options {
+            timings: &self.timings,
+            index: &self.index,
+            model: &|m| renderer.model(m).or_else(|| renderer.model(own.get(m)?.as_deref()?)),
+            things: &self.things,
+            ground: &|x, z| renderer.ground(x, z),
+            view: None,
+            follow: None,
+            colours,
+            bare: live.bare,
+            lit: &|_, _| true,
+        };
+        let mut stage = ovr_motion::stage(r, t, &how);
+        self.sparks.add(&self.renderer, r, t, &how, None, 0., &mut stage);
+        stage.shapes.extend(live.shapes);
+        if let Some(p) = &self.pack {
+            want_actors(p, &stage, camera);
+            want_things(p, &self.things, colours, camera);
+        }
+        self.stand_in(colours, r, t, &mut stage);
+        let eye = self.eye(camera);
+        self.renderer.draw(&stage, &eye);
+        self.stage = stage;
+        if std::mem::take(&mut self.fresh) {
+            self.pack.iter().for_each(Pack::no_longer_idle);
+        }
+        more || self.renderer.stats().waiting > 0
+    }
+    /// Every champion of the last picture could be drawn.
+    pub fn all_there(&self) -> bool {
+        self.stage.actors.iter().filter(|a| a.id < PLAYERS as u32).all(|a| self.renderer.has_model(&a.model))
+    }
+    /// Everything is lit.
+    pub fn no_fog(&mut self) {
+        self.renderer.set_vision(None, None);
+    }
+    /// For a replay again: without the numbers that only the trainer has.
+    pub fn as_before(&mut self) {
+        self.timings = self.installed.clone();
+        self.forget();
+    }
+}

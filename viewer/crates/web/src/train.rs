@@ -66,6 +66,8 @@ enum Phase {
 }
 
 struct App {
+    /// The page's `runs`: called with true when a round begins to run, with false when it is paused or over.
+    runs: Option<js_sys::Function>,
     root: HtmlElement,
     stage: HtmlElement,
     panel: HtmlElement,
@@ -208,7 +210,17 @@ impl App {
         self.game = Some(g);
         self.dirty = true;
     }
+    /// Tells whoever wants to know when a round begins to run, and when it no longer does.
+    fn tell(&self, runs: bool) {
+        if let Some(f) = &self.runs {
+            let _ = f.call1(&JsValue::NULL, &runs.into());
+        }
+    }
     fn to(&mut self, p: Phase) {
+        let runs = [self.phase, p].map(|p| p == Phase::Playing);
+        if runs[0] != runs[1] {
+            self.tell(runs[1]);
+        }
         self.phase = p;
         self.held = None;
         // (what still sounds when a round is over may end)
@@ -750,7 +762,7 @@ pub struct Trainer {
 }
 #[wasm_bindgen]
 impl Trainer {
-    /// `options`: `assets`, `pack`, `map` and `view` as for `Viewer`.
+    /// `options`: `assets`, `pack`, `map` and `view` as for `Viewer`. `runs`: called with whether a round runs, whenever that changes.
     #[wasm_bindgen(constructor)]
     pub fn new(host: HtmlElement, options: JsValue) -> Result<Trainer, JsValue> {
         let words = |k: &str| option(&options, k).and_then(|v| v.as_string());
@@ -793,6 +805,7 @@ impl Trainer {
             clicks: vec![],
             said: None,
             own: Own::new(&options),
+            runs: option(&options, "runs").and_then(|f| f.dyn_into().ok()),
             sound,
         };
         app.show_panel();
@@ -826,6 +839,9 @@ impl Trainer {
         self.listeners = Listeners::default();
         self.next.borrow_mut().take();
         if let Ok(mut a) = self.app.try_borrow_mut() {
+            if a.phase == Phase::Playing {
+                a.tell(false);
+            }
             a.root.remove();
             if let Some(mut w) = a.world.take() {
                 w.as_before();

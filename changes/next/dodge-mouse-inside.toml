@@ -1,0 +1,4 @@
+kind = "new"
+text = "The mouse stays inside the window while a round of the dodge trainer runs. Esc pauses and lets it go, and so does Alt+Tab."
+where = "Dodge trainer"
+test = "Move the mouse towards your other screen in a round: does it stop at the edge? Is it free after Esc, and at the end of the round?"

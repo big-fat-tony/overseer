@@ -6,6 +6,8 @@
     import { dodgeScreen, viewerHeads, viewerState, wadSwapSkins } from "$lib/commands.js"
     import { viewerOptions } from "$lib/review/prepare.js"
     import { ownGames } from "$lib/review/library.js"
+    import { getCurrentWindow } from "@tauri-apps/api/window"
+    import { mouseKeeper } from "$lib/dodge/mouse.js"
     import { TriangleAlert } from "@lucide/svelte"
 
     /** @type {HTMLElement} */
@@ -37,7 +39,7 @@
             const games = ownGames(files.games ?? [], [])
             const heads = await viewerHeads(games.map((g) => g.gameId)).catch(() => [])
             const list = ownGames(games, heads).map((g) => ({ url: at(`games/${g.gameId}`), title: g.title }))
-            if (!gone) trainer = new made.Trainer(host, { ...viewerOptions(files, at), volume: game?.volume, cursor: game?.cursor, skins: wadSwapSkins, games: list })
+            if (!gone) trainer = new made.Trainer(host, { ...viewerOptions(files, at), volume: game?.volume, cursor: game?.cursor, skins: wadSwapSkins, games: list, runs: mouseKeeper(getCurrentWindow()) })
         } catch (e) {
             trouble = `The trainer could not start: ${e}`
         }

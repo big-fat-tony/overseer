@@ -1,0 +1,5 @@
+kind = "new"
+text = "Look like in the game: Trundle Q E, Tryndamere Q W, Twisted Fate W, Twitch R, Udyr Q, Urgot W, Vayne W, Vex W, Vi Q, Volibear R, Warwick Q, Xerath Q, Yone R, Zed R and Zilean Q W E R."
+where = "3D replay, spells"
+test = "Look at one of them in a fight. Can you still see who is inside, and is the look gone when the effect is over?"
+known = "What stays on a champion while it lasts shows only once a game was prepared by nightly 98 or later, which Overseer does by itself. New in Twitch R is only faint dust at the feet. Judged by eye, not next to the game."

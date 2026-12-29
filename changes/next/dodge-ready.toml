@@ -1,0 +1,4 @@
+kind = "better"
+text = "Dodge trainer: the first shot comes 4 seconds after Start, so there is time to get your hand in place. Start stays in sight in a low window, lost hearts are drawn cleanly, and if the trainer does not open it says why."
+where = "Dodge trainer in the sidebar"
+test = "Start a round. Are you ready before the first shot comes?"

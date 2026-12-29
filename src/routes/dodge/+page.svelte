@@ -12,21 +12,29 @@
     /** @type {any} */
     let trainer = null
     let gone = false
-    let trouble = false
+    /** Why there is nothing to see. */
+    let trouble = ""
 
     // convertFileSrc also encodes the slashes, so it only gives the address of the scheme
     const at = (/** @type {string} */ path) => convertFileSrc("", "viewer").replace(/\/$/, "") + "/" + path
 
     onMount(async () => {
+        /** @type {any} */
+        let made
         try {
-            const files = await viewerState()
             // built by `pnpm viewer` into static/, not a module of this app
             const code = "/viewer/ovr_web.js"
-            const made = await import(/* @vite-ignore */ code)
+            made = await import(/* @vite-ignore */ code)
             await made.default()
+        } catch (e) {
+            trouble = "The 3D viewer is not part of this build."
+            return
+        }
+        try {
+            const files = await viewerState()
             if (!gone) trainer = new made.Trainer(host, viewerOptions(files, at))
         } catch (e) {
-            trouble = true
+            trouble = `The trainer could not start: ${e}`
         }
     })
     onDestroy(() => {
@@ -41,10 +49,10 @@
         <div class="empty">
             <div class="empty-icon"><TriangleAlert size={24} aria-hidden="true" /></div>
             <h2>Nothing to show</h2>
-            <p>The 3D viewer is not part of this build.</p>
+            <p>{trouble}</p>
         </div>
     {/if}
-    <div class="host" class:hidden={trouble} bind:this={host}></div>
+    <div class="host" class:hidden={!!trouble} bind:this={host}></div>
 </div>
 
 <style>

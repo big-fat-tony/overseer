@@ -1,0 +1,5 @@
+kind = "new"
+text = "Look like in the game: Lux R, Malzahar R, Mel W, Milio E, Morgana E, Nami R, Nasus R, Nautilus R, Nunu R, Quinn R, Rakan R, Samira E R, Shen W, Shyvana W, Soraka R, Swain R, Tahm Kench R, Taric R, Teemo W and Tristana E."
+where = "3D replay, spells"
+test = "Look at one of them in a fight. Can you still see who is inside, and is the look gone when the effect is over?"
+known = "What stays on a champion while it lasts shows only once a game was prepared by nightly 98 or later, which Overseer does by itself. In very big fights Nasus R's flames can be missing. Of Tristana's E you see the bomb on whom it sticks, not its flight or burst. Judged by eye, not next to the game."

@@ -1,0 +1,5 @@
+kind = "new"
+text = "The ball flies in Orianna's Q in the replay, and vines hold whom Zyra's E catches. Before, these parts were left out."
+where = "3D replay, spells"
+test = "Watch an Orianna Q and a Zyra E that hits. Does it look like in the game, and is nothing else missing around it?"
+known = "The vines stand there at once instead of growing out of the ground for 0.3 seconds. The looks were judged by eye, not next to the game."

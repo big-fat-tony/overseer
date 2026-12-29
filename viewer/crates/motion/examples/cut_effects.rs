@@ -35,14 +35,16 @@ pub fn hide(whole: &Replay, all: &[Section], t: Ms, view: Team) -> Vec<Section> 
         for (h, c) in s.champions.iter_mut().enumerate().filter(|(h, _)| !whole.visible_to(Some(view), *h as u32, t.into())) {
             let Some(until) = last(&c.seen) else { continue };
             let mut places = c.places.rows();
+            // (what a part has of the time before it: the part itself does not say who was seen then)
+            let saw = |x: Ms| until.is_some_and(|u| x <= u) || x < s.t0 && whole.visible_to(Some(view), h as u32, x.into());
             // (the last place is between two samples)
             let from = until.map_or(0, |u| ((u - s.t0) / PLACE_MS) as usize + 2).min(places.len());
             places[from..].fill(AWAY);
             c.places = Places::new(&places);
             c.attacks.clear();
-            c.dashes.retain(|d| until.is_some_and(|u| d.0 <= u));
+            c.dashes.retain(|d| saw(d.0));
             // (what the team saw them cast it knows)
-            s.casts.retain(|x| x.by != h as u8 || until.is_some_and(|u| x.t <= u));
+            s.casts.retain(|x| x.by != h as u8 || saw(x.t));
             s.projectiles.retain(|x| x.by != h as u8);
         }
         for u in s.units.iter_mut().filter(|u| u.team != view) {

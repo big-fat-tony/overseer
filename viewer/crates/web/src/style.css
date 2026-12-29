@@ -321,7 +321,7 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 .ovr-train .ovr-time { font: 700 20px/1 var(--o-display); min-width: 64px; justify-content: center; }
 .ovr-train-hud { display: none; pointer-events: none; } .ovr-train-hud.on { display: block; }
 .ovr-train-lives { display: flex; gap: 4px; color: var(--o-bad); } .ovr-train-lives.none { display: none; }
-.ovr-train-lives svg { display: block; fill: currentColor; } .ovr-train-lives .lost { color: var(--o-line-2); } .ovr-train-lives .lost svg { fill: none; }
+.ovr-train-lives svg { display: block; fill: currentColor; } .ovr-train-lives .gone { color: var(--o-line-2); } .ovr-train-lives .gone svg { fill: none; }
 .ovr-train-row, .ovr-train-say { position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap; }
 .ovr-train-row { top: 46px; color: var(--o-gold); font: 700 18px/1 var(--o-display); text-shadow: 0 0 4px #000; }
 .ovr-train-say { top: 76px; padding: 8px 12px; background: rgba(17, 21, 27, .9); border-left: 3px solid var(--o-bad); border-radius: 4px; font-weight: 600; font-size: 15px; } .ovr-train-say.good { border-color: var(--o-good); } .ovr-train-say:empty { display: none; }
@@ -342,5 +342,7 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 .ovr .ovr-train-btn.pick.on { background: var(--accent-soft, rgba(200, 170, 110, .12)); border-color: var(--accent-line, rgba(200, 170, 110, .45)); font-weight: 600; }
 .ovr-train-pick select { height: 28px; padding: 0 6px; background: var(--o-2); color: inherit; border: 1px solid var(--o-line-2); border-radius: 4px; font: inherit; }
 .ovr-train-go { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; } .ovr-train-foes { color: var(--o-muted); }
+/* (always in sight, also in a low window) */
+.ovr-train-panel > .ovr-train-go { position: sticky; bottom: -20px; margin: 0 -20px -20px; padding: 12px 20px 16px; background: rgb(17, 21, 27); }
 .ovr-train-facts { display: flex; gap: 32px; } .ovr-train-facts div { display: grid; } .ovr-train-facts b { font: 700 28px/1.1 var(--o-display); } .ovr-train-facts span { color: var(--o-muted); }
 .ovr-train-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 24px; } .ovr-train-shots div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--o-line); padding: 3px 0; }

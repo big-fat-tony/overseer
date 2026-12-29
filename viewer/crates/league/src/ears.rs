@@ -48,6 +48,25 @@ impl<T> Voices<T> {
     }
 }
 
+/// So close together the same sound of the same one is one sound: a fan of shots, each with a name of its own.
+const ONE_MS: f64 = 40.;
+/// What began just now.
+pub struct Fresh<K>(Vec<(f64, K)>);
+impl<K> Default for Fresh<K> {
+    fn default() -> Fresh<K> {
+        Fresh(vec![])
+    }
+}
+impl<K: PartialEq> Fresh<K> {
+    /// Whether `what` did not begin just before `t`, in milliseconds. From then on it did.
+    pub fn first(&mut self, t: f64, what: K) -> bool {
+        self.0.retain(|x| (x.0 - t).abs() < 1000.);
+        let new = !self.0.iter().any(|x| x.1 == what && (x.0 - t).abs() < ONE_MS);
+        self.0.push((t, what));
+        new
+    }
+}
+
 /// The replay starts as loud as this if the game's own volume would be silence, or is not known.
 pub const USUAL: f64 = 0.3;
 /// Quieter than this the game is as good as silent: its two volumes are multiplied, so two low ones end up far down.
@@ -75,6 +94,12 @@ pub fn chosen(kept: &str) -> (bool, Option<f64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_fan_of_shots_is_one_sound() {
+        let mut f = Fresh::default();
+        let all = [(100., "a"), (100., "a"), (110., "b"), (120., "a"), (400., "a"), (90., "b")];
+        assert_eq!(all.map(|(t, k)| f.first(t, k)), [true, false, true, false, true, false]);
+    }
     #[test]
     fn what_was_chosen_is_kept() {
         let of = [chosen(""), chosen("off 0.25"), chosen(&kept(true, 0.5)), chosen("on NaN")];

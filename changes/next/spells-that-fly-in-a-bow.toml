@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Diana's Q and Galio's Q now show what flies. Until now only the ground lit up."
+where = "3D replay, spells"
+test = "Watch a Diana Q or a Galio Q. Does it fly along its curve?"
+known = "The burst at the end of both can still come at the wrong moment."

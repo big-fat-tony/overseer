@@ -1,0 +1,5 @@
+kind = "new"
+text = "You hear more in the 3D replay: abilities as they fly, land and hit, turret shots, champions as they die, and the way home. A recall that is broken off, or that your team no longer sees, goes silent."
+where = "3D replay; how loud, or off: the speaker beside the speed"
+test = "Play a fight under a turret and a recall. Does it sound like your game? Tell us which ability's flight or hit is silent or wrong."
+known = "Not tried on Windows; nobody has heard them all. An ability that hurts again and again sounds only at its first hit on each champion. Silent: flights and hits with no sure sound, recalls broken off early, fast recalls, gold, a falling turret, your own death, minions, monsters, skins' own."

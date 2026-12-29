@@ -12,9 +12,12 @@ pub enum Kind {
     Land,
     /// Somebody was hit.
     Hit,
+    /// The windup is over, of what the replay has nothing flying for.
+    Release,
 }
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Cast, Kind::Flight, Kind::Land, Kind::Hit];
+    /// (Files have the place in this list: a new one goes to the end.)
+    pub const ALL: [Kind; 5] = [Kind::Cast, Kind::Flight, Kind::Land, Kind::Hit, Kind::Release];
 }
 
 /// Audio of one channel: the trainer says itself from which side it comes. -1 to 1.

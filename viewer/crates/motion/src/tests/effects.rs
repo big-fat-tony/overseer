@@ -683,14 +683,14 @@ fn what_turns_with_him_goes_on_until_its_area_is_over() {
     };
     assert_eq!([1700., 1850.].map(looks), [[0., 1.], [1., 0.]]);
 }
-/// Champion 6 has a shield from champion 5 from 4 to 6 s and one from nobody known; blue does not see them after 5 s.
+/// Champion 6 has a shield from champion 5 from 4 to 6 s and one from nobody known; blue does not see them after 5 s, and champion 5 only until 4.2 s.
 #[test]
 fn a_shield_is_worn_as_long_as_it_lasts_and_only_where_it_is_seen() {
     let lasts = |t, t1, by| ovr_player::format::Effect { t, t1, name: 0, by };
     let mut on = vec![vec![]; 10];
     on[6] = vec![lasts(4000, 6000, Some(5)), lasts(5000, 6000, Some(5))];
     on[7] = vec![lasts(4000, 6000, None)];
-    let champion = |i: usize| Champion { places: Places::new(&vec![[i as i16 * 100, 0]; N + 1]), seen: vec![(0, if i == 6 { 5000 } else { 29_000 })], ..Default::default() };
+    let champion = |i: usize| Champion { places: Places::new(&vec![[i as i16 * 100, 0]; N + 1]), seen: vec![(0, [4200, 5000, 29_000][(i.max(5) - 5).min(2)])], ..Default::default() };
     let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
     let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
     let file = write(&meta, &tables, None, None, &[Segment { champions: (0..10).map(champion).collect(), ..Default::default() }]);
@@ -703,11 +703,14 @@ fn a_shield_is_worn_as_long_as_it_lasts_and_only_where_it_is_seen() {
         let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
         let mut s = stage(&r, t, &o);
         effects(&r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
-        s.effects.iter().map(|p| (p.at, p.over.is_some())).collect::<Vec<_>>()
+        // (a bond would go from champion 5)
+        s.effects.iter().map(|p| (p.at, p.tied[0], p.over.is_some())).collect::<Vec<_>>()
     };
     let there = [600., 50., 0.];
-    assert_eq!([3900., 4500., 5500., 6200., 6600.].map(|t| at(t, None)), [vec![], vec![(there, false)], vec![(there, false)], vec![(there, true)], vec![]]);
-    assert_eq!([4500., 5500.].map(|t| at(t, Some(Team::Blue)).len()), [1, 0]);
+    let worn = |over| vec![(there, 500., over)];
+    assert_eq!([3900., 4500., 5500., 6200., 6600.].map(|t| at(t, None)), [vec![], worn(false), worn(false), worn(true), vec![]]);
+    // (blue saw who gave it, but not where they are now)
+    assert_eq!([4500., 5500.].map(|t| at(t, Some(Team::Blue))), [vec![(there, 600., false)], vec![]]);
 }
 #[test]
 fn a_shot_that_bursts_shows_one_burst_where_it_ended() {
@@ -723,4 +726,45 @@ fn a_shot_that_bursts_shows_one_burst_where_it_ended() {
     assert_eq!((shown(0., [300, 300]).len(), shown(1., [300, 300]), shown(1., [8800, 8800])), (2, vec![0], vec![9000]));
     // (a beam through both goes to the farthest from who shot it, wherever something ended)
     assert_eq!(shown(2., [300, 300]), [9000]);
+}
+/// Sent 1000 north at 1.2 s, there at 2.2 s: in a bow, or straight on.
+#[test]
+fn what_flies_in_a_bow_has_its_look_there() {
+    let there = |bend| {
+        let area = Area { kind: Kind::Line, half: vec![70.], flies: true, bend, ..Default::default() };
+        let m = Projectile { by: 0, slot: 0, t: 1200, from: [0, 0], to: [0, 1000], speed: 1000, end: Some(2200), spell: "S".into() };
+        let (r, k) = changed(area, Some([0, 1000]), None, vec![], |s| s.projectiles = vec![m.clone()]);
+        let v = ages(&r, &k, &on_spell(On::Flies), None, 1700.);
+        assert_eq!(v.len(), 1);
+        v[0].0.map(f32::round)
+    };
+    let bow = there(Some(ovr_scene::Bend { side: [1.6, -1.2], apart: [0.; 2] }));
+    assert_eq!(there(None), [0., 100., 500.]);
+    assert!((340. ..360.).contains(&bow[0]) && (450. ..550.).contains(&bow[2]), "{bow:?}");
+}
+/// Thrown 600 north at 1.2 s, 1000 a second.
+#[test]
+fn what_is_thrown_has_its_look_on_the_way_for_who_saw_it_leave() {
+    let there = |speed, view, seen: &[(Ms, Ms)], t| {
+        let area = Area { kind: Kind::Circle, radius: vec![200.], range: vec![900.], speed, flies: true, ..Default::default() };
+        let (r, k) = changed(area, Some([0, 600]), None, vec![], |s| s.champions[0].seen = seen.to_vec());
+        ages(&r, &k, &on_spell(On::Flies), view, t).iter().map(|x| x.0[2].round()).collect::<Vec<_>>()
+    };
+    let fast = Some(1000.);
+    assert_eq!([1100., 1500., 2300.].map(|t| there(fast, None, &[], t)), [vec![], vec![300.], vec![]]);
+    assert!(there(None, None, &[], 1500.).is_empty(), "nothing says that it flies");
+    let red = |seen| there(fast, Some(Team::Red), seen, 1500.);
+    assert_eq!([red(&[(0, 9000)]), red(&[(1400, 9000)]), red(&[])], [vec![300.], vec![], vec![]], "they saw it leave, only him later, or nothing");
+}
+/// Sent 1000 north at 1.2 s, 2000 a second by its data; the replay has it gone at 3.2 s.
+#[test]
+fn what_goes_through_all_flies_out_and_stays_there() {
+    let at = |stops, t| {
+        let area = Area { kind: Kind::Line, half: vec![70.], speed: Some(2000.), flies: true, stops, ..Default::default() };
+        let m = Projectile { by: 0, slot: 0, t: 1200, from: [0, 0], to: [0, 1000], speed: 500, end: Some(3200), spell: "S".into() };
+        let (r, k) = changed(area, Some([0, 1000]), None, vec![], |s| s.projectiles = vec![m.clone()]);
+        ages(&r, &k, &on_spell(On::Flies), None, t)[0].0[2].round()
+    };
+    assert_eq!([1400., 1700., 3000.].map(|t| at(ovr_scene::Stops::Never, t)), [400., 1000., 1000.]);
+    assert_eq!(at(ovr_scene::Stops::Unknown, 1700.), 250.);
 }

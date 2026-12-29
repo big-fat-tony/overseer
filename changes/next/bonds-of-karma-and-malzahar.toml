@@ -1,0 +1,5 @@
+kind = "new"
+text = "Karma's W shows the bond between her and whoever she holds, and Malzahar's R the beam from him to his target. Both last as long as the game says they do."
+where = "3D replay, spells"
+test = "Watch a Karma W and a Malzahar R on somebody. Does the bond reach from one to the other, and does it end when the hold ends?"
+known = "Judged by eye, not next to the game. Which way the picture runs along a beam is not certain. The ring of Karma's W is still left out. In games prepared by a nightly before 98 neither shows."

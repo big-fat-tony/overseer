@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The 3D replay stayed silent until you opened it again if its sounds couldn't be downloaded right away, as just after an update or during a game. Now it keeps asking while it is open: after 15 seconds, then every minute. Until then the line beside the slider says that they aren't here yet."
+where = "3D replay, the speaker beside the speed"
+test = "Open a replay right after an update. Does the sound come by itself after a while?"
+known = "Not tried on Windows yet. After ten minutes it asks only every five minutes."

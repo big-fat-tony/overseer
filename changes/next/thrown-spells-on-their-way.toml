@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Lux's E, Neeko's Q, Vex's E, Ziggs's W and Locke's R now show what is thrown, on its way to where it lands."
+where = "3D replay, spells"
+test = "Watch a Lux E. Do you see the ball fly out and stop where the circle is?"
+known = "The new throw of Vex was hard to see in our pictures."

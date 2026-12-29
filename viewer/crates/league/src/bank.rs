@@ -37,6 +37,13 @@ impl Bank {
     pub fn find(&self, spell: &str, kind: Kind) -> Option<&Sounds> {
         self.all.iter().find(|s| s.kind == kind && s.spell.eq_ignore_ascii_case(spell))
     }
+    /// Those of another one, too.
+    pub fn add(&mut self, mut other: Bank) {
+        let before = self.audio.len() as u16;
+        other.all.iter_mut().flat_map(|s| s.takes.iter_mut().flatten()).for_each(|l| l.audio += before);
+        self.all.extend(other.all);
+        self.audio.extend(other.audio);
+    }
     pub fn pack(&self) -> Vec<u8> {
         let mut b = MAGIC.to_vec();
         let number = |b: &mut Vec<u8>, n: usize| b.extend((n as u32).to_le_bytes());
@@ -110,6 +117,28 @@ impl<'a> Rest<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn two_banks_in_one_keep_their_audio() {
+        let of = |spell: &str, audio: u8| Bank {
+            all: vec![Sounds { spell: spell.into(), kind: Kind::Cast, takes: vec![vec![Layer { audio: 0, gain: 1., delay: 0 }]] }],
+            audio: vec![vec![audio]],
+        };
+        let mut b = of("a", 1);
+        b.add(of("b", 2));
+        assert_eq!(["a", "b"].map(|s| b.audio[usize::from(b.find(s, Kind::Cast).unwrap().takes[0][0].audio)][0]), [1, 2]);
+    }
+    /// The viewer may be newer than the files.
+    #[test]
+    fn a_file_from_before_a_new_kind_is_read() {
+        let mut b = b"ovrs1\x04\0\0\0".to_vec();
+        for kind in 0..4 {
+            b.extend([kind, 1, 0, 0, 0, b'q', 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 128, 63, 0, 0]);
+        }
+        b.extend([1, 0, 0, 0, 1, 0, 0, 0, 7]);
+        let bank = Bank::unpack(&b).unwrap();
+        let has = [Kind::Cast, Kind::Flight, Kind::Land, Kind::Hit, Kind::Release].map(|k| bank.find("q", k).is_some());
+        assert_eq!((has, bank.audio), ([true, true, true, true, false], vec![vec![7]]));
+    }
     #[test]
     fn a_bank_arrives_as_it_was_sent() {
         let l = |audio, gain, delay| Layer { audio, gain, delay };

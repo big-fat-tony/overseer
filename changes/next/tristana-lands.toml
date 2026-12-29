@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Tristana's W hits the ground when she lands, no longer a fixed time after the key."
+where = "3D replay, spells"
+test = "Watch a short and a long Tristana jump. Does the ground burst as she lands?"
+known = "Looked at in one jump, counted over 19."

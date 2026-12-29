@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The picture of a beam moves along it and no longer across, and parts that were left out for that reason are back: LeBlanc's E, Nautilus's Q, Sylas's R and Thresh's Q."
+where = "3D replay, spells"
+test = "Watch LeBlanc's E, Nautilus's Q, Sylas's R and Thresh's Q. Is any of them worse than before, or cut off in a straight line?"
+known = "The difference is small. Judged by eye, not next to the game. Which way the picture runs along a beam is not certain."

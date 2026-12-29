@@ -46,14 +46,18 @@ impl Ears {
         self.began.get()
     }
     /// `gain`: 1 is as loud as the audio. `side`: -1 (left) to 1.
-    #[allow(deprecated)]
     pub fn play(&self, pieces: &[Piece], gain: f64, side: f64, m: Matters) {
+        self.begin(pieces, gain, side, m);
+    }
+    /// The same; what it gives ends it. None: it did not begin.
+    #[allow(deprecated)]
+    pub fn begin(&self, pieces: &[Piece], gain: f64, side: f64, m: Matters) -> Option<Sounding> {
         if gain <= 0. || pieces.is_empty() {
-            return;
+            return None;
         }
         let now = self.context.current_time();
         let mut voices = self.voices.borrow_mut();
-        let Some(gone) = voices.room(now, m) else { return };
+        let gone = voices.room(now, m)?;
         gone.iter().flatten().for_each(|s| drop(s.stop()));
         let go = || {
             let (volume, pan) = (self.context.create_gain()?, self.context.create_stereo_panner()?);
@@ -78,11 +82,23 @@ impl Ears {
         match go() {
             Ok(all) => {
                 let long = pieces.iter().map(|p| p.0.duration() + p.2).fold(0., f64::max);
-                voices.add(now + long, m, all);
+                voices.add(now + long, m, all.clone());
                 self.began.set(self.began.get() + 1);
+                Some(Sounding(all))
             }
-            Err(e) => log(&e),
+            Err(e) => {
+                log(&e);
+                None
+            }
         }
+    }
+}
+/// One sound that began.
+pub struct Sounding(Vec<AudioBufferSourceNode>);
+impl Sounding {
+    #[allow(deprecated)]
+    pub fn stop(&self) {
+        self.0.iter().for_each(|s| drop(s.stop()));
     }
 }
 impl Drop for Ears {

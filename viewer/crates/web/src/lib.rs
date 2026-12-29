@@ -692,7 +692,7 @@ impl App {
         }
         if let Some(w) = self.world.as_ref().filter(|_| t > was && self.noise.audible()) {
             let all = ovr_motion::heard::heard(&self.replay, w.timings(), self.sight.team(), was, t);
-            self.noise.play(&self.replay, &all, self.drawn.at.map(f64::from), self.last, now);
+            self.noise.play(&self.replay, t, &all, self.drawn.at.map(f64::from), self.last, now);
         }
     }
     /// While the 3D picture is on its way: what it waits for.

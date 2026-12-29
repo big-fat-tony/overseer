@@ -1,10 +1,11 @@
-//! The replay's sounds: attacks and casts of the champions, from files that came with the pack or a little later. Without them it is silent.
-use crate::ears::{Ears, Piece, USUAL};
+//! The replay's sounds: attacks and abilities of the champions, their deaths and their way home, and the turrets, from files that came with the pack or a
+//! little later. Without them it is silent.
+use crate::ears::{Ears, Piece, Sounding, USUAL};
 use crate::{load, log};
 use ovr_league::bank::{bank_file, Bank, Layer};
-use ovr_league::ears::{chosen, ears, first, kept, Matters};
-use ovr_motion::heard::Heard;
-use ovr_player::format::Team;
+use ovr_league::ears::{chosen, ears, first, kept, Fresh, Matters};
+use ovr_motion::heard::{Heard, DEATH, HOME, RECALL};
+use ovr_player::format::{Team, PLAYERS};
 use ovr_player::Replay;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -24,6 +25,10 @@ const RATE: f32 = 24_000.;
 /// Whether it is on and how loud, if the user chose that.
 const KEPT: &str = "overseer.viewer.sound";
 const FLASH: &str = "flash";
+/// What sounds the same for everybody: the turrets, the way home.
+const SHARED: &str = "shared";
+/// In that file: whom one follows dies.
+const OWN_DEATH: &str = "own-death";
 
 /// The sounds of one file, unpacked.
 struct Ready {
@@ -39,6 +44,10 @@ struct Files {
 }
 pub struct Noise {
     ears: Option<Ears>,
+    /// Those that end at a moment of the game.
+    lasting: Vec<(f64, Sounding)>,
+    /// By whom, on whom, and its audio.
+    fresh: Fresh<(u32, Option<u32>, u16)>,
     files: Rc<Files>,
     pub on: bool,
     /// 0 to 1.
@@ -47,6 +56,8 @@ pub struct Noise {
     quiet: bool,
     /// With whose eyes it was heard last.
     eyes: Option<Team>,
+    /// The game asked for its files, and none of them is here.
+    none: bool,
     /// When the browser was asked last to let it sound.
     asked: f64,
     /// Since when it should be heard and the browser does not let it.
@@ -66,7 +77,23 @@ impl Noise {
         let said = storage().and_then(|s| s.get_item(KEPT).ok()?).unwrap_or_default();
         let (on, loud) = chosen(&said);
         let (loud, why) = loud.map_or_else(|| first(game), |v| (v.clamp(0., 1.), ""));
-        Noise { ears: None, files: Default::default(), on, loud, quiet: false, eyes: None, asked: f64::MIN, waits: None, clicked: false, refused: None, told: false, why }
+        Noise {
+            ears: None,
+            lasting: vec![],
+            fresh: Fresh::default(),
+            files: Default::default(),
+            on,
+            loud,
+            quiet: false,
+            eyes: None,
+            none: false,
+            asked: f64::MIN,
+            waits: None,
+            clicked: false,
+            refused: None,
+            told: false,
+            why,
+        }
     }
     /// The user clicked or pressed a key. A browser only lets it sound after that, so it is made and woken now, also if the sounds are still on their way.
     /// `real`: by the user, not made by a program, which wakes nothing.
@@ -87,7 +114,9 @@ impl Noise {
     /// What there is to say beside the slider, or nothing.
     pub fn note(&self, now: f64) -> &'static str {
         match () {
-            _ if self.files.ready.borrow().is_empty() || !self.on => "",
+            _ if !self.on => "",
+            _ if self.none => "The sounds aren't here yet.",
+            _ if self.files.ready.borrow().is_empty() => "",
             _ if self.asleep(now) => "The sound is still asleep. Click once to wake it.",
             _ => self.why,
         }
@@ -131,12 +160,15 @@ impl Noise {
     /// All that sounds is over at once.
     pub fn stop(&mut self) {
         (self.waits, self.refused) = (None, None);
+        self.lasting.clear();
+        self.fresh = Fresh::default();
         self.ears.iter().for_each(Ears::stop);
     }
     /// Another game.
     pub fn forget(&mut self) {
         self.stop();
         self.files = Default::default();
+        self.none = false;
     }
     /// The files a game asks for.
     pub fn wanted(r: &Replay) -> Vec<String> {
@@ -144,13 +176,14 @@ impl Noise {
         if all.is_empty() {
             return vec![];
         }
-        let mut names: Vec<String> = all.iter().map(|p| p.champion.to_lowercase()).chain([FLASH.to_string()]).collect();
+        let mut names: Vec<String> = all.iter().map(|p| p.champion.to_lowercase()).chain([FLASH, SHARED].map(String::from)).collect();
         names.sort();
         names.dedup();
         names
     }
     /// Loads those of `names` that are among the files that are there, each once.
     pub fn get(&mut self, from: &str, names: &[String], there: &[String]) {
+        self.none = !names.iter().any(|n| there.contains(&bank_file(n)));
         for name in names.iter().filter(|n| there.contains(&bank_file(n))) {
             if self.files.ready.borrow().contains_key(name) {
                 continue;
@@ -173,8 +206,14 @@ impl Noise {
             });
         }
     }
-    /// `middle`: of the picture. `last`: who is followed.
-    pub fn play(&mut self, r: &Replay, all: &[Heard], middle: [f64; 2], last: Option<u8>, now: f64) {
+    /// `t`: of the game. `middle`: of the picture. `last`: who is followed.
+    pub fn play(&mut self, r: &Replay, t: f64, all: &[Heard], middle: [f64; 2], last: Option<u8>, now: f64) {
+        self.lasting.retain(|(until, s)| {
+            if *until <= t {
+                s.stop();
+            }
+            *until > t
+        });
         let Some(e) = &self.ears else { return };
         if !e.awake() {
             // (what began before the first click is not made up for)
@@ -196,19 +235,37 @@ impl Noise {
             if near <= 0. {
                 continue;
             }
-            let own = || Some(r.meta()?.players.get(usize::from(h.by))?.champion.to_lowercase());
-            let name = if h.spell == ovr_motion::heard::FLASH { Some(FLASH.to_string()) } else { own() };
-            let Some(f) = name.and_then(|n| ready.get(&n)?.as_ref()) else { continue };
-            let Some(s) = f.bank.find(&h.spell, h.kind).filter(|s| !s.takes.is_empty()) else { continue };
-            let take = &s.takes[(js_sys::Math::random() * s.takes.len() as f64) as usize % s.takes.len()];
-            let piece = |l: &Layer| Some(Piece(f.audio.get(usize::from(l.audio))?.as_ref()?, l.gain.into(), f64::from(l.delay) / 1000.));
-            let pieces: Vec<Piece> = take.iter().filter_map(piece).collect();
-            let m = match last {
-                Some(p) if h.by == p || h.on == Some(p.into()) => 2,
+            let own = || Some(r.meta()?.players.get(h.by as usize)?.champion.to_lowercase());
+            let followed = last.map(u32::from).is_some_and(|p| h.by == p || h.on == Some(p));
+            let name = match &*h.spell {
+                ovr_motion::heard::FLASH => Some(FLASH.to_string()),
+                RECALL | HOME => Some(SHARED.to_string()),
+                _ if h.by >= PLAYERS as u32 => Some(SHARED.to_string()),
+                _ => own(),
+            };
+            let m = match () {
+                _ if followed => 2,
                 _ if h.spell.contains("attack") => 0,
                 _ => 1,
             };
-            e.play(&pieces, near * self.loud, side, Matters(m, near));
+            let mut one = |file: &str, spell: &str| {
+                let f = ready.get(file)?.as_ref()?;
+                let s = f.bank.find(spell, h.kind).filter(|s| !s.takes.is_empty())?;
+                let what = s.takes.iter().flatten().map(|l| l.audio).min()?;
+                if !self.fresh.first(h.t, (h.by, h.on, what)) {
+                    return None;
+                }
+                let take = &s.takes[(js_sys::Math::random() * s.takes.len() as f64) as usize % s.takes.len()];
+                let piece = |l: &Layer| Some(Piece(f.audio.get(usize::from(l.audio))?.as_ref()?, l.gain.into(), f64::from(l.delay) / 1000.));
+                let pieces: Vec<Piece> = take.iter().filter_map(piece).collect();
+                let began = e.begin(&pieces, near * self.loud, side, Matters(m, near))?;
+                self.lasting.extend(h.until.map(|u| (u, began)));
+                Some(())
+            };
+            name.and_then(|n| one(&n, &h.spell));
+            if followed && h.spell == DEATH {
+                one(SHARED, OWN_DEATH);
+            }
         }
     }
     /// For tests: how many champions are ready, how many pieces of audio, how many of those this browser could not read, how many sounds began.

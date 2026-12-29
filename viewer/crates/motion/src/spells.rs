@@ -357,7 +357,7 @@ impl<'a> Of<'a> {
         }
         let a = self.spell(&m.spell).map(|s| &s.area);
         let at = |t: f64| {
-            let (from, to, k) = way(a, m, t);
+            let (from, to, k) = self.way(m, t);
             a.and_then(|a| a.bend.as_ref()).map_or_else(|| ahead(from, to, far(from, to) * k), |b| on_bow(from, to, b, k))
         };
         seen_from(self.r, m, &at, m.end.map_or(t, |e| t.min(e.into())), self.lit)
@@ -375,7 +375,7 @@ impl<'a> Of<'a> {
         let flown = |s: f64| a.and_then(|a| a.flown(s as f32)).map_or(f64::from(m.speed) * s, f64::from).min(long);
         let seen = |t: f64| {
             let at = ahead(from, to, flown((t - left) / 1000.));
-            surely_lit(m, at, Some(ahead(from, to, way(a, m, t).2 * long)), t, self.lit).then_some((t, at))
+            surely_lit(m, at, Some(ahead(from, to, self.way(m, t).2 * long)), t, self.lit).then_some((t, at))
         };
         // (one that is over was seen as it ended or never: light that comes later does not tell of it)
         let over = m.end.map_or(left + long / f64::from(m.speed).max(1.) * 1000., f64::from);
@@ -387,6 +387,16 @@ impl<'a> Of<'a> {
             since = x;
         }
         Some((since.0, since.1, now.1))
+    }
+    /// [`way`] of a missile of his. What goes through all and hits along its way (Yunara's W, Ekko's Q) stays a while where it ends: the replay's speed is
+    /// that of both together. In 71 games 87 of 110 first hits were within 0.1 s of where the data's speed has it, 8 of where the replay's has it.
+    pub(crate) fn way(&self, m: &Projectile, t: f64) -> (At, At, f64) {
+        let s = self.spell(&m.spell);
+        let through = |s: &Spell| s.area.stops == Stops::Never || self.spell(&s.root).is_some_and(|r| r.area.stops == Stops::Never);
+        let fast = s.filter(|s| through(s) && s.area.gains.is_none()).and_then(|s| s.area.speed).filter(|v| f32::from(m.speed) < 0.9 * v);
+        let (from, to, k) = way(s.map(|s| &s.area), m, t);
+        let there = |v: f32| (f64::from(v) * (t - f64::from(m.t)) / 1000. / far(from, to).max(1.)).clamp(0., 1.);
+        (from, to, fast.map_or(k, there))
     }
     /// The cast a missile of his came from, and on which key that is.
     pub fn cast_of(&self, m: &Projectile, t: f64) -> (Option<&'a Cast>, u8) {
@@ -1176,8 +1186,9 @@ pub fn ended<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<f64> {
 /// Where a missile is drawn at `t`, to check it with hits.
 pub fn missile_at(r: &Replay, o: &Options, m: &Projectile, t: f64) -> Option<At> {
     let f = Of { r, known: o.timings.of(&r.meta()?.players.get(m.by as usize)?.champion.to_lowercase()), by: m.by, view: o.view, lit: o.lit };
-    let (from, to, k) = way(f.spell(&m.spell).map(|s| &s.area), m, t);
-    Some(ahead(from, to, far(from, to) * k))
+    let a = f.spell(&m.spell).map(|s| &s.area);
+    let (from, to, k) = f.way(m, t);
+    Some(a.and_then(|a| a.bend.as_ref()).map_or_else(|| ahead(from, to, far(from, to) * k), |b| on_bow(from, to, b, k)))
 }
 
 /// A missile that flies straight on and hits what is in its way; None for all others. The spell it belongs to has to be a line too: others
@@ -1216,7 +1227,7 @@ fn missiles(f: &Of, t: f64, o: &Options, known: bool, s: &mut Stage) {
         let Some(seen) = (if known { f.comes_from(m, t).map(|x| x.1) } else { glimpse.map(|x| x.1) }) else { continue };
         let (of, slot) = if known { f.cast_of(m, t) } else { (None, spell.and_then(|s| s.slot).unwrap_or(m.slot)) };
         let mut p = Paint { s, colour: colour(o.colours.shown(side(f.by)), slot), edge: EDGE, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into(), faint: false };
-        let (from, to, k) = glimpse.map_or_else(|| way(spell.map(|s| &s.area), m, t), |x| (x.1, x.2, 1.));
+        let (from, to, k) = glimpse.map_or_else(|| f.way(m, t), |x| (x.1, x.2, 1.));
         let listed = p.bare;
         let hides = |at: At| if listed { 0. } else { f.hides(at, m.speed as f64 / 1000., t) };
         // thrown onto its area: it flies over what lies between
@@ -1397,6 +1408,22 @@ pub fn shown<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<Shown<'a>> 
         return Some(Shown::Flies(x));
     }
     Some(Shown::At(lands(&f, a, grounds(&f, a, c, rank, go, go).first()?, &shots, go).0))
+}
+/// What a cast throws onto its area, if the replay has no shot of it and the data says that it flies: from where to where, when it leaves, and when it
+/// is there. The same as [`cast`] lets its streak fly.
+pub(crate) fn thrown(r: &Replay, o: &Options, c: &Cast) -> Option<(At, At, f64, f64)> {
+    let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view, lit: o.lit };
+    let s = f.spell(&c.spell)?;
+    let a = f.form(s, c);
+    let falls = matches!(a.course, Course::Struck | Course::Strikes | Course::Fell | Course::Sent);
+    if !a.flies || a.charged || c.stopped || falls || f.waits(a) || !f.launched(c, &s.root).is_empty() {
+        return None;
+    }
+    let go = f.goes(a, c);
+    let ground = grounds(&f, a, c, rank(&f, c, go), go, go).into_iter().next()?;
+    let (hits, flies) = lands(&f, a, &ground, &[], go);
+    let Ground::Round { at, .. } = ground else { return None };
+    flies.then_some((f.place(go)?, at, go, hits - a.delay.unwrap_or(0.) as f64 * 1000.))
 }
 /// Was it broken off, as far as is known at `t`?
 pub fn broken(c: &Cast, t: f64) -> bool {

@@ -467,8 +467,8 @@ fn nothing_is_heard_out_of_the_dark() {
     let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), attacks: vec![shoots], ..Default::default() }] };
     let of = |view| crate::heard::heard(&r, &timings, view, 1000., 3900.).into_iter().map(|h| (h.t, h.spell)).collect::<Vec<_>>();
     let is = |t: f64, name: &str| (t, name.to_string());
-    assert_eq!(of(None), [is(2000., "aattack"), is(2400., "aattack"), is(3400., "aattack"), is(2000., "s")]);
-    assert_eq!(of(BLUE), [is(2000., "aattack"), is(2400., "aattack"), is(2000., "s")], "it would tell where the shot lands");
+    assert_eq!(of(None), [is(2000., "aattack"), is(2400., "aattack"), is(3400., "aattack"), is(2600., "s"), is(2600., "s"), is(2000., "s"), is(2250., "s")]);
+    assert_eq!(of(BLUE), [is(2000., "aattack"), is(2400., "aattack"), is(2000., "s"), is(2250., "s")], "it would tell where the shot lands");
     assert_eq!(of(Some(Team::Red)), []);
 }
 /// Champion 0 dies in the eyes of red and goes on doing something out of sight: that is not heard, but the blow that killed them is.
@@ -489,6 +489,6 @@ fn who_fell_in_sight_is_not_heard_from_the_dark() {
     let of = |view, kind| crate::heard::heard(&r, &timings, view, 1000., 3000.).into_iter().filter(|h| h.kind == kind).map(|h| (h.t, h.by)).collect::<Vec<_>>();
     use ovr_league::sounds::Kind::{Cast as Begins, Hit};
     assert_eq!(of(Some(Team::Red), Hit), [(2003., 5)]);
-    assert_eq!(of(Some(Team::Red), Begins), [(1703., 5), (2500., 5), (1800., 0)]);
+    assert_eq!(of(Some(Team::Red), Begins), [(2000., 0), (1703., 5), (2500., 5), (1800., 0)]);
     assert_eq!(of(None, Hit).len(), 2);
 }

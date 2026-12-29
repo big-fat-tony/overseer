@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Yunara's W and Ekko's Q fly as fast as in the game and wait at their end."
+where = "3D replay, spells"
+test = "Watch a Yunara W that hits somebody. Does it reach them as the damage appears?"
+known = "Looked at in few casts, counted in all."

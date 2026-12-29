@@ -4,7 +4,7 @@ use crate::clips::{elf, Clips};
 use crate::fog::{known_place, seen};
 use crate::laid::{held, laid};
 use crate::presses;
-use crate::spells::{ahead, broken, ended, landing, missile_at, outside, reaches, shown, Of, Shown, CHEST, NEAR};
+use crate::spells::{ahead, broken, ended, landing, missile_at, outside, reaches, shown, thrown, Of, Shown, CHEST, NEAR};
 use crate::{far, unit, Options};
 use ovr_player::format::*;
 use ovr_player::{Replay, Swing};
@@ -112,7 +112,7 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             let spell = m.spell.to_lowercase();
             // (the shots of attacks come from the attacks)
             let area = of.and_then(|x| x.spell(&spell)).map(|s| &s.area);
-            if spell.contains("attack") && area.is_none_or(|a| a.half.is_empty()) || area.is_some_and(|a| a.bend.is_some()) {
+            if spell.contains("attack") && area.is_none_or(|a| a.half.is_empty()) {
                 continue;
             }
             let (from, to) = (m.from.map(f64::from), m.to.map(f64::from));
@@ -160,6 +160,7 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             });
         }
         out.extend(cast.iter().filter(|c| c.by == h && there(h.into())).filter_map(|c| at_target(r, t, o, c, &files)));
+        out.extend(cast.iter().filter(|c| c.by == h && c.slot < SLOT_OTHER).filter_map(|c| onto(r, t, o, c, &files)));
         if o.view.is_none_or(|v| v == side(h)) {
             let old = (0..SCOUTS).filter_map(|n| Some(t - f64::from(n * BACK)).filter(|t| *t >= 0.));
             out.extend(old.flat_map(|x| r.casts(x, BACK)).filter(|c| c.by == h).filter_map(|c| scout(r, t, o, c, &files)));
@@ -237,6 +238,13 @@ fn scout(r: &Replay, t: f64, o: &Options, c: &Cast, files: &[String; 2]) -> Opti
         return None;
     }
     let at = ahead(from, to, s.area.flown(((t.min(end) - go) / 1000.) as f32)? as f64);
+    let (from, at) = (on(o, from, CHEST), on(o, at, CHEST));
+    Some(Shot { by: c.by.into(), slot: c.slot, spell: c.spell.to_lowercase(), files: files.clone(), start: go, end, from, at, hits: None })
+}
+/// What is thrown onto its area, as Lux' E, where the replay has no shot of it: as its streak flies. Only if the team saw it leave.
+fn onto(r: &Replay, t: f64, o: &Options, c: &Cast, files: &[String; 2]) -> Option<Shot> {
+    let (from, to, go, end) = thrown(r, o, c).filter(|x| x.2 <= t && seen(r, o, c.by.into(), x.2))?;
+    let at = ahead(from, to, far(from, to) * ((t - go) / (end - go)).min(1.));
     let (from, at) = (on(o, from, CHEST), on(o, at, CHEST));
     Some(Shot { by: c.by.into(), slot: c.slot, spell: c.spell.to_lowercase(), files: files.clone(), start: go, end, from, at, hits: None })
 }
@@ -429,6 +437,9 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Optio
     let (sin, cos) = a.turn.sin_cos();
     let floor = a.height.unwrap_or_else(|| (o.ground)(a.at[0], a.at[1]));
     let all = r.lasted(o.view, h, t.max(0.) as Ms, WORN);
+    // (a bond goes from whoever gave it, as long as they are drawn too)
+    let givers: Vec<(Who, [f32; 3])> = s.actors.iter().filter(|a| a.id != h as Who).map(|a| (a.id, on(o, a.at.map(f64::from), CHEST))).collect();
+    let giver = |by: Who| givers.iter().find(|g| g.0 == by).map(|g| g.1);
     let mut new = vec![];
     for (i, (x, gone)) in all.iter().enumerate() {
         // (the same given anew while the first is still there does not begin again)
@@ -456,7 +467,7 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Optio
                 at,
                 ahead: [sin, cos],
                 flies: false,
-                tied: at,
+                tied: giver(by).unwrap_or(at),
                 strength: strength(by),
                 scale: 1.,
                 lit: 0.,

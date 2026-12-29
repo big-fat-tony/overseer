@@ -8,6 +8,7 @@
     import { open } from "@tauri-apps/plugin-dialog"
     import { dodgeScreen, viewerState, viewerBefore, viewerSounds, viewerMouse, viewerWhatIf, viewerPrepare, viewerChoose, viewerLinkVideo, listMatchStats, listChampions, youtubeRecordings, myTier } from "$lib/commands.js"
     import { askAgainIn, viewerOptions, wordsFor } from "$lib/review/prepare.js"
+    import { soundsFor } from "$lib/review/sounds.js"
     import { lanes } from "$lib/review/library.js"
     import { recordingFor, videoTime } from "$lib/videos/match.js"
     import { videoSpeed } from "$lib/videos/player.js"
@@ -156,10 +157,9 @@
     }
 
     /** League's sounds may have to be downloaded first; until then, and without them, the replay is silent. An older viewer has none. */
-    async function loadSounds(/** @type {any} */ to) {
+    function loadSounds(/** @type {any} */ to) {
         if (!to.setSounds) return
-        const there = await viewerSounds([...to.soundsWanted()]).catch(() => [])
-        if (!gone && viewer === to) to.setSounds(there)
+        soundsFor([...to.soundsWanted()], viewerSounds, (files) => to.setSounds(files), () => gone || viewer !== to)
     }
     // (only one of the two is heard)
     $: viewer?.setQuiet?.(!!playing)

@@ -57,6 +57,7 @@ mod tests {
                     Kind::Flight => flights += 1,
                     Kind::Land => lands += 1,
                     Kind::Hit => hits += 1,
+                    Kind::Release => panic!("only the replay has these"),
                 }
             }
             since = g.now();

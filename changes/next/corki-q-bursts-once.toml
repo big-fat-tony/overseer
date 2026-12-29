@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Corki's Q bursts once, where it lands. Until now it burst a second time when it hit a champion."
+where = "3D replay, spells"
+test = "Watch a Corki Q that hits a champion. Is it one burst?"
+known = "Looked at in one cast, counted in all."

@@ -6,7 +6,7 @@ use ovr_player::calm::Rank;
 use ovr_player::format::PLAYERS;
 use ovr_player::Replay;
 use ovr_render::Renderer;
-use ovr_scene::effects::{sheets, EffectList, Effects, Sheets, EFFECTS};
+use ovr_scene::effects::{sheets, EffectList, Effects, Sheets, EARLIER, EFFECTS};
 use ovr_scene::from_bytes;
 use ovr_scene::stage::Stage;
 use std::cell::RefCell;
@@ -57,10 +57,16 @@ impl Sparks {
     fn list(&mut self) {
         let Some(assets) = self.assets.as_ref().filter(|_| self.on && !self.listed) else { return };
         self.listed = true;
-        let (post, url) = (self.post.clone(), format!("{assets}/{EFFECTS}.ova"));
+        let (post, urls) = (self.post.clone(), [EFFECTS, EARLIER].map(|l| format!("{assets}/{l}.ova")));
         post.borrow_mut().under_way += 1;
         spawn_local(async move {
-            let list = fetch(&url).await.and_then(|b| from_bytes::<EffectList>(&b));
+            let mut list = Err(String::new());
+            for url in &urls {
+                list = fetch(url).await.and_then(|b| from_bytes::<EffectList>(&b));
+                if list.is_ok() {
+                    break;
+                }
+            }
             let mut p = post.borrow_mut();
             p.under_way -= 1;
             p.list = list.ok().map(|l| l.names.into_iter().collect());

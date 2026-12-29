@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Moving parts of abilities now move as in the game: Caitlyn's Q after its first hit, Lissandra's E and R, Senna's W and Xayah's E. Ekko's Q shows its gear and Quinn's Q the bird, and the vines of Zyra's E grow out of the ground."
+where = "3D replay, spells"
+test = "Watch Lissandra's R, Senna's W, Ekko's Q and Caitlyn's Q. Do they look like in the game?"
+known = "In the ultimates of Ezreal and Seraphine and in Smolder's W little of the change is to be seen. The long chain of Sylas's Q is left out, as it lay beside the lane. Judged by eye, not next to the game."

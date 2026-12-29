@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Smolder's R is drawn once and comes from where the game says. Before, a second one flew from Smolder as well. The same in some of Seraphine's E and Yasuo's third Q."
+where = "3D replay, spells"
+test = "Watch a Smolder R. Does only one dragon breath fly over the lane, from behind Smolder?"
+known = "Checked on recorded games, not next to the game."

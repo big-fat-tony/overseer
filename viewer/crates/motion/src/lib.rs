@@ -6,6 +6,7 @@ mod borne;
 mod champion;
 pub mod clips;
 mod course;
+mod crowd;
 pub mod effects;
 pub mod eye;
 mod eyes;

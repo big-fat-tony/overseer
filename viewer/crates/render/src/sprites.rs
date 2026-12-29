@@ -286,7 +286,7 @@ impl With<'_> {
                 (e.gone.at(s.x, [0.], |_| chance(s.seed, 71))[0].clamp(0., 1.) * 255.) as u8,
                 (e.feather.clamp(0., 1.) * 255.) as u8,
                 NEARER[usize::from(!e.lies)],
-                0,
+                (e.nearer / COARSE).ceil().clamp(0., 255.) as u8,
             ],
         }
     }
@@ -296,7 +296,7 @@ impl With<'_> {
         let below = (self.ground.at(at.x, at.z) - at.y).min(DEEP);
         if below > 0. {
             let steep = -(at - self.view.from).normalize_or_zero().y;
-            c.more[3] = (below / steep.max(0.2) / COARSE).ceil().min(255.) as u8;
+            c.more[3] = c.more[3].max((below / steep.max(0.2) / COARSE).ceil().min(255.) as u8);
         }
         c
     }
@@ -388,7 +388,7 @@ impl With<'_> {
             Form::Chain(i) => {
                 let Some(m) = meshes.get(i as usize) else { return };
                 let (a, b) = (Vec3::from(self.p.tied), s.at);
-                let (low, high) = m.at.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min((*p).into()), h.max((*p).into())));
+                let (low, high) = m.posed(s.age).iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min((*p).into()), h.max((*p).into())));
                 let axis = (high - low).max_position();
                 let way = (b - a).normalize_or(Vec3::Z);
                 let side = way.cross(Vec3::Y).normalize_or(Vec3::X);
@@ -411,7 +411,11 @@ impl With<'_> {
     fn mesh(&self, s: &Sprite, m: &Shell, place: impl Fn(Vec3) -> Vec3, out: &mut Heap) {
         let paint = self.paint(s);
         let first = out.corners.len();
-        out.corners.extend(m.at.iter().zip(&m.uv).map(|(p, uv)| paint.corner(place((*p).into()), (*uv).into())));
+        out.corners.extend(m.posed(s.age).iter().zip(&m.uv).enumerate().map(|(i, (p, uv))| {
+            let mut c = paint.corner(place((*p).into()), (*uv).into());
+            c.colour[3] = (c.colour[3] as f32 * m.solid_at(i)) as u8;
+            c
+        }));
         let all = &out.corners[first..];
         let faces = m.corners.as_chunks::<3>().0.iter().filter(|f| f.iter().all(|i| (*i as usize) < all.len()));
         let order = |f: &[u16; 3]| f.map(|i| first as u32 + i as u32);
@@ -498,14 +502,28 @@ mod tests {
         }
     }
     fn drawn(e: Emitter, p: &Played) -> Vec<Corner> {
+        drawn_with(vec![], e, p)
+    }
+    fn drawn_with(meshes: Vec<Shell>, e: Emitter, p: &Played) -> Vec<Corner> {
         let ground = Ground { low: [0.; 2], cell: 1000., width: 2, height: 2, heights: vec![0.; 4], cells: vec![] };
-        let file = Effects { effects: vec![Effect { emitters: vec![e], lasts: 9., fades: 1., faint: false }], ..Default::default() };
+        let file = Effects { effects: vec![Effect { emitters: vec![e], lasts: 9., fades: 1., faint: false }], meshes, ..Default::default() };
         let mut out = [Heap::default(), Heap::default()];
         add(p, &file, &mut |_| Some(0), &View::new(&crate::eye::usual([0.; 3]), (100, 100)), &ground, &mut out);
         out.iter().flat_map(|h| h.order.iter().map(|i| h.corners[*i as usize])).collect()
     }
     fn dots() -> Emitter {
         Emitter { lasts: f32::MAX, rate: Value::still(&[10.]), life: Value::still(&[0.35]), size: Value::still(&[10.; 3]), ..Default::default() }
+    }
+    #[test]
+    fn a_mesh_fades_to_its_clear_corners() {
+        let of = |solid: &[u8]| {
+            let m = Shell { at: vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], uv: vec![[0.; 2]; 3], corners: vec![0, 1, 2], solid: solid.to_vec(), ..Default::default() };
+            let e = Emitter { form: Form::Mesh(0), burst: true, rate: Value::still(&[1.]), tint: Value::still(&[1., 1., 1., 0.5]), ..dots() };
+            drawn_with(vec![m], e, &played(0.1, None)).iter().map(|c| c.colour[3]).collect::<Vec<_>>()
+        };
+        let whole = of(&[]);
+        assert!(whole.len() == 3 && whole[0] > 0 && whole.iter().all(|a| *a == whole[0]), "{whole:?}");
+        assert_eq!(of(&[255, 0, 128]), [whole[0], 0, (whole[0] as f32 * 128. / 255.) as u8]);
     }
     #[test]
     fn what_is_not_bound_stays_behind() {
@@ -537,6 +555,16 @@ mod tests {
             assert!((at + (from - at).normalize() * near).y >= 0.);
             assert!(at.y < 0. || c.more[3] == 0);
         }
+    }
+    #[test]
+    fn what_is_worn_shows_in_front_of_the_body() {
+        let near = |nearer, y| {
+            let e = Emitter { form: Form::Face, size: Value::still(&[y; 3]), nearer, ..dots() };
+            drawn(e, &played(0.05, None)).iter().map(|c| c.more[2] as f32 + c.more[3] as f32 * COARSE).fold(f32::MAX, f32::min)
+        };
+        assert_eq!((near(0., 1.), near(600., 1.), near(1e6, 1.)), (12., 620., 4092.));
+        // (nor does the ground take it back)
+        assert!(near(600., 400.) >= 600.);
     }
     #[test]
     fn the_lower_half_of_a_beam_stays_under_the_ground() {

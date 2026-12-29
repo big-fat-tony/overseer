@@ -1,0 +1,5 @@
+kind = "better"
+text = "When many areas of spells lie on each other, the ground no longer turns white. Before, you could hardly see who stood in Talon's R when the blades came back."
+where = "3D replay, spells"
+test = "Watch a Talon R until the blades come back, and a fight with many areas. Can you see everybody, and still tell where each area is?"
+known = "Where many areas overlap, each one is fainter over its whole length, also where it lies alone."

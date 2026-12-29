@@ -87,4 +87,5 @@ pub fn shapes(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
     for (i, b) in r.tables().map_or(&[][..], |t| &t.buildings).iter().enumerate().filter(|b| b.1.kind != BuildingKind::Crystal) {
         shot(&turret, r.building_swings(i), &|_| b.at.map(f64::from), TOP, 24., b.team);
     }
+    crate::crowd::thin(&mut s.shapes);
 }

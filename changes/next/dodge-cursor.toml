@@ -1,0 +1,5 @@
+kind = "new"
+text = "In the dodge trainer, your cursor is the one from the game, in the size you play with."
+where = "Dodge trainer, during a round"
+test = "Is it as large as in your game, and does it point with its tip?"
+known = "It comes with the League models. Its size follows your game's settings; at other sizes than half it is a guess."

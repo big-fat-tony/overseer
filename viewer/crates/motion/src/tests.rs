@@ -737,6 +737,21 @@ fn an_area_waits_for_the_missile_that_leaves_later() {
     assert_eq!([1260., 1399., 1400.].map(|t| known(&[], t)), [None, None, Some(1000.)]);
 }
 #[test]
+fn a_shot_that_leaves_later_and_from_behind_flies_once() {
+    // cast at 1.0 s with 0.5 s of windup; the data says it leaves 0.6 s later, in the replay it does after 0.25 s, 600 behind
+    let a = || Area { kind: Kind::Line, range: vec![3000.], half: vec![100.], speed: Some(1000.), delay: Some(0.6), ..Default::default() };
+    let shot = |t| Projectile { by: 0, slot: 0, t, from: [0, -600], to: [300, 2400], speed: 1000, end: Some(t + 3000), spell: "SMis".into() };
+    let of = |leaves: Option<Ms>, t| drawn(a(), |_, p| p.extend(leaves.map(shot)), t);
+    // (its own is 100 to each side, the one in the replay 60)
+    let wide = |v: &[Shape], size| v.iter().any(|s| matches!(s, Shape::Band { half, .. } if *half == size));
+    let late = of(Some(1750), 2300.);
+    assert!(wide(&late, 60.) && !wide(&late, 100.), "{late:?}");
+    // none in the replay, or one that comes too late to be its own
+    assert!(wide(&of(None, 2300.), 100.) && wide(&of(Some(2200), 2300.), 100.));
+    // before it leaves, nothing tells of it
+    assert_eq!([1200., 1600., 1740.].map(|t| of(Some(1750), t)), [1200., 1600., 1740.].map(|t| of(None, t)));
+}
+#[test]
 fn a_missile_that_leaves_later_is_of_the_last_cast_and_in_sight() {
     let area = || Area { kind: Kind::Circle, range: vec![900.], radius: vec![350.], ..Default::default() };
     let note = [(1270, 1870, 800)];

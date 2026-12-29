@@ -41,8 +41,12 @@ pub fn short(patch: &str) -> &str {
 /// Goes up with every change to a type here; the converter makes everything anew then. The table of the spells has its own.
 pub const VERSION: u32 = 5;
 /// What can be a file, and the version of its types.
-pub trait Stored {
+pub trait Stored: Sized {
     const VERSION: u32 = VERSION;
+    /// From what a file of another version has, if that can be read still: a new viewer often runs before the pack that belongs to it is there.
+    fn earlier(_version: u32, _content: &[u8]) -> Option<Self> {
+        None
+    }
 }
 impl Stored for Model {}
 impl Stored for Terrain {}
@@ -66,18 +70,29 @@ pub fn to_bytes<T: Serialize + Stored>(x: &T) -> Vec<u8> {
     b
 }
 pub fn from_bytes<T: DeserializeOwned + Stored>(b: &[u8]) -> Result<T, String> {
-    postcard::from_bytes(&b[check(b, T::VERSION)?]).map_err(|e| e.to_string())
+    let (version, content) = parts(b)?;
+    if version == T::VERSION {
+        return postcard::from_bytes(content).map_err(|e| e.to_string());
+    }
+    T::earlier(version, content).ok_or_else(|| other(version, T::VERSION))
 }
-/// Where a file's content is, if it is one of this version.
-fn check(b: &[u8], version: u32) -> Result<std::ops::RangeFrom<usize>, String> {
+/// The version of a file and its content.
+fn parts(b: &[u8]) -> Result<(u32, &[u8]), String> {
     if b.len() < 8 || b[..4] != MAGIC {
         return Err("not a file of the viewer's cache".into());
     }
-    let v = u32::from_le_bytes(b[4..8].try_into().unwrap());
+    Ok((u32::from_le_bytes(b[4..8].try_into().unwrap()), &b[8..]))
+}
+/// Where a file's content is, if it is one of this version.
+fn check(b: &[u8], version: u32) -> Result<std::ops::RangeFrom<usize>, String> {
+    let (v, _) = parts(b)?;
     if v != version {
-        return Err(format!("made by another version ({v}, this is {}): convert the game's files again", version));
+        return Err(other(v, version));
     }
     Ok(8..)
+}
+fn other(v: u32, version: u32) -> String {
+    format!("made by another version ({v}, this is {version}): convert the game's files again")
 }
 
 // ------------------------------------------------------------------------------------------------ pictures

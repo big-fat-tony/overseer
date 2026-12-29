@@ -40,6 +40,50 @@ pub fn read(config: &Path) -> Vec<(Setting, i32)> {
     )
 }
 
+/// What the dodge trainer takes over, and nothing else.
+#[derive(Debug, Default, PartialEq)]
+pub struct ForTrainer {
+    pub width: Option<i32>,
+    pub height: Option<i32>,
+    pub window_mode: Option<i32>,
+    /// How loud the effects are, 0 to 1.
+    pub volume: Option<f64>,
+    pub cursor_scale: Option<f64>,
+}
+
+/// `config`: League's folder `Config`.
+pub fn for_trainer(config: &Path) -> ForTrainer {
+    find_for_trainer(
+        &text(&config.join("game.cfg")),
+        &text(&config.join("PersistedSettings.json")),
+    )
+}
+
+fn find_for_trainer(cfg: &str, persisted: &str) -> ForTrainer {
+    let persisted = serde_json::from_str(persisted).unwrap_or_default();
+    let of = |section, name| {
+        in_cfg(cfg, section, name)
+            .and_then(number)
+            .or_else(|| in_persisted(&persisted, "Game.cfg", section, name).and_then(number))
+    };
+    let whole = |name| of("General", name).map(|v| v / 10_000);
+    let part = |section, name| of(section, name).map(|v| f64::from(v) / 10_000.);
+    let loud = |name| part("Volume", name).filter(|v| *v <= 1.);
+    let muted = ["MasterMute", "SfxMute"].map(|name| of("Volume", name));
+    let volume = loud("MasterVolume").zip(loud("SfxVolume"));
+    ForTrainer {
+        width: whole("Width"),
+        height: whole("Height"),
+        window_mode: whole("WindowMode"),
+        volume: if muted.contains(&Some(10_000)) {
+            Some(0.)
+        } else {
+            volume.map(|(all, effects)| all * effects)
+        },
+        cursor_scale: part("General", "CursorScale"),
+    }
+}
+
 pub(super) fn text(file: &Path) -> String {
     let mut bytes = Vec::new();
     // (Windows lets others read, write and replace it meanwhile: `File::open` shares it all)
@@ -119,6 +163,27 @@ mod tests {
         {"name":"Game.cfg","sections":[
             {"name":"Chat","settings":[{"name":"Name","value":"12"}]},
             {"name":"HUD","settings":[{"name":"MinimapScale","value":"3.0000"},{"name":"FlipMiniMap","value":"1"},{"name":"GlobalScale","value":"0.3300"},{"name":"CameraLockMode","value":"0"},{"name":"DynamicCameraLockMode","value":"2"},{"name":"MapScrollSpeed","value":"0.5000"},{"name":"KeyboardScrollSpeed","value":"0.7000"}]}]}]}"#;
+
+    #[test]
+    fn what_the_trainer_takes_over() {
+        let screen = |volume, cursor_scale| ForTrainer {
+            width: Some(2560),
+            height: Some(1440),
+            window_mode: Some(2),
+            volume,
+            cursor_scale,
+        };
+        assert_eq!(find_for_trainer(CFG, PERSISTED), screen(None, None));
+        let more = "[Volume]\nMasterVolume=0.5\nSfxVolume=0.25\nSfxMute=0\n";
+        let general = CFG.replace("Something=secret", "CursorScale=0.7500");
+        let of = |volume: &str| find_for_trainer(&format!("{general}{volume}"), "");
+        assert_eq!(of(more), screen(Some(0.125), Some(0.75)));
+        let muted = more.replace("SfxMute=0", "SfxMute=1");
+        assert_eq!(of(&muted), screen(Some(0.), Some(0.75)));
+        let odd = more.replace("0.25", "25");
+        assert_eq!(of(&odd), screen(None, Some(0.75)), "no such volume");
+        assert_eq!(find_for_trainer("", "[1]"), ForTrainer::default());
+    }
 
     #[test]
     fn only_what_places_the_minimap_and_the_hud() {

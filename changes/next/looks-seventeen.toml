@@ -1,0 +1,5 @@
+kind = "new"
+text = "You now see on whom they hit, with the look of the game: Dr. Mundo E, Jax W, Locke R, Malphite W, Naafiri W and Shyvana R."
+where = "3D replay, spells"
+test = "Watch one of them hit. Is the flash on the right champion, at the right moment, and can you still see the fight?"
+known = "In very big fights a hit can be missing, Naafiri W and Malphite W the most. Judged by eye, not next to the game."

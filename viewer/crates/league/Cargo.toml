@@ -1,0 +1,8 @@
+[package]
+name = "ovr-league"
+description = "What a private pack has of the installed game for the dodge trainer: its sounds and its cursor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

@@ -1,0 +1,5 @@
+kind = "new"
+text = "Corki's W leaves its burning ground, in the look of the game. The bomb of Tristana's E is seen on the champion who carries it, no longer hidden inside the body. Many other abilities have softer edges."
+where = "3D replay, spells"
+test = "Watch a Corki W: does the ground burn along the way? And a Tristana E: is the bomb seen on whom it hit?"
+known = "Corki's W shows only in games prepared by nightly 98 or later. Judged by eye, not next to the game."

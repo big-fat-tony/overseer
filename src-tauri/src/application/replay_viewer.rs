@@ -238,17 +238,21 @@ enum Wanted<'a> {
     Map,
 }
 
-/// The lists, timings and looks of spells of a pack, by when each file was written.
+/// The lists, timings, looks of spells and sounds of a pack, by when each file was written.
 fn version_of(pack: &Path) -> String {
     use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut all: Vec<_> = [pack.to_path_buf(), pack.join("effect")]
-        .iter()
-        .flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten())
-        .filter_map(|f| {
-            let about = f.metadata().ok().filter(|m| m.is_file())?;
-            Some((f.path(), about.len(), about.modified().ok()))
-        })
-        .collect();
+    let mut all: Vec<_> = [
+        pack.to_path_buf(),
+        pack.join("effect"),
+        pack.join("trainer"),
+    ]
+    .iter()
+    .flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten())
+    .filter_map(|f| {
+        let about = f.metadata().ok().filter(|m| m.is_file())?;
+        Some((f.path(), about.len(), about.modified().ok()))
+    })
+    .collect();
     all.sort();
     let mut hash = DefaultHasher::new();
     all.hash(&mut hash);
@@ -869,7 +873,11 @@ mod tests {
         let second = version_of(&dir);
         assert_ne!(second, first);
         write("timings-9.ova", "t");
-        assert_ne!(version_of(&dir), second);
+        let third = version_of(&dir);
+        assert_ne!(third, second);
+        std::fs::create_dir_all(dir.join("trainer")).unwrap();
+        write("trainer/flash.ova", "f");
+        assert_ne!(version_of(&dir), third, "a sound counts too");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -49,9 +49,9 @@ impl Rounds {
         };
         Rounds(s.lines().filter_map(one).collect())
     }
-    /// One more. Which place it took: 1 is the best.
+    /// One more. Which place it took among those that are kept: 1 is the best.
     pub fn add(&mut self, r: Round) -> usize {
-        let place = 1 + self.0.iter().filter(|x| x.points >= r.points).count();
+        let points = r.points;
         self.0.push(r);
         while self.0.len() > KEPT {
             // (the best one stays, however old)
@@ -59,7 +59,13 @@ impl Rounds {
             let i = self.0.iter().position(|x| Some(x.when) != best).unwrap_or(0);
             self.0.remove(i);
         }
-        place
+        self.0.iter().filter(|x| x.points >= points).count()
+    }
+    /// Those of `other` too that are not here, by time.
+    pub fn join(&mut self, other: Rounds) {
+        let more: Vec<Round> = other.0.into_iter().filter(|r| self.0.iter().all(|x| x.when != r.when)).collect();
+        self.0.extend(more);
+        self.0.sort_by_key(|r| r.when);
     }
     /// The best first; of two with as many points the older one.
     pub fn best(&self) -> Vec<&Round> {
@@ -103,6 +109,18 @@ mod tests {
         r.0[0].points = 50;
         r.add(Round { when: 9, ..Default::default() });
         assert_eq!((r.0.len(), r.0[0].points, r.0[1].when), (KEPT, 50, 1002));
+    }
+    #[test]
+    fn no_place_is_after_the_last_one() {
+        let mut r = of(&vec![5; KEPT]);
+        assert_eq!((r.add(Round { when: 9, ..Default::default() }), r.0.len()), (KEPT, KEPT));
+    }
+    #[test]
+    fn what_could_not_be_saved_joins_the_others() {
+        let all = of(&[300, 900, 600]);
+        let mut r = Rounds(vec![all.0[0].clone(), all.0[2].clone()]);
+        r.join(Rounds(all.0[..2].to_vec()));
+        assert_eq!(r, all);
     }
     #[test]
     fn the_trend_is_the_average_of_ten() {

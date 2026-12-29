@@ -314,7 +314,7 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 .ovr .unknown { background-image: repeating-linear-gradient(135deg, var(--o-3) 0 4px, #59636f 4px 6px) !important; }
 
 /* the dodge trainer */
-.ovr-train.playing .ovr-stage { cursor: crosshair; }
+.ovr-train.playing .ovr-stage { cursor: var(--ovr-cursor, crosshair); }
 .ovr-train { --h: .64px; }
 .ovr-train .ovr-top { right: auto; left: 50%; transform: translateX(-50%); height: auto; gap: 16px; padding: 4px 16px 6px; border: 1px solid var(--o-line); border-top: 0; border-radius: 0 0 6px 6px; font-weight: 600; }
 .ovr-train .ovr-top svg { width: 18px; height: 18px; color: inherit; }

@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "Dodge trainer: if a round cannot be saved, it says so. And your place is never after the last one."
+where = "Dodge trainer, after a round with three lives"
+test = "Play a round. Is it in your rounds, with the right place?"

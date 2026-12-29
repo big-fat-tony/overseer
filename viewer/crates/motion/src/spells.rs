@@ -494,7 +494,7 @@ impl<'a> Of<'a> {
             let s = self.spell(&p.spell).filter(|_| !alone || p.spell.eq_ignore_ascii_case(&c.spell))?;
             // (a missile that no ability owns, like Twisted Fate's cards: by its slot)
             let of = if s.root.is_empty() { p.slot == c.slot } else { s.root == root };
-            let mine = p.by == self.by && c.t <= p.t + 20 && p.t <= go + 60 && !root.is_empty() && of && s.area.flies;
+            let mine = p.by == self.by && c.t <= p.t + 20 && p.t <= go + IN_TIME && !root.is_empty() && of && s.area.flies;
             mine.then(|| (p, s.area.half.first().copied().unwrap_or(0.)))
         };
         let mut v: Vec<_> = self.r.shots(go as f64 + 45.).filter_map(|x| flies(x.shot)).collect();
@@ -519,15 +519,22 @@ impl<'a> Of<'a> {
         let flies = || self.spells().iter().any(|p| p.root == root && p.area.flies);
         c.windup == 0 && !root.is_empty() && self.spell(&c.spell).is_some_and(|s| blank(&s.area)) && flies()
     }
-    /// That missile, if it goes to where the spell was aimed. Not of one that throws out of sight.
+    /// For a line that flies: how long after its cast it leaves at the latest, in milliseconds, as the data says; the game may send it off sooner and
+    /// from elsewhere (Smolder's R comes from behind him).
+    fn waits_to_fly(&self, c: &Cast) -> Option<f64> {
+        let a = &self.spell(&c.spell)?.area;
+        a.delay.filter(|_| a.kind == Kind::Line && a.speed.is_some()).map(|d| d as f64 * 1000. + IN_TIME as f64)
+    }
+    /// That missile, and one that goes to where the spell was aimed. Not of one that throws out of sight.
     fn later(&self, c: &Cast, root: &str, go: Ms) -> Option<(&'a Projectile, f32)> {
-        if !self.throws_later(c, root) {
+        let waits = self.waits_to_fly(c);
+        if waits.is_none() && !self.throws_later(c, root) {
             return None;
         }
-        let (aim, ends) = (c.aim?.map(f64::from), (go + LATER) as f64);
+        let (aim, ends) = (c.aim?.map(f64::from), go as f64 + waits.unwrap_or(LATER as f64));
         let mine = |p: &'a Projectile| {
             let s = self.spell(&p.spell).filter(|s| s.root == root && s.area.flies)?;
-            let mine = p.by == self.by && far(p.to.map(f64::from), aim) < 30.;
+            let mine = p.by == self.by && (waits.is_some() || far(p.to.map(f64::from), aim) < 30.);
             mine.then(|| (p, s.area.half.first().copied().unwrap_or(0.)))
         };
         let first = self.r.shots_since(go as f64, ends).filter_map(mine).min_by_key(|x| x.0.t)?;
@@ -539,6 +546,8 @@ impl<'a> Of<'a> {
 
 /// So long after its cast goes off, in milliseconds, a missile may leave that another part of the spell throws (Seraphine's Q: 252 to 280).
 const LATER: Ms = 400;
+/// A missile that leaves this long after its cast goes off, in milliseconds, leaves with it.
+const IN_TIME: Ms = 60;
 /// So long after its cast goes off, in milliseconds, a leap belongs to it.
 const LEAPS: f64 = 300.;
 /// So long before its cast is told may a leap have begun that stops at whom it meets.
@@ -882,7 +891,9 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
         ends.min(came.again.map_or(f64::MAX, f64::from))
     };
 
-    let shots = spell.map_or(vec![], |s| f.launched(c, &s.root));
+    let mut shots = spell.map_or(vec![], |s| f.launched(c, &s.root));
+    // (that one leaves later and from elsewhere is not known before it does)
+    shots.retain(|x| a.kind != Kind::Line || x.0.t <= c.t + c.windup as Ms + IN_TIME || x.0.t as f64 <= t);
     let flies = a.kind == Kind::Line && shots.iter().any(|s| s.1 > 0.);
     let flight = flight(f, a, c, rank);
     // the hits in its area; the others are shown on whom they hit, and so are those in an area that is only a line

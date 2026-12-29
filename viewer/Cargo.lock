@@ -775,6 +775,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ovr-league"
+version = "0.1.0"
+
+[[package]]
 name = "ovr-map"
 version = "0.1.0"
 
@@ -849,6 +853,7 @@ name = "ovr-train"
 version = "0.1.0"
 dependencies = [
  "ovr-format",
+ "ovr-league",
  "ovr-player",
  "ovr-scene",
 ]
@@ -858,6 +863,7 @@ name = "ovr-web"
 version = "0.1.0"
 dependencies = [
  "js-sys",
+ "ovr-league",
  "ovr-map",
  "ovr-motion",
  "ovr-mouse",

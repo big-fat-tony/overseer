@@ -21,6 +21,7 @@ ovr-scene = { workspace = true }
 ovr-own = { workspace = true }
 ovr-mouse = { workspace = true }
 ovr-train = { workspace = true }
+ovr-league = { workspace = true }
 wasm-bindgen = "0.2.131"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
@@ -29,6 +30,7 @@ serde = { workspace = true }
 [dependencies.web-sys]
 version = "0.3"
 features = [
+    "AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioDestinationNode", "AudioNode", "AudioParam", "AudioScheduledSourceNode", "BaseAudioContext", "Blob", "GainNode", "ImageData", "StereoPannerNode", "Url",
     "CanvasRenderingContext2d", "TextMetrics", "CanvasWindingRule", "CssStyleDeclaration", "Document", "DomRect", "DomTokenList", "Element", "Event", "EventTarget",
     "HtmlCanvasElement", "HtmlCollection", "HtmlElement", "HtmlImageElement", "HtmlSelectElement", "KeyboardEvent", "MouseEvent", "Node", "NodeList", "Path2d", "Performance", "PointerEvent",
     "ReadableStream", "ReadableStreamDefaultReader", "Response", "Storage", "WheelEvent", "Window", "console",

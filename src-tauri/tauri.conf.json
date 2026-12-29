@@ -28,7 +28,7 @@
         "default-src": "'self'",
         "script-src": "'self' 'wasm-unsafe-eval'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' https://ddragon.leagueoflegends.com https://raw.communitydragon.org",
+        "img-src": "'self' blob: https://ddragon.leagueoflegends.com https://raw.communitydragon.org",
         "media-src": "'self' asset: http://asset.localhost http://127.0.0.1:*",
         "font-src": "'self'",
         "connect-src": "'self' ipc: http://ipc.localhost viewer: http://viewer.localhost https://ddragon.leagueoflegends.com",

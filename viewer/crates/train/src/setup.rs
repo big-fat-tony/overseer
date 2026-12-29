@@ -5,6 +5,9 @@ use crate::game::{cast_of_five, Mode, Settings, LEVELS};
 /// Units a second: without boots, with boots, with the fast ones.
 pub const SPEEDS: [(f64, &str); 3] = [(330., "No boots"), (355., "Boots"), (380., "Upgraded boots")];
 
+/// How loud it is, next to the game's own settings.
+pub const LOUD: [(f64, &str); 4] = [(0., "Off"), (0.5, "Quieter"), (1., "As in your game"), (2., "Louder")];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setup {
     pub survive: bool,
@@ -19,20 +22,22 @@ pub struct Setup {
     /// Shows where a shot will go. Not as in the game.
     pub ways: bool,
     pub locked: bool,
+    /// Which of [`LOUD`].
+    pub sound: usize,
     /// Champions played in another skin than the usual one, and its number.
     pub skins: Vec<(String, u32)>,
 }
 impl Default for Setup {
     fn default() -> Setup {
-        Setup { survive: true, level: 3, me: "Ashe".into(), speed: 1, foes: vec![], ways: false, locked: true, skins: vec![] }
+        Setup { survive: true, level: 3, me: "Ashe".into(), speed: 1, foes: vec![], ways: false, locked: true, sound: 2, skins: vec![] }
     }
 }
 impl Setup {
     pub fn words(&self) -> String {
         let flag = |b: bool| u8::from(b);
-        let Setup { level, me, speed, .. } = self;
+        let Setup { level, me, speed, sound, .. } = self;
         let skins: Vec<String> = self.skins.iter().map(|(c, n)| format!("{c}:{n}")).collect();
-        format!("survive={} level={level} me={me} speed={speed} foes={} ways={} locked={} skins={}", flag(self.survive), self.foes.join(","), flag(self.ways), flag(self.locked), skins.join(","))
+        format!("survive={} level={level} me={me} speed={speed} foes={} ways={} locked={} sound={sound} skins={}", flag(self.survive), self.foes.join(","), flag(self.ways), flag(self.locked), skins.join(","))
     }
     /// What cannot be read stays as usual.
     pub fn parse(s: &str) -> Setup {
@@ -46,6 +51,7 @@ impl Setup {
                 "locked" => x.locked = flag(x.locked),
                 "level" => x.level = n.unwrap_or(x.level).clamp(1, LEVELS),
                 "speed" => x.speed = n.map_or(x.speed, |n| n as usize).min(SPEEDS.len() - 1),
+                "sound" => x.sound = n.map_or(x.sound, |n| n as usize).min(LOUD.len() - 1),
                 "me" if PLAYED.iter().any(|p| p.0 == v) => x.me = v.into(),
                 "skins" => x.skins = v.split(',').filter_map(|s| s.split_once(':')).filter_map(|(c, n)| Some((c.into(), n.parse().ok()?))).collect(),
                 "foes" => x.foes = v.split(',').filter(|f| !f.is_empty()).take(5).map(String::from).collect(),
@@ -93,7 +99,7 @@ mod tests {
     use crate::book::book;
     #[test]
     fn is_the_same_after_a_restart() {
-        let x = Setup { survive: false, level: 7, me: "Jhin".into(), speed: 2, foes: vec!["Lux".into(), "Leona".into()], ways: true, locked: false, skins: vec![("Jhin".into(), 4), ("Ashe".into(), 43)] };
+        let x = Setup { survive: false, level: 7, me: "Jhin".into(), speed: 2, foes: vec!["Lux".into(), "Leona".into()], ways: true, locked: false, sound: 0, skins: vec![("Jhin".into(), 4), ("Ashe".into(), 43)] };
         assert_eq!(Setup::parse(&x.words()), x);
         assert_eq!(Setup::parse(&Setup::default().words()), Setup::default());
     }

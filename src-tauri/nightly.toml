@@ -1,5 +1,6 @@
 # `cargo build --config nightly.toml`: only for nightlies. The app's own two crates take a fifth less time to compile so, and are a little
 # slower; all others, overseer-live among them, are compiled as for a stable release. stable-settings.yml tests the app with a stable release's settings.
+# (The compiled dependencies are kept under the content of this file, among others: whatever changes here has caches.yml make them anew.)
 [unstable]
 profile-rustflags = true
 
@@ -11,4 +12,5 @@ rustflags = ["-Clto=off"]
 [profile.release.package.overseer-app]
 opt-level = 2
 codegen-units = 256
-rustflags = ["-Clto=off"]
+# (rustc keeps its parts there, and compiles only those that a change touches: caches.yml stores them, release.yml fetches them)
+rustflags = ["-Clto=off", "-Cincremental=target/release/overseer-parts"]

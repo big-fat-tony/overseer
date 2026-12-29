@@ -72,12 +72,15 @@ jobs:
           mkdir -p build && touch build/index.html
           bash .github/boxed-tauri.sh --target x86_64-pc-windows-msvc
           cd src-tauri
-          cargo build --release --lib --features tauri/custom-protocol --config by-content.toml --config nightly.toml --config boxed.toml
+          # (with the program itself, for what only its build script needs: the recorder's own process)
+          cargo build --release --lib --bins --features tauri/custom-protocol --config by-content.toml --config nightly.toml --config boxed.toml
           cargo clean --release -p overseer -p overseer-app
+          rm -rf target/release/overseer-parts
         env:
           OVERSEER_ENABLE_UPDATER: "1"
 
-  # The app's library as a nightly has it, for the nightlies after this one that do not change it.
+  # The app's library as a nightly has it, for the nightlies after this one that do not change it. And the parts that rustc made it of, for
+  # those that do: they compile only what is not the same (nightly.toml). Here all of it is always compiled from nothing.
   library:
     name: library
     needs: release
@@ -86,7 +89,9 @@ jobs:
       - uses: actions/checkout@v4
       - id: library
         shell: bash
-        run: echo "sum=$(bash .github/library.sh)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "sum=$(bash .github/library.sh)" >> "$GITHUB_OUTPUT"
+          echo "parts=$(bash .github/library.sh parts)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         id: cache
         with:
@@ -129,6 +134,11 @@ jobs:
             src-tauri/target/release/build/ovr-format
             src-tauri/target/release/build/ovr-mouse
           key: library-${{ steps.library.outputs.sum }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: src-tauri/target/release/overseer-parts
+          key: parts-${{ steps.library.outputs.parts }}
 
   clippy:
     name: clippy

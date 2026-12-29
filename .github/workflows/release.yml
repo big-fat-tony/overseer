@@ -194,6 +194,8 @@ jobs:
       BOXED_TAURI: "yes"
       # "no": a nightly compiles the app's library itself each time, also if it is the same as before (about a minute more)
       READY_LIBRARY: "yes"
+      # "no": where the library did change, all of it is compiled, and not only what the change touches (about a minute more)
+      READY_PARTS: "yes"
 
     steps:
       - uses: actions/checkout@v4
@@ -220,9 +222,13 @@ jobs:
         id: library
         if: github.event_name == 'push' && env.READY_LIBRARY == 'yes'
         shell: bash
-        run: echo "sum=$(bash .github/library.sh)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "sum=$(bash .github/library.sh)" >> "$GITHUB_OUTPUT"
+          parts=$(bash .github/library.sh parts)
+          printf '%s\n' "parts=$parts" "like=${parts%-*}-" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache/restore@v4
+        id: ready
         if: steps.library.outputs.sum != ''
         continue-on-error: true
         with:
@@ -233,6 +239,16 @@ jobs:
             src-tauri/target/release/build/ovr-format
             src-tauri/target/release/build/ovr-mouse
           key: library-${{ steps.library.outputs.sum }}
+
+      # There is none, as the app's Rust did change: then the parts of the newest one that the same compiler made with the same settings and
+      # the same crates from outside.
+      - uses: actions/cache/restore@v4
+        if: steps.library.outputs.sum != '' && steps.ready.outputs.cache-hit != 'true' && env.READY_PARTS == 'yes'
+        continue-on-error: true
+        with:
+          path: src-tauri/target/release/overseer-parts
+          key: parts-${{ steps.library.outputs.parts }}
+          restore-keys: parts-${{ steps.library.outputs.like }}
 
       # The page is built by the job `page`: of all of node's packages, this job only needs Tauri's own tool, and keeps that.
       - uses: actions/cache@v4
@@ -299,19 +315,34 @@ jobs:
           jq '.version = "${{ steps.news.outputs.version }}"' package.json > package.new
           mv package.new package.json
 
-      - name: Wait for the page
-        if: steps.news.outputs.go == 'yes'
-        shell: bash
-        run: bash .github/wait-for.sh page page build
-        env:
-          GH_TOKEN: ${{ github.token }}
-
       # (only saves time: without it, ort is compiled again)
       - name: Leave ort as it came from the cache
         if: steps.news.outputs.go == 'yes'
         continue-on-error: true
         shell: bash
         run: bash .github/ort-in-place.sh src-tauri/target/release{,/examples,/deps}
+
+      # A nightly needs neither the page nor the version for the app's library: if there was no ready one, it is compiled while the page
+      # is still being made. The command is that of caches.yml, so that the build below finds it.
+      - name: Wait for the page, and compile the library meanwhile
+        if: steps.news.outputs.go == 'yes'
+        shell: bash
+        run: |
+          bash .github/wait-for.sh page page build & page=$!
+          unset GH_TOKEN
+          if [ "${{ steps.news.outputs.channel }}" = nightly ]; then
+            boxed=(); [ "$BOXED_TAURI" != yes ] || boxed=(--config boxed.toml)
+            cd src-tauri
+            # (what looks for private files, below)
+            cargo build --profile tools --manifest-path ../viewer/Cargo.toml -p ovr-clean
+            library() { cargo build --release --lib --features tauri/custom-protocol --config by-content.toml --config nightly.toml "${boxed[@]}"; }
+            # (should the fetched parts be what it fails at: once more without them)
+            library || { rm -rf target/release/overseer-parts; library; }
+          fi
+          wait "$page"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OVERSEER_ENABLE_UPDATER: "1"
 
       - name: Build Tauri app
         if: steps.news.outputs.go == 'yes'

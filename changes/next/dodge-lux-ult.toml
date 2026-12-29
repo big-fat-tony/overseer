@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "Lux's ult shows its laser in the dodge trainer."
+where = "Dodge trainer, enemy Lux"
+test = "Play against Lux until she casts her ult. Do you see the laser charge and go off at the moment it hits?"

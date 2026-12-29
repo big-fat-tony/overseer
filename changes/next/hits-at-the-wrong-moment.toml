@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Aatrox W no longer shows its hit about 2 seconds late, and Kennen W no longer shows one for the passive long after the cast."
+where = "3D replay, spells"
+test = "Watch an Aatrox W that catches somebody. Does the hit come with the chain, and nothing more at the pull?"
+known = "Where the replay names only the later pull of Aatrox W, its hit doesn't show at all. A passive hit of Kennen's within a second of the W can still show."

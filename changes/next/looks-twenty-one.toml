@@ -1,0 +1,5 @@
+kind = "new"
+text = "Four more abilities look like in the game: Diana E, Jarvan IV Q, Sion Q and Veigar W."
+where = "3D replay, spells"
+test = "Watch a Veigar W, a Jarvan IV Q and a Sion Q. Do they show at the right place and moment?"
+known = "Shown only for games prepared by nightly 98 or later. Sion Q's blow shows only where the replay says when it was let go. Diana E is bright for a moment where she starts. Judged by eye, not next to the game."

@@ -47,6 +47,8 @@ impl World {
     pub fn draw_live(&mut self, r: &Replay, t: f64, camera: &Camera3, live: Live) -> bool {
         let more = self.tend(camera);
         let more = self.sparks.tend(&mut self.renderer, r, more, true) || more;
+        // (nothing is dark; the brush opens around the wards, so that who walks into it is seen there)
+        self.darken(r, t, Sight::All, Some(0));
         self.time_units(r, t);
         teach(&mut self.timings, live.book);
         let (renderer, own) = (&self.renderer, &self.own);
@@ -112,9 +114,10 @@ impl World {
     pub fn all_there(&self) -> bool {
         self.stage.actors.iter().filter(|a| a.id < PLAYERS as u32).all(|a| self.renderer.has_model(&a.model))
     }
-    /// Everything is lit.
+    /// Everything is lit, and the brush is closed until the next picture says where it is open.
     pub fn no_fog(&mut self) {
         self.renderer.set_vision(None, None);
+        self.forget();
     }
     /// For a replay again: without the numbers that only the trainer has.
     pub fn as_before(&mut self) {

@@ -31,6 +31,8 @@ pub(crate) const PART: &str = "/part";
 pub const FOE: &str = "/foe";
 /// Casts are looked for this far back, twice: what the replay can be asked for at once.
 const BACK: Ms = 3000;
+/// A hit that shows once after each cast comes this soon after it: in 71 games all of them took 0.9 s at most, and what was none of theirs 1.5 s or more.
+const SOON: Ms = 1000;
 /// So many times as far for what is sent across the whole map.
 const SCOUTS: Ms = 5;
 /// Damage to a minion or a monster this close to the moment a spell hits, in milliseconds, comes from the spell; the shots of it reach further.
@@ -795,9 +797,10 @@ fn struck<'a>(
     }
 }
 /// Of a shot that bursts and hurts everybody around ([`ovr_scene::effects::Use::one`]) only one burst stays: on whom it met, the nearest to where the
-/// shot ended. Without a shot: the nearest to who sent it.
+/// shot ended. Without a shot: the nearest to who sent it. Of a beam through all of them: the one to the farthest.
 fn one_burst(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), s: &mut Stage) {
     let once: Vec<u32> = e.uses.iter().filter(|u| u.one()).map(|u| u.effect).collect();
+    let through: Vec<u32> = e.uses.iter().filter(|u| u.through()).map(|u| u.effect).collect();
     let mine = |p: &Played| !p.flies && p.file == file && once.contains(&p.effect);
     let when = |p: &Played| t - f64::from(p.age) * 1000.;
     let all: Vec<_> = s.effects.iter().filter(|p| mine(p)).map(|p| (p.effect, when(p), p.from)).collect();
@@ -816,9 +819,12 @@ fn one_burst(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects)
         if !mine(p) {
             return true;
         }
+        let mut same = all.iter().filter(|x| x.0 == p.effect && (x.1 - when(p)).abs() <= CLOSE);
+        if through.contains(&p.effect) {
+            return same.all(|x| far(p.from, p.tied) >= far(x.2, p.tied));
+        }
         let to = ended(when(p)).unwrap_or(p.tied);
-        let same = all.iter().filter(|x| x.0 == p.effect && (x.1 - when(p)).abs() <= CLOSE);
-        same.map(|x| far(x.2, to)).all(|d| far(p.from, to) <= d)
+        same.all(|x| far(p.from, to) <= far(x.2, to))
     });
 }
 /// What is seen on champions that a spell hurt: the replay names the spell.
@@ -839,7 +845,7 @@ fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), str
         let uses = names.into_iter().flatten().map(|n| e.of(n, On::Hits)).find(|u| !u.is_empty());
         let age = ((t - d.t as f64) / 1000.) as f32;
         // (also when the team did not see the first one: rather nothing than a hit that was none)
-        let first = || cast.is_some_and(|c| !r.dealt(h, c.t.into(), t).any(|b| b.t < d.t && b.to == d.to && b.spell == d.spell));
+        let first = || cast.is_some_and(|c| d.t - c.t <= SOON && !r.dealt(h, c.t.into(), t).any(|b| b.t < d.t && b.to == d.to && b.spell == d.spell));
         for u in uses.unwrap_or(&[]).iter().filter(|u| age < e.effects[u.effect as usize].lasts && (!u.goes || first())) {
             let (Some(then), Some(now)) = (r.place_of(d.to, d.t.into()), r.place_of(d.to, t)) else { continue };
             let from = known_place(r, o, h.into(), d.t.into()).unwrap_or(then);

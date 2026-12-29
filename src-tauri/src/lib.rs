@@ -127,6 +127,7 @@ fn setup_services(
         }
     };
 
+    app.manage(application::dodge_mouse::keeper(app.handle()));
     let lifetime = Arc::new(LeagueLifetimeManager::new(league_pub.clone()));
     app.manage(lifetime.clone());
     let is_dev = cfg!(debug_assertions);
@@ -378,6 +379,7 @@ pub fn run(context: tauri::Context, version: Version) {
             replay_trouble,
             replay_retry,
             application::dodge_trainer::dodge_screen,
+            application::dodge_mouse::dodge_mouse,
             viewer_state,
             viewer_heads,
             viewer_before,
@@ -449,10 +451,25 @@ pub fn run(context: tauri::Context, version: Version) {
             pick_preview_current,
             support_pillar_lists
         ])
+        .on_page_load(|page, load| {
+            // (a page that is loaded anew can't let the mouse go any more)
+            if load.event() == tauri::webview::PageLoadEvent::Started {
+                application::dodge_mouse::gone(page.app_handle(), page.label());
+            }
+        })
         .setup(move |app| setup_services(app, league_pub, ingame_pub))
         .build(context)
         .expect("error while building overseer")
         .run(|app, event| {
+            // (also when the page hangs and can't do it itself)
+            if let tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Focused(false),
+                ..
+            } = &event
+            {
+                application::dodge_mouse::gone(app, label);
+            }
             // The pop-out video and replay belong to the main window: they go when it does.
             if let tauri::RunEvent::WindowEvent {
                 label,
@@ -460,6 +477,7 @@ pub fn run(context: tauri::Context, version: Version) {
                 ..
             } = &event
             {
+                application::dodge_mouse::gone(app, label);
                 if label == "main" {
                     for label in ["player", "replay", "dodge"] {
                         if let Some(popped) = app.get_webview_window(label) {

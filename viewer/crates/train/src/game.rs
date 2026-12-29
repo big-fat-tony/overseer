@@ -30,9 +30,10 @@ const FOE_SPEED: f64 = 335.;
 /// standing is not enough, and no more than this counts.
 const IDLE_MS: f64 = 250.;
 const STOOD_MOST: f64 = 800.;
-/// Out of sight to the side of the player, and the brush somebody comes out of is this far away.
+/// Out of sight to the side of the player.
 const UNSEEN: f64 = 1700.;
-const BRUSH: std::ops::Range<f64> = 800.0..1600.;
+/// In the brushes whose middle is so far from the round's there is a ward. Enemies walk 700 out of the arena, and half a brush is up to 500 long.
+const WARDED: f64 = ARENA + 1200.;
 /// So long after they came they cast.
 const COMING: f64 = 700.;
 /// What a dodged shot is worth, more for each one before it in a row and when it was close.
@@ -168,8 +169,8 @@ pub struct Game {
     level: u32,
     lives: u32,
     points: u32,
-    /// Where somebody can come out of a brush.
-    brush: Vec<At>,
+    /// Wards of the player's team: who walks into a brush there is still seen.
+    pub wards: Vec<At>,
     /// How long the player has stood of late, in ms.
     stood: f64,
     next: f64,
@@ -217,7 +218,7 @@ impl Game {
             level,
             lives: LIVES,
             points: 0,
-            brush: vec![],
+            wards: vec![],
             stood: 0.,
             next: LEAD_IN,
             safe: 0.,
@@ -226,9 +227,9 @@ impl Game {
             dice,
         }
     }
-    /// Those who come later come out of one of these places if it is near.
+    /// `middles`: of the map's brushes.
     pub fn with_brush(mut self, middles: &[At]) -> Game {
-        self.brush = middles.iter().filter(|p| far(self.middle, **p) < ARENA + UNSEEN && (self.open)(**p, **p)).copied().collect();
+        self.wards = middles.iter().filter(|p| far(self.middle, **p) < WARDED).copied().collect();
         self
     }
     pub fn points(&self) -> u32 {
@@ -347,16 +348,14 @@ impl Game {
             self.next = now + if self.cast(now) { pause * self.dice.between(0.75, 1.25) } else { 60. };
         }
     }
-    /// Whoever is new at this level comes out of a brush, or from beside the picture.
+    /// Whoever is new at this level comes from beside the picture.
     fn foes_come(&mut self) {
         let (me, now) = (self.me.at, self.now);
         for i in 0..self.awake() {
             if self.foes[i].came.is_some() {
                 continue;
             }
-            let taken = |p: &At| self.foes.iter().any(|f| f.came.is_some() && far(f.walk.at, *p) < 300.);
-            let near = self.brush.iter().filter(|p| BRUSH.contains(&far(me, **p)) && !taken(p)).min_by(|a, b| far(me, **a).total_cmp(&far(me, **b)));
-            let at = near.copied().unwrap_or_else(|| spot(me, self.foes[i].side, UNSEEN, (self.middle, &*self.open)));
+            let at = spot(me, self.foes[i].side, UNSEEN, (self.middle, &*self.open));
             let f = &mut self.foes[i];
             f.walk = Walker { at, to: at, ..f.walk };
             f.side = (at[0] - me[0]).atan2(at[1] - me[1]);
@@ -523,7 +522,9 @@ fn clear(at: At, open: &dyn Fn(At, At) -> bool) -> At {
 fn spot(at: At, side: f64, off: f64, (middle, open): (At, &dyn Fn(At, At) -> bool)) -> At {
     let there = |a: f64| [at[0] + a.sin() * off, at[1] + a.cos() * off];
     let tries = (0..18).map(|i| there(side + f64::from(if i % 2 == 0 { i / 2 } else { -(i + 1) / 2 }) * 0.35));
-    tries.into_iter().find(|p| open(*p, *p) && far(middle, *p) < ARENA + 700.).unwrap_or(there(side))
+    let near: Vec<At> = tries.filter(|p| open(*p, *p) && far(middle, *p) < ARENA + 700.).collect();
+    // (rather not behind a wall)
+    near.iter().find(|p| open(at, **p)).or(near.first()).copied().unwrap_or(there(side))
 }
 
 #[cfg(test)]
@@ -609,8 +610,7 @@ pub(crate) mod tests {
     }
     #[test]
     fn every_level_brings_one_more() {
-        let brush = [[MIDDLE[0] + 1000., MIDDLE[1]], [MIDDLE[0], MIDDLE[1] + 300.], [MIDDLE[0], MIDDLE[1] + 1200.]];
-        let mut g = quiet(round(Mode::Survive, &FIVE, 1).with_brush(&brush));
+        let mut g = quiet(round(Mode::Survive, &FIVE, 1));
         let here = |g: &Game| g.foes.iter().filter(|f| f.came.is_some()).count();
         assert_eq!(here(&g), 1);
         for level in 2..=5 {
@@ -618,11 +618,8 @@ pub(crate) mod tests {
             assert_eq!((g.level(), here(&g)), (level, level as usize));
             let new = &g.foes[level as usize - 1];
             assert_eq!(new.came, Some(g.now() as u32));
-            assert!(far(new.walk.at, brush[0]).min(far(new.walk.at, brush[2])) < 10., "out of a brush that is not too near");
+            assert!((far(new.walk.at, g.me.at) - UNSEEN).abs() < 10., "from beside the picture");
         }
-        let mut open = quiet(round(Mode::Survive, &FIVE, 1));
-        open.go_on(LEVEL_MS + 5.);
-        assert!((far(open.foes[1].walk.at, open.me.at) - UNSEEN).abs() < 10., "no brush: from beside the picture");
         g.go_on(4000.);
         assert!(g.foes.iter().all(|f| far(f.walk.at, g.me.at) < 1300.), "they come near");
         assert_eq!(here(&round(Mode::Practice(3), &FIVE, 1)), 3);
@@ -751,6 +748,20 @@ pub(crate) mod tests {
         let mut y: Vec<Event> = (0..2857).flat_map(|_| b.go_on(7.)).collect();
         y.extend(b.go_on(1.));
         assert_eq!((x, a.now()), (y, b.now()));
+    }
+    #[test]
+    fn nobody_goes_behind_a_wall() {
+        // (a thin one to the east of the player)
+        let open = |a: At, b: At| (a[0] < MIDDLE[0] + 300.) == (b[0] < MIDDLE[0] + 300.);
+        for i in 0..20 {
+            assert!(spot(MIDDLE, f64::from(i), 800., (MIDDLE, &open))[0] < MIDDLE[0] + 300.);
+        }
+    }
+    #[test]
+    fn near_brushes_are_warded() {
+        // (one whose edge they just reach, and one they don't)
+        let [near, edge, out] = [1500., 2400., 2600.].map(|d| [MIDDLE[0] + d, MIDDLE[1]]);
+        assert_eq!(round(Mode::Survive, &FIVE, 1).with_brush(&[near, edge, out]).wards, [near, edge]);
     }
     #[test]
     fn nobody_starts_in_a_wall() {

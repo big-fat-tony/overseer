@@ -246,13 +246,15 @@ fn a_hit_shows_on_a_minion() {
 fn a_hit_can_show_only_once_after_each_cast() {
     // he casts at 1.0 s; the second damage under that name is what an item burns, the last one has no cast
     let hurt = [1400, 2600, 9000].map(|t| Dealt { t, to: 5, spell: Some("S".into()) });
-    let (r, k) = at_a_minion(Area::default(), None, None, hurt.to_vec());
-    let shown = |once| {
+    let shown = |once, hurt: &[Dealt]| {
+        let (r, k) = at_a_minion(Area::default(), None, None, hurt.to_vec());
         let mut e = on_spell(On::Hits);
         e.uses.iter_mut().for_each(|u| u.goes = once);
         [1500., 2700., 9100.].map(|t| ages(&r, &k, &e, None, t).len())
     };
-    assert_eq!((shown(false), shown(true)), ([1, 1, 1], [1, 0, 0]));
+    assert_eq!((shown(false, &hurt), shown(true, &hurt)), ([1, 1, 1], [1, 0, 0]));
+    // (nor is it the hit if that one is missing)
+    assert_eq!(shown(true, &hurt[1..]), [0; 3]);
 }
 #[test]
 fn a_hit_on_a_minion_out_of_sight_does_not_show() {
@@ -719,4 +721,6 @@ fn a_shot_that_bursts_shows_one_burst_where_it_ended() {
         ages(&r, &k, &e, None, 1500.).into_iter().map(|p| p.0[2] as i32).collect::<Vec<_>>()
     };
     assert_eq!((shown(0., [300, 300]).len(), shown(1., [300, 300]), shown(1., [8800, 8800])), (2, vec![0], vec![9000]));
+    // (a beam through both goes to the farthest from who shot it, wherever something ended)
+    assert_eq!(shown(2., [300, 300]), [9000]);
 }

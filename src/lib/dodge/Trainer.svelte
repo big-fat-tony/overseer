@@ -3,9 +3,10 @@
     // web/src/train.rs, WebAssembly), which loads only when this page or a replay opens.
     import { onMount, onDestroy } from "svelte"
     import { convertFileSrc } from "@tauri-apps/api/core"
-    import { dodgeScreen, viewerHeads, viewerState, wadSwapSkins } from "$lib/commands.js"
+    import { dodgeMouse, dodgeScreen, viewerHeads, viewerState, wadSwapSkins } from "$lib/commands.js"
     import { viewerOptions } from "$lib/review/prepare.js"
     import { ownGames } from "$lib/review/library.js"
+    import { mouseKeeper } from "$lib/dodge/mouse.js"
     import { TriangleAlert } from "@lucide/svelte"
 
     /** @type {HTMLElement} */
@@ -13,6 +14,8 @@
     /** @type {any} */
     let trainer = null
     let gone = false
+    /** @type {ReturnType<typeof mouseKeeper> | null} */
+    let mouse = null
     /** Why there is nothing to see. */
     let trouble = ""
 
@@ -37,13 +40,17 @@
             const games = ownGames(files.games ?? [], [])
             const heads = await viewerHeads(games.map((g) => g.gameId)).catch(() => [])
             const list = ownGames(games, heads).map((g) => ({ url: at(`games/${g.gameId}`), title: g.title }))
-            if (!gone) trainer = new made.Trainer(host, { ...viewerOptions(files, at), volume: game?.volume, cursor: game?.cursor, skins: wadSwapSkins, games: list })
+            if (gone) return
+            mouse = mouseKeeper(dodgeMouse)
+            trainer = new made.Trainer(host, { ...viewerOptions(files, at), volume: game?.volume, cursor: game?.cursor, skins: wadSwapSkins, games: list, runs: mouse.runs })
         } catch (e) {
             trouble = `The trainer could not start: ${e}`
         }
     })
     onDestroy(() => {
         gone = true
+        // (first, and whatever the trainer does then)
+        mouse?.close()
         trainer?.destroy()
         trainer = null
     })

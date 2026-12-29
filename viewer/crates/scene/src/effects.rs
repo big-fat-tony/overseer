@@ -179,7 +179,7 @@ pub struct Use {
     pub start: f32,
     /// Counted from when the cast goes off, not from when it begins. Of what is seen on whom it [hits](On::Hits): only the first time after each cast,
     /// what comes later under its name (its leftovers, an item that burns) shows nothing.
-    /// Not for a spell that first hits more than 3 s after its cast: the cast is not looked for further back, and its only hit would be lost.
+    /// Not for a spell that first hits more than 1 s after its cast: that is taken for one of those, and its only hit would be lost.
     pub goes: bool,
     /// Where on the body, in the body's own axes (x to its right, y up, z ahead).
     pub at: [f32; 3],
@@ -188,6 +188,10 @@ impl Use {
     /// It bursts once, where the shot ended, and not on each one that is hurt.
     pub fn one(&self) -> bool {
         self.on == On::Hits && self.start > 0.
+    }
+    /// The same of a beam that goes through all it hurts: one, to the one farthest from who shot it.
+    pub fn through(&self) -> bool {
+        self.on == On::Hits && self.start > 1.
     }
 }
 impl Effects {

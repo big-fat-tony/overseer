@@ -4,7 +4,7 @@ use crate::book::Shot;
 use crate::game::{Game, Walker, STEP};
 use crate::shot::Live;
 use crate::{far, At};
-use ovr_format::{Cast, Champion, Meta, Ms, Places, Player, PlayerTable, Point, Projectile, Segment, Steps, Tables, AROUND_MS, FLOWN_MS, PLACE_MS, PLAYERS, SEGMENT_MS};
+use ovr_format::{Cast, Champion, Leg, Marks, Meta, Ms, Places, Player, PlayerTable, Point, Projectile, Segment, Steps, Tables, Team, Unit, UnitKind, Who, AROUND_MS, FLOWN_MS, PLACE_MS, PLAYERS, SEGMENT_MS};
 use std::collections::VecDeque;
 
 /// Enemies have these numbers.
@@ -155,7 +155,29 @@ impl Film {
         }
         let flies = |l: &Live| l.flies() && l.leaves() as Ms <= now && l.leaves() as Ms + FLOWN_MS > t0;
         let projectiles = all().filter(|(l, ..)| flies(l)).map(|(l, f, hit)| shot(l, f, hit)).collect();
-        Segment { t0, champions, casts, projectiles, ..Default::default() }
+        let units = g.wards.iter().enumerate().map(|(i, at)| ward((PLAYERS + i) as Who, *at)).collect();
+        Segment { t0, champions, casts, projectiles, units, ..Default::default() }
+    }
+}
+fn ward(id: Who, at: At) -> Unit {
+    Unit {
+        id,
+        kind: UnitKind::WardControl,
+        team: Team::Blue,
+        name: None,
+        owner: Some(0),
+        born: 0,
+        gone: None,
+        killer: None,
+        legs: vec![Leg { t: 0, speed: 0, path: vec![point(at)], dash: false }],
+        hp: Steps::new([(0, 4)]),
+        hp_max: Steps::new([(0, 4)]),
+        strikes: Marks::default(),
+        starts: Marks::default(),
+        slots: vec![],
+        windups: vec![],
+        walked: 0,
+        seen: Default::default(),
     }
 }
 fn cast(l: &Live, foe: usize) -> Cast {
@@ -227,6 +249,18 @@ mod tests {
                 }
                 assert_eq!(r.champions(g.now()).len(), 4);
             }
+        }
+    }
+    #[test]
+    fn wards_stand_in_the_brushes() {
+        let brush = [MIDDLE[0] + 700., MIDDLE[1] - 900.];
+        let mut g = quiet(round(Mode::Survive, &["ball"], 3)).with_brush(&[brush]);
+        let (mut r, mut f) = (replay(&g), Film::default());
+        for _ in 0..3 {
+            f.go_on(&mut g, 7000.);
+            show(&mut r, &f, &g);
+            let v: Vec<_> = r.units(g.now()).map(|u| (u.unit.kind, u.unit.team, u.at)).collect();
+            assert_eq!(v, [(UnitKind::WardControl, Team::Blue, brush)]);
         }
     }
     #[test]

@@ -1,0 +1,4 @@
+kind = "new"
+text = "In the dodge trainer the brushes around you are warded, so it makes sense that you see enemies in them. Newcomers walk in from beside the picture, and enemies stay on your side of the walls."
+where = "Dodge trainer, best on bot lane"
+test = "Is there a control ward in every brush that enemies walk into?"

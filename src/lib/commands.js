@@ -34,6 +34,11 @@ export function dodgeScreen() {
     return invoke("dodge_screen");
 }
 
+/** Whether the mouse is to stay in this window. The app lets it go by itself when it doesn't hear `true` again for two seconds. */
+export function dodgeMouse(/** @type {boolean} */ hold) {
+    return invoke("dodge_mouse", { hold });
+}
+
 /** Patch, length and champions of these decoded games. */
 export function viewerHeads(games) {
     return invoke("viewer_heads", { games });

@@ -1,5 +1,6 @@
 pub mod dev_flag;
 pub mod dodge_commands;
+pub mod dodge_mouse;
 pub mod dodge_trainer;
 pub mod features;
 pub mod hud_commands;

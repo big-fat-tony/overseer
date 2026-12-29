@@ -89,6 +89,11 @@ pub enum Event {
     Over,
 }
 
+/// So many coins are heard for these: one for each last hit of the player, none for a minion that was missed.
+pub fn coins(events: &[Event]) -> usize {
+    events.iter().filter(|e| matches!(e, Event::LastHit { .. })).count()
+}
+
 /// What came of a round.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Count {
@@ -120,7 +125,7 @@ impl Count {
     }
     /// One sentence on what cost the most.
     pub fn worst(&self) -> String {
-        let hits = [(self.stepping, " while you stepped up for a minion"), (self.others, "")];
+        let hits = [(self.stepping, true), (self.others, false)];
         let worst = CAUSES.iter().map(|c| (self.missed[*c as usize].1, Ok(*c))).chain(hits.iter().map(|h| (f64::from(h.0) * HIT_COST, Err(*h))));
         let Some((gold, what)) = worst.filter(|w| w.0 > 0.).reduce(|a, b| if b.0 > a.0 { b } else { a }) else {
             return if self.last_hits > 0 { "You missed nothing, and nothing hit you.".into() } else { String::new() };
@@ -134,10 +139,16 @@ impl Count {
             Ok(Busy) => format!("What cost you most: {} died while your next attack was not ready, worth {gold:.0} gold. Save it for them.", minions(Busy)),
             Ok(Far) => format!("What cost you most: {} died out of your reach, worth {gold:.0} gold. Stay closer to the wave.", minions(Far)),
             Ok(Left) => format!("What cost you most: {} died in your reach without an attack, worth {gold:.0} gold.", minions(Left)),
-            Err((n, when)) => format!(
-                "What cost you most: you were hit {}{when}, as bad as {gold:.0} gold missed.",
-                if n == 1 { "once".into() } else { format!("{n} times") }
-            ),
+            Err((n, stepping)) => {
+                let times = if n == 1 { "once".into() } else { format!("{n} times") };
+                // (beside it stands how many hits there were in all)
+                let when = match (stepping, self.hits() - n) {
+                    (true, _) => " while you stepped up for a minion".into(),
+                    (false, 0) => String::new(),
+                    (false, more) => format!(" apart from the {more} while you stepped up for a minion"),
+                };
+                format!("What cost you most: you were hit {times}{when}, as bad as {gold:.0} gold missed.")
+            }
         }
     }
 }
@@ -595,6 +606,8 @@ pub(crate) mod tests {
         let mut c = Count { last_hits: 10, gold: 170., stepping: 2, ..Default::default() };
         c.missed[Early as usize] = (1, 20.);
         assert_eq!(c.worst(), "What cost you most: you were hit 2 times while you stepped up for a minion, as bad as 28 gold missed.");
+        let both = Count { stepping: 3, others: 12, ..Default::default() };
+        assert_eq!(both.worst(), "What cost you most: you were hit 12 times apart from the 3 while you stepped up for a minion, as bad as 168 gold missed.");
         c.missed[Dodging as usize] = (3, 48.);
         assert_eq!(c.worst(), "What cost you most: you missed 3 minions while dodging, worth 48 gold.");
         assert_eq!((c.possible(), c.missed(), c.score()), (14, 4, 142.));
@@ -611,6 +624,15 @@ pub(crate) mod tests {
         // (four waves of six and two of seven)
         assert!((34..=38).contains(&g.count.possible()) && g.count.last_hits * 2 > g.count.possible(), "{:?}", g.count);
         assert_eq!(g.count.hits(), 0, "nobody harasses");
+    }
+    #[test]
+    fn a_coin_is_heard_for_each_last_hit_and_for_no_miss() {
+        assert_eq!(coins(&[Event::Missed(Late), Event::LastHit { gold: 20. }, Event::Struck, Event::FoeDied, Event::LastHit { gold: 14. }]), 2);
+        assert_eq!(coins(&CAUSES.map(Event::Missed)), 0);
+        let mut g = round(Mode::Practice(1), &[], 4);
+        let v = plays(&mut g, 60, 220.);
+        assert!(g.count.last_hits > 0 && g.count.missed() > 0, "{:?}", g.count);
+        assert_eq!(coins(&v) as u32, g.count.last_hits);
     }
     #[test]
     fn who_steps_aside_gets_out_of_most_shots() {

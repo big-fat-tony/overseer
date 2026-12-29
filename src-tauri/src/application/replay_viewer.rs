@@ -205,7 +205,7 @@ impl ViewerFiles {
     }
 
     /// What the recordings need.
-    fn spare(&self) -> Spare {
+    pub fn spare(&self) -> Spare {
         let get = |key: &str| self.settings.get(format!("feature.Recorder.{key}"));
         spare(&RecorderConfig::of(get))
     }
@@ -516,10 +516,13 @@ pub async fn viewer_heads(app: AppHandle, games: Vec<u64>) -> Result<Vec<Head>, 
 #[tauri::command]
 pub async fn viewer_sounds(app: AppHandle, champions: Vec<String>) -> Result<Vec<String>, String> {
     let me = app.clone();
-    let tool = tauri::async_runtime::spawn_blocking(move || me.state::<ViewerFiles>().tool());
-    let tool = tool.await.map_err(|e| e.to_string())?;
+    let asked = tauri::async_runtime::spawn_blocking(move || {
+        let files = me.state::<ViewerFiles>();
+        (files.tool(), files.spare())
+    });
+    let (tool, spare) = asked.await.map_err(|e| e.to_string())?;
     let fetched = app.state::<Fetched>();
-    Ok(fetched.sounds(tool.as_deref(), &champions).await)
+    Ok(fetched.sounds(tool.as_deref(), &spare, &champions).await)
 }
 
 /// Chooses the folder of the decoded games (`games`) or of the models (`models`), or the program

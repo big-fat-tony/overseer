@@ -36,10 +36,11 @@ impl World {
             helpers: over.helpers,
             panels: &[],
             floor: over.floor,
-            // (the game counts nobody's mana, so none is drawn)
             resource: &|_| Resource::default(),
         };
-        let champions = r.champions(t);
+        // (the game counts nobody's mana, so there is no line for it, not even that it isn't known)
+        let mut champions = r.champions(t);
+        champions.iter_mut().for_each(|c| (c.mana, c.mana_max) = (Some(0), Some(0)));
         let eye = self.eye(camera);
         let desk = self.overlay(r, t, &eye, &champions, Sight::All, &numbers, over.painter, size, (&[], None), None, 0.)?;
         desk.draw(over.painter.ctx(), &mut self.places, t)?;

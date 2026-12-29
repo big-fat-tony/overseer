@@ -65,10 +65,15 @@ pub async fn dodge_chromas(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn dodge_chroma(app: AppHandle, champion: String, skin: u32) -> Result<(), String> {
     let me = app.clone();
-    let tool = tauri::async_runtime::spawn_blocking(move || me.state::<ViewerFiles>().tool());
-    let tool = tool.await.map_err(|e| e.to_string())?;
+    let asked = tauri::async_runtime::spawn_blocking(move || {
+        let files = me.state::<ViewerFiles>();
+        (files.tool(), files.spare())
+    });
+    let (tool, spare) = asked.await.map_err(|e| e.to_string())?;
     let fetched = app.state::<Fetched>();
-    fetched.chroma(tool.as_deref(), &champion, skin).await
+    fetched
+        .chroma(tool.as_deref(), &spare, &champion, skin)
+        .await
 }
 
 #[cfg(test)]

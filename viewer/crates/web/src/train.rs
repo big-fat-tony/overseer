@@ -240,7 +240,10 @@ impl App {
         // (what still sounds when a round is over may end)
         match p {
             Phase::Coming | Phase::Playing => self.sound.wake(),
-            Phase::Paused => self.sound.hush(),
+            Phase::Paused => {
+                self.sound.hush();
+                self.farm.attacks.hush();
+            }
             _ => {}
         }
         self.show_panel();

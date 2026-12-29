@@ -34,7 +34,9 @@
 .ovr-camps.on:not(:empty) { display: block; }
 .ovr-feed { position: absolute; top: calc(max(21px, 37 * var(--h)) + 8px); right: 10px; pointer-events: none; }
 .ovr-feed, .ovr-feed > div { display: grid; gap: 4px; justify-items: end; } .ovr-feed > div:empty { display: none; }
-.ovr-told { display: flex; align-items: center; gap: 8px; padding: 4px 8px; max-width: 420px; background: rgba(10, 13, 17, .85); border-right: 3px solid var(--o-muted); border-radius: 4px; }
+.ovr-told { display: flex; align-items: center; gap: 8px; padding: 4px 8px; max-width: 420px; background: rgba(10, 13, 17, .85); border-right: 3px solid var(--o-muted); border-radius: 4px; transition: opacity .25s; }
+/* a champion's name, bar or spells are under it */
+.ovr-told.under { opacity: .2; }
 .ovr-told.blue { border-color: var(--o-blue); } .ovr-told.red { border-color: var(--o-red); }
 .ovr-told i { flex: none; width: 28px; height: 28px; border-radius: 4px; border: 2px solid; background: var(--o-3) center / 112% no-repeat; } .ovr-told i.blue { border-color: var(--o-blue); } .ovr-told i.red { border-color: var(--o-red); } .ovr-told i.item { border: 1px solid #3d3523; background-size: cover; }
 .ovr-told b { font-weight: 600; } .ovr-told small { display: block; color: var(--o-gold); font-size: 12px; font-weight: 600; }
@@ -342,6 +344,11 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 .ovr-train.own .ovr-train-lives, .ovr-train.own .ovr-train-flash { display: none; }
 .ovr-train.farm .ovr-train-lives, .ovr-train.farm .ovr-train-flash, .ovr-train:not(.farm) .ovr-over { display: none; }
 .ovr-train-keys { color: var(--o-muted); font-size: 12px; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+/* a small window: what comes at the player comes from above, so the words go below them, and the line at the top is thin */
+@container ovr-stage (max-width: 700px) or (max-height: 460px) {
+  .ovr-train .ovr-top { padding: 1px 8px; gap: 10px; min-height: 0; font-size: 11px; background: rgba(10, 13, 17, .6); } .ovr-train .ovr-time { font-size: 13px; min-width: 40px; } .ovr-train .ovr-top svg { width: 12px; height: 12px; }
+  .ovr-train-row { top: 24px; font-size: 12px; } .ovr-train-say { top: auto; bottom: 8px; padding: 4px 8px; font-size: 12px; max-width: calc(100% - 130px); white-space: normal; } .ovr-train-low { left: 8px; bottom: 8px; } .ovr-train-keys { display: none; }
+}
 .ovr-train-hurt { position: absolute; inset: 0; border: 4px solid var(--o-bad); opacity: 0; transition: opacity .3s; pointer-events: none; } .ovr-train-hurt.on { opacity: .8; transition: none; }
 .ovr-train-panel { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(680px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow: auto; padding: 20px; background: rgba(17, 21, 27, .95); border: 1px solid var(--o-line-2); border-radius: 6px; display: none; }
 .ovr-train-panel.on { display: grid; gap: 12px; }

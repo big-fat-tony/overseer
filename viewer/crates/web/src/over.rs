@@ -1,5 +1,5 @@
 //! Health bars over the 3D picture, drawn as the game does.
-use ovr_player::health::lines;
+use ovr_player::health::{lines, Burst};
 use ovr_player::room::{apart, pairs, Room};
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::JsValue;
@@ -27,7 +27,7 @@ pub enum Frame {
     /// Turrets and the nexus.
     Turret,
 }
-/// What a frame measures, all in the interface's own measure, a 1200th of the picture's height: the health in it, what is beside, above and below that, how far its tip and the points at
+/// What a frame measures, all in the interface's own measure (`ovr_player::health::scale`): the health in it, what is beside, above and below that, how far its tip and the points at
 /// its sides stand out.
 struct Measures {
     health: [f64; 2],
@@ -38,6 +38,10 @@ struct Measures {
     points: f64,
 }
 impl Frame {
+    /// Whether what was just lost waits in it: the game's files have no such piece for minions.
+    fn waits(self) -> bool {
+        !matches!(self, Frame::Small | Frame::Medium)
+    }
     fn measures(self) -> Measures {
         let of = |health, side, above, below, tip, points| Measures { health, side, above, below, tip, points };
         match self {
@@ -126,13 +130,18 @@ impl Side {
             _ => ["#10283a", "#001c2c"],
         }
     }
-    /// What was just lost: a clear dark yellow; on what is yellow itself a red one.
-    fn lost(self) -> &'static str {
-        if self == Side::Neutral { "#ef5100" } else { "#ffaa00" }
+    /// What was just lost, as pictures of the game show it: of a champion of the other side yellow, of one's own side red; of buildings a darker yellow, and red on what is yellow itself.
+    fn lost(self, champion: bool) -> &'static str {
+        match self {
+            Side::Enemy if champion => "#e8c614",
+            _ if champion => "#e60208",
+            Side::Neutral => "#ef5100",
+            _ => "#ffaa00",
+        }
     }
 }
-/// The interface's own measure at size 1, a picture 1080 pixels high.
-const UNIT: f64 = 1080. / 1200.;
+/// The interface's own measure at size 1.
+pub const UNIT: f64 = 1080. / 1200.;
 /// A champion's whole bar, and in it: the level, the health, the mana below it; left, top, width, height.
 const WHOLE: [f64; 2] = [136., 29.];
 const LEVEL: [f64; 4] = [3., 3., 21., 23.];
@@ -168,6 +177,8 @@ pub struct Over<'a> {
     pub hp: Option<(i32, i32)>,
     /// How far the bar still reaches, in health, if that is more: what was just lost, see `Replay::reaches`.
     pub reaches: Option<f64>,
+    /// Of that what a building lost at one blow.
+    pub burst: Option<Burst>,
     pub bar: Bar<'a>,
 }
 pub const FONT: &str = "Barlow, 'Segoe UI', system-ui, sans-serif";
@@ -184,7 +195,7 @@ const FACE: f64 = 27.;
 const WARD: [f64; 4] = [60., 2., 1., 4.];
 /// The same in whole pixels, else the thin lines blur.
 fn ward(k: f64) -> [f64; 4] {
-    WARD.map(|v| (v * k).round().max(1.))
+    WARD.map(|v| (v * UNIT * k).round().max(1.))
 }
 /// How wide and high a unit's or a building's bar is, without its frame.
 pub fn plain_size(bar: &Bar, k: f64) -> [f64; 2] {
@@ -327,8 +338,9 @@ fn rows(c: &Ctx, all: &[(f64, &str)], [x, y, w, h]: [f64; 4]) {
 const SHIELD: [(f64, &str); 3] = [(4., "#d3d3d3"), (4., "#bdbdbd"), (3., "#9f9f9f")];
 /// A plain bar gets darker from above to below.
 const SHADE: [(f64, &str); 4] = [(2., "rgba(255,255,255,0.12)"), (1., "rgba(0,0,0,0.12)"), (1., "rgba(0,0,0,0.26)"), (1., "rgba(0,0,0,0.38)")];
-/// What a bar is filled with: the health, what was just lost, the shield; a hatch if nothing is known. Returns how much health the whole bar is; 0: not known.
-fn health(c: &Ctx, o: &Over, shield: i32, place: [f64; 4]) -> f64 {
+/// What a bar is filled with: the health, what was just lost, the shield; a hatch if nothing is known. Returns how much health the whole bar is, 0: not known; and how
+/// much of it has lines: what is lost has none.
+fn health(c: &Ctx, o: &Over, shield: i32, place: [f64; 4]) -> [f64; 2] {
     let [x, y, w, h] = place;
     fill(c, "rgba(8,8,11,0.89)", x, y, w, h);
     let Some((now, full)) = o.hp.filter(|h| h.1 > 0) else {
@@ -337,7 +349,7 @@ fn health(c: &Ctx, o: &Over, shield: i32, place: [f64; 4]) -> f64 {
             fill(c, "#59636f", x + i, y, 2., h);
             i += 5.;
         }
-        return 0.;
+        return [0.; 2];
     };
     let now = now.max(0);
     let all = full.max(now + shield) as f64;
@@ -351,10 +363,15 @@ fn health(c: &Ctx, o: &Over, shield: i32, place: [f64; 4]) -> f64 {
         rows(c, &SHADE, [x, y, has, h]);
     }
     rows(c, &SHIELD, [x + has, y, to - has, h]);
-    if let Some(b) = o.reaches.filter(|b| *b > (now + shield) as f64) {
-        fill(c, o.side.lost(), x + to, y, wide(b) - to, h);
+    let waits = !matches!(o.bar, Bar::Plain { frame, .. } if !frame.waits());
+    if let Some(b) = o.reaches.filter(|b| waits && *b > (now + shield) as f64) {
+        fill(c, o.side.lost(matches!(o.bar, Bar::Champion { .. })), x + to, y, wide(b) - to, h);
+        if let Some(b) = o.burst {
+            let from = wide(b.from as f64).max(to);
+            fill(c, &format!("rgba(250,246,232,{:.2})", b.white), x + from, y, wide(b.to as f64) - from, h);
+        }
     }
-    all
+    [all, (now + shield) as f64]
 }
 /// A bar's own frame; `place`: of the health in it.
 fn frame(c: &Ctx, f: Frame, [x, y, w, h]: [f64; 4], k: f64) {
@@ -510,7 +527,7 @@ pub fn stand(c: &Ctx, all: &[Over], k: f64) -> Stand {
     rooms.iter_mut().zip(&up).for_each(|(r, u)| (r[1], r[3]) = (r[1] - u, r[3] - u));
     Stand { who, up, before, rooms }
 }
-/// `k`: size, 1 for a picture 1080 pixels high; `stand`: of the same bars. Returns how many pairs of champions' bars and words cover each other: where they belong, and as drawn; and
+/// `k`: size, 1 / [`UNIT`] is the size in the game's files; `stand`: of the same bars. Returns how many pairs of champions' bars and words cover each other: where they belong, and as drawn; and
 /// what all bars take.
 pub fn paint(c: &Ctx, all: &[Over], k: f64, Stand { who, up, before, mut rooms }: Stand) -> Result<([u32; 2], Vec<Room>), JsValue> {
     c.set_text_align("center");
@@ -525,8 +542,8 @@ pub fn paint(c: &Ctx, all: &[Over], k: f64, Stand { who, up, before, mut rooms }
                 let [w, h] = plain_size(&o.bar, k);
                 let place = [(x - w / 2.).round(), y, w, h];
                 frame(c, *f, place, k);
-                let all = health(c, o, 0, place);
-                for l in lines.iter().filter(|l| **l < all) {
+                let [all, has] = health(c, o, 0, place);
+                for l in lines.iter().filter(|l| **l < has) {
                     fill(c, "#000000", (place[0] + w * l / all).round(), y, (2. * UNIT * k).round().max(1.), h);
                 }
             }
@@ -568,10 +585,10 @@ pub fn paint(c: &Ctx, all: &[Over], k: f64, Stand { who, up, before, mut rooms }
                 words(c, &level.map_or("?".into(), |l| l.to_string()), whole[0] + (LEVEL[0] + LEVEL[2] / 2.) * u, whole[1] + (LEVEL[1] + LEVEL[3] / 2.) * u + 0.5, 14. * u, "#ebffff")?;
                 let bar = place(HEALTH);
                 let [bx, by, w, h] = bar;
-                let all = health(c, o, *shield, bar);
+                let [all, has] = health(c, o, *shield, bar);
                 // a short line every hundred, a long one every thousand; fewer in a long bar
                 if all > 0. {
-                    for (part, thousand) in lines(all as i32) {
+                    for (part, thousand) in lines(all as i32).take_while(|l| l.0 * all < has) {
                         let (wide, high) = if thousand { ((2. * u).round().max(1.), h) } else { (1., (h * 6. / 11.).round()) };
                         fill(c, if thousand { "#000000" } else { "rgba(0,0,0,0.75)" }, (bx + w * part).round(), by, wide, high);
                     }

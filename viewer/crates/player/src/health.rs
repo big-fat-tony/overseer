@@ -25,6 +25,31 @@ pub fn reaches(now: i32, had: impl IntoIterator<Item = (i32, f64)>) -> f64 {
     };
     had.into_iter().map(|(h, ago)| f64::from(now) + f64::from(h - now) * left(ago)).fold(f64::from(now), f64::max)
 }
+/// How large the game draws floating bars on a page of this size, in the page's pixels: 1 is the size in its own files, made for a screen 1200 high. On a larger screen they grow with
+/// it, on a smaller one they stay as they are (`disableResolutionDownscale`), whatever the interface's own size is set to (`ignoreGlobalScale`). `ratio`: the screen's pixels in one of
+/// the page. Below 720, for which there is no picture of the game, they get smaller with the page, but stay readable.
+pub fn scale([w, h]: [f64; 2], ratio: f64) -> f64 {
+    let high = h.min(w * 9. / 16.) * ratio;
+    ((high / 1200.).max(1.) * (high / 720.).min(1.) / ratio).max(0.72)
+}
+
+/// What a building loses at one blow is cream white at first if it is so much of its whole health (`burstTriggerPercent`), and is yellow after so long. The time is judged by eye.
+const BURST: f64 = 0.1;
+const BURST_MS: f64 = 250.;
+/// A piece of the bar that was lost at one blow: from where to where, in health, and how white it still is, 0-1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Burst {
+    pub from: i32,
+    pub to: i32,
+    pub white: f64,
+}
+/// A change of its health: before, after, and how many milliseconds ago.
+type Change = (i32, i32, f64);
+/// The last such blow of the changes, which come in their order.
+pub fn burst(full: i32, changes: impl IntoIterator<Item = Change>) -> Option<Burst> {
+    let great = |&(had, has, ago): &Change| f64::from(had - has) >= f64::from(full) * BURST && (0. ..BURST_MS).contains(&ago);
+    changes.into_iter().filter(great).last().map(|(to, from, ago)| Burst { from, to, white: 1. - ago / BURST_MS })
+}
 /// Since when `t` is in one of the spans.
 fn since(spans: &[(Ms, Ms)], t: Ms) -> Option<Ms> {
     spans.iter().find(|s| s.0 <= t && t < s.1).map(|s| s.0)
@@ -34,6 +59,15 @@ impl Replay {
     /// How far the health bar of somebody still reaches, in health, while what was just lost waits and runs out. `team`: whose eyes; what was lost before they saw it is not told. None: its
     /// health is not known.
     pub fn reaches(&self, who: Who, t: f64, team: Option<Team>) -> Option<f64> {
+        let (now, all) = self.health_changes(who, t, team)?;
+        Some(reaches(now, all.into_iter().map(|l| (l.0, l.2))))
+    }
+    /// What a building that holds `full` just lost at one blow.
+    pub fn burst(&self, who: Who, t: f64, team: Option<Team>, full: i32) -> Option<Burst> {
+        burst(full, self.health_changes(who, t, team)?.1)
+    }
+    /// The health it has, and its last changes.
+    fn health_changes(&self, who: Who, t: f64, team: Option<Team>) -> Option<(i32, Vec<Change>)> {
         let ms = t.max(0.) as Ms;
         let from = ms.saturating_sub(LOST_MS).max(team.map_or(Some(0), |x| self.seen_since(who, ms, x))?);
         let mut rows = self.healths(who, from);
@@ -42,7 +76,7 @@ impl Replay {
         }
         rows.retain(|r| r.0 <= ms);
         let now = rows.last()?.1;
-        Some(reaches(now, rows.windows(2).filter(|w| w[1].0 > from).map(|w| (w[0].1, t - f64::from(w[1].0)))))
+        Some((now, rows.windows(2).filter(|w| w[1].0 > from).map(|w| (w[0].1, w[1].1, t - f64::from(w[1].0))).collect()))
     }
     /// Every change of its health in the part of the game around `t`.
     fn healths(&self, who: Who, t: Ms) -> Vec<(Ms, i32)> {
@@ -90,6 +124,20 @@ mod tests {
         assert_eq!(reaches(300, [(600, 5000.), (400, 10.)]), 400.);
         // healed: nothing is lost
         assert_eq!(reaches(700, [(600, 0.)]), 700.);
+    }
+    #[test]
+    fn a_great_blow_is_white_at_first() {
+        let of = |had, has, ago| burst(1000, [(had, has, ago)]);
+        assert_eq!(of(600, 500, 0.), Some(Burst { from: 500, to: 600, white: 1. }));
+        assert_eq!(of(600, 500, BURST_MS / 2.).map(|b| b.white), Some(0.5));
+        assert_eq!([of(600, 501, 0.), of(600, 500, BURST_MS), of(500, 900, 0.)], [None; 3], "too little, too long ago, healed");
+        assert_eq!(burst(1000, [(900, 700, 50.), (700, 680, 10.)]).map(|b| (b.from, b.to)), Some((700, 900)), "a small one after it changes nothing");
+    }
+    #[test]
+    fn bars_grow_with_the_screen_but_never_shrink() {
+        let of = |w, h, ratio| (scale([w, h], ratio) * 100.).round();
+        assert_eq!([of(2560., 1440., 1.), of(1920., 1080., 1.), of(1280., 720., 1.)], [120., 100., 100.]);
+        assert_eq!([of(1280., 720., 2.), of(1280., 1440., 1.), of(640., 360., 1.)], [72., 100., 72.], "a fine screen, a narrow page, a small one");
     }
     #[test]
     fn seen_since_the_span_began() {

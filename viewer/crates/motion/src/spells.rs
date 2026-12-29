@@ -1559,7 +1559,7 @@ pub(crate) fn thrown(r: &Replay, o: &Options, c: &Cast) -> Option<(At, At, f64, 
     let s = f.spell(&c.spell)?;
     let a = f.form(s, c);
     let falls = matches!(a.course, Course::Struck | Course::Strikes | Course::Fell | Course::Sent);
-    if !a.flies || a.charged || c.stopped || falls || f.waits(a) || !f.launched(c, &s.root).is_empty() {
+    if !a.flies && a.flight.is_none() || a.charged || c.stopped || falls || f.waits(a) || !f.launched(c, &s.root).is_empty() {
         return None;
     }
     let go = f.goes(a, c);

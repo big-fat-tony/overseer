@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "News at the upper right of the replay no longer hides a champion: a line turns see-through while a name, health bar or cooldowns are under it, and comes back when they are gone."
+where = "3D replay, at the upper right"
+test = "Follow a champion after a kill or dragon and let somebody walk under the news at the upper right. Can you read their name and health?"
+known = "On the flat map the news stays as it is."

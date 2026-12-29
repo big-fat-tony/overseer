@@ -365,6 +365,8 @@
     }
     /* lead icon | title + meta | actions */
     .video {
+        /* in a narrow window the buttons take a second line before the words get squeezed */
+        grid-template-columns: auto minmax(240px, 1fr) auto;
         min-height: 60px;
         padding-left: var(--sp-4);
     }
@@ -397,6 +399,8 @@
     }
     .actions {
         display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
         gap: var(--sp-1);
         align-items: center;
     }

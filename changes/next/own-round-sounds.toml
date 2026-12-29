@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "In a round from your own game you hear every champion, as in the replay: attacks and abilities, and a hit only if it hits you this time. Before, about 4 in 10 of these shots were silent, like Yasuo's Q."
+where = "Dodge trainer, Shots that hit you"
+test = "Play such a round of a game with an enemy whose ability was silent before. Do you hear it coming, and the hit only if it hits you?"
+known = "The first time, the sounds may take a moment to come. You don't hear enemies your team can't see. In the replay, a coin without the last-hit sound is a minion somebody else killed for you, such as with the support's item, and two last hits at once make one sound."

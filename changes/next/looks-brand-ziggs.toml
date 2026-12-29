@@ -1,0 +1,5 @@
+kind = "new"
+text = "Two more abilities look like in the game: Brand Q, and the bombs of Ziggs E as they fly and land. The bubble of Nami Q and the bomb of Ziggs Q now also show on their way to where they land."
+where = "3D replay, spells, and the dodge trainer"
+test = "In the dodge trainer, choose Brand, then Ziggs in the bot lane. Do their shots show at the right place and moment?"
+known = "The mines of Ziggs do not lie on the ground yet, and the dodge trainer shows only his first throw. We had no recorded game with Brand, so he was only looked at in the dodge trainer. Judged by eye, not next to the game."

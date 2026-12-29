@@ -804,6 +804,7 @@ impl App {
             }
             None => self.painter.paint(&self.view(&|n| self.health(n))),
         };
+        self.panel.make_way(&self.world.as_ref().map_or(vec![], |w| w.champions.borrow().clone()));
         // (seen from high above, the frame would be the whole small map)
         let window = (self.world.is_none() || !self.camera3.far_away()).then_some(seen);
         // (only the game's own pictures have a place for them)

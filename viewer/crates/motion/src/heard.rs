@@ -101,6 +101,34 @@ pub fn heard(r: &Replay, timings: &Timings, view: Option<Team>, since: f64, t: f
     turrets(r, view, &new, &mut out);
     out
 }
+/// Somebody was hit by a shot that once hit them too, a little earlier or later.
+pub struct HitAgain {
+    pub by: u8,
+    /// When it hit them then.
+    pub then: f64,
+    pub at: [f64; 2],
+}
+/// The same where somebody else walks as `me` (`ovr_player::StepIn`), with the eyes of their team. `game`: as it was. `walks`: they go another way by now, so
+/// nothing of then lands on them, only what is in `hit`, at `t`.
+pub fn heard_instead(game: &Replay, film: &Replay, timings: &Timings, me: u8, (since, t): (f64, f64), walks: bool, hit: Option<HitAgain>) -> Vec<Heard> {
+    let (view, on) = (Some(team_of(me)), Some(Who::from(me)));
+    let mut all = heard(film, timings, view, since, t);
+    if !walks {
+        return all;
+    }
+    all.retain(|h| h.on != on);
+    if let Some(x) = hit {
+        let from = all.len();
+        for h in heard(game, timings, view, x.then - HIT_WITH, x.then + HIT_WITH) {
+            if h.on == on && h.by == Who::from(x.by) && !h.spell.contains("attack") && !all[from..].iter().any(|b| b.kind == h.kind) {
+                all.push(Heard { t, at: x.at, ..h });
+            }
+        }
+    }
+    all
+}
+/// The damage of a shot is so close to its hit.
+const HIT_WITH: f64 = 100.;
 fn one(by: impl Into<Who>, t: Ms, kind: Kind, spell: &str, at: [f64; 2]) -> Heard {
     Heard { t: t.into(), by: by.into(), on: None, kind, spell: spell.into(), at, until: None }
 }

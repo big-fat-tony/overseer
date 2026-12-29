@@ -1,0 +1,5 @@
+kind = "new"
+text = "Chromas for all 14 champions of the dodge trainer, not only Ashe: choose one below its skin. Overseer fetches it the first time and keeps it."
+where = "Dodge trainer, choice of champion and skin"
+test = "Choose another champion than Ashe, a skin with a number on it and one of its chromas. Does it change color after a moment, and stay so in the round?"
+known = "Spells keep the main skin's colors. While a game is played or recorded, or if the drive is too full, none is fetched."

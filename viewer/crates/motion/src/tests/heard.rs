@@ -1,6 +1,6 @@
 //! What sounds, and that nothing sounds out of the dark.
 use super::*;
-use crate::heard::{heard, Heard};
+use crate::heard::{heard, heard_instead, Heard, HitAgain};
 use ovr_league::sounds::Kind as Sound;
 
 fn over(r: &Replay, view: Option<Team>, since: f64, t: f64) -> Vec<Heard> {
@@ -59,6 +59,19 @@ fn an_ability_leaves_once_and_hits_each_of_them_once() {
     assert_eq!(is(Some(Team::Blue)), should);
     should.push((1700., Sound::Flight, None));
     assert_eq!(is(None), should, "what comes back begins where nobody may be told of");
+}
+#[test]
+fn who_walks_another_way_hears_a_hit_only_if_there_is_one() {
+    let hurts = |t, to, spell: &str| Dealt { t, to, spell: Some(spell.into()) };
+    let r = two(|s, _| s.champions[5].dealt = vec![hurts(1600, 0, "TestW"), hurts(1650, 1, "TestW"), hurts(3000, 0, "TestQ")]);
+    let is = |walks, hit: Option<f64>, t| {
+        let hit = hit.map(|then| HitAgain { by: 5, then, at: [7., 7.] });
+        heard_instead(&r, &r, &timings(), 0, (t - 100., t), walks, hit).iter().map(|h| (h.t, h.kind, h.on, h.at == [7., 7.])).collect::<Vec<_>>()
+    };
+    let then = [(1600., Sound::Hit, Some(0), false), (1600., Sound::Land, Some(0), false), (1650., Sound::Hit, Some(1), false)];
+    assert_eq!(is(false, None, 1690.), then, "who does nothing is hit as then");
+    assert_eq!(is(true, None, 1690.), then[2..], "the others still are");
+    assert_eq!(is(true, Some(1600.), 1800.), [(1800., Sound::Hit, Some(0), true), (1800., Sound::Land, Some(0), true)]);
 }
 #[test]
 fn a_cast_without_a_shot_is_heard_as_it_goes_off() {

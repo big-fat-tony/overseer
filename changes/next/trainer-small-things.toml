@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Dodge trainer: in a small window the words stand below you and the line at the top is thinner, so neither covers what comes at you. After a round of last hitting, the number of hits and the sentence about them fit together."
+where = "Dodge trainer, in its own small window; Last hit, at the end of a round"
+test = "Make the trainer's window small and play a round. Is anything still in the way?"
+known = "In a small window the line on the keys is not shown."

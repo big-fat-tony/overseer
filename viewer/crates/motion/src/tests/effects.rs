@@ -756,6 +756,17 @@ fn what_is_thrown_has_its_look_on_the_way_for_who_saw_it_leave() {
     let red = |seen| there(fast, Some(Team::Red), seen, 1500.);
     assert_eq!([red(&[(0, 9000)]), red(&[(1400, 9000)]), red(&[])], [vec![300.], vec![], vec![]], "they saw it leave, only him later, or nothing");
 }
+/// Thrown at 1.2 s onto a circle; its record says only for how long it flies.
+#[test]
+fn what_is_thrown_for_a_set_time_has_its_look_on_the_way() {
+    let at = |flight, t| {
+        let area = Area { kind: Kind::Circle, range: vec![900.], radius: vec![150.], flight, ..Default::default() };
+        let (r, k) = changed(area, Some([0, 600]), None, vec![], |_| ());
+        ages(&r, &k, &on_spell(On::Flies), None, t).iter().map(|x| x.0[2].round()).collect::<Vec<_>>()
+    };
+    assert_eq!([1190., 1400.].map(|t| at(Some(0.4), t)), [vec![], vec![300.]]);
+    assert!(at(None, 1400.).is_empty());
+}
 /// Sent 1000 north at 1.2 s, 2000 a second by its data; the replay has it gone at 3.2 s.
 #[test]
 fn what_goes_through_all_flies_out_and_stays_there() {

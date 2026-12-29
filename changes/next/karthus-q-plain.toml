@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Karthus Q no longer bursts half a second too early. It is drawn plainly again, without the game's look, until the right moment is known."
+where = "3D replay, spells"
+test = "In a game with Karthus, watch his Q: the plain circle, and no blue burst before the damage."
+known = "The circle itself still counts as full too early, by about half a second. The same goes for Cassiopeia Q, by about 0.4 seconds. The game's data has no time for either."

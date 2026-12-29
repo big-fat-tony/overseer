@@ -264,6 +264,10 @@ impl Drill {
     pub fn yours(&self) -> bool {
         self.now >= self.this().seen
     }
+    /// They go another way than they did.
+    pub fn walks(&self) -> bool {
+        self.walk.is_some()
+    }
     /// All of them are done.
     pub fn over(&self) -> bool {
         self.all.len() == self.list.len() && self.now >= self.until

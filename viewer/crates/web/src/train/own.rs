@@ -1,6 +1,7 @@
 //! The other kind of round: the shots that hit the player in their own games, once more (`ovr_train::moment`).
 use super::*;
 use crate::load;
+use ovr_motion::heard::{heard_instead, HitAgain};
 use ovr_player::format::PLAYERS;
 use ovr_player::Colours;
 use ovr_train::heard::heard_again;
@@ -80,9 +81,12 @@ impl App {
         let players = g.replay.meta().map_or(&[][..], |m| &m.players);
         let whose: Vec<(&str, u8)> = g.list.iter().filter_map(|m| m.by).filter_map(|(p, slot)| Some((players.get(usize::from(p))?.champion.as_str(), slot))).collect();
         self.sound.prepare(self.book.iter().filter(|s| whose.iter().any(|w| w.1 == s.slot && w.0.eq_ignore_ascii_case(s.champion))));
+        self.farm.attacks.again();
+        self.farm.attacks.get(&g.replay);
         (self.clicks, self.said, self.held) = (vec![], None, None);
         self.camera.as_in_game();
         if let Some(d) = &self.own.drill {
+            self.sound.until = d.now();
             self.camera.look_at(d.at().map(|v| v as f32));
         }
         self.dirty = true;
@@ -106,14 +110,24 @@ impl App {
         }
         let loud = LOUD[self.setup.sound].0;
         let whose = d.this().by.and_then(|(p, slot)| Some((&g.replay.meta()?.players.get(usize::from(p))?.champion, slot)));
+        // (the replay's sounds: of everybody there, and of every ability; without them the trainer's own of this shot, if it is one of those)
+        let (all, middle) = (&mut self.farm.attacks, self.camera.at.map(f64::from));
+        all.get(&g.replay);
+        if let (Some(w), true, true) = (&self.world, loud > 0., d.i == i) {
+            let hit = d.this().by.filter(|_| matches!(news, Some(Came::Hit { .. }))).map(|(by, _)| HitAgain { by, then: d.this().hit, at: d.at() });
+            let begins = heard_instead(&g.replay, &d.film.replay, w.installed(), d.me, (self.sound.until, d.now()), d.walks(), hit);
+            all.put(&d.film.replay, d.now(), &begins, middle, d.me, loud);
+        }
+        let whose = whose.filter(|(c, _)| !all.has(c));
         let shot = whose.and_then(|(c, slot)| self.book.iter().find(|s| s.slot == slot && s.champion.eq_ignore_ascii_case(c)));
         if let (Some(shot), true, true) = (shot, loud > 0., d.i == i) {
-            heard_again(d, shot, self.sound.until, news).iter().for_each(|h| self.sound.play(h, self.camera.at.map(f64::from), loud));
+            heard_again(d, shot, self.sound.until, news).iter().for_each(|h| self.sound.play(h, middle, loud));
         }
         self.sound.until = d.now();
         if d.i != i {
             // (elsewhere, at another time)
             self.clicks.clear();
+            self.farm.attacks.hush();
             self.world.iter_mut().for_each(World::forget);
         }
         let out = d.all.len() - d.hit();

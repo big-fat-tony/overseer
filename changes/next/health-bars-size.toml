@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Health bars have the game's size in windows smaller than 2560x1440 too. Health just lost is red for your side's champions, yellow for the enemy's, and white first when a turret loses a lot. Minions show none, as in the game. No more lines on lost health, and none for mana in last hitting."
+where = "3D replay and last hitting"
+test = "Watch a trade, and a turret losing a plating. Then compare the size of the bars with your game."
+known = "How long what was lost stays is set by eye."

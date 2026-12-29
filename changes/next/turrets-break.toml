@@ -1,0 +1,5 @@
+kind = "new"
+text = "Turrets break as they lose health, as in the game: first at the foot, later at the top too. An enemy turret looks the way your team last saw it."
+where = "3D replay"
+test = "Does a turret with less than two thirds of its health look damaged, and with less than a third much more so?"
+known = "The two limits, two thirds and one third, are our reading of the game's pictures; League's files do not say them. The pieces that fly off at that moment and the crystals that grow around outer turrets are still missing."

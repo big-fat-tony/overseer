@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "In a narrow window the reason why an upload failed is readable again: the buttons take a second line instead."
+where = "Videos"
+test = "Make the window narrow. Can you read everything in a row with a failed upload?"
+known = "Not tried on Windows yet."

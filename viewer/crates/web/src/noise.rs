@@ -174,6 +174,10 @@ impl Noise {
         self.files = Default::default();
         self.none = false;
     }
+    /// Whether the sounds of this champion can be heard now.
+    pub fn has(&self, champion: &str) -> bool {
+        self.files.ready.borrow().get(&champion.to_lowercase()).is_some_and(Option::is_some)
+    }
     /// The files a game asks for.
     pub fn wanted(r: &Replay) -> Vec<String> {
         let all = r.meta().map_or(&[][..], |m| &m.players);

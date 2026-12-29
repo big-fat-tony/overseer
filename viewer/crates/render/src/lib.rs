@@ -530,7 +530,7 @@ impl Renderer {
             .iter()
             .map(|v| Vec3::from(bytemuck::pod_read_unaligned::<[f32; 3]>(&v[..12])).length_squared())
             .fold(0., f32::max);
-        let mut order: Vec<usize> = (0..m.parts.len()).collect();
+        let mut order: Vec<usize> = (0..m.parts.len()).filter(|i| m.parts[*i].count > 0).collect();
         order.sort_by_key(|&p| mesh.paint.all[m.parts[p].material as usize].kind);
         let body = Body { mesh, reach: far.sqrt() * if m.scale > 0. { m.scale } else { 1. }, model: m, order, bytes: self.made - before };
         if i < self.bodies.len() {

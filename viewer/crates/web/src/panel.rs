@@ -13,7 +13,7 @@ use ovr_player::goal::{Set, GOALS};
 use ovr_player::jumps::{self, landing, Jump};
 use ovr_player::kinds::{self, noisy, Chosen};
 use ovr_player::matchup::{thousands, Between, Lane as Role, Matchup, Part};
-use ovr_player::room::Room;
+use ovr_player::room::{lies_on, Room};
 use ovr_player::start::{Start, STEPS};
 use ovr_player::whatif::Click;
 use ovr_player::{deals, fresh, Clock, Colours, Deal, Replay, SPEEDS};
@@ -266,6 +266,8 @@ pub struct Panel {
     deals: Option<Vec<Deal>>,
     /// (what is told of the others, where)
     deals_told: (Vec<Deal>, HtmlElement),
+    /// Each line of the news on the picture: where it is, and whether a champion's bar lies under it.
+    told: Vec<(Element, Room, bool)>,
     camps: Words,
     say: Words,
     note: Words,
@@ -583,7 +585,7 @@ impl Panel {
         button(icons::INFO, "Keys, and what this replay does not know (I)", "about");
         Panel {
             root: root.clone(), fold, stage, menu, mouse, parts, side, mini, hud, mates, bar, track, marks, done, head, there, time, total, kills, own, towers: vec![], play, playing: None, speeds, speed, of_sound, sound: (sound, loud), sights, heads: vec![], colours: Colours::default(), all, camera, view: "", back,
-            say, note, about, board: (board, table), feed, deals: None, deals_told, camps, rows: vec![], lanes: vec![], lanes_open: false,
+            say, note, about, board: (board, table), feed, deals: None, deals_told, told: vec![], camps, rows: vec![], lanes: vec![], lanes_open: false,
             now: Words::new(document().create_element("p").expect("p").unchecked_into()),
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
             count: Words::new(document().create_element("p").expect("p").unchecked_into()),
@@ -628,15 +630,29 @@ impl Panel {
         self.goal = None;
     }
     /// Where something fixed lies over the picture, in pixels of the picture: small map, what was told, the followed champion, open menus.
-    pub fn rooms(&self) -> Vec<Room> {
+    pub fn rooms(&mut self) -> Vec<Room> {
         const FIXED: &str = ".ovr-top, .ovr-camps, .ovr-told, .ovr-say, .ovr-note, .ovr-hud, .ovr-hud-channel.on, .ovr-hud-boons .on, .ovr-hud-deals > div, .ovr-back.on, .ovr-mini, .ovr-mates.on, .ovr-mouse, .ovr-overlays, .ovr-menu, .ovr-about, .ovr-parts, .ovr-board, .ovr-bar.on, .ovr-fold";
+        self.told = self.placed(".ovr-told").into_iter().map(|(e, r)| (e.clone(), r, e.class_list().contains("under"))).collect();
         self.rooms_of(FIXED)
     }
+    /// The news lets the names, bars and spells of champions (`bars`) show through where it lies on them.
+    pub fn make_way(&mut self, bars: &[Room]) {
+        for (e, room, was) in &mut self.told {
+            let on = lies_on(room, bars, *was);
+            if on != *was {
+                class(e, "under", on);
+                *was = on;
+            }
+        }
+    }
     fn rooms_of(&self, which: &str) -> Vec<Room> {
+        self.placed(which).into_iter().map(|x| x.1).collect()
+    }
+    fn placed(&self, which: &str) -> Vec<(Element, Room)> {
         let Ok(list) = self.stage.query_selector_all(which) else { return vec![] };
         let o = self.stage.get_bounding_client_rect();
-        let all = (0..list.length()).filter_map(|i| Some(list.item(i)?.dyn_into::<Element>().ok()?.get_bounding_client_rect()));
-        all.filter(|r| r.width() > 0. && r.height() > 0.).map(|r| [r.left() - o.left(), r.top() - o.top(), r.right() - o.left(), r.bottom() - o.top()]).collect()
+        let all = (0..list.length()).filter_map(|i| list.item(i)?.dyn_into::<Element>().ok()).map(|e| (e.get_bounding_client_rect(), e));
+        all.filter(|(r, _)| r.width() > 0. && r.height() > 0.).map(|(r, e)| (e, [r.left() - o.left(), r.top() - o.top(), r.right() - o.left(), r.bottom() - o.top()])).collect()
     }
     pub fn note(&self, words: &str) {
         self.note.set(words);

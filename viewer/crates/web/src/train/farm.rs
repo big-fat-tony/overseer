@@ -4,9 +4,10 @@ use crate::helpers::Switches;
 use crate::noise::Noise;
 use crate::paint::Painter;
 use crate::world::farm::{Over, Target};
-use ovr_motion::heard::{self, DEATH};
+use ovr_league::bank::bank_file;
+use ovr_motion::heard::{self, Heard, DEATH};
 use ovr_player::format::{UnitKind, Who};
-use ovr_train::farm::{Event, Farm, HIT_COST, WAVES};
+use ovr_train::farm::{coins, Event, Farm, HIT_COST, WAVES};
 use ovr_train::farm_film::{self, Film};
 use ovr_train::fight::{FOE, ME};
 use ovr_train::harass;
@@ -28,18 +29,22 @@ pub struct LastHit {
     came: Rc<Cell<bool>>,
     /// Hits, gold, levels and deaths the replay knows of.
     told: [usize; 4],
-    attacks: Attacks,
+    pub(super) attacks: Attacks,
 }
-/// The sounds of attacks: the replay's. Those of the shots are the trainer's own.
-struct Attacks {
+/// So long after the first time it asks again for sounds that did not come, then twice as long each time.
+const ASK_AGAIN_MS: f64 = 15_000.;
+/// The replay's sounds: here of the attacks, as those of the shots are the trainer's own; in a round from a real game (`own`) of everything.
+pub(super) struct Attacks {
     noise: Noise,
     volume: f64,
     /// Where the files are.
     from: Option<String>,
     /// The page's `sounds(names)`: gets those of these champions, a promise of the files that are there.
     bring: Option<js_sys::Function>,
-    /// This round asked for them.
-    asked: bool,
+    /// Asks for them then; far away: it waits for an answer, or has all.
+    ask: f64,
+    /// And if that is in vain, again so much later.
+    wait: f64,
     came: Rc<RefCell<Option<Vec<String>>>>,
 }
 impl Attacks {
@@ -51,21 +56,31 @@ impl Attacks {
             volume: volume(game),
             from,
             bring: option(options, "sounds").and_then(|f| f.dyn_into().ok()),
-            asked: false,
+            ask: 0.,
+            wait: ASK_AGAIN_MS,
             came: Rc::default(),
         }
     }
     /// Another round.
-    fn again(&mut self) {
+    pub(super) fn again(&mut self) {
         self.noise.stop();
-        self.asked = false;
+        (self.ask, self.wait) = (0., ASK_AGAIN_MS);
     }
-    /// Asks for the files once in a round, and takes those that came. What cannot be had stays silent.
-    fn get(&mut self, r: &Replay) {
+    /// All goes silent at once.
+    pub(super) fn hush(&mut self) {
+        self.noise.stop();
+    }
+    /// Whether everything this champion does can be heard.
+    pub(super) fn has(&self, champion: &str) -> bool {
+        self.noise.has(champion)
+    }
+    /// Asks for the files and takes those that came, now and then again while some are missing. What cannot be had stays silent.
+    pub(super) fn get(&mut self, r: &Replay) {
         let Some(from) = &self.from else { return };
-        // (only two of the ten are there)
+        // (in a round of last hitting only two of the ten are there)
         let wanted = || Noise::wanted(r).into_iter().filter(|n| !n.is_empty());
-        if !std::mem::replace(&mut self.asked, true) {
+        if now() >= self.ask {
+            self.ask = f64::INFINITY;
             let names: js_sys::Array = wanted().map(JsValue::from).collect();
             let answer = self.bring.as_ref().and_then(|f| f.call1(&JsValue::NULL, &names).ok()?.dyn_into::<js_sys::Promise>().ok());
             if let Some(p) = answer {
@@ -73,25 +88,37 @@ impl Attacks {
                 spawn_local(async move {
                     match (JsFuture::from(p).await, came.upgrade()) {
                         (Ok(v), Some(came)) => *came.borrow_mut() = Some(js_sys::Array::from(&v).iter().filter_map(|f| f.as_string()).collect()),
-                        (Err(e), _) => log(&e),
+                        (Err(e), Some(came)) => {
+                            log(&e);
+                            *came.borrow_mut() = Some(vec![]);
+                        }
                         _ => {}
                     }
                 });
             }
         }
         if let Some(files) = self.came.take() {
-            self.noise.get(from, &wanted().collect::<Vec<_>>(), &files);
+            let wanted: Vec<String> = wanted().collect();
+            if !wanted.iter().all(|n| files.contains(&bank_file(n))) {
+                self.ask = now() + self.wait;
+                self.wait *= 2.;
+            }
+            self.noise.get(from, &wanted, &files);
         }
     }
     /// What began after `since`. `chosen`: of `LOUD`.
     fn play(&mut self, r: &Replay, w: &World, (since, t): (f64, f64), middle: At, chosen: f64) {
         self.get(r);
-        self.noise.loud = chosen * self.volume;
         if chosen > 0. {
             let mut all = heard::heard(r, w.installed(), None, since, t);
             all.retain(|h| h.spell.contains("attack") || h.spell == DEATH);
-            self.noise.play(r, t, &all, middle, Some(ME as u8), now());
+            self.put(r, t, &all, middle, ME as u8, chosen);
         }
+    }
+    /// These begin. `me`: who the player is.
+    pub(super) fn put(&mut self, r: &Replay, t: f64, all: &[Heard], middle: At, me: u8, chosen: f64) {
+        self.noise.loud = chosen * self.volume;
+        self.noise.play(r, t, all, middle, Some(me), now());
     }
 }
 impl LastHit {
@@ -190,7 +217,9 @@ impl App {
     pub(super) fn go_on_farm(&mut self, ms: f64, at: f64) {
         let f = &mut self.farm;
         let Some(g) = &mut f.round else { return };
-        for e in f.film.go_on(g, ms) {
+        let events = f.film.go_on(g, ms);
+        let coins = coins(&events);
+        for e in events {
             self.said = match e {
                 Event::Hit { by, why } => Some((format!("{by}. {}", why.words()), false, at + WORDS_MS)),
                 Event::Missed(why) => Some((why.words().into(), false, at + 1600.)),
@@ -214,6 +243,7 @@ impl App {
         class(h.row.element(), "idle", false);
         class(&h.hurt, "on", g.fight.hits.iter().rev().any(|x| x.on == ME && x.by == FOE && g.now() - f64::from(x.t) < HURT_MS));
         let loud = LOUD[self.setup.sound].0;
+        self.sound.coins(coins, loud);
         if loud > 0. {
             heard_farm(g, self.sound.until).iter().for_each(|h| self.sound.play(h, self.camera.at.map(f64::from), loud));
         }
@@ -335,6 +365,7 @@ impl App {
         let (c, me) = (&g.count, pixel(g.fight.me.walk.at));
         let foe = g.fight.foe.as_ref().filter(|f| f.lives()).map_or([-1.; 2], |f| pixel(f.walk.at));
         crate::object(&[
+            ("coins", n(self.sound.coins_began().into())),
             ("dodged", n(c.shots_dodged.into())),
             ("t", n(g.now())),
             ("playing", (self.phase == Phase::Playing).into()),

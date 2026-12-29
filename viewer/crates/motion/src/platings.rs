@@ -1,9 +1,10 @@
-//! How many platings a turret has left, as far as the followed team can know.
+//! How many platings a turret has left and how broken it is, as far as the followed team can know.
 use crate::watchers;
 use ovr_player::format::{BuildingKind, Ms, Team};
 use ovr_player::Replay;
 use ovr_scene::sight::Cover;
-use ovr_scene::{Platings, Timings};
+use ovr_scene::stage::{Act, Stage};
+use ovr_scene::{name_hash, Platings, Timings};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -20,6 +21,28 @@ pub fn of(timings: &Timings, kind: BuildingKind) -> Option<Platings> {
         BuildingKind::Inhibitor => "inhibitor",
         _ => return None,
     })
+}
+/// What a turret's own model calls the ways it stands when it is hurt, and up to which part of its health. The first was seen to begin in the game between
+/// 69 % and 65 %, the second between 43 % and 21 %: that they are thirds is taken from that, the game's data does not say it.
+const BROKEN: [(&str, f64); 2] = [("State3", 1. / 3.), ("State2", 2. / 3.)];
+/// Turrets that lost much stand broken. `health`: of the n-th of [`Replay::buildings`] as far as one may know, see [`Counter::health`]; None: whole.
+pub fn broken(r: &Replay, t: f64, health: &dyn Fn(usize) -> Option<i32>, s: &mut Stage) {
+    for (n, now) in r.buildings(t.max(0.) as Ms).enumerate().filter(|(_, b)| b.standing) {
+        let Some(actor) = s.actors.iter_mut().find(|a| a.id == now.building.id) else { continue };
+        let Some((full, hp)) = now.building.hp_max.filter(|h| *h > 0).zip(health(n)) else { continue };
+        if let Some((name, _)) = BROKEN.iter().find(|b| f64::from(hp) <= b.1 * f64::from(full)) {
+            stand(&mut actor.now, name_hash(name));
+        }
+    }
+}
+/// `clip` instead of its usual stand, also for the part of the body that does not shoot. A model without that clip stands as before.
+fn stand(act: &mut Act, clip: u32) {
+    if let Some(i) = act.clips.iter().position(|c| *c == name_hash("Idle1")) {
+        act.clips.insert(i, clip);
+    }
+    if let Some(under) = &mut act.under {
+        stand(under, clip);
+    }
 }
 /// Counts, and keeps when a team came to know of a plating that fell out of its sight.
 #[derive(Default)]
@@ -177,6 +200,23 @@ mod tests {
         assert_eq!([of(blue, 0, 26_000.), of(None, RED, 10_000.), of(Some(Team::Red), RED, 10_000.)], [300, 900, 900].map(Some));
         assert_eq!([of(Some(Team::Red), 0, 26_000.), of(Some(Team::Red), 0, 28_000.)], [1000, 300].map(Some));
         assert_eq!([of(blue, 0, 26_000.), k.health(&r, &Cover::default(), blue, RED, 10_000.)], [Some(300), None], "without the map: not known");
+    }
+    #[test]
+    fn a_turret_breaks_with_the_health_one_knows() {
+        let (r, c, k) = (game(), open(), Counter::default());
+        let clips = |view, t: f64| {
+            let idle = Act { clips: vec![name_hash("Idle1")], ..Default::default() };
+            let now = Act { clips: vec![name_hash("Attack1")], under: Some(Box::new(idle)), ..Default::default() };
+            let mut s = Stage { actors: vec![ovr_scene::stage::Actor { id: 2, now, ..Default::default() }], ..Default::default() };
+            broken(&r, t, &|n| k.health(&r, &c, view, n, t), &mut s);
+            let now = &s.actors[0].now;
+            assert_eq!(now.clips, [name_hash("Attack1")], "it still shoots");
+            now.under.as_ref().unwrap().clips.clone()
+        };
+        let [idle, two, three] = ["Idle1", "State2", "State3"].map(name_hash);
+        // (705, 650, healed to 900, then 300 of 1000; blue comes at 20 s)
+        assert_eq!([5000., 6000., 7000., 25_000., 28_000.].map(|t| clips(None, t)), [vec![idle], vec![two, idle], vec![idle], vec![three, idle], vec![idle]]);
+        assert_eq!([clips(Some(Team::Blue), 6000.), clips(Some(Team::Blue), 26_000.)], [vec![idle], vec![three, idle]], "what nobody saw is not shown");
     }
     #[test]
     fn what_arrives_later_is_looked_at_then() {

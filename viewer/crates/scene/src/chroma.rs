@@ -1,5 +1,5 @@
 //! Chromas: other colours of a skin. A file of one has only what is not as in the skin it belongs to, and lies over that skin's model.
-use crate::{Material, Model, Part, Stored, Texture};
+use crate::{Clip, Material, Model, Part, Stored, Texture};
 use serde::{Deserialize, Serialize};
 
 /// The file of the list, in the pack.
@@ -76,9 +76,38 @@ impl Stored for Chroma {
 fn body(m: &Model) -> u64 {
     m.vertices.iter().chain(&m.indices).fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3))
 }
+/// Some parts are drawn in several layers, each a part of the same triangles, and a chroma can have fewer of them. With empty ones in their places the
+/// numbers in the clips are those of the skin. None: something else is not the same.
+fn layered(chroma: &Model, skin: &Model) -> Option<Model> {
+    let same = |a: &Part, b: &Part| a.name == b.name && (a.first, a.count) == (b.first, b.count);
+    let (mut parts, mut at): (Vec<Part>, Vec<u32>) = (vec![], vec![]);
+    let mut empty = vec![];
+    for s in &skin.parts {
+        match chroma.parts.get(at.len()) {
+            Some(p) if same(p, s) => {
+                at.push(parts.len() as u32);
+                parts.push(p.clone());
+            }
+            _ if parts.iter().any(|p| same(p, s)) => {
+                empty.push(parts.len() as u32);
+                parts.push(Part { material: 0, count: 0, ..s.clone() });
+            }
+            _ => return None,
+        }
+    }
+    let as_there = |(c, s): (&Clip, &Clip)| {
+        let own = c.parts.iter().map(|p| at.get(p.2 as usize).map(|i| (p.0, p.1, *i, p.3)));
+        own.eq(s.parts.iter().filter(|p| !empty.contains(&p.2)).map(|p| Some(*p)))
+    };
+    let all = at.len() == chroma.parts.len() && chroma.clips.len() == skin.clips.len() && chroma.clips.iter().zip(&skin.clips).all(as_there);
+    let clips = || chroma.clips.iter().zip(&skin.clips).map(|(c, s)| Clip { parts: s.parts.clone(), ..c.clone() }).collect();
+    all.then(|| Model { parts, clips: clips(), ..chroma.clone() })
+}
 impl Chroma {
     /// What is not as in the skin. Err: more than its colours is not.
     pub fn new(chroma: &Model, skin: &Model) -> Result<Chroma, String> {
+        let filled = if chroma.parts.len() < skin.parts.len() { layered(chroma, skin) } else { None };
+        let chroma = filled.as_ref().unwrap_or(chroma);
         let one = |t: &Texture| skin.textures.iter().position(|s| s == t).map_or_else(|| Picture::Own(t.clone()), |i| Picture::Same(i as u32));
         let c = Chroma {
             name: chroma.name.clone(),
@@ -193,6 +222,25 @@ mod tests {
         assert!(Chroma::new(&other, &skin).is_ok());
         other.parts.pop();
         assert!(Chroma::new(&other, &skin).unwrap_err().contains("parts"));
+    }
+    #[test]
+    fn a_layer_that_the_chroma_does_not_have_is_empty() {
+        let clip = |parts: &[u32]| {
+            let parts = parts.iter().map(|p| (0., 1., *p, false)).collect();
+            crate::Clip { id: 1, name: None, play: crate::Play::Sequence(vec![]), loops: false, parts }
+        };
+        // part 0 is drawn a second time, before a second layer of part 1; the chroma has only the latter
+        let with = |mut m: Model, layers: &[usize], clips: &[u32]| {
+            let more: Vec<Part> = layers.iter().map(|i| m.parts[*i].clone()).collect();
+            m.parts.extend(more);
+            Model { clips: vec![clip(clips)], ..m }
+        };
+        let skin = with(model(23, &[1, 2]), &[0, 1], &[0, 2, 3]);
+        let on = Chroma::new(&with(model(24, &[8, 9]), &[1], &[0, 2]), &skin).unwrap().over(skin.clone()).unwrap();
+        assert_eq!(on.parts.iter().map(|p| p.count).collect::<Vec<_>>(), [3, 3, 0, 3]);
+        assert_eq!((on.clips, on.skin), (skin.clips.clone(), 24));
+        // but a clip that hides something else is another model
+        assert!(Chroma::new(&with(model(24, &[8, 9]), &[1], &[1, 2]), &skin).is_err());
     }
     #[test]
     fn numbers_that_lead_nowhere_are_refused() {

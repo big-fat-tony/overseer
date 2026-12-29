@@ -271,22 +271,20 @@ jobs:
           jq '.build.beforeBuildCommand = ""' src-tauri/tauri.conf.json > conf.json
           mv conf.json src-tauri/tauri.conf.json
 
-      # Cargo would do this first of all when it builds, for half a minute; here it falls into the time that the page still takes.
-      - name: Unpack the crates
-        shell: bash
-        run: |
-          if [ "${{ github.event_name }}" = push ] && [ "$BOXED_TAURI" = yes ]; then
-            bash .github/boxed-tauri.sh --target x86_64-pc-windows-msvc
-          else
-            cd src-tauri && cargo fetch --target x86_64-pc-windows-msvc
-          fi
-
-      # Its files are built into the app, so that the installer's signature covers them.
-      - name: Wait for what is new
+      # Cargo would do this first of all when it builds, for half a minute. What is new comes meanwhile: its files are built into the app, so
+      # that the installer's signature covers them.
+      - name: Unpack the crates, and fetch what is new
         id: news
         shell: bash
         run: |
-          bash .github/wait-for.sh "what is new" news news
+          bash .github/wait-for.sh "what is new" news news & news=$!
+          unset GH_TOKEN
+          if [ "${{ github.event_name }}" = push ] && [ "$BOXED_TAURI" = yes ]; then
+            bash .github/boxed-tauri.sh --target x86_64-pc-windows-msvc
+          else
+            (cd src-tauri && cargo fetch --target x86_64-pc-windows-msvc)
+          fi
+          wait "$news"
           tr -d '\r' < news/about.txt | tee -a "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -334,10 +332,11 @@ jobs:
             boxed=(); [ "$BOXED_TAURI" != yes ] || boxed=(--config boxed.toml)
             cd src-tauri
             # (what looks for private files, below)
-            cargo build --profile tools --manifest-path ../viewer/Cargo.toml -p ovr-clean
+            cargo build --profile tools --manifest-path ../viewer/Cargo.toml -p ovr-clean & clean=$!
             library() { cargo build --release --lib --features tauri/custom-protocol --config by-content.toml --config nightly.toml "${boxed[@]}"; }
             # (should the fetched parts be what it fails at: once more without them)
             library || { rm -rf target/release/overseer-parts; library; }
+            wait "$clean"
           fi
           wait "$page"
         env:
@@ -394,7 +393,9 @@ jobs:
           # The recorder runs libobs in a separate process (libobs/extprocess_recorder.exe),
           # bundled as a resource next to the exe; the portable build needs it too.
           if (-not (Test-Path libobs/extprocess_recorder.exe)) { throw "libobs/extprocess_recorder.exe missing from target/release" }
-          7z a -tzip -mm=Deflate "$out/Overseer_${ver}_x64_en-US.zip" Overseer.exe libobs
+          # (a nightly's is packed less tightly, as its installer)
+          $tight = "${{ steps.news.outputs.channel }}" -eq "nightly" ? "-mx=1" : "-mx=5"
+          7z a -tzip -mm=Deflate $tight "$out/Overseer_${ver}_x64_en-US.zip" Overseer.exe libobs
 
           # The updater's manifest: the installer and its signature.
           $url = "https://github.com/${{ github.repository }}/releases/download/${{ steps.news.outputs.tag }}/$($setup.Name)"

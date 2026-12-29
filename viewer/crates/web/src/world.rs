@@ -127,6 +127,8 @@ pub struct World {
     pub ms: [f64; 2],
     /// Pairs of champions whose bars and words cover each other: where they belong, as drawn.
     pub covered: std::cell::Cell<[u32; 2]>,
+    /// What the champions' names, bars and spells took in the last picture.
+    pub champions: RefCell<Vec<ovr_player::room::Room>>,
     /// The health bars of units in the last picture: left, top, width, height.
     unit_bars: RefCell<HashMap<Who, [f64; 4]>>,
     /// Where the words over the picture are.
@@ -174,7 +176,7 @@ impl World {
         timings.characters.sort_by(|a, b| a.name.cmp(&b.name));
         let renderer = card.await?;
         let index = there.as_ref().map_or_else(Rc::default, Pack::index);
-        let mut w = World { sparks: crate::sparks::Sparks::new(there.as_ref().map(Pack::address)), canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), eyes: Default::default(), dark: None, small: None, platings: Default::default(), camps: Default::default(), things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, version, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), chromas: Rc::default(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
+        let mut w = World { sparks: crate::sparks::Sparks::new(there.as_ref().map(Pack::address)), canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), eyes: Default::default(), dark: None, small: None, platings: Default::default(), camps: Default::default(), things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, version, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), chromas: Rc::default(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default(), champions: RefCell::default() };
         let (land, file) = match land {
             Some((x, file)) => (x.land, Some((file, [x.vertices, x.indices]))),
             None => (Land { terrain: ovr_own::rift::terrain(), finer: vec![] }, None),
@@ -360,6 +362,7 @@ impl World {
         // (the team whose eyes these are)
         let ours = view.or(numbers.me.map(player_team));
         ovr_motion::wards::rings(r, t, ours, &mut stage);
+        ovr_motion::platings::broken(r, t, &|n| self.platings.health(r, cover, view, n, t), &mut stage);
         let champions = r.champions(t);
         let busy = numbers.me.map_or(0., |me| busy(&champions, me));
         if eye.distance < 7000. {
@@ -606,8 +609,8 @@ impl World {
         // the bars keep their size when the camera comes nearer, as in the game; from far away they get smaller
         let far = (2600. / eye.distance as f64).clamp(0.45, 1.);
         let k = (h / 1080.).max(1.) * far;
-        // the bars themselves as big as in the game: by what a picture of its shape has room for
-        let size = (h.min(w * 9. / 16.) / 1080.).max(0.8) * far;
+        // the bars themselves as big as in the game
+        let size = ovr_player::health::scale([w, h], ratio) / over::UNIT * far;
         let view = self.renderer.view(eye);
         // `tall`: of the bar, in pixels; `lifted`: a ward's bar stands at its place over the ground and no higher (its `healthBarFullParallax`)
         let place = |id: u32, tall: f64, lifted: bool| -> Option<[f64; 2]> {
@@ -653,7 +656,7 @@ impl World {
                 let [width, height] = over::plain_size(&bar, size);
                 if let Some(at) = place(u.unit.id, over::stands(&bar, size), !matches!(bar, Bar::Ward { .. })).filter(|_| u.hp != Some(0)) {
                     unit_bars.insert(u.unit.id, [at[0].round() - width / 2., at[1].round(), width, height]);
-                    list.push(Over { at, side: side(colours, u.unit.team), hp: u.hp.zip(u.hp_max), reaches: r.reaches(u.unit.id, t, sight.team()), bar });
+                    list.push(Over { at, side: side(colours, u.unit.team), hp: u.hp.zip(u.hp_max), reaches: r.reaches(u.unit.id, t, sight.team()), burst: None, bar });
                 }
             }
             for (n, b) in r.buildings(t as Ms).enumerate().filter(|(_, b)| b.standing && b.building.hp_max.is_some() && b.building.kind != BuildingKind::Fountain) {
@@ -671,9 +674,11 @@ impl World {
                     };
                     // of an enemy's what the team saw last; what it loses out of their sight is not told
                     let hp = self.platings.health(r, &self.cover, sight.team(), n, t);
-                    let reaches = if hp == b.hp { r.reaches(b.building.id, t, sight.team()) } else { None };
+                    let told = (hp == b.hp).then_some(b.building.id);
+                    let reaches = told.and_then(|id| r.reaches(id, t, sight.team()));
+                    let burst = told.and_then(|id| r.burst(id, t, sight.team(), b.building.hp_max?));
                     let bar = Bar::Plain { frame: if b.building.kind == Crystal { Frame::Inhibitor } else { Frame::Turret }, lines };
-                    list.push(Over { at, side: side(colours, b.building.team), hp: hp.zip(b.building.hp_max), reaches, bar });
+                    list.push(Over { at, side: side(colours, b.building.team), hp: hp.zip(b.building.hp_max), reaches, burst, bar });
                 }
             }
         }
@@ -696,7 +701,7 @@ impl World {
                 let s = size;
                 desk.follow([step(x - 70. * s, false), step(y - 35. * s, false), step(x + 70. * s, true), step(y + 28. * s, true)]);
             }
-            list.push(Over { at, side: if colours.you(m.pov) != Some(x.player) { side(colours, player_team(x.player)) } else if colours.is_green() { Side::OwnGreen } else { Side::Own }, hp: x.hp.zip(x.hp_max), reaches: r.reaches(x.player as Who, t, sight.team()), bar });
+            list.push(Over { at, side: if colours.you(m.pov) != Some(x.player) { side(colours, player_team(x.player)) } else if colours.is_green() { Side::OwnGreen } else { Side::Own }, hp: x.hp.zip(x.hp_max), reaches: r.reaches(x.player as Who, t, sight.team()), burst: None, bar });
         }
         // the nearer ones over the farther ones
         list.sort_by(|a, b| matches!(a.bar, Bar::Champion { .. }).cmp(&matches!(b.bar, Bar::Champion { .. })).then(a.at[1].total_cmp(&b.at[1])));
@@ -731,6 +736,9 @@ impl World {
             if let Some(kind) = &g.kind {
                 desk.of((g.t, g.by)).say(c, Rank::Number, kind, [p[0], p[1] - 40. * k], 14. * k, "#ece9e1", 1. - past);
             }
+        }
+        if !over::is_aside() {
+            self.champions.replace(stand.rooms.clone());
         }
         let (covered, rooms) = over::paint(c, &list, size, stand)?;
         self.covered.set(covered);

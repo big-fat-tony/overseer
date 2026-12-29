@@ -3129,6 +3129,7 @@ dependencies = [
  "keyring",
  "libobs-recorder",
  "log",
+ "overseer-jungle",
  "overseer-live",
  "overseer-news",
  "ovr-format",
@@ -3155,6 +3156,14 @@ dependencies = [
  "windows 0.62.2",
  "xxhash-rust",
  "zstd",
+]
+
+[[package]]
+name = "overseer-jungle"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

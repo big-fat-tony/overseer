@@ -8,8 +8,8 @@ edition = "2021"
 autolib = false
 
 [workspace]
-members = [".", "app", "crates/live"]
-default-members = [".", "app", "crates/live"]
+members = [".", "app", "crates/live", "crates/jungle"]
+default-members = [".", "app", "crates/live", "crates/jungle"]
 
 # The live overlay's image code runs every frame: unoptimised it manages ~4 fps, so dev builds
 # optimise that crate (and the decoder/ONNX crates it leans on) like a release build.
@@ -17,6 +17,10 @@ default-members = [".", "app", "crates/live"]
 opt-level = 3
 debug-assertions = false
 overflow-checks = false
+
+# Thousands of guesses at each step: unoptimized, they were most of the time that the app's own tests took.
+[profile.dev.package.overseer-jungle]
+opt-level = 3
 
 [profile.dev.package.rustfft]
 opt-level = 3

@@ -1,0 +1,13 @@
+[package]
+name = "overseer-jungle"
+version = "0.0.1"
+description = "Where the enemy jungler probably is, from what was seen of him and of his camps"
+edition = "2021"
+publish = false
+
+[lib]
+name = "overseer_jungle"
+
+[dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1"

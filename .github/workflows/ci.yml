@@ -112,7 +112,7 @@ jobs:
       - name: cargo fmt
         working-directory: src-tauri
         # (not --all: that goes into the 3D viewer too, which has a toolchain and a style of its own)
-        run: cargo fmt -p overseer -p overseer-app -p overseer-live --check
+        run: cargo fmt -p overseer -p overseer-app -p overseer-live -p overseer-jungle --check
 
       # the app builds the page in (../build): an empty one does here.
       - name: An empty page

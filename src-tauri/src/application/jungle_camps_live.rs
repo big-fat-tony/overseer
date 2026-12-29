@@ -1,4 +1,4 @@
-//! Adapter between the live analysis' lines and the jungle camp tracker (domain::jungle_camps).
+//! Adapter between the live analysis' lines and the jungle camp tracker (crates/jungle).
 //!
 //! The analysis (tools/live/live.py today, the in-process port later) says in its `hello` who the enemy
 //! jungler is and how map units land on the video (`jungle_setup`), and sends what the minimap and HUD
@@ -22,7 +22,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::domain::jungle_camps::{Estimate, Obs, Priors, Setup, Tracker};
+use overseer_jungle::{Estimate, Obs, Priors, Setup, Tracker};
 
 /// first id of the camp spans (the jungle layer's own spans count up from 1)
 const ID0: u64 = 2_000_000_000;

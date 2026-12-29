@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The coach no longer counts an enemy where your team last saw them if it saw them leave: a recall to the end, or a leap back as Zed does with his shadows. It counts them where they went, until they are seen again."
+where = "3D replay: fight card, What to do now, Assume 2v3 and notes"
+test = "Find a moment where an enemy recalls in sight of your team. Does the advice right after it still speak of that enemy as if they were close by?"
+known = "Applies to games Overseer has a replay file of; they are made again one by one, never during a game. An enemy who comes back from base very fast can be missing from Assume 2v3 for a few seconds."

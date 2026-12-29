@@ -1,0 +1,5 @@
+kind = "new"
+text = "More abilities look like in the game: the spells LeBlanc copies with her ultimate, Kalista's E, Poppy's Q, W and E, Sivir's ultimate, Sona's W and E, Tahm Kench's Q, Taric's E and Xayah's W. Singed's poison lies where he walked."
+where = "3D replay, spells"
+test = "Look at one of them in a fight. Can you tell what was cast, and does a look cover anybody?"
+known = "The other abilities of these champions stay plain unless they had a look before. The looks were judged by eye, not next to the game."

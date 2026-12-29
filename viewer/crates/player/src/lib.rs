@@ -38,12 +38,14 @@ pub mod rank;
 pub use rank::rank_of;
 mod replay;
 pub mod room;
+pub mod shown;
 pub mod start;
 pub mod switches;
 pub mod told;
 #[cfg(test)]
 mod twins;
 pub mod under;
+mod wards;
 pub mod wave;
 pub mod whatif;
 pub mod words;

@@ -10,6 +10,7 @@ pub mod effects;
 pub mod eye;
 mod eyes;
 mod fog;
+mod laid;
 mod presses;
 mod shapes;
 mod spells;

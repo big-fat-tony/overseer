@@ -1,0 +1,4 @@
+kind = "better"
+text = "The champion you follow has no bright line around it any more, as in the game. Its health bar is what marks it."
+where = "3D replay, on the champion you follow"
+test = "Follow yourself into a fight. Can you still find yourself at once without the line?"

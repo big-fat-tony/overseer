@@ -2,6 +2,7 @@
 //! of its own loses its streak; whatever has none keeps it. The ground of the spells stays as `spells` draws it.
 use crate::clips::{elf, Clips};
 use crate::fog::{known_place, seen};
+use crate::laid::{held, laid};
 use crate::presses;
 use crate::spells::{ahead, broken, ended, landing, missile_at, outside, reaches, shown, Of, Shown, CHEST, NEAR};
 use crate::{far, unit, Options};
@@ -22,6 +23,8 @@ const AFTER: Ms = 1500;
 const AGAIN: Ms = 700;
 /// So long before the blow of an attack lands its swing is seen.
 const SWING: f64 = 120.;
+/// What is worn may be seen so many milliseconds after it is gone.
+const WORN: Ms = 1000;
 /// After the name of a thing: its look to the other team.
 pub const FOE: &str = "/foe";
 /// Casts are looked for this far back, twice: what the replay can be asked for at once.
@@ -85,7 +88,7 @@ fn attack(o: &Options, name: &str, slot: Option<u8>, hash: Option<u32>) -> Optio
     };
     s.or(t.attacks.first()).map(|s| s.spell.clone())
 }
-fn on(o: &Options, p: At, up: f64) -> [f32; 3] {
+pub(crate) fn on(o: &Options, p: At, up: f64) -> [f32; 3] {
     let [x, z] = p.map(|v| v as f32);
     [x, (o.ground)(x, z) + up as f32, z]
 }
@@ -260,7 +263,7 @@ fn dark(r: &Replay, o: &Options, x: &Shot, t: f64) -> f32 {
     let (from, at) = ([x.from[0], x.from[2]].map(f64::from), [x.at[0], x.at[2]].map(f64::from));
     crate::spells::hidden(r, o.view, by, at, far(from, at) / (t.min(x.end) - x.start).max(1.), t)
 }
-fn seed(by: Who, start: f64, what: u32) -> u32 {
+pub(crate) fn seed(by: Who, start: f64, what: u32) -> u32 {
     (by.wrapping_mul(0x9e37_79b1) ^ (start as u32).wrapping_mul(0x85eb_ca6b)).rotate_left(13) ^ what
 }
 fn first<'a>(l: &Looks<'a>, files: &[String; 2]) -> Option<(String, &'a Effects)> {
@@ -332,15 +335,22 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         }
         let Some((file, e)) = files(r, h).and_then(|f| first(l, &f)) else { continue };
         casts(r, t, o, (h, &file, e), strong(h.into(), None), s);
-        let marks = bodies(r, t, o, (h, &file, e), l.me.map(side).or(o.view).unwrap_or(Team::Blue), strong(h.into(), None), s);
+        let ally = l.me.map(side).or(o.view).unwrap_or(Team::Blue);
+        let marks = bodies(r, t, o, (h, &file, e), ally, strong(h.into(), None), s);
+        let f = Of { r, known: r.meta().and_then(|m| o.timings.of(&m.players[h as usize].champion.to_lowercase())), by: h, view: o.view, lit: o.lit };
+        laid(&f, t, o, (&file, e), ally == side(h), strong(h.into(), None), s);
+        held(&f, t, o, (&file, e), ally == side(h), strong(h.into(), None), s);
         s.shapes.retain(|d| !matches!(d.shape, Shape::Disc { at, radius, .. } if marks.contains(&(at, radius))));
         if o.view.is_none_or(|v| v == side(h)) || there(h.into()) {
             hits(r, t, o, (h, &file, e), &|to| strong(h.into(), Some(to)), &there, s);
             struck(r, t, o, (h, &file, e), &|to| strong(h.into(), Some(to)), &there, s);
             // (what is seen where it lands stands for what flies there)
-            let there = grounds(r, t, o, (h, &file, e), strong(h.into(), None), s);
+            let there = grounds(r, t, o, (h, &file, e), ally, strong(h.into(), None), s);
             heads.extend(all.iter().filter(|x| x.by == u32::from(h) && of_cast(r, o, h, x).is_some_and(|c| there.contains(&c))).map(|x| [x.at[0], x.at[2]]));
         }
+    }
+    for h in 0..PLAYERS as u8 {
+        worn(r, t, o, h, l.file, &|by| strong(by, Some(h.into())), s);
     }
     s.shapes.retain(|d| match d.shape {
         Shape::Bolt { at, .. } => !heads.iter().any(|h| (h[0] - at[0]).hypot(h[1] - at[2]) < SAME),
@@ -398,6 +408,49 @@ fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), a
     }
     s.effects.extend(new);
     marks
+}
+/// What champion `h` wears as long as it lasts on them, whoever it is from: a shield, say. Its look is that of who gave it, by the game's own name for
+/// what lasts. Only in replays that say what lasts on whom.
+fn worn<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Option<&'a Effects>, strength: &dyn Fn(Who) -> f32, s: &mut Stage) {
+    let Some(a) = s.actors.iter().find(|a| a.id == h as Who) else { return };
+    let (sin, cos) = a.turn.sin_cos();
+    let floor = a.height.unwrap_or_else(|| (o.ground)(a.at[0], a.at[1]));
+    let all = r.lasted(o.view, h, t.max(0.) as Ms, WORN);
+    let mut new = vec![];
+    for (i, (x, gone)) in all.iter().enumerate() {
+        // (the same given anew while the first is still there does not begin again)
+        if all[..i].iter().any(|(y, g)| y.name == x.name && g.is_none_or(|g| g > x.since)) {
+            continue;
+        }
+        let Some(by) = x.by.filter(|b| *b < PLAYERS as Who) else { continue };
+        let what = name_hash(x.name);
+        let Some((name, e)) = files(r, by as u8).and_then(|f| f.into_iter().find_map(|f| Some((file(&f)?, f)))).map(|(e, f)| (f, e)) else { continue };
+        for u in e.of(what, On::Marks) {
+            let look = &e.effects[u.effect as usize];
+            let age = ((t - x.since as f64) / 1000.) as f32;
+            let over = gone.map(|g| ((t - g as f64) / 1000.) as f32);
+            if age < 0. || age >= look.lasts || over.is_some_and(|o| o >= look.fades) {
+                continue;
+            }
+            let at = [a.at[0] + cos * u.at[0] + sin * u.at[2], floor + u.at[1], a.at[1] - sin * u.at[0] + cos * u.at[2]];
+            new.push(Played {
+                file: name.clone(),
+                effect: u.effect,
+                seed: seed(h.into(), x.since.into(), what ^ u.effect),
+                age,
+                over,
+                from: at,
+                at,
+                ahead: [sin, cos],
+                flies: false,
+                tied: at,
+                strength: strength(by),
+                scale: 1.,
+                lit: 0.,
+            });
+        }
+    }
+    s.effects.extend(new);
 }
 /// Whether a champion leapt, or was somewhere else at once, between two times (of the same piece of the replay or the one before).
 fn jumps(r: &Replay, h: u8, from: f64, to: f64) -> bool {
@@ -542,11 +595,15 @@ fn recent(r: &Replay, h: u8, t: f64) -> impl Iterator<Item = &Cast> {
     old.into_iter().flatten().chain(r.casts(t, BACK)).filter(move |c| c.by == h && c.slot < SLOT_OTHER && c.t as f64 <= t && !broken(c, t))
 }
 /// What is seen where a spell lands.
-fn grounds(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: f32, s: &mut Stage) -> Vec<Ms> {
+fn grounds(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ally: Team, strength: f32, s: &mut Stage) -> Vec<Ms> {
     let mut shown = vec![];
     for c in recent(r, h, t) {
         let what = name_hash(&c.spell);
-        let uses = [On::Lands, On::Marks].map(|on| e.of(presses::what(r, e, c, on), on));
+        let uses = [On::Lands, On::Marks].map(|on| {
+            // (some look otherwise to the other team)
+            let foe = if ally == side(h) { &[][..] } else { e.of(name_hash(&format!("{}{FOE}", c.spell.to_lowercase())), on) };
+            Some(foe).filter(|f| !f.is_empty()).unwrap_or_else(|| e.of(presses::what(r, e, c, on), on))
+        });
         if uses.iter().all(|u| u.is_empty()) {
             continue;
         }

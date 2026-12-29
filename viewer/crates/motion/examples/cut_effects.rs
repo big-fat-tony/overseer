@@ -12,23 +12,23 @@ use std::collections::{BTreeMap, HashMap};
 
 #[allow(dead_code)]
 #[path = "../../player/examples/cut.rs"]
-mod cut;
+pub mod cut;
 
 const MOMENTS: u32 = 60;
-const UNITS: [&str; 7] = [SHARED, "sru_orderminionranged", "sru_chaosminionranged", "turret", "turret_3", "sru_orderminionsiege", "sru_chaosminionsiege"];
+pub const UNITS: [&str; 7] = [SHARED, "sru_orderminionranged", "sru_chaosminionranged", "turret", "turret_3", "sru_orderminionsiege", "sru_chaosminionsiege"];
 
-fn open(b: &[u8]) -> Replay {
+pub fn open(b: &[u8]) -> Replay {
     let mut r = Replay::default();
     r.push(b).unwrap();
     r
 }
-fn read<T>(cache: &str, name: &str, from: fn(&[u8]) -> Result<T, String>) -> Option<T> {
+pub fn read<T>(cache: &str, name: &str, from: fn(&[u8]) -> Result<T, String>) -> Option<T> {
     from(&std::fs::read(format!("{cache}/{name}.ova")).ok()?).ok()
 }
 /// Where nobody is.
 const AWAY: Point = [100, 14_000];
 /// Everybody whom `view` does not see at `t` does nothing, and is away from when it was seen last.
-fn hide(whole: &Replay, all: &[Section], t: Ms, view: Team) -> Vec<Section> {
+pub fn hide(whole: &Replay, all: &[Section], t: Ms, view: Team) -> Vec<Section> {
     let last = |seen: &[(Ms, Ms)]| if seen.iter().any(|s| s.0 <= t && t < s.1) { None } else { Some(seen.iter().filter(|s| s.1 <= t).map(|s| s.1).max()) };
     let mut all = all.to_vec();
     for s in all.iter_mut().filter_map(|s| if let Section::Segment(s) = s { Some(s) } else { None }).filter(|s| (s.t0..s.t0 + SEGMENT_MS).contains(&t)) {
@@ -53,7 +53,7 @@ fn hide(whole: &Replay, all: &[Section], t: Ms, view: Team) -> Vec<Section> {
     }
     all
 }
-fn key(p: &Played) -> (String, u32, u32, bool) {
+pub fn key(p: &Played) -> (String, u32, u32, bool) {
     (p.file.clone(), p.effect, p.seed, p.flies)
 }
 /// What is not the same of an effect in both.
@@ -88,7 +88,17 @@ fn main() {
         }
         let find = |n: &str| looks.get(n).and_then(|f| f.as_ref());
         let at = |r: &Replay, t: Ms, view, looks: bool| -> Stage {
-            let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+            let o = Options {
+                timings: &timings,
+                index: &index,
+                model: &|_| None,
+                things: &[],
+                ground: &|_, _| 0.,
+                view,
+                follow: None,
+                bare: &[],
+                lit: &|_, _| false,
+            };
             let mut s = stage(r, t.into(), &o);
             if looks {
                 effects(r, t.into(), &o, &Looks { file: &find, me: Some(0), others: 0.5 }, &mut s);

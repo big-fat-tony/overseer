@@ -124,6 +124,11 @@ struct App {
     gold: Whose,
     damage: Whose,
     switches: helpers::Switches,
+    board: ovr_player::shown::Board,
+    bar: ovr_player::shown::Bar,
+    /// The pointer asks for the timeline (None: it stays as it is), and so does a key that went to one of its buttons.
+    low: Option<bool>,
+    on_bar: bool,
     /// Where one can walk.
     floor: Option<ovr_map::Floor>,
 }
@@ -246,11 +251,11 @@ impl App {
         let edge = edge.filter(|_| self.hold() != Hold::Locked && !self.camera3.far_away()).map(|e| e.0);
         if keys != [0.; 2] { Some(keys) } else { edge }.filter(|_| self.world.is_some())
     }
-    /// At which edge of the picture this place of the page is.
+    /// At which edge of the picture this place of the page is. Not the lower one: whoever goes there wants the timeline.
     fn at_edge(&self, at: [f64; 2]) -> Option<[f32; 2]> {
         let r = self.painter.canvas.get_bounding_client_rect();
         let side = |near: bool, far: bool| f32::from(u8::from(far)) - f32::from(u8::from(near));
-        let way = [side(at[0] < r.left() + EDGE, at[0] >= r.right() - EDGE), side(at[1] >= r.bottom() - EDGE, at[1] < r.top() + EDGE)];
+        let way = [side(at[0] < r.left() + EDGE, at[0] >= r.right() - EDGE), side(false, at[1] < r.top() + EDGE)];
         (way != [0.; 2]).then_some(way)
     }
     fn show_all(&mut self) {
@@ -312,6 +317,10 @@ impl App {
             Ask::Sight(s) => self.sight = s,
             Ask::Tool(t) => self.panel.set_tool(&t),
             Ask::About => self.panel.toggle_about(),
+            Ask::Board => {
+                self.board.toggle();
+                self.show_board();
+            }
             Ask::Gold => self.gold = self.gold.next(),
             Ask::Damage => self.damage = self.damage.next(),
             Ask::Camera => match self.hold() {
@@ -365,6 +374,32 @@ impl App {
             }
         }
     }
+    /// Where the pointer is now, on the page; None: elsewhere.
+    fn pointed(&mut self, at: Option<[f64; 2]>) {
+        self.low = at.map_or(Some(false), |at| {
+            let r = self.panel.stage.get_bounding_client_rect();
+            let [map, bar] = self.panel.moving();
+            let tall = if self.bar.on() { f64::from(self.panel.bar.offset_height()) } else { 0. };
+            ovr_player::shown::wants_bar([at[0] - r.left(), at[1] - r.top()], [r.width(), r.height()], tall, [&map, &bar])
+        });
+    }
+    /// The timeline comes and goes.
+    fn show_bar(&mut self, now: f64) {
+        // (the menu lies over it and would move under the pointer; whoever pulls the map does not mean it)
+        let stays = self.panel.menu.is_open() || self.drag.is_some() || self.on_mini.is_some();
+        let wanted = if self.scrub.is_some() || self.on_bar { Some(true) } else { self.low.filter(|_| !stays) };
+        if self.bar.look(now, wanted) {
+            self.panel.show_bar(self.bar.on());
+            // (something else lies under the pointer now)
+            self.pointer = None;
+            self.look();
+            self.touch();
+        }
+    }
+    fn show_board(&mut self) {
+        self.panel.show_board(self.board.on());
+        self.touch();
+    }
     /// Whose helpers; None: nobody's, or not for these eyes.
     fn whose(&self) -> Option<u8> {
         let to = self.following();
@@ -379,6 +414,17 @@ impl App {
         if e.alt_key() {
             let Some(k) = arrow(&e.key()).filter(|_| self.filled && self.take()) else { return false };
             self.arrows[k] = true;
+            return true;
+        }
+        // (Shift+Tab goes through the buttons; elsewhere on the page Tab does too)
+        if e.key() == "Tab" {
+            let at = e.target().and_then(|t| t.dyn_into::<Element>().ok());
+            let ours = at.is_some_and(|t| t.tag_name() == "BODY" || self.panel.root().contains(Some(&t)));
+            if e.shift_key() || !ours {
+                return false;
+            }
+            self.board.down(now());
+            self.show_board();
             return true;
         }
         let step = if e.shift_key() { 1000. } else { 10_000. };
@@ -407,6 +453,10 @@ impl App {
                 _ => Sight::All,
             }),
             "Escape" if self.panel.menu.close() => return true,
+            "Escape" if self.board.close() => {
+                self.show_board();
+                return true;
+            }
             "Escape" if self.panel.parts.is_open() => Ask::Parts,
             "Escape" => {
                 self.panel.close_about();
@@ -437,6 +487,8 @@ impl App {
         self.switches.leave_out(&mut self.replay);
         if !self.filled && self.replay.meta().is_some() && self.replay.loaded() > 0 {
             self.filled = true;
+            self.bar.hello(now());
+            self.panel.show_bar(true);
             self.clock.set_end(self.replay.end() as f64);
             self.panel.fill(&self.replay, &self.icons);
             if let Some(m) = self.replay.meta().filter(|m| !m.icons.is_empty()) {
@@ -479,11 +531,14 @@ impl App {
         }
         if let Some((w, h)) = self.painter.fit(window().device_pixel_ratio()) {
             self.camera.resize(w, h);
+            // (the buttons may take one line more or less)
+            self.panel.show_bar(self.bar.on());
             if let Some(x) = &mut self.world {
                 x.renderer.resize((self.painter.canvas.width(), self.painter.canvas.height()));
             }
             self.touch();
         }
+        self.show_bar(now);
         if let Some((w, h)) = self.mini.fit(window().device_pixel_ratio()) {
             self.mini_camera.resize(w, h);
             self.dirty.set(true);
@@ -825,6 +880,10 @@ impl Viewer {
             gold: Whose::Own,
             damage: Whose::Own,
             switches: helpers::Switches::load(),
+            board: Default::default(),
+            bar: Default::default(),
+            low: Some(false),
+            on_bar: false,
             floor: None,
         };
         app.switches.know_rank(words("rank").and_then(|r| ovr_player::rank_of(&r)));
@@ -1288,17 +1347,39 @@ impl Viewer {
                 app.pointer = on.clone().map(|x| ([e.client_x() as f64, e.client_y() as f64], x));
                 let way = app.pointer.as_ref().filter(|(_, x)| x.tag_name() == "CANVAS" && x.closest(".ovr-mini").ok().flatten().is_none());
                 let way = way.and_then(|(at, _)| app.at_edge(*at));
+                if on.is_some() {
+                    app.pointed(Some([e.client_x() as f64, e.client_y() as f64]));
+                }
                 app.edge = way.map(|w| (w, app.edge.map_or_else(now, |e| e.1)));
                 app.look();
             });
         });
         let f = act.clone();
-        l.on(&root, "pointerleave", move |_: PointerEvent| {
+        l.on(&root, "pointerleave", move |e: PointerEvent| {
             f(&mut |app| {
+                // (a finger that is lifted leaves too)
+                if e.pointer_type() != "touch" {
+                    app.pointed(None);
+                }
                 (app.pointer, app.edge) = (None, None);
                 app.look();
             })
         });
+        let f = act.clone();
+        l.on(&root, "pointerdown", move |e: PointerEvent| {
+            if e.pointer_type() == "touch" {
+                f(&mut |app| app.pointed(Some([e.client_x() as f64, e.client_y() as f64])));
+            }
+        });
+        for name in ["focusin", "focusout"] {
+            let f = act.clone();
+            l.on(&root, name, move |e: web_sys::Event| {
+                let to = e.target().and_then(|t| t.dyn_into::<Element>().ok()).filter(|_| name == "focusin");
+                // (a button that the mouse pressed has it too, but not visibly)
+                let on = to.is_some_and(|t| t.closest(".ovr-bar").ok().flatten().is_some() && t.matches(":focus-visible").unwrap_or(false));
+                f(&mut |app| app.on_bar = on);
+            });
+        }
         let keys: web_sys::EventTarget = if keys_of_page { document().into() } else { root.clone().into() };
         let f = act.clone();
         l.on(&keys, "keydown", move |e: KeyboardEvent| {
@@ -1317,11 +1398,21 @@ impl Viewer {
             f(&mut |app| match (arrow(&e.key()), e.key().as_str()) {
                 (Some(k), _) => app.arrows[k] = false,
                 (_, "Alt") => app.arrows = [false; 4],
+                (_, "Tab") => {
+                    app.board.up(now());
+                    app.show_board();
+                }
                 _ => {}
             })
         });
         let f = act.clone();
-        l.on(&window(), "blur", move |_: JsValue| f(&mut |app| (app.arrows, app.edge) = ([false; 4], None)));
+        l.on(&window(), "blur", move |_: JsValue| {
+            f(&mut |app| {
+                (app.arrows, app.edge) = ([false; 4], None);
+                app.board.lost();
+                app.show_board();
+            })
+        });
         let (f, c) = (act.clone(), canvas.clone());
         l.on(&canvas, "wheel", move |e: WheelEvent| {
             e.prevent_default();

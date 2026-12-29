@@ -1,0 +1,5 @@
+kind = "new"
+text = "Shields look like in the game, on whoever has them and for as long as they last: those of Akshan, Ambessa, Azir, Braum, Diana, Ekko, Hwei, Kai'Sa, Karma, K'Sante, Lee Sin, Lulu, Malzahar, Naafiri, Nautilus, Olaf, Orianna, Rakan, Seraphine, Shen, Sona, Tahm Kench, Thresh and Volibear."
+where = "3D replay, spells"
+test = "Look at one of them in a fight. Can you tell who has a shield, and does it cover anybody?"
+known = "Only in games made with the newest notes. Shields of items, runes and other champions stay plain. The looks were judged by eye, not next to the game."

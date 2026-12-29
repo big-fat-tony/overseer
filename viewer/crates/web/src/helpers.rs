@@ -362,9 +362,12 @@ impl Menu {
     pub fn toggle(&self) {
         let _ = self.e.class_list().toggle("on");
     }
+    pub fn is_open(&self) -> bool {
+        self.e.class_list().contains("on")
+    }
     /// True if it was open.
     pub fn close(&self) -> bool {
-        let was = self.e.class_list().contains("on");
+        let was = self.is_open();
         class(&self.e, "on", false);
         was
     }

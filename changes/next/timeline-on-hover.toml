@@ -1,0 +1,4 @@
+kind = "better"
+text = "The 3D replay shows more of the game: the timeline and its buttons are hidden and slide in over the picture when the mouse is at the bottom, like in a video player. The keys work all the time."
+where = "3D replay"
+test = "Move the mouse to the bottom of the picture, drag along the timeline, and move away. Does it come and go when you expect it to?"

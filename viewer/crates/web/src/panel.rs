@@ -39,6 +39,8 @@ pub enum Ask {
     Sight(Sight),
     Tool(String),
     About,
+    /// The scoreboard over the picture.
+    Board,
     /// The next choice of whose gold, whose damage is shown.
     Gold,
     Damage,
@@ -129,6 +131,7 @@ impl Ask {
             }),
             "tool" => Ask::Tool(rest.into()),
             "about" => Ask::About,
+            "board" => Ask::Board,
             "gold" => Ask::Gold,
             "damage" => Ask::Damage,
             "camera" => Ask::Camera,
@@ -219,6 +222,8 @@ pub struct Panel {
     pub side: HtmlElement,
     pub mini: HtmlElement,
     hud: Hud,
+    /// The timeline and the buttons, over the lower edge of the picture.
+    pub bar: HtmlElement,
     pub track: HtmlElement,
     marks: HtmlElement,
     done: HtmlElement,
@@ -248,6 +253,8 @@ pub struct Panel {
     say: Words,
     note: Words,
     about: HtmlElement,
+    /// The scoreboard, over the picture, and its button.
+    board: (HtmlElement, HtmlElement),
     rows: Vec<Row>,
     now: Words,
     why: Words,
@@ -465,12 +472,13 @@ impl Panel {
         let hud = Hud::new(&stage);
         let mini = add(&stage, "div", "ovr-mini");
         let mouse = mouse::Frame::new(&stage);
+        let board = add(&stage, "div", "ovr-board");
         let about = add(&stage, "div", "ovr-about");
         let menu = Menu::new(&stage);
         let parts = Parts::new(&stage);
         let side = add(root, "div", "ovr-side");
 
-        let bar = add(root, "div", "ovr-bar");
+        let bar = add(&stage, "div", "ovr-bar");
         let track = add(&bar, "div", "ovr-track");
         for (k, v) in [("role", "slider"), ("aria-label", "Game time"), ("tabindex", "0"), ("aria-valuemin", "0")] {
             let _ = track.set_attribute(k, v);
@@ -526,6 +534,7 @@ impl Panel {
                 (s, b)
             })
             .collect();
+        let table = button(icons::TABLE, "Scoreboard (Tab: hold it, or press it once)", "board");
         let numbers = [(icons::COINS, "gold", "Gold numbers of the followed champion, of all, or none (G)"), (icons::SWORDS, "damage", "Damage numbers of the followed champion, of all, or none (D)")].map(|(icon, id, words)| {
             let b = icon_button(&tools, icon, words);
             class(&b, "ovr-numbers", true);
@@ -549,8 +558,8 @@ impl Panel {
         let all = button(icons::MAP, "Whole map (M)", "all");
         button(icons::INFO, "Keys, and what this replay does not know (I)", "about");
         Panel {
-            root: root.clone(), stage, menu, mouse, parts, side, mini, hud, track, marks, done, head, there, time, total, kills: [kb, kr], towers: [tb, tr], play, playing: None, speeds, speed, sights, all, camera, back,
-            say, note, about, feed, deals: None, deals_told, camps, numbers, rows: vec![], lanes: vec![], lanes_open: false,
+            root: root.clone(), stage, menu, mouse, parts, side, mini, hud, bar, track, marks, done, head, there, time, total, kills: [kb, kr], towers: [tb, tr], play, playing: None, speeds, speed, sights, all, camera, back,
+            say, note, about, board: (board, table), feed, deals: None, deals_told, camps, numbers, rows: vec![], lanes: vec![], lanes_open: false,
             now: Words::new(document().create_element("p").expect("p").unchecked_into()),
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
             count: Words::new(document().create_element("p").expect("p").unchecked_into()),
@@ -562,7 +571,7 @@ impl Panel {
 
     /// For another game: everything that depends on it goes.
     pub fn clear(&mut self) {
-        for e in [&self.side, &self.marks, &self.about] {
+        for e in [&self.side, &self.marks, &self.about, &self.board.0] {
             e.set_text_content(None);
         }
         self.clear_words();
@@ -593,8 +602,11 @@ impl Panel {
     }
     /// Where something fixed lies over the picture, in pixels of the picture: small map, what was told, the followed champion, open menus.
     pub fn rooms(&self) -> Vec<Room> {
-        const FIXED: &str = ".ovr-top, .ovr-camps, .ovr-told, .ovr-say, .ovr-note, .ovr-hud, .ovr-hud-channel.on, .ovr-hud-boons .on, .ovr-hud-deals > div, .ovr-back.on, .ovr-mini, .ovr-mouse, .ovr-menu, .ovr-about, .ovr-parts";
-        let Ok(list) = self.stage.query_selector_all(FIXED) else { return vec![] };
+        const FIXED: &str = ".ovr-top, .ovr-camps, .ovr-told, .ovr-say, .ovr-note, .ovr-hud, .ovr-hud-channel.on, .ovr-hud-boons .on, .ovr-hud-deals > div, .ovr-back.on, .ovr-mini, .ovr-mouse, .ovr-menu, .ovr-about, .ovr-parts, .ovr-board, .ovr-bar.on";
+        self.rooms_of(FIXED)
+    }
+    fn rooms_of(&self, which: &str) -> Vec<Room> {
+        let Ok(list) = self.stage.query_selector_all(which) else { return vec![] };
         let o = self.stage.get_bounding_client_rect();
         let all = (0..list.length()).filter_map(|i| Some(list.item(i)?.dyn_into::<Element>().ok()?.get_bounding_client_rect()));
         all.filter(|r| r.width() > 0. && r.height() > 0.).map(|r| [r.left() - o.left(), r.top() - o.top(), r.right() - o.left(), r.bottom() - o.top()]).collect()
@@ -605,6 +617,23 @@ impl Panel {
     }
     pub fn toggle_about(&self) {
         let _ = self.about.class_list().toggle("on");
+    }
+    /// What lies low in the picture moves up for it.
+    pub fn show_bar(&self, on: bool) {
+        class(&self.bar, "on", on);
+        style(&self.stage, "--lift", &format!("{}px", if on { self.bar.offset_height() } else { 0 }));
+        // (a button that is gone must not be pressed by the next key)
+        if !on && document().active_element().is_some_and(|e| self.bar.contains(Some(&e))) {
+            let _ = self.root.focus();
+        }
+    }
+    /// What moves so, in pixels of the picture: small map, own bar.
+    pub fn moving(&self) -> [Vec<Room>; 2] {
+        [".ovr-mini", ".ovr-hud"].map(|e| self.rooms_of(e))
+    }
+    pub fn show_board(&self, on: bool) {
+        class(&self.board.0, "on", on);
+        class(&self.board.1, "on", on);
     }
     pub fn close_about(&self) {
         class(&self.about, "on", false);
@@ -622,7 +651,7 @@ impl Panel {
     }
     fn scoreboard(&mut self, r: &Replay, m: &Meta, icons: &str) {
         let pic = |kind: &str, file: &str| if m.icons.is_empty() || file.is_empty() { String::new() } else { format!("{icons}/{}/img/{kind}/{file}", m.icons) };
-        let board = add(&self.side, "div", "ovr-board");
+        let board = self.board.0.clone();
         for (i, p) in m.players.iter().enumerate() {
             let team = if player_team(i as u8) == Team::Blue { "blue" } else { "red" };
             if i % 5 == 0 {
@@ -827,7 +856,7 @@ impl Panel {
             let why = Some(why).filter(|w| !w.is_empty()).or_else(own);
             text(&e, "p", "ovr-none", &why.map_or("The coach has not looked at this game.".into(), |w| format!("Nothing from the coach: {w}.")));
             if to.is_none() && follow.is_none() {
-                text(&e, "p", "ovr-none", "Click a player in the list: ranges, last hits and skill shots are there for whoever you follow.");
+                text(&e, "p", "ovr-none", "Follow a champion (click it, press 1 to 9 or 0, or choose it on the scoreboard, Tab): ranges, last hits and skill shots are there for whoever you follow.");
             }
             return;
         }
@@ -1119,15 +1148,17 @@ impl Panel {
         text(e, "h3", "", "Keys");
         let keys = add(e, "dl", "");
         for (k, w) in [
+            ("Mouse low in the picture", "timeline and buttons"),
             ("Space", "play, pause"),
             ("Left, Right", "10 seconds; with Shift 1 second"),
             (", .", "a tenth of a second"),
             ("Up, Down", "speed"),
             ("P, N", "the one before, the next one, of what the list on the right goes through: notes, uses of an ability or deaths"),
+            ("Tab", "scoreboard: while it is held, or until the next short press; Shift + Tab goes through the buttons"),
             ("1 to 9, 0", "follow a champion; the same key again: whole map"),
             ("M", "whole map"),
             ("C", "smart or locked camera; after moving it yourself: back to it"),
-            ("Alt + arrows", "move the camera; so do dragging, the wheel, the edge of the picture and the small map"),
+            ("Alt + arrows", "move the camera; so do dragging, the wheel, the left, right and upper edge of the picture and the small map"),
             ("V", "vision: all, blue, red"),
             ("H", "helpers: ranges, last hits, skill shots and more"),
             ("B", "what the times on the card of the fight are made of; so does a click on the card"),

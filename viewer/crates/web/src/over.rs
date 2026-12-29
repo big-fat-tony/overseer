@@ -8,6 +8,8 @@ pub enum Bar<'a> {
     /// `face`: its portrait, before the level.
     Champion { name: &'a str, face: Option<HtmlImageElement>, level: Option<i32>, mana: Option<(i32, i32)>, shield: i32, control: &'a str, back: Option<String>, recall: Option<f64>, chips: Vec<Chip> },
     Unit { width: f64, height: f64 },
+    /// A piece for every hit it takes, and over them how much of its time is left, 0-1; None: it has none, or nobody is told.
+    Ward { left: Option<f64> },
     /// Turrets, inhibitors, the nexus: with a golden frame, in thirds.
     Building,
 }
@@ -40,6 +42,25 @@ const GAP: f64 = 2.;
 const CHIPS: f64 = CHIP + 2.;
 /// A portrait is this wide and high.
 const FACE: f64 = 27.;
+
+/// A ward's bar inside its frame: this wide, a line for the time, what is between that and the health, the health. Measured in the game's picture.
+const WARD: [f64; 4] = [60., 2., 1., 4.];
+/// The same in whole pixels, else the thin lines blur.
+fn ward(k: f64) -> [f64; 4] {
+    WARD.map(|v| (v * k).round().max(1.))
+}
+/// How wide and high a unit's or a building's bar is, without its frame.
+pub fn plain_size(bar: &Bar, k: f64) -> [f64; 2] {
+    match *bar {
+        Bar::Unit { width, height } => [width * k, (height * k).max(2.)],
+        Bar::Ward { left } => {
+            let [w, line, gap, h] = ward(k);
+            [w, h + if left.is_some() { line + gap } else { 0. }]
+        }
+        Bar::Building => [236. * k, 13. * k],
+        Bar::Champion { .. } => [0.; 2],
+    }
+}
 
 /// What a picture has on it, for the check whether anything covers anything else (`Viewer::overlaps`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,11 +186,12 @@ fn room(c: &Ctx, o: &Over, k: f64) -> Option<Room> {
 }
 /// The same of a unit's or a building's bar.
 fn plain_room(o: &Over, k: f64) -> Option<Room> {
-    let (w, h, edge) = match o.bar {
-        Bar::Unit { width, height } => (width * k, (height * k).max(2.), 1.),
-        Bar::Building => (236. * k, 13. * k, 3.),
+    let edge = match o.bar {
+        Bar::Unit { .. } | Bar::Ward { .. } => 1.,
+        Bar::Building => 3.,
         Bar::Champion { .. } => return None,
     };
+    let [w, h] = plain_size(&o.bar, k);
     let [x, y] = o.at.map(f64::round);
     Some([x - w / 2. - edge, y - edge, x + w / 2. + edge, y + h + edge])
 }
@@ -236,6 +258,25 @@ pub fn paint(c: &Ctx, all: &[Over], k: f64, Stand { who, up, before, mut rooms }
                 let (w, h) = (width * k, (height * k).max(2.));
                 fill(c, DARK, x - w / 2. - 1., y - 1., w + 2., h + 2.);
                 health(c, o, 0, x - w / 2., y, w, h);
+            }
+            Bar::Ward { left } => {
+                let ([w, line, gap, h], [_, tall]) = (ward(k), plain_size(&o.bar, k));
+                let x = (x - w / 2.).round();
+                fill(c, DARK, x - 1., y - 1., w + 2., tall + 2.);
+                if let Some(l) = left {
+                    fill(c, "#e8ebee", x, y, (w * l).ceil(), line);
+                }
+                let y = y + tall - h;
+                let Some((now, full)) = o.hp.filter(|h| h.1 > 0) else {
+                    health(c, o, 0, x, y, w, h);
+                    continue;
+                };
+                let edge = |i: i32| ((w + gap) * f64::from(i) / f64::from(full)).round();
+                for i in 0..now.min(full) {
+                    let (from, wide) = (x + edge(i), edge(i + 1) - edge(i) - gap);
+                    fill(c, o.colour, from, y, wide, h);
+                    fill(c, "rgba(0,0,0,0.3)", from, y + (h / 2.).round(), wide, h - (h / 2.).round());
+                }
             }
             Bar::Building => {
                 let (w, h) = (236. * k, 13. * k);

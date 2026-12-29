@@ -650,3 +650,29 @@ fn what_turns_with_him_goes_on_until_its_area_is_over() {
     };
     assert_eq!([1700., 1850.].map(looks), [[0., 1.], [1., 0.]]);
 }
+/// Champion 6 has a shield from champion 5 from 4 to 6 s and one from nobody known; blue does not see them after 5 s.
+#[test]
+fn a_shield_is_worn_as_long_as_it_lasts_and_only_where_it_is_seen() {
+    let lasts = |t, t1, by| ovr_player::format::Effect { t, t1, name: 0, by };
+    let mut on = vec![vec![]; 10];
+    on[6] = vec![lasts(4000, 6000, Some(5)), lasts(5000, 6000, Some(5))];
+    on[7] = vec![lasts(4000, 6000, None)];
+    let champion = |i: usize| Champion { places: Places::new(&vec![[i as i16 * 100, 0]; N + 1]), seen: vec![(0, if i == 6 { 5000 } else { 29_000 })], ..Default::default() };
+    let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
+    let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+    let file = write(&meta, &tables, None, None, &[Segment { champions: (0..10).map(champion).collect(), ..Default::default() }]);
+    let mut r = Replay::default();
+    r.push(&with_lasting(file, &Lasting { names: vec!["shield".into()], on })).unwrap();
+    r.finish().unwrap();
+    let (timings, index, mut e) = (timings(), Index::default(), looks());
+    e.uses = vec![Use { what: name_hash("shield"), on: On::Marks, effect: 0, start: 0., goes: false, at: [0., 50., 0.] }];
+    let at = |t: f64, view| {
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+        let mut s = stage(&r, t, &o);
+        effects(&r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| (p.at, p.over.is_some())).collect::<Vec<_>>()
+    };
+    let there = [600., 50., 0.];
+    assert_eq!([3900., 4500., 5500., 6200., 6600.].map(|t| at(t, None)), [vec![], vec![(there, false)], vec![(there, false)], vec![(there, true)], vec![]]);
+    assert_eq!([4500., 5500.].map(|t| at(t, Some(Team::Blue)).len()), [1, 0]);
+}

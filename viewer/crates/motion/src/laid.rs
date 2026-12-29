@@ -1,0 +1,167 @@
+//! Looks that are not over with the cast: laid in pieces over the ground a spell covers, each where it was put and as old as it is, and what is held on
+//! its caster for as long as its record says. Both by names of their own in a champion's file: the spell's with [`LAID`] or [`HELD`].
+use crate::effects::{on, seed, FOE};
+use crate::far;
+use crate::fog::seen;
+use crate::spells::{cut, landing, rank, Of, BACK};
+use crate::Options;
+use ovr_player::format::{Cast, Ms, SLOT_OTHER};
+use ovr_scene::effects::{Effects, On, Played, Use};
+use ovr_scene::stage::Stage;
+use ovr_scene::{name_hash, Course, Kind};
+
+/// After the name of a spell: one piece of what it lays. [`Use::start`]: for how many seconds it goes on laying, where its ground does not say it.
+pub const LAID: &str = "/laid";
+/// After the name of a spell: what its caster wears for [`Use::start`] seconds.
+pub const HELD: &str = "/held";
+/// Nothing is held longer, in milliseconds.
+const LONGEST: f64 = 30_000.;
+/// So many milliseconds between two pieces: of who walks, of who rushes, and of what falls into a circle.
+const WALKS: f64 = 300.;
+const RUSHES: f64 = 200.;
+const FALLS: f64 = 100.;
+/// A piece is gone so many milliseconds after its ground.
+const GOES: f64 = 400.;
+
+type At = [f64; 2];
+/// A piece: which, where, since when, until when, which way.
+type Piece = (u32, At, f64, f64, [f32; 2]);
+
+/// The look of `name` to one of `ours` or of the others.
+fn of<'a>(e: &'a Effects, name: &str, ours: bool) -> &'a [Use] {
+    let foe = if ours { &[][..] } else { e.of(name_hash(&format!("{name}{FOE}")), On::Marks) };
+    if foe.is_empty() {
+        e.of(name_hash(name), On::Marks)
+    } else {
+        foe
+    }
+}
+/// A number from 0 to 1 that is always the same for the same piece.
+fn chance(seed: u32) -> f64 {
+    let x = (seed ^ seed >> 15).wrapping_mul(0x2c1b_3c6d);
+    let x = (x ^ x >> 12).wrapping_mul(0x297a_2d39);
+    (x ^ x >> 15) as f64 / u32::MAX as f64
+}
+impl<'a> Of<'a> {
+    /// The pieces of the ground of `c` that are there at `t`. `goes_on`: seconds.
+    fn pieces(&self, o: &Options, c: &Cast, t: f64, goes_on: f32) -> Vec<Piece> {
+        let Some(a) = self.spell(&c.spell).map(|s| self.form(s, c)) else { return vec![] };
+        let on_way = |from: f64, to: f64, step: f64, lasts: f64| {
+            let first = ((t - lasts - GOES - from) / step).ceil().max(0.) as u32;
+            let last = ((to.min(t) - from) / step).floor();
+            let all = if last < 0. { 0..0 } else { first..last as u32 + 1 };
+            let one = |i: u32| {
+                let x = from + i as f64 * step;
+                // (which way he goes there, or the piece before it says nothing)
+                let (p, q) = (self.place(x)?, self.place((x + 100.).min(t.max(x)))?);
+                let way = if far(p, q) > 1. { [(q[0] - p[0]) as f32, (q[1] - p[1]) as f32] } else { [0., 1.] };
+                seen(self.r, o, self.by.into(), x).then_some((i, p, x, x + lasts, way))
+            };
+            all.filter_map(one).collect::<Vec<_>>()
+        };
+        match (a.course, a.kind, a.lasts) {
+            (Course::Walked, _, Some(lasts)) if self.lays(a, c) => {
+                let from = c.t as f64;
+                let dead = self.r.champion_body(self.by, t).and_then(|b| b.dead.iter().map(|d| d.0).find(|d| *d >= c.t)).map_or(t, f64::from);
+                on_way(from, self.again(c, t).unwrap_or(t).min(dead), WALKS, lasts as f64 * 1000.)
+            }
+            (_, Kind::Dash, Some(lasts)) => self.rush(c).map_or(vec![], |(.., from, to)| on_way(from, to, RUSHES, lasts as f64 * 1000.)),
+            (_, Kind::Circle, _) => {
+                let Some(l) = landing(self.r, o, c, t).filter(|l| l.hits <= t && seen(self.r, o, self.by.into(), l.begins)) else { return vec![] };
+                let radius = *a.radius.get(rank(self, c, t) - 1).or(a.radius.last()).unwrap_or(&0.) as f64;
+                let one = |i: u32| {
+                    let s = seed(self.by.into(), c.t.into(), i.wrapping_mul(0x9e37_79b1));
+                    // (as many on each piece of the ground)
+                    let (turn, out) = (chance(s) * std::f64::consts::TAU, chance(s ^ 0x5bd1_e995).sqrt() * radius);
+                    let x = l.hits + i as f64 * FALLS;
+                    (i, [l.at[0] + turn.sin() * out, l.at[1] + turn.cos() * out], x, f64::MAX, l.way.map(|v| v as f32))
+                };
+                (0..(goes_on as f64 * 1000. / FALLS) as u32).map(one).filter(|p| p.2 <= t).collect()
+            }
+            _ => vec![],
+        }
+    }
+}
+/// `ours`: is the caster one of the team that is looked at from?
+pub(crate) fn laid(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), ours: bool, strength: f32, s: &mut Stage) {
+    let casts = f.long_casts(t);
+    let on_still = f.still_on(t).filter(|c| casts.iter().all(|x| (x.t, x.slot) != (c.t, c.slot)));
+    for c in on_still.into_iter().chain(casts).filter(|c| c.t as f64 <= t && !c.stopped) {
+        let uses = of(e, &format!("{}{LAID}", c.spell.to_lowercase()), ours);
+        let Some(goes_on) = uses.iter().map(|u| u.start).reduce(f32::max) else { continue };
+        for (i, p, since, until, ahead) in f.pieces(o, c, t, goes_on) {
+            for u in uses {
+                let (x, age) = (&e.effects[u.effect as usize], ((t - since) / 1000.) as f32);
+                let left = 1. - ((t - until) / GOES).max(0.) as f32;
+                if age >= x.lasts || left <= 0. {
+                    continue;
+                }
+                let at = on(o, p, u.at[1] as f64);
+                s.effects.push(Played {
+                    file: file.into(),
+                    effect: u.effect,
+                    seed: seed(f.by.into(), c.t.into(), u.effect ^ i.wrapping_mul(0x9e37_79b1)),
+                    age,
+                    over: None,
+                    from: at,
+                    at,
+                    ahead,
+                    flies: false,
+                    tied: at,
+                    strength: strength * left,
+                    scale: 1.,
+                    lit: cut(o, f.by).into(),
+                });
+            }
+        }
+    }
+}
+/// What the caster wears since a cast, as long as its record says or until they fall.
+pub(crate) fn held(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), ours: bool, strength: f32, s: &mut Stage) {
+    let Some(a) = s.actors.iter().find(|a| a.id == f.by as u32) else { return };
+    let (sin, cos) = a.turn.sin_cos();
+    let floor = a.height.unwrap_or_else(|| (o.ground)(a.at[0], a.at[1]));
+    let mut new = vec![];
+    let pieces = (0..=(LONGEST / BACK as f64) as u32).map(|k| t - (k * BACK) as f64).filter(|x| *x >= 0.);
+    // (the last one of each: a new one takes the place of the one before)
+    let mut had = 0u8;
+    for c in pieces.flat_map(|x| {
+        let mut v: Vec<_> = f.r.casts(x, BACK).filter(|c| c.by == f.by && c.slot < SLOT_OTHER.min(8) && !c.stopped).collect();
+        v.reverse();
+        v
+    }) {
+        let go = (c.t + c.windup as Ms) as f64;
+        let uses = of(e, &format!("{}{HELD}", c.spell.to_lowercase()), ours);
+        if uses.is_empty() || go > t || had & 1 << c.slot != 0 {
+            continue;
+        }
+        had |= 1 << c.slot;
+        let fell = f.r.champion_body(f.by, t).and_then(|b| b.fell(t as Ms)).map_or(f64::MAX, f64::from);
+        for u in uses {
+            let x = &e.effects[u.effect as usize];
+            let until = go + u.start as f64 * 1000.;
+            let until = if fell >= go { until.min(fell) } else { until };
+            let (age, over) = (((t - go) / 1000.) as f32, (t >= until).then_some(((t - until) / 1000.) as f32));
+            if age >= x.lasts || over.is_some_and(|o| o >= x.fades) {
+                continue;
+            }
+            let at = [a.at[0] + cos * u.at[0] + sin * u.at[2], floor + u.at[1], a.at[1] - sin * u.at[0] + cos * u.at[2]];
+            new.push(Played {
+                file: file.into(),
+                effect: u.effect,
+                seed: seed(f.by.into(), c.t.into(), u.effect),
+                age,
+                over,
+                from: at,
+                at,
+                ahead: [sin, cos],
+                flies: false,
+                tied: at,
+                strength,
+                scale: 1.,
+                lit: 0.,
+            });
+        }
+    }
+    s.effects.extend(new);
+}

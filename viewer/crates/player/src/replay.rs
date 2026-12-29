@@ -361,7 +361,7 @@ impl Replay {
             })
             .collect()
     }
-    fn level(&self, h: usize, t: Ms) -> Option<i32> {
+    pub(crate) fn level(&self, h: usize, t: Ms) -> Option<i32> {
         held(self.tables.as_ref()?.level.get(h)?, t)
     }
     pub fn units(&self, t: f64) -> impl Iterator<Item = UnitNow<'_>> {

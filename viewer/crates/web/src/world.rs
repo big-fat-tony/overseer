@@ -344,11 +344,6 @@ impl World {
             p.is_some_and(|p| (0. ..size.0 * size.2).contains(&(p[0] as f64)) && (0. ..size.1 * size.2).contains(&(p[1] as f64)))
         };
         stage.shapes.extend(ground.settle(busy, there));
-        for a in &mut stage.actors {
-            if camera.follow.map(u32::from) == Some(a.id) {
-                a.outline = Some([1., 0.95, 0.75]);
-            }
-        }
         if let Some(p) = &self.pack {
             want_actors(p, &stage, camera);
             want_things(p, &self.things, camera);
@@ -469,12 +464,12 @@ impl World {
         let far = (2600. / eye.distance as f64).clamp(0.45, 1.);
         let k = (h / 1080.).max(1.) * far;
         let view = self.renderer.view(eye);
-        // `tall`: of the bar, in pixels
-        let place = |id: u32, tall: f64| -> Option<[f64; 2]> {
+        // `tall`: of the bar, in pixels; `lifted`: a ward's bar stands at its place over the ground and no higher (its `healthBarFullParallax`)
+        let place = |id: u32, tall: f64, lifted: bool| -> Option<[f64; 2]> {
             let a = self.stage.actors.iter().find(|a| a.id == id)?;
             let p = self.renderer.bar(a).unwrap_or([a.at[0], self.renderer.ground(a.at[0], a.at[1]) + 100., a.at[1]]);
             let mut p = view.pixel(p.into())?.map(|x| x as f64 / ratio);
-            p[1] -= self.renderer.bar_lift(a) as f64 * h * far + tall;
+            p[1] -= if lifted { self.renderer.bar_lift(a) as f64 * h * far } else { 0. } + tall;
             (p[0] > -80. && p[1] > -40. && p[0] < w + 80. && p[1] < h + 40.).then_some(p)
         };
         let control: Vec<String> = champions
@@ -492,13 +487,18 @@ impl World {
         if eye.distance < 7000. {
             for u in r.units(t) {
                 use UnitKind::*;
-                let (width, height) = match u.unit.kind {
-                    Melee | Caster => (62., 4.),
-                    Siege | Super => (72., 5.),
-                    SmallMonster | Scuttle | Grub => (64., 4.5),
-                    Monster => (104., 7.),
-                    Dragon | Baron | Herald => (150., 9.),
-                    WardTrinket | WardStealth | WardControl | WardFarsight => (44., 4.),
+                let bar = |width, height| Bar::Unit { width, height };
+                let bar = match u.unit.kind {
+                    Melee | Caster => bar(62., 4.),
+                    Siege | Super => bar(72., 5.),
+                    SmallMonster | Scuttle | Grub => bar(64., 4.5),
+                    Monster => bar(104., 7.),
+                    Dragon | Baron | Herald => bar(150., 9.),
+                    WardTrinket | WardStealth | WardControl | WardFarsight => {
+                        // (whether the game tells the other team how long it stands is not known)
+                        let ours = sight.team().or(me.map(player_team)).is_none_or(|x| x == u.unit.team);
+                        Bar::Ward { left: r.ward_left(u.unit, t).filter(|_| ours) }
+                    }
                     _ => continue,
                 };
                 // a ward is hard to find in the grass
@@ -509,9 +509,10 @@ impl World {
                     }
                 }
                 // (what just died has no bar, as in the game)
-                if let Some(at) = place(u.unit.id, height * k).filter(|_| u.hp != Some(0)) {
-                    unit_bars.insert(u.unit.id, [at[0].round() - width * k / 2., at[1].round(), width * k, (height * k).max(2.)]);
-                    list.push(Over { at, colour: team_colour(u.unit.team), hp: u.hp.zip(u.hp_max), before: before(r, u.unit.id, t), bar: Bar::Unit { width, height } });
+                let [width, height] = over::plain_size(&bar, k);
+                if let Some(at) = place(u.unit.id, height, !matches!(bar, Bar::Ward { .. })).filter(|_| u.hp != Some(0)) {
+                    unit_bars.insert(u.unit.id, [at[0].round() - width / 2., at[1].round(), width, height]);
+                    list.push(Over { at, colour: team_colour(u.unit.team), hp: u.hp.zip(u.hp_max), before: before(r, u.unit.id, t), bar });
                 }
             }
             for b in r.buildings(t as Ms).filter(|b| b.standing && b.building.hp_max.is_some() && b.building.kind != BuildingKind::Fountain) {
@@ -527,7 +528,7 @@ impl World {
         for (x, control) in champions.iter().zip(&control) {
             // from far away only the bars: with words they would be pushed far from their champions
             let words = eye.distance < 7000.;
-            let Some(at) = place(x.player as u32, 20. * k.max(0.6)) else { continue };
+            let Some(at) = place(x.player as u32, 20. * k.max(0.6), true) else { continue };
             if follow == Some(x.player) && !x.dead && words {
                 // (in steps, so that what stands beside it does not move with every little change)
                 let [x, y] = at;

@@ -1,0 +1,4 @@
+kind = "better"
+text = "A ward's bar looks as in the game: on top a thin white line for the time it has left, below it one block for every hit it takes; a lost block is empty. Control wards and farsight wards have no time, so no line. Of the other team's wards you do not see the time."
+where = "3D replay, over the wards"
+test = "Look at a ward of yours that has stood for a while. Does the bar look like the one in the game?"

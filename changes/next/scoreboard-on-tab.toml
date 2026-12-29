@@ -1,0 +1,4 @@
+kind = "better"
+text = "The scoreboard no longer takes up the side of the 3D replay. Hold Tab to see it over the picture, as in the game, or press Tab briefly to keep it open. There is a button for it too, and a click on a player still follows them."
+where = "3D replay"
+test = "Hold Tab, then press it briefly. Is the scoreboard there when you want it, and gone when you don't?"

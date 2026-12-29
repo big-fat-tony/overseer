@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The number beside Review no longer counts old games. It counts only games you played since you switched on that a review is a must; switched off, there is no number and no reminder."
+where = "Review, and the number beside it on the left"
+test = "Is the number gone after the update? Switch the review off and on again: does it stay gone until your next game?"
+known = "The old games stay in the list, and you can still review them."

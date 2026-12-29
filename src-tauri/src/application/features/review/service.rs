@@ -49,6 +49,16 @@ impl ReviewService {
 
     pub fn set_block_queue(&self, on: bool) {
         self.block_queue.store(on, Ordering::SeqCst);
+        if !on {
+            self.forget_reminders();
+        }
+    }
+
+    /// A review is no must any more: the games stay due, but nothing reminds of them.
+    pub fn forget_reminders(&self) {
+        if !self.book.lock().unwrap().reminded.is_empty() {
+            self.change(|b| b.forget_reminders());
+        }
     }
 
     pub fn blocks_queue(&self) -> bool {
@@ -155,14 +165,14 @@ impl ReviewService {
                     // a remake isn't worth a review, and mustn't hold the next queue
                     if me.remake(game_id).await {
                         log::info!("Review: game {game_id} was a remake; no review");
-                    } else if me.change(|b| b.game_ended(game_id)) {
+                    } else if me.change(|b| b.game_ended(game_id, me.blocks_queue())) {
                         log::info!("Review: game {game_id} is due for review");
                         me.call_up(game_id);
                     }
                 });
             }
             "Matchmaking" if entered && self.blocks_queue() => {
-                let Some(&due) = self.book.lock().unwrap().pending.first() else {
+                let Some(&due) = self.book.lock().unwrap().reminded.first() else {
                     return;
                 };
                 log::info!("Review: game {due} isn't reviewed; cancelling the queue");

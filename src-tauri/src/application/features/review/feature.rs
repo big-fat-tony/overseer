@@ -51,6 +51,7 @@ impl Feature for ReviewFeature {
 
     fn disable(&self) {
         self.league_pub.unsubscribe(&self.subscriber);
+        self.service.forget_reminders();
     }
 
     fn configure(&self, settings: serde_json::Value) {

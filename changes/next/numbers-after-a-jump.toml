@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Damage, gold and other words over the picture now stand in the same place whether you play up to a moment or jump to it. Before, some stood on the other side of the champion after a jump."
+where = "3D replay, any fight"
+test = "Pause in a fight, jump somewhere else and back to the same second. Do the numbers stand where they stood?"
+known = "In a long fight with numbers in the air all the time, a few can still stand elsewhere."

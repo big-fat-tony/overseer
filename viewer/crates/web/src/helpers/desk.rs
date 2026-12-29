@@ -72,7 +72,7 @@ impl Desk {
     #[track_caller]
     pub fn put(&self, rank: Rank, at: [f64; 2], size: [f64; 2], far: f64, alpha: f64, draw: impl Fn(&Ctx, [f64; 2]) -> Result<(), JsValue> + 'static) {
         let id = self.id("");
-        self.add(Note { id, rank, at, size, far, rise: None }, alpha, draw);
+        self.add(Note { id, rank, at, size, far, rise: None, born: 0. }, alpha, draw);
     }
     fn add(&self, mut n: Note, alpha: f64, draw: impl Fn(&Ctx, [f64; 2]) -> Result<(), JsValue> + 'static) {
         // (two of the same, as two hits for as much at the same time: the first, the second)
@@ -90,13 +90,13 @@ impl Desk {
     pub fn say(&self, c: &Ctx, rank: Rank, s: impl Into<String>, at: [f64; 2], size: f64, colour: &'static str, alpha: f64) {
         let s = s.into();
         let (id, wide) = (self.id(&s), width(c, &s, size));
-        self.add(Note { id, rank, at, size: [wide + 2., size], far: 3.5 * size, rise: None }, alpha, move |c, p| words(c, &s, p[0], p[1], size, colour));
+        self.add(Note { id, rank, at, size: [wide + 2., size], far: 3.5 * size, rise: None, born: 0. }, alpha, move |c, p| words(c, &s, p[0], p[1], size, colour));
     }
     /// A number over a head.
     pub fn float(&self, c: &Ctx, f: Float) {
         let Float { id, at, text, colour, size, alpha, rise } = f;
         let wide = width(c, &text, size);
-        self.add(Note { id: hash(&id), rank: Rank::Number, at, size: [wide + 2., size], far: 3.5 * size, rise: Some(rise) }, alpha, move |c, p| {
+        self.add(Note { id: hash(&id), rank: Rank::Number, at, size: [wide + 2., size], far: 3.5 * size, rise: Some(rise), born: id.1.into() }, alpha, move |c, p| {
             words(c, &text, p[0], p[1], size, colour)
         });
     }
@@ -111,13 +111,18 @@ impl Desk {
     pub fn corner(&self, size: [f64; 2]) -> Option<Room> {
         self.stand(Place::Corner, size)
     }
-    /// Draws it all. `places`: of the picture before, `t`: the time in the game.
+    /// Only decides the places, at one of `Places::steps`.
+    pub fn step(self, places: &mut Places, t: f64) {
+        let plain: Vec<Note> = self.notes.into_inner().iter().map(|n| n.0).collect();
+        places.step(t, &plain, &self.taken.into_inner(), self.page, self.busy);
+    }
+    /// Draws it all. `places`: as of the last step, `t`: the time in the game.
     pub fn draw(self, c: &Ctx, places: &mut Places, t: f64) -> Result<(), JsValue> {
         let notes = self.notes.into_inner();
         let plain: Vec<Note> = notes.iter().map(|n| n.0).collect();
         c.set_text_align("center");
         c.set_text_baseline("middle");
-        let places = places.settle(t, &plain, &self.taken.into_inner(), self.page, self.busy);
+        let places = places.shown(t, &plain, &self.taken.into_inner(), self.page, self.busy);
         for ((n, alpha, draw), at) in notes.iter().zip(places) {
             if let Some(at) = at {
                 c.set_global_alpha(*alpha);

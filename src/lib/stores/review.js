@@ -10,7 +10,7 @@ export const queueHeld = writable(/** @type {number | null} */ (null))
 let heldTimer = 0
 
 /** @type {import("svelte/store").Writable<any>} */
-export const book = writable({ pending: [], objective: null, pastObjectives: [], reviews: [], blockQueue: true })
+export const book = writable({ pending: [], reminded: [], objective: null, pastObjectives: [], reviews: [], blockQueue: true })
 
 export async function refreshBook() {
     try {

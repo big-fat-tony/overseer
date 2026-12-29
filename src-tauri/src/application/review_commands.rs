@@ -5,7 +5,7 @@ use tauri::State;
 use crate::application::features::review::book::Objective;
 use crate::application::features::review::service::ReviewService;
 
-/// Everything the review pages need: { pending, objective, pastObjectives, reviews, blockQueue }.
+/// Everything the review pages need: { pending, reminded, objective, pastObjectives, reviews, blockQueue }.
 #[tauri::command]
 pub fn review_book(review: State<'_, Arc<ReviewService>>) -> Value {
     let mut v = serde_json::to_value(review.book()).unwrap_or_else(|_| json!({}));

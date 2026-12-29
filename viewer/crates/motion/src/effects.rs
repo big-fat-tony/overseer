@@ -799,11 +799,14 @@ fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), str
         }
         let root = of.and_then(|x| x.spell(name)).map(|s| s.root.as_str()).filter(|r| !r.is_empty());
         let by = r.casts(d.t.into(), BACK).filter(|c| c.by == h && [Some(name.as_str()), root].iter().flatten().any(|n| n.eq_ignore_ascii_case(&c.spell)));
-        let kind = by.max_by_key(|c| c.t).map(|c| presses::what(r, e, c, On::Hits));
+        let cast = by.max_by_key(|c| c.t);
+        let kind = cast.map(|c| presses::what(r, e, c, On::Hits));
         let names = [kind, Some(name_hash(name)), root.map(name_hash)];
         let uses = names.into_iter().flatten().map(|n| e.of(n, On::Hits)).find(|u| !u.is_empty());
         let age = ((t - d.t as f64) / 1000.) as f32;
-        for u in uses.unwrap_or(&[]).iter().filter(|u| age < e.effects[u.effect as usize].lasts) {
+        // (also when the team did not see the first one: rather nothing than a hit that was none)
+        let first = || cast.is_some_and(|c| !r.dealt(h, c.t.into(), t).any(|b| b.t < d.t && b.to == d.to && b.spell == d.spell));
+        for u in uses.unwrap_or(&[]).iter().filter(|u| age < e.effects[u.effect as usize].lasts && (!u.goes || first())) {
             let (Some(then), Some(now)) = (r.place_of(d.to, d.t.into()), r.place_of(d.to, t)) else { continue };
             let from = known_place(r, o, h.into(), d.t.into()).unwrap_or(then);
             let (a, b) = (on(o, then, CHEST), on(o, now, CHEST));

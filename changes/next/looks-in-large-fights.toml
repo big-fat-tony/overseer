@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "In large fights spells no longer go missing. Until now there was a limit to how much could be drawn at once, and about one in ten moments with several champions together went over it."
+where = "3D replay, spells"
+test = "Watch a fight of all ten champions. Is every spell there, and does it still run smoothly?"
+known = "Large fights now show everything. Some get very bright for a moment and can cover a champion for up to about a second. How smoothly it runs was measured on the Mac only, not on your PC."

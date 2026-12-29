@@ -177,7 +177,9 @@ pub struct Use {
     pub effect: u32,
     /// Seconds in the clip of the cast.
     pub start: f32,
-    /// Counted from when the cast goes off, not from when it begins.
+    /// Counted from when the cast goes off, not from when it begins. Of what is seen on whom it [hits](On::Hits): only the first time after each cast,
+    /// what comes later under its name (its leftovers, an item that burns) shows nothing.
+    /// Not for a spell that first hits more than 3 s after its cast: the cast is not looked for further back, and its only hit would be lost.
     pub goes: bool,
     /// Where on the body, in the body's own axes (x to its right, y up, z ahead).
     pub at: [f32; 3],

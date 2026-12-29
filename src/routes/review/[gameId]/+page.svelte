@@ -20,7 +20,7 @@
     import ReviewButton from "$lib/components/review/ReviewButton.svelte"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
     import { popOut, seekPopOut } from "$lib/videos/popout.js"
-    import { layoutFrom, placeNotes } from "$lib/review/layout.js"
+    import { layoutFrom, opensVideo, placeNotes } from "$lib/review/layout.js"
     import { getFeatureSettings } from "$lib/commands.js"
     import { youtubeAddReview, reviewDictateFill } from "$lib/commands.js"
     import TalkThrough from "$lib/components/review/TalkThrough.svelte"
@@ -68,13 +68,17 @@
     // The review layout (set on the Review page): the video popped out in its place and
     // Overseer beside it, as soon as a review opens.
     let layout = layoutFrom(null)
+    /** the video opens by itself (switched on the Review page) */
+    let openVideo = true
     async function openLayout() {
         try {
-            layout = layoutFrom(await getFeatureSettings("Review"))
+            const saved = await getFeatureSettings("Review")
+            layout = layoutFrom(saved)
+            openVideo = opensVideo(saved)
         } catch {
             // the defaults
         }
-        if (!layout.enabled || !video || review?.doneAt || review?.skipped) return
+        if (!openVideo || !layout.enabled || !video || review?.doneAt || review?.skipped) return
         placeNotes(layout.notes).catch((e) => console.error("Placing Overseer", e))
         openPopOut(videoTime(video, 0, 5))
     }
@@ -135,7 +139,7 @@
 
     /** The recording just came in: into review mode, unless the review is already over. */
     async function startVideo() {
-        if (review?.doneAt || review?.skipped) return
+        if (!openVideo || review?.doneAt || review?.skipped) return
         if (layout.enabled) return openLayout()
         watch(0, 0)
     }
@@ -469,7 +473,7 @@
     {#if videoWait === "waiting"}
         <div class="notice video-wait" role="status">
             <LoaderCircle size={16} class="spin" aria-hidden="true" />
-            <span>The recording is still being saved. It starts here by itself as soon as it's ready.</span>
+            <span>The recording is still being saved. {openVideo ? "It starts here by itself as soon as it's ready." : "You can open it here as soon as it's ready."}</span>
         </div>
     {:else if videoWait === "gave-up" && !video}
         <div class="notice warn" role="status">
@@ -518,7 +522,7 @@
                     </span>
                 </div>
             {/if}
-        {:else if due && $book.blockQueue}
+        {:else if $book.reminded.includes(gameId) && $book.blockQueue}
             <div class="notice warn">
                 <Lock size={16} aria-hidden="true" />
                 <span>Queueing is held until this game is reviewed. Overseer cancels the search and brings you back here.</span>

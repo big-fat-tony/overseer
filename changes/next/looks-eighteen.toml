@@ -1,0 +1,5 @@
+kind = "new"
+text = "Four more abilities look like in the game: the purple ring of Lillia's Q, Sett's E on both sides of him, Dr. Mundo's Q with the cleaver and its hit, and the hook of Akshan's E. Quinn's Q, Rell's Q, Seraphine's Q and Vex's W show parts that were missing."
+where = "3D replay, spells"
+test = "Watch a Lillia Q, a Sett E and a Dr. Mundo Q. Do they show at the right place and moment?"
+known = "Shown only for games prepared by nightly 98 or later. Judged by eye, not next to the game."

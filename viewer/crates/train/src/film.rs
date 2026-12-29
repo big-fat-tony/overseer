@@ -191,7 +191,8 @@ fn shot(l: &Live, foe: usize, hit: Option<f64>) -> Projectile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::{tests::{quiet, round}, Mode, MIDDLE};
+    use crate::game::{tests::{quiet, round}, Mode};
+    use crate::lane::MIDDLE;
     use ovr_format::Section;
     use ovr_player::Replay;
 

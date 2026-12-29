@@ -10,8 +10,7 @@ use crate::{ahead, far, At, Dice, BODY};
 
 /// The round goes on in steps of this many milliseconds.
 pub const STEP: u32 = 5;
-/// The middle of the mid lane, and how far from it the player gets.
-pub const MIDDLE: At = [7400., 7400.];
+/// How far from the middle of a lane the player gets.
 const ARENA: f64 = 1300.;
 pub const LIVES: u32 = 3;
 pub const LEVELS: u32 = 10;
@@ -54,25 +53,13 @@ pub struct Settings {
     pub mode: Mode,
     /// Units a second.
     pub speed: f64,
+    /// Around where on the map.
+    pub middle: At,
     /// What the enemies may cast; those of one champion are one enemy's. At most five champions, more are left out.
+    /// Who comes first is there from the first level on.
     pub shots: Vec<Shot>,
     pub seed: u64,
 }
-/// At most so many champions of `shots`, thrown by `seed`, with all of their shots.
-pub fn cast_of_five(shots: &[Shot], seed: u64) -> Vec<Shot> {
-    let mut names: Vec<&str> = shots.iter().map(|s| s.champion).collect();
-    names.dedup();
-    let mut dice = Dice::new(seed);
-    while names.len() > 5 {
-        names.remove(dice.pick(names.len()));
-    }
-    // (who comes first is there from the first level on)
-    for i in (1..names.len()).rev() {
-        names.swap(i, dice.pick(i + 1));
-    }
-    names.iter().flat_map(|n| shots.iter().filter(move |s| s.champion == *n)).cloned().collect()
-}
-
 /// Somebody who walks straight to `to` and stands there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Walker {
@@ -166,6 +153,7 @@ pub struct Past {
 }
 
 pub struct Game {
+    middle: At,
     open: Box<dyn Fn(At, At) -> bool>,
     mode: Mode,
     /// Milliseconds of the round, always whole steps.
@@ -194,6 +182,7 @@ pub struct Game {
 impl Game {
     pub fn new(s: &Settings, open: Box<dyn Fn(At, At) -> bool>) -> Game {
         let mut dice = Dice::new(s.seed);
+        let middle = clear(s.middle, &*open);
         let mut foes: Vec<Foe> = vec![];
         let mut names: Vec<&str> = s.shots.iter().map(|x| x.champion).collect();
         names.sort();
@@ -204,7 +193,7 @@ impl Game {
                 Some(i) => foes[i].shots.push(shot.clone()),
                 None if foes.len() < 5 => {
                     let side = turn + foes.len() as f64 / names.len().min(5) as f64 * std::f64::consts::TAU;
-                    let at = spot(MIDDLE, side, 750., &*open);
+                    let at = spot(middle, side, 750., (middle, &*open));
                     let walk = Walker { at, to: at, speed: FOE_SPEED };
                     foes.push(Foe { champion: shot.champion, name: shot.name, walk, shots: vec![shot.clone()], busy: 0., ready: 0., came: None, side, turns: 0. })
                 }
@@ -214,11 +203,12 @@ impl Game {
         let level = if let Mode::Practice(l) = s.mode { l.clamp(1, LEVELS) } else { 1 };
         foes.iter_mut().take(awake(level)).for_each(|f| f.came = Some(0));
         Game {
+            middle,
             open,
             mode: s.mode,
             now: 0,
             left_over: 0.,
-            me: Walker { at: MIDDLE, to: MIDDLE, speed: s.speed },
+            me: Walker { at: middle, to: middle, speed: s.speed },
             foes,
             under: vec![],
             past: vec![],
@@ -238,7 +228,7 @@ impl Game {
     }
     /// Those who come later come out of one of these places if it is near.
     pub fn with_brush(mut self, middles: &[At]) -> Game {
-        self.brush = middles.iter().filter(|p| far(MIDDLE, **p) < ARENA + UNSEEN && (self.open)(**p, **p)).copied().collect();
+        self.brush = middles.iter().filter(|p| far(self.middle, **p) < ARENA + UNSEEN && (self.open)(**p, **p)).copied().collect();
         self
     }
     pub fn points(&self) -> u32 {
@@ -284,8 +274,8 @@ impl Game {
 
     /// A right click.
     pub fn go(&mut self, to: At) {
-        let out = far(MIDDLE, to);
-        let to = if out > ARENA { ahead(MIDDLE, to, ARENA) } else { to };
+        let out = far(self.middle, to);
+        let to = if out > ARENA { ahead(self.middle, to, ARENA) } else { to };
         let was = self.me;
         self.me.to = to;
         self.ordered(turned(&was, &self.me));
@@ -366,7 +356,7 @@ impl Game {
             }
             let taken = |p: &At| self.foes.iter().any(|f| f.came.is_some() && far(f.walk.at, *p) < 300.);
             let near = self.brush.iter().filter(|p| BRUSH.contains(&far(me, **p)) && !taken(p)).min_by(|a, b| far(me, **a).total_cmp(&far(me, **b)));
-            let at = near.copied().unwrap_or_else(|| spot(me, self.foes[i].side, UNSEEN, &*self.open));
+            let at = near.copied().unwrap_or_else(|| spot(me, self.foes[i].side, UNSEEN, (self.middle, &*self.open)));
             let f = &mut self.foes[i];
             f.walk = Walker { at, to: at, ..f.walk };
             f.side = (at[0] - me[0]).atan2(at[1] - me[1]);
@@ -384,7 +374,7 @@ impl Game {
             if now >= f.turns || d < off * 0.6 || d > off * 1.5 {
                 f.turns = now + self.dice.between(900., 2200.);
                 f.side += self.dice.between(-0.7, 0.7);
-                f.walk.to = spot(self.me.at, f.side, off, &*self.open);
+                f.walk.to = spot(self.me.at, f.side, off, (self.middle, &*self.open));
             }
             f.walk.step(f64::from(STEP), &*self.open);
         }
@@ -524,20 +514,26 @@ fn turned(was: &Walker, is: &Walker) -> bool {
     let (a, b) = (was.goes(), is.goes());
     a[0] * b[0] + a[1] * b[1] < 0.94 * was.speed * is.speed
 }
-/// Open ground so far from `at`, as near as can be to that side of it.
-fn spot(at: At, side: f64, off: f64, open: &dyn Fn(At, At) -> bool) -> At {
+/// That place, or the nearest one around it that is no wall.
+fn clear(at: At, open: &dyn Fn(At, At) -> bool) -> At {
+    let around = (0..20).flat_map(|i| (0..16).map(move |a| (f64::from(i) * 50., f64::from(a) * std::f64::consts::TAU / 16.)));
+    around.map(|(r, a)| [at[0] + a.sin() * r, at[1] + a.cos() * r]).find(|p| open(*p, *p)).unwrap_or(at)
+}
+/// Open ground so far from `at`, as near as can be to that side of it, and not too far from the middle.
+fn spot(at: At, side: f64, off: f64, (middle, open): (At, &dyn Fn(At, At) -> bool)) -> At {
     let there = |a: f64| [at[0] + a.sin() * off, at[1] + a.cos() * off];
     let tries = (0..18).map(|i| there(side + f64::from(if i % 2 == 0 { i / 2 } else { -(i + 1) / 2 }) * 0.35));
-    tries.into_iter().find(|p| open(*p, *p) && far(MIDDLE, *p) < ARENA + 700.).unwrap_or(there(side))
+    tries.into_iter().find(|p| open(*p, *p) && far(middle, *p) < ARENA + 700.).unwrap_or(there(side))
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::lane::MIDDLE;
     use crate::shot::tests::named;
 
     pub fn round(mode: Mode, shots: &[&str], seed: u64) -> Game {
-        let s = Settings { mode, speed: 350., shots: shots.iter().map(|t| named(t)).collect(), seed };
+        let s = Settings { mode, speed: 350., middle: MIDDLE, shots: shots.iter().map(|t| named(t)).collect(), seed };
         Game::new(&s, Box::new(|_, _| true))
     }
     /// Nobody shoots.
@@ -676,7 +672,7 @@ pub(crate) mod tests {
         let all = ["ball", "flash", "slow", "bolt", "dart", "hook", "snipe", "beam", "blast"].map(named).into_iter().chain([wide, fast]);
         for (i, shot) in all.enumerate() {
             for (speed, level) in [(330., 1), (380., LEVELS)] {
-                let s = Settings { mode: Mode::Practice(level), speed, shots: vec![shot.clone()], seed: i as u64 };
+                let s = Settings { mode: Mode::Practice(level), speed, middle: MIDDLE, shots: vec![shot.clone()], seed: i as u64 };
                 let mut g = Game::new(&s, Box::new(|_, _| true));
                 g.go_on(9_000.);
                 assert!(g.tally.hit >= 2, "{} at level {level}: {}", s.shots[0].name, g.tally.hit);
@@ -738,7 +734,7 @@ pub(crate) mod tests {
     }
     #[test]
     fn flash_does_not_end_in_a_wall() {
-        let s = Settings { mode: Mode::Practice(1), speed: 350., shots: vec![], seed: 1 };
+        let s = Settings { mode: Mode::Practice(1), speed: 350., middle: MIDDLE, shots: vec![], seed: 1 };
         let mut g = Game::new(&s, Box::new(|_, b| b[1] < MIDDLE[1] + 300.));
         g.flash([MIDDLE[0], MIDDLE[1] + 900.]);
         assert!((g.me.at[1] - MIDDLE[1] - 280.).abs() < 1.);
@@ -757,15 +753,14 @@ pub(crate) mod tests {
         assert_eq!((x, a.now()), (y, b.now()));
     }
     #[test]
-    fn five_champions_with_all_of_their_shots() {
-        let all = crate::book::book(&Default::default());
-        let v = cast_of_five(&all, 3);
-        let mut names: Vec<_> = v.iter().map(|s| s.champion).collect();
-        names.dedup();
-        assert_eq!(names.len(), 5);
-        assert!(names.iter().all(|n| v.iter().filter(|s| s.champion == *n).count() == all.iter().filter(|s| s.champion == *n).count()));
-        let two = cast_of_five(&all[..2], 3);
-        assert_eq!(two.len(), 2);
+    fn nobody_starts_in_a_wall() {
+        assert_eq!(clear(MIDDLE, &|_, _| true), MIDDLE);
+        let p = clear(MIDDLE, &|_, b| b[0] > MIDDLE[0] + 220.);
+        assert!(p[0] > MIDDLE[0] + 220. && far(MIDDLE, p) < 260., "{p:?}");
+        assert_eq!(clear(MIDDLE, &|_, _| false), MIDDLE);
+    }
+    #[test]
+    fn an_enemy_has_all_of_their_shots() {
         let mut g = round(Mode::Practice(1), &["ball", "flash", "dart"], 1);
         g.go_on(5.);
         assert_eq!(g.foes.iter().map(|f| f.shots.len()).collect::<Vec<_>>(), [2, 1]);

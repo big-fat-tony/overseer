@@ -1,0 +1,5 @@
+kind = "new"
+text = "You choose whether the video opens by itself when a review opens."
+where = "Review, Open the video by itself when a review opens"
+test = "Switch it off and open a review. Does the video stay closed until you press Watch the game?"
+known = "It is on, as before, until you switch it off."

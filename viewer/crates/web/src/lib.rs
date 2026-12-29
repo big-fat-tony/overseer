@@ -710,6 +710,19 @@ impl App {
         let corners = [[0., 0.], [w, 0.], [w, h], [0., h]];
         let mut seen = corners.map(|p| self.camera.to_map(p));
         let numbers = world::Numbers { gold: self.gold, damage: self.damage, me: self.replay.helped(self.last), kept: self.replay.kept_from(self.last), colours: self.colours(), helpers: &self.switches, panels: &self.fixed, floor: self.floor.as_ref() };
+        let (hold, smart, team, who) = (self.hold(), self.goes_smart(), self.sight.team(), self.following());
+        let (replay, mine, way, high) = (&self.replay, &self.mine, &self.way, f64::from(self.camera3.distance / eye::FAR));
+        // (as `go_along` has it)
+        let along = |t: f64| {
+            let p = who.filter(|_| hold != Hold::Free)?;
+            let seen = replay.looked_at(team, p, t);
+            let me = replay.champions(seen).iter().find(|c| c.player == p).map(|c| c.at)?;
+            Some(match (hold, if hold == Hold::Mine { mine.at(t) } else { None }) {
+                (_, Some(p)) => p.at,
+                (Hold::Smart | Hold::Mine, _) if smart => way.as_ref().and_then(|x| x.1.as_ref()).map_or(me, |x| from_distance(x.at(seen), me, high)),
+                _ => me,
+            })
+        };
         let big = match &mut self.world {
             Some(x) => {
                 x.paused(!self.clock.playing());
@@ -718,7 +731,7 @@ impl App {
                     let at = x.renderer.unproject(&eye, p.map(|v| (v * ratio) as f32));
                     *s = at.map_or(*s, |a| [a[0] as f64, a[2] as f64]);
                 }
-                x.draw(&self.replay, t, &self.drawn, self.sight, &numbers, &self.painter, size).map(|more| self.dirty.set(self.dirty.get() || more))
+                x.draw(&self.replay, t, &self.drawn, &along, self.sight, &numbers, &self.painter, size).map(|more| self.dirty.set(self.dirty.get() || more))
             }
             None if self.comes.is_some() => {
                 let (c, all) = (self.painter.ctx(), &self.painter.canvas);

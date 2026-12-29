@@ -4,8 +4,8 @@ use glam::{EulerRot, Mat3, Quat, Vec2, Vec3};
 use ovr_scene::effects::*;
 use ovr_scene::Ground;
 
-/// No more triangles than these in one picture; what comes later is left out.
-pub const MOST: usize = 4_500;
+/// No more triangles than these in one picture; what comes later is left out. (The largest of 71 games needs 33,000.)
+pub const MOST: usize = 40_000;
 /// Points of a ribbon.
 const POINTS: usize = 40;
 /// Longest side of a triangle that lies on the ground.

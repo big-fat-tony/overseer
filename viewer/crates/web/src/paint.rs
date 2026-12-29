@@ -136,6 +136,8 @@ pub fn context(c: &HtmlCanvasElement) -> Result<Ctx, JsValue> {
 pub struct Painter {
     pub canvas: HtmlCanvasElement,
     c: Ctx,
+    /// One pixel that nobody sees, and whether it is drawn there just now: to find out where words stand, not to show them.
+    aside: (Ctx, Cell<bool>),
     pub pictures: Pictures,
     pub ground: Option<Rc<Ground>>,
     /// Address of Data Dragon's files: ".../cdn"
@@ -164,7 +166,10 @@ impl View<'_> {
 
 impl Painter {
     pub fn new(canvas: HtmlCanvasElement, icons: String, mini: bool, dirty: Rc<Cell<bool>>) -> Result<Painter, JsValue> {
-        Ok(Painter { c: context(&canvas)?, canvas, pictures: Pictures::new(dirty), ground: None, icons, mini, size: (0., 0., 0.) })
+        let one: HtmlCanvasElement = document().create_element("canvas")?.unchecked_into();
+        one.set_width(1);
+        one.set_height(1);
+        Ok(Painter { c: context(&canvas)?, aside: (context(&one)?, Cell::new(false)), canvas, pictures: Pictures::new(dirty), ground: None, icons, mini, size: (0., 0., 0.) })
     }
     /// Fits the canvas to its place on the page: Some(width, height) if that changed.
     pub fn fit(&mut self, ratio: f64) -> Option<(f64, f64)> {
@@ -178,7 +183,14 @@ impl Painter {
         Some((w, h))
     }
     pub fn ctx(&self) -> &Ctx {
-        &self.c
+        if self.aside.1.get() { &self.aside.0 } else { &self.c }
+    }
+    /// Nothing of what `f` draws comes on the picture.
+    pub fn aside<T>(&self, f: impl FnOnce() -> T) -> T {
+        self.aside.1.set(true);
+        let x = crate::over::unnoted(f);
+        self.aside.1.set(false);
+        x
     }
     pub fn champion_icon(&self, m: &Meta, p: u8) -> String {
         match m.players.get(p as usize) {

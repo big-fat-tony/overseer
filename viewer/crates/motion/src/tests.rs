@@ -752,6 +752,59 @@ fn a_shot_that_leaves_later_and_from_behind_flies_once() {
     assert_eq!([1200., 1600., 1740.].map(|t| of(Some(1750), t)), [1200., 1600., 1740.].map(|t| of(None, t)));
 }
 #[test]
+fn a_held_lane_shows_until_it_is_let_go() {
+    // held from 1.0 s, for 2 s at most
+    let of = |stops, until: Option<Ms>, t| {
+        let area = Area { kind: Kind::Line, range: vec![700.], half: vec![100.], charged: true, stops, ..Default::default() };
+        let held = |c: &mut Cast, _: &mut Vec<Projectile>| (c.windup, c.total, c.until) = (0, 2000, until);
+        let v = drawn_colours(area, held, vec![], t);
+        // (how far it has filled, and how strong)
+        let fill = v.iter().find_map(|d| match d.shape {
+            Shape::Band { from: [0., 0.], to, half: 100. } => Some((to[1], d.colour[3])),
+            _ => None,
+        });
+        (fill, format!("{v:?}"))
+    };
+    let lane = |until, t| of(Stops::Unknown, until, t);
+    assert_eq!(lane(Some(2500), 2000.).0, Some((350., 0.16)), "half of the time, half of it");
+    assert_eq!(lane(Some(2500), 2000.).1, lane(Some(2100), 2000.).1, "when it is let go is not told before");
+    assert_eq!(lane(Some(2500), 2510.).0.map(|x| (x.0, x.1 > 0.35)), Some((700., true)), "all of it as it hits");
+    // over, nobody knows until when, or one that turns and shoots only then
+    assert_eq!([lane(Some(2500), 2900.).0, lane(None, 2000.).0, lane(Some(900), 2000.).0, of(Stops::Never, Some(2500), 2000.).0], [None; 4]);
+}
+#[test]
+fn a_spell_on_somebody_shows_as_it_takes_hold_of_them() {
+    // cast on champion 1, 800 north, at 1.0 s with 0.5 s of windup; its first damage comes at once, or a second later
+    let of = |hit: Ms, t| {
+        let dealt = vec![Dealt { t: hit, to: 1, spell: Some("S".into()) }];
+        drawn_with(Area { kind: Kind::Target, range: vec![700.], ..Default::default() }, |c, _| c.target = Some(1), dealt, t)
+    };
+    let line = |v: &[Shape]| v.iter().any(|s| matches!(s, Shape::Band { from: [0., 0.], to: [0., 800.], .. }));
+    assert_eq!([1510, 2500].map(|hit| [1400., 1560., 2400.].map(|t| line(&of(hit, t)))), [[false, true, false]; 2]);
+}
+#[test]
+fn a_shot_that_another_part_sends_off_flies_once() {
+    // cast at 1.5 s without a windup, at (0, 5000); what flies is another part, from `from` on, after 0.2 s
+    let a = || Area { kind: Kind::Line, range: vec![5000.], half: vec![100.], speed: Some(1000.), ..Default::default() };
+    let of = |from: Option<[i16; 2]>, windup: u16, t| {
+        let shot = |from| Projectile { by: 0, slot: 0, t: 1700, from, to: [0, 5000], speed: 1000, end: Some(6000), spell: "SMis".into() };
+        let change = |c: &mut Cast, p: &mut Vec<_>| {
+            (c.t, c.windup) = (1500 - Ms::from(windup), windup);
+            p.extend(from.map(shot));
+        };
+        let v = drawn(a(), change, t);
+        [100., 60.].map(|size| v.iter().any(|s| matches!(s, Shape::Band { half, .. } if *half == size)))
+    };
+    // from him, and from elsewhere: only that one, and nothing before it leaves
+    for from in [[0, 0], [900, 0]] {
+        assert_eq!([1650., 2200.].map(|t| of(Some(from), 0, t)), [[false; 2], [false, true]]);
+    }
+    // none comes (nothing of Ryze's R is ever recorded as flying): as the data says
+    assert_eq!([1650., 2200.].map(|t| of(None, 0, t)), [[true, false]; 2]);
+    // with a windup the first part flies itself, and the other one is a second part of it
+    assert_eq!(of(Some([0, 200]), 250, 2200.), [true, true]);
+}
+#[test]
 fn a_missile_that_leaves_later_is_of_the_last_cast_and_in_sight() {
     let area = || Area { kind: Kind::Circle, range: vec![900.], radius: vec![350.], ..Default::default() };
     let note = [(1270, 1870, 800)];

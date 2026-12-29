@@ -1,5 +1,6 @@
 //! Where words over the picture go, and that they stay there. A word gets its place when it appears and keeps it relative to what it belongs to; only
-//! when a health bar, a panel or something more important comes to lie on it does it glide to another.
+//! when a health bar, a panel or something more important comes to lie on it does it glide to another. It is all decided at fixed moments of the game
+//! (`Places::steps`), so that after a jump everything stands where it would if it had been played until there.
 use crate::calm::Rank;
 use crate::room::{meet, Room};
 use std::collections::HashMap;
@@ -17,6 +18,8 @@ pub struct Note {
     pub far: f64,
     /// So far up it will still go by itself; None: it is no number that rises and goes.
     pub rise: Option<f64>,
+    /// Of two as important the older one is placed first: when it came, in the game's time. What just stands there needs none.
+    pub born: f64,
 }
 /// Free space around words.
 const GAP: f64 = 2.;
@@ -35,10 +38,15 @@ const WAIT: f64 = 300.;
 const GONE: f64 = 500.;
 /// A step in time longer than this is a jump.
 const JUMP: f64 = 1000.;
+/// So often it is decided where words stand, by the game's clock; and so often words that do not rise forget where they were and are placed anew. If no
+/// number is in the air at such a moment, nothing before it matters: there a jump begins.
+const STEP: f64 = 100.;
+const ANEW: f64 = 500.;
+/// So many of those moments it looks back for one without numbers. In a long fight there may be none: then numbers may still stand differently.
+const BACK: i32 = 12;
 
 #[derive(Clone, Copy, Debug)]
 struct Kept {
-    born: f64,
     seen: f64,
     /// How far below its wish it is; None: left out, since `since`.
     off: Option<f64>,
@@ -56,8 +64,14 @@ impl Kept {
 #[derive(Clone, Debug, Default)]
 pub struct Places {
     t: f64,
+    /// Of the last picture.
+    drawn: f64,
     page: [f64; 2],
     all: HashMap<u64, Kept>,
+    /// Something was settled since the last jump.
+    begun: bool,
+    /// What lies fixed over the picture.
+    panels: Vec<Room>,
     /// Time stands: nothing stops halfway to its place.
     pub paused: bool,
 }
@@ -65,35 +79,82 @@ impl Places {
     /// Another game, a jump in time, somebody else followed: as if nothing had been written before.
     pub fn clear(&mut self) {
         self.all.clear();
+        self.begun = false;
     }
     /// Files still arrive, and with them bodies and bars get their size. While time stands the words must not keep places that were right before.
     pub fn arriving(&mut self, t: f64) {
-        if t == self.t {
-            self.all.clear();
+        if t == self.drawn {
+            self.clear();
         }
+    }
+    /// What lies fixed over the picture just now. Folded or unfolded while time stands, the words are placed anew, as if it had always been so.
+    pub fn panels(&mut self, panels: &[Room]) {
+        if self.panels != panels {
+            self.panels = panels.to_vec();
+            if self.paused {
+                self.clear();
+            }
+        }
+    }
+    /// The moments up to `t` that have to be `settle`d first: the next ones while it plays; after a jump it begins anew. `quiet`: is no number that rises
+    /// in the air then? What is drawn at `t` is settled on a copy (`shown`), so that it doesn't matter how often pictures are made.
+    pub fn steps(&mut self, t: f64, page: [f64; 2], quiet: impl Fn(f64) -> bool) -> Vec<f64> {
+        let last = (t / STEP).floor();
+        let from = if self.begun && t >= self.t && t - self.t <= JUMP && page == self.page {
+            (self.t / STEP).round() + 1.
+        } else {
+            self.clear();
+            let mark = (t / ANEW).floor() * ANEW;
+            let marks = || (0..BACK).map(|i| mark - f64::from(i) * ANEW).take_while(|m| *m >= 0.);
+            marks().find(|m| quiet(*m)).or(marks().last()).map_or(last, |m| m / STEP)
+        };
+        self.begun = true;
+        (0..=(last - from) as i64).filter(|_| last >= from).map(|i| (from + i as f64) * STEP).collect()
+    }
+    /// What the picture at `t` shows, without changing what comes after. `paused`: nothing stops halfway to its place, and it does not go back when it plays on.
+    pub fn shown(&mut self, t: f64, notes: &[Note], taken: &[Room], page: [f64; 2], busy: f64) -> Vec<Option<[f64; 2]>> {
+        if self.paused {
+            self.all.values_mut().for_each(|k| k.from = k.off.unwrap_or(k.from));
+        }
+        self.drawn = t;
+        self.clone().step(t, notes, taken, page, busy)
+    }
+    /// `settle` at one of `steps`. (What has to go somewhere else began to go at the step before, whenever pictures are made.)
+    pub fn step(&mut self, t: f64, notes: &[Note], taken: &[Room], page: [f64; 2], busy: f64) -> Vec<Option<[f64; 2]>> {
+        let since = if t >= self.t && t - self.t <= STEP { self.t } else { t };
+        self.at(t, since, notes, taken, page, busy)
     }
     /// Where the middle of each goes at `t`; None: left out. `taken`: health bars and panels. The same moment again gives the same.
     pub fn settle(&mut self, t: f64, notes: &[Note], taken: &[Room], page: [f64; 2], busy: f64) -> Vec<Option<[f64; 2]>> {
+        self.drawn = t;
+        self.at(t, t, notes, taken, page, busy)
+    }
+    fn at(&mut self, t: f64, since: f64, notes: &[Note], taken: &[Room], page: [f64; 2], busy: f64) -> Vec<Option<[f64; 2]>> {
         if t < self.t || t - self.t > JUMP || page != self.page {
             self.all.clear();
         }
+        let anew = (t / ANEW).floor() > (self.t / ANEW).floor();
         (self.t, self.page) = (t, page);
         self.all.retain(|_, k| t - k.seen < GONE);
         // (never by where they are: two that pass each other would change places)
         let mut order: Vec<(Rank, f64, u64, usize)> =
-            notes.iter().enumerate().map(|(i, n)| (n.rank, self.all.get(&n.id).map_or(t, |k| k.born), n.id, i)).collect();
+            notes.iter().enumerate().map(|(i, n)| (n.rank, n.born, n.id, i)).collect();
         order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3)));
         // (a number that rises too goes by its place at the end as well)
         let mut taken: Vec<(Room, Option<f64>)> = taken.iter().map(|r| (*r, None)).collect();
         let mut left = (MOST[0] + (MOST[1] - MOST[0]) * busy.clamp(0., 1.)).round() as usize;
         let mut numbers = NUMBERS;
         let mut out = vec![None; notes.len()];
-        for (_, born, id, i) in order {
+        for (_, _, id, i) in order {
             let n = &notes[i];
             let left = if n.rank == Rank::Number { &mut numbers } else { &mut left };
             let on_page = (0. ..page[0]).contains(&n.at[0]) && (0. ..page[1]).contains(&n.at[1]);
-            let k = self.all.entry(id).or_insert(Kept { born, seen: t, off: None, from: 0., since: t - WAIT });
+            let k = self.all.entry(id).or_insert(Kept { seen: t, off: None, from: 0., since: t - WAIT });
             k.seen = t;
+            let was = k.now(t);
+            if anew && n.rise.is_none() {
+                (k.off, k.since) = (None, t - WAIT);
+            }
             if !on_page || !n.rank.first() && (*left == 0 || n.rank.left(busy) < READ) {
                 if k.off.take().is_some() {
                     k.since = t;
@@ -118,8 +179,8 @@ impl Places {
                 was => nearest(n, was.unwrap_or(0.), true, &room, &taken, page).or_else(|| nearest(n, was.unwrap_or(0.), false, &room, &taken, page)),
             };
             if new != k.off {
-                k.from = k.now(t).or(new).unwrap_or(0.);
-                (k.off, k.since) = (new, t);
+                k.from = was.or(new).unwrap_or(0.);
+                (k.off, k.since) = (new, since);
             }
             if let (true, Some(o)) = (self.paused, k.off) {
                 k.from = o;
@@ -177,7 +238,7 @@ mod tests {
     use super::*;
     const PAGE: [f64; 2] = [1000., 600.];
     fn note(id: u64, rank: Rank, x: f64, y: f64) -> Note {
-        Note { id, rank, at: [x, y], size: [80., 16.], far: 60., rise: None }
+        Note { id, rank, at: [x, y], size: [80., 16.], far: 60., rise: None, born: 0. }
     }
     fn settle(notes: &[Note], taken: &[Room], busy: f64) -> Vec<Option<[f64; 2]>> {
         Places::default().settle(0., notes, taken, PAGE, busy)
@@ -254,10 +315,14 @@ mod tests {
         // the same while files arrive and time stands, but not while it plays
         p.settle(200., &[wish], &[near], PAGE, 0.);
         p.arriving(230.);
-        let kept = p.settle(500., &[wish], &[far], PAGE, 0.);
+        let kept = p.settle(490., &[wish], &[far], PAGE, 0.);
         assert_ne!(kept, new);
-        p.arriving(500.);
-        assert_eq!(p.settle(500., &[wish], &[far], PAGE, 0.), new);
+        p.arriving(490.);
+        assert_eq!(p.settle(490., &[wish], &[far], PAGE, 0.), new);
+        // and twice a second it goes back to where it belongs by itself
+        p.settle(490., &[wish], &[near], PAGE, 0.);
+        p.settle(510., &[wish], &[far], PAGE, 0.);
+        assert_eq!(p.settle(700., &[wish], &[far], PAGE, 0.), new);
     }
     #[test]
     fn played_and_jumped_to_it_may_be_on_other_sides() {
@@ -268,6 +333,89 @@ mod tests {
         let y = [p.settle(200., &[wish], &bar(279.), PAGE, 0.), settle(&[wish], &bar(279.), 0.)].map(|x| x[0].unwrap()[1] - 300.);
         assert_eq!(y, [-31., 31.], "each within reach, and the two further apart than one may go");
         assert!(y.iter().all(|y| y.abs() <= wish.far) && y[1] - y[0] > wish.far);
+    }
+    /// Numbers over three heads that pass each other, words beside them, and bars that move: all by the time alone.
+    fn fight(t: f64) -> (Vec<Note>, Vec<Room>) {
+        let head = |i: usize| [500. + 60. * (t / 700. + i as f64 * 2.).sin(), 300. + 25. * (t / 900. + i as f64).cos()];
+        let mut notes = vec![];
+        for n in 0..260 {
+            // (about five a second, and now and then nobody hits for a while)
+            let v = |k: usize| ((n * 7919 + k * 104_729) % 10_007) as f64 / 10_007.;
+            let born = 200. * n as f64 + 170. * v(1) + 2500. * (n / 40) as f64;
+            let age = (t - born) / 900.;
+            if (0. ..1.).contains(&age) {
+                let (up, [x, y]) = (44. * (1. - (1. - age).powi(2)), head(n % 3));
+                notes.push(Note { rise: Some(44. - up), born, size: [30. + 10. * v(2), 16.], ..note(1000 + n as u64 * 31 % 977, Rank::Number, x + 26. * (n % 5) as f64 - 52., y - 20. - up) });
+            }
+        }
+        (0..3).for_each(|i| notes.push(note(i as u64, [Rank::Dodge, Rank::Danger, Rank::Past][i], head(i)[0], head(i)[1] - 30.)));
+        (notes, (0..3).map(head).map(|[x, y]| [x - 50., y - 8., x + 50., y + 8.]).collect())
+    }
+    fn until(p: &mut Places, t: f64) -> Vec<Option<[f64; 2]>> {
+        for s in p.steps(t, PAGE, |t| fight(t).0.iter().all(|n| n.rise.is_none())) {
+            let (n, bars) = fight(s);
+            p.step(s, &n, &bars, PAGE, 0.);
+        }
+        let (n, bars) = fight(t);
+        p.shown(t, &n, &bars, PAGE, 0.)
+    }
+    #[test]
+    fn a_jump_shows_what_playing_shows() {
+        // at whatever pace: pictures of 60 a second, and at sixteen times the speed on a slow computer
+        let (mut other, mut words) = (0, 0);
+        for pace in [1000. / 60., 70., 331.] {
+            let mut played = Places::default();
+            for i in 1.. {
+                let t = f64::from(i) * pace;
+                if t > 60_000. {
+                    break;
+                }
+                until(&mut played, t);
+                if i % 7 == 0 {
+                    // (paused, as whoever looks closely does)
+                    let (mut a, mut b) = (played.clone(), Places::default());
+                    (a.paused, b.paused) = (true, true);
+                    let (a, b) = (until(&mut a, t), until(&mut b, t));
+                    words += a.len();
+                    assert_eq!(a, b, "{t}");
+                    other += fight(t).0.iter().zip(settle(&fight(t).0, &fight(t).1, 0.)).zip(&a).filter(|((_, new), a)| new != *a).count();
+                }
+            }
+        }
+        assert!(words > 3000 && other > words / 50, "without that they would differ: {other} of {words}");
+    }
+    #[test]
+    fn a_panel_folded_and_unfolded_leaves_all_as_it_was() {
+        let panel = [[400., 230., 700., 300.]];
+        let at = |p: &mut Places, t: f64, panels: &[Room]| {
+            p.panels(panels);
+            let with = |t: f64| (fight(t).0, [&fight(t).1, panels].concat());
+            for s in p.steps(t, PAGE, |t| fight(t).0.iter().all(|n| n.rise.is_none())) {
+                p.step(s, &with(s).0, &with(s).1, PAGE, 0.);
+            }
+            p.shown(t, &with(t).0, &with(t).1, PAGE, 0.)
+        };
+        let mut other = 0;
+        for i in 1..200 {
+            let t = 137. * f64::from(i);
+            let mut p = Places { paused: true, ..Default::default() };
+            let [open, folded, again] = [&panel[..], &[], &panel].map(|x| at(&mut p, t, x));
+            assert_eq!(open, again, "{t}");
+            other += (open != folded) as u32;
+        }
+        assert!(other > 20, "{other}");
+    }
+    #[test]
+    fn it_looks_back_only_so_far() {
+        let mut p = Places::default();
+        let all = p.steps(60_042., PAGE, |_| false);
+        assert_eq!((all[0], all.len(), *all.last().unwrap()), (54_500., 56, 60_000.));
+        p.step(60_000., &[], &[], PAGE, 0.);
+        assert!(p.steps(60_099., PAGE, |_| false).is_empty());
+        assert_eq!(p.steps(60_260., PAGE, |_| false), [60_100., 60_200.]);
+        p.clear();
+        assert_eq!(p.steps(60_142., PAGE, |t| t < 60_000.)[0], 59_500.);
+        assert_eq!(Places::default().steps(42., PAGE, |_| false), [0.]);
     }
     #[test]
     fn a_word_under_a_panel_is_left_out_played_or_jumped_to() {
@@ -298,7 +446,7 @@ mod tests {
     #[test]
     fn who_was_there_first() {
         let mut p = Places::default();
-        let (a, b) = (note(9, Rank::Number, 500., 300.), note(3, Rank::Number, 500., 300.));
+        let (a, b) = (note(9, Rank::Number, 500., 300.), Note { born: 20., ..note(3, Rank::Number, 500., 300.) });
         p.settle(0., &[a], &[], PAGE, 0.);
         let got = p.settle(20., &[b, a], &[], PAGE, 0.);
         assert_eq!(got[1], Some([500., 300.]), "the older one stays, whatever the order they come in");

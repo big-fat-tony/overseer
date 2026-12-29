@@ -2,7 +2,8 @@
 //!
 //! ```js
 //! // as for Viewer; `volume` and `cursor`: how loud the game is (0 to 1) and its `CursorScale`
-//! const t = new Trainer(element, { assets, pack, map, volume, cursor })
+//! // `skins(number of a champion)`: a promise of its skins, as the app's skins page has them
+//! const t = new Trainer(element, { assets, pack, map, volume, cursor, skins })
 //! t.destroy()
 //! ```
 use crate::book::Book;
@@ -19,6 +20,7 @@ use ovr_train::film::{self, Film, FIRST_FOE};
 use ovr_train::game::{Event, Game, FLASH_AGAIN, LEVELS, LIVES};
 use ovr_train::rounds::{Round, Rounds, TREND};
 use ovr_train::heard::heard;
+use ovr_train::lane::LANES;
 use ovr_train::setup::{Setup, LOUD, SPEEDS};
 use ovr_train::{shot, At};
 use std::cell::{Cell, RefCell};
@@ -28,6 +30,7 @@ use sound::Sound;
 use wasm_bindgen::{closure::Closure, prelude::*, JsCast};
 use web_sys::{Element, HtmlElement, HtmlSelectElement, KeyboardEvent, MouseEvent, PointerEvent, WheelEvent};
 
+mod look;
 mod own;
 mod sound;
 
@@ -58,6 +61,8 @@ enum Phase {
     Over { place: Option<usize> },
     /// What was played so far.
     Rounds,
+    /// Who to play and in which skin.
+    Look,
 }
 
 struct App {
@@ -72,6 +77,7 @@ struct App {
     /// The names of skins, and whether some have just arrived, or the sounds.
     names: Book,
     named: Rc<Cell<bool>>,
+    wardrobe: look::Wardrobe,
     /// Why there is no picture.
     trouble: Option<String>,
     phase: Phase,
@@ -234,6 +240,10 @@ impl App {
             "go" => self.to(Phase::Playing),
             "end" => self.end(),
             "rounds" => self.to(Phase::Rounds),
+            "look" => {
+                self.to(Phase::Look);
+                self.come_near();
+            }
             "setup" => {
                 self.lay_out();
                 self.to(Phase::Setup)
@@ -253,6 +263,7 @@ impl App {
                 self.set(|s| s.survive = what == "survive")
             }
             "level" => self.set(|s| s.level = of.parse().unwrap_or(s.level)),
+            "lane" => self.set(|s| s.go_to(LANES.get(of.parse().unwrap_or(0)).map_or(s.lane, |l| l.0))),
             "speed" => self.set(|s| s.speed = of.parse().unwrap_or(s.speed)),
             "me" => self.set(|s| s.me = of.into()),
             "skin" => self.set(|s| s.wear(of.parse().unwrap_or(0))),
@@ -271,7 +282,16 @@ impl App {
         self.setup.foes.sort();
         keep(&self.setup);
         self.lay_out();
+        if self.phase == Phase::Look {
+            self.come_near();
+        }
+        self.show_again();
+    }
+    /// The same page with what is new, scrolled to where it was.
+    fn show_again(&self) {
+        let was = self.panel.scroll_top();
         self.show_panel();
+        self.panel.set_scroll_top(was);
     }
     fn end(&mut self) {
         if self.own.on {
@@ -357,7 +377,7 @@ impl App {
             (Phase::Paused, "escape" | "p" | "enter") => self.to(Phase::Playing),
             (Phase::Setup, "enter") => self.act("start"),
             (Phase::Over { .. }, "enter" | " ") => self.act("again"),
-            (Phase::Rounds, "escape" | "enter") => self.act("setup"),
+            (Phase::Rounds | Phase::Look, "escape" | "enter") => self.act("setup"),
             _ => return false,
         }
         true
@@ -375,10 +395,9 @@ impl App {
             w.renderer.resize((size[0], size[1]));
             self.dirty = true;
         }
-        // (not while the list is open)
-        if self.named.take() && self.phase == Phase::Setup {
+        if self.named.take() && matches!(self.phase, Phase::Setup | Phase::Look) {
             self.dirty = true;
-            return self.show_panel();
+            return self.show_again();
         }
         if self.own.on && self.own.early && !w.waits() && matches!(self.phase, Phase::Setup | Phase::Coming) {
             self.lay_out_own(None);
@@ -391,6 +410,9 @@ impl App {
             self.go_on(ms, at);
         }
         if self.phase == Phase::Playing || self.dirty {
+            if self.phase == Phase::Look {
+                self.stand_beside();
+            }
             self.dirty = self.draw();
         }
     }
@@ -481,6 +503,8 @@ impl App {
         p.set_text_content(None);
         let on = !matches!(self.phase, Phase::Playing);
         class(p, "on", on);
+        // (the champion stands beside it)
+        class(p, "aside", self.phase == Phase::Look);
         class(&self.hud.all, "on", matches!(self.phase, Phase::Playing | Phase::Paused));
         class(&self.root, "playing", !on);
         // (lives and Flash are none of a real game's)
@@ -508,6 +532,7 @@ impl App {
             Phase::Over { .. } if self.own.on => self.show_own_result(p),
             Phase::Over { place } => self.show_result(p, place),
             Phase::Rounds => self.show_rounds(p),
+            Phase::Look => self.show_look(p),
             Phase::Playing => {}
         }
     }
@@ -544,18 +569,13 @@ impl App {
             (1..=LEVELS).for_each(|l| pick(&e, &format!("level {l}"), &l.to_string(), s.level == l));
         }
         let e = line("You play");
-        let list = add(&e, "select", "");
-        let _ = list.set_attribute("aria-label", "Champion");
-        for (id, name) in PLAYED {
-            let o = text(&list, "option", "", name);
-            let _ = o.set_attribute("value", id);
-        }
-        list.unchecked_ref::<HtmlSelectElement>().set_value(&s.me);
-        self.show_skins(&e);
+        self.show_me(&e);
         SPEEDS.iter().enumerate().for_each(|(i, x)| pick(&e, &format!("speed {i}"), x.1, s.speed == i));
+        let e = line("Lane");
+        LANES.iter().enumerate().for_each(|(i, x)| pick(&e, &format!("lane {i}"), x.1, s.lane == x.0));
         let e = line("Enemies");
         pick(&e, "random", "Any five", s.foes.is_empty());
-        let mut names: Vec<(&str, &str)> = self.book.iter().map(|x| (x.champion, x.name)).collect();
+        let mut names: Vec<(&str, &str)> = self.book.iter().filter(|x| s.lane.has(x.champion)).map(|x| (x.champion, x.name)).collect();
         names.dedup();
         names.iter().for_each(|(id, name)| pick(&e, &format!("foe {id}"), name, s.foes.iter().any(|f| f == id)));
         let e = line("Help");
@@ -577,24 +597,6 @@ impl App {
             }
             None => drop(text(&row, "span", "", "Loading the map")),
         }
-    }
-    fn show_skins(&self, e: &Element) {
-        let s = &self.setup;
-        let Some(w) = &self.world else { return };
-        let skins = w.skins(&s.me);
-        if skins.len() < 2 {
-            return;
-        }
-        self.names.open(&format!("{}/{}.1", crate::DDRAGON, ovr_scene::short(w.patch())), std::iter::once(s.me.clone()), &self.named);
-        let list = add(e, "select", "");
-        let _ = list.set_attribute("aria-label", "Skin");
-        let _ = list.set_attribute("data-of", "skin");
-        for n in &skins {
-            let name = if *n == 0 { "Usual skin".into() } else { self.names.skin(&s.me, *n).unwrap_or(format!("Skin {n}")) };
-            let o = text(&list, "option", "", &name);
-            let _ = o.set_attribute("value", &n.to_string());
-        }
-        list.unchecked_ref::<HtmlSelectElement>().set_value(&s.skin().to_string());
     }
     fn show_result(&self, p: &Element, place: Option<usize>) {
         let Some(g) = &self.game else { return };
@@ -771,6 +773,7 @@ impl Trainer {
             brush: vec![],
             names: Book::default(),
             named,
+            wardrobe: look::Wardrobe::new(&options),
             trouble: None,
             phase: Phase::Setup,
             setup: Setup::parse(&kept(KEPT)),
@@ -934,11 +937,7 @@ impl Trainer {
         let f = act.clone();
         l.on(&root, "change", move |e: web_sys::Event| {
             if let Some(s) = e.target().and_then(|t| t.dyn_into::<HtmlSelectElement>().ok()) {
-                match s.get_attribute("data-of") {
-                    Some(k) if k == "skin" => f(&mut |a| a.act(&format!("skin {}", s.value()))),
-                    Some(_) => f(&mut |a| a.own.want = s.value().parse().ok()),
-                    None => f(&mut |a| a.act(&format!("me {}", s.value()))),
-                }
+                f(&mut |a| a.own.want = s.value().parse().ok());
             }
         });
         l.on(&root, "contextmenu", |e: MouseEvent| e.prevent_default());

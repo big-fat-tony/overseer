@@ -6,7 +6,7 @@
     import { queueHeld, book } from "$lib/stores/review.js"
     import { Lock, X, ArrowRight } from "@lucide/svelte"
 
-    $: count = $book.pending.length
+    $: count = $book.reminded.length
     $: here = $queueHeld != null && $page.url.pathname === `/review/${$queueHeld}`
 
     async function open() {

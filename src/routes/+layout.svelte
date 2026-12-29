@@ -99,8 +99,8 @@
                        title={compact ? item.label : undefined} aria-label={compact ? item.label : undefined}>
                         <svelte:component this={NAV_ICONS[item.icon] ?? Circle} size={18} strokeWidth={1.75} aria-hidden="true" />
                         <span class="label">{item.label}</span>
-                        {#if item.href === '/review' && $book.pending.length}
-                            <span class="badge accent" title="Games waiting for a review">{$book.pending.length}</span>
+                        {#if item.href === '/review' && $book.reminded.length}
+                            <span class="badge accent" title="Games waiting for a review">{$book.reminded.length}</span>
                         {:else if item.feature}
                             <span class="dot" class:on={on(item.feature)}
                                   title={on(item.feature) ? 'On' : 'Off'}></span>

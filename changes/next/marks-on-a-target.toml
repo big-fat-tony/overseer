@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Spells that take hold of somebody show at once whom they are on, also when their damage comes later: Malzahar's R, Lee Sin's R, Singed's E."
+where = "3D replay, spells"
+test = "Watch a Malzahar R. Is there a ring under the champion he holds, from the moment it begins?"
+known = "It is a plain mark, not the look of the spell. Checked on recorded games, not next to the game."

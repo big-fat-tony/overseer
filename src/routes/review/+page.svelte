@@ -9,8 +9,8 @@
     import PageHead from "$lib/components/PageHead.svelte"
     import ReviewButton from "$lib/components/review/ReviewButton.svelte"
     import Replays3d from "$lib/components/review/Replays3d.svelte"
-    import { layoutFrom, placeOr, placeNotes, DEFAULT_LAYOUT } from "$lib/review/layout.js"
-    import { NotebookPen, ArrowRight, Target, TrendingUp, Bookmark, ChevronRight, Lock, X, Save, LayoutPanelLeft, RotateCcw, CircleCheck } from "@lucide/svelte"
+    import { layoutFrom, opensVideo, placeOr, placeNotes, DEFAULT_LAYOUT } from "$lib/review/layout.js"
+    import { NotebookPen, ArrowRight, Target, TrendingUp, Bookmark, ChevronRight, Lock, Play, X, Save, LayoutPanelLeft, RotateCcw, CircleCheck } from "@lucide/svelte"
 
     const { settings, saveSetting } = useFeatureSettings("Review")
 
@@ -57,6 +57,7 @@
     $: done = [...$book.reviews].filter((r) => r.doneAt).sort((a, b) => b.doneAt - a.doneAt)
     $: tags = trends(done.filter((r) => !r.skipped))
     $: blockQueue = $settings.blockQueue ?? true
+    $: openVideo = opensVideo($settings)
 
     // the objective being edited
     let text = ""
@@ -98,9 +99,14 @@
             <h3>Due</h3>
             <label class="check small">
                 <input type="checkbox" class="switch" checked={blockQueue} on:change={(e) => saveSetting("blockQueue", e.currentTarget.checked)} />
-                <Lock size={14} aria-hidden="true" />Hold the queue until it's done
+                <Lock size={14} aria-hidden="true" />A review is a must: hold the queue until it's done
+            </label>
+            <label class="check small">
+                <input type="checkbox" class="switch" checked={openVideo} on:change={(e) => saveSetting("openVideo", e.currentTarget.checked)} />
+                <Play size={14} aria-hidden="true" />Open the video by itself when a review opens
             </label>
         </div>
+        <p class="muted small">While a review is a must, the number beside Review counts the games you still have to review. Games from before you switched it on stay in this list, but don't count.</p>
         {#if $book.pending.length}
             <ul class="rows">
                 {#each [...$book.pending].reverse() as id}
@@ -187,7 +193,7 @@
         </div>
         <label class="check">
             <input type="checkbox" class="switch" role="switch" bind:checked={layout.enabled} on:change={() => (layoutEdited = true)} />
-            <span>Pop the video out and place both windows</span>
+            <span>When the video opens by itself, pop it out and place both windows</span>
         </label>
         {#if layout.enabled}
             <div class="layout-grid" on:input={() => { layoutEdited = true; layoutSaved = "" }}>

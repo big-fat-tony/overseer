@@ -412,6 +412,13 @@ impl<'a> Of<'a> {
             (!shown || s.area.course == Course::Comes || lost()).then(|| (c, s.slot.or(whole.map(|w| w.slot)).unwrap_or(c.slot)))
         })
     }
+    /// The lane of a held spell that hits all of it as it is let go, and when that is: Sion's Q. He stands and looks where he aimed it. Not of one whose lane
+    /// passes through everybody: that one turns with him and shoots only then (Xerath's Q, Varus' Q). None too where the replay does not say when.
+    fn holds(&self, a: &Area, c: &Cast, rank: usize) -> Option<(Ground, f64)> {
+        let let_go = c.until.filter(|u| *u > c.t)? as f64;
+        let lane = a.charged && a.kind == Kind::Line && has_shape(a) && a.speed.is_none() && a.course == Course::Stays && a.stops != Stops::Never;
+        ground(self, a, c, rank, c.t as f64, c.t as f64).filter(|_| lane).map(|g| (g, let_go))
+    }
     /// What the spells that are held first let go, as Pyke's hook: a part with a name of its own.
     pub fn let_loose(&self, t: f64) -> impl Iterator<Item = &'a Cast> + use<'a, '_> {
         self.parts(t).map(|x| x.0).filter(|c| {
@@ -523,18 +530,27 @@ impl<'a> Of<'a> {
     /// from elsewhere (Smolder's R comes from behind him).
     fn waits_to_fly(&self, c: &Cast) -> Option<f64> {
         let a = &self.spell(&c.spell)?.area;
-        a.delay.filter(|_| a.kind == Kind::Line && a.speed.is_some()).map(|d| d as f64 * 1000. + IN_TIME as f64)
+        a.delay.filter(|_| streaks(a)).map(|d| d as f64 * 1000. + IN_TIME as f64)
+    }
+    /// A flying line without a windup, of which another part is what flies (Locke's Q, Zoe's Q as she uses it again): when and from where is not known
+    /// before it does.
+    fn sends_later(&self, c: &Cast, root: &str) -> bool {
+        let Some(a) = self.spell(&c.spell).map(|s| &s.area) else { return false };
+        let flies = |p: &Spell| p.root == root && !p.name.eq_ignore_ascii_case(&c.spell) && p.area.flies && p.area.kind == Kind::Line;
+        c.windup == 0 && !a.flies && a.delay.is_none() && streaks(a) && !root.is_empty() && self.spells().iter().any(flies)
     }
     /// That missile, and one that goes to where the spell was aimed. Not of one that throws out of sight.
     fn later(&self, c: &Cast, root: &str, go: Ms) -> Option<(&'a Projectile, f32)> {
         let waits = self.waits_to_fly(c);
-        if waits.is_none() && !self.throws_later(c, root) {
+        let line = self.sends_later(c, root);
+        if waits.is_none() && !line && !self.throws_later(c, root) {
             return None;
         }
         let (aim, ends) = (c.aim?.map(f64::from), go as f64 + waits.unwrap_or(LATER as f64));
         let mine = |p: &'a Projectile| {
             let s = self.spell(&p.spell).filter(|s| s.root == root && s.area.flies)?;
-            let mine = p.by == self.by && (waits.is_some() || far(p.to.map(f64::from), aim) < 30.);
+            let there = || if line { s.area.kind == Kind::Line } else { far(p.to.map(f64::from), aim) < 30. };
+            let mine = p.by == self.by && (waits.is_some() || there());
             mine.then(|| (p, s.area.half.first().copied().unwrap_or(0.)))
         };
         let first = self.r.shots_since(go as f64, ends).filter_map(mine).min_by_key(|x| x.0.t)?;
@@ -546,6 +562,10 @@ impl<'a> Of<'a> {
 
 /// So long after its cast goes off, in milliseconds, a missile may leave that another part of the spell throws (Seraphine's Q: 252 to 280).
 const LATER: Ms = 400;
+/// A line that flies.
+fn streaks(a: &Area) -> bool {
+    a.kind == Kind::Line && a.speed.is_some()
+}
 /// A missile that leaves this long after its cast goes off, in milliseconds, leaves with it.
 const IN_TIME: Ms = 60;
 /// So long after its cast goes off, in milliseconds, a leap belongs to it.
@@ -893,8 +913,15 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
 
     let mut shots = spell.map_or(vec![], |s| f.launched(c, &s.root));
     // (that one leaves later and from elsewhere is not known before it does)
+    let all = shots.len();
     shots.retain(|x| a.kind != Kind::Line || x.0.t <= c.t + c.windup as Ms + IN_TIME || x.0.t as f64 <= t);
     let flies = a.kind == Kind::Line && shots.iter().any(|s| s.1 > 0.);
+    if shots.len() < all && t >= go + a.delay.map_or(0., |d| d as f64 * 1000.) {
+        if let Some(at) = f.place(t) {
+            p.feet(at, FEET, 0.6 * fades(t - start, RING));
+        }
+        return;
+    }
     let flight = flight(f, a, c, rank);
     // the hits in its area; the others are shown on whom they hit, and so are those in an area that is only a line
     let stands = !held && !flies && flight.is_none();
@@ -923,6 +950,16 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
     let real = |v: &[Hit], hits: f64| v.iter().map(|h| h.t).filter(|x| (x - hits).abs() <= NEAR).min_by(|a, b| (a - hits).abs().total_cmp(&(b - hits).abs()));
 
     let leaps = leapt(f, a, c, rank);
+    if let Some((lane, let_go)) = f.holds(a, c, rank).filter(|_| held) {
+        if t < let_go {
+            // (it fills as if it were held to the end: when it is let go is not known before)
+            p.edge(&lane, 0.55);
+            p.fill(&lane, ((t - start) / (c.total as f64).max(1.)).min(1.) as f32, 0.16);
+        } else {
+            p.whole(&lane, t, start, let_go, 0.);
+        }
+        return;
+    }
     if held && leaps.as_ref().is_none_or(|l| t < l.2) {
         // when the key is let go is not in the replay's casts: only that it began
         if let Some(at) = f.place(t) {
@@ -1047,6 +1084,13 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
     let on_target: Vec<Hit> = outside.iter().filter(|h| Some(h.who) == target).copied().collect();
     let told = real(&on_target, hits);
     let hits = told.unwrap_or(hits);
+    // (that it took hold of them is seen at once, also where its first damage comes later: Malzahar's R)
+    if flown.is_none() && shots.is_empty() && t >= go {
+        p.line(me, to, 10., 0.45 * fades(t - go, FLASH));
+        if t < hits {
+            p.feet(to, FEET, 0.45 * fades(t - go, RING));
+        }
+    }
     if t < go {
         p.feet(to, FEET, 0.45);
     } else if t < hits {
@@ -1060,9 +1104,6 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
         }
         if let Some(radius) = ranked(&a.radius, rank) {
             p.whole(&Ground::Round { at: to, radius }, t, start, hits, 0.);
-        }
-        if hits <= go {
-            p.line(me, to, 10., 0.45 * k);
         }
     }
 }

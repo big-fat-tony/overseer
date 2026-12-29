@@ -1,0 +1,4 @@
+kind = "new"
+text = "The dodge trainer can be played on bot lane: first a marksman and a support, then a jungler, then more of them. On mid it is mids and a jungler."
+where = "Dodge trainer, Lane"
+test = "Choose Bot and play a round. Are these the enemies you want to practise against? Is there enough room?"

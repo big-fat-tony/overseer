@@ -103,11 +103,11 @@
 </script>
 
 <div class="page home">
-    {#if $book.pending.length}
+    {#if $book.reminded.length}
         <div class="notice warn due">
             <NotebookPen size={16} aria-hidden="true" />
-            <span>{$book.pending.length === 1 ? "Your last game is" : `${$book.pending.length} games are`} waiting for a review.</span>
-            <a class="btn btn-primary btn-sm" href="/review/{$book.pending.at(-1)}">Review it<ArrowRight size={14} aria-hidden="true" /></a>
+            <span>{$book.reminded.length === 1 ? "Your last game is" : `${$book.reminded.length} games are`} waiting for a review.</span>
+            <a class="btn btn-primary btn-sm" href="/review/{$book.reminded.at(-1)}">Review it<ArrowRight size={14} aria-hidden="true" /></a>
         </div>
     {/if}
     {#if !loaded}

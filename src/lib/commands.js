@@ -349,7 +349,7 @@ export function hudSetPanelPlace(place) {
     return invoke("hud_set_panel_place", { place });
 }
 
-/** { pending: gameId[], objective, pastObjectives, reviews, blockQueue } */
+/** { pending: gameId[], reminded: gameId[] (of those), objective, pastObjectives, reviews, blockQueue } */
 export function reviewBook() {
     return invoke("review_book");
 }

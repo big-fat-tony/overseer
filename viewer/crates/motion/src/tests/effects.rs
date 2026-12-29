@@ -243,6 +243,18 @@ fn a_hit_shows_on_a_minion() {
     assert_eq!((ages(&r, &k, &e, None, 5400.), ages(&r, &k, &e, None, 7400.)), (there(0.1), vec![]));
 }
 #[test]
+fn a_hit_can_show_only_once_after_each_cast() {
+    // he casts at 1.0 s; the second damage under that name is what an item burns, the last one has no cast
+    let hurt = [1400, 2600, 9000].map(|t| Dealt { t, to: 5, spell: Some("S".into()) });
+    let (r, k) = at_a_minion(Area::default(), None, None, hurt.to_vec());
+    let shown = |once| {
+        let mut e = on_spell(On::Hits);
+        e.uses.iter_mut().for_each(|u| u.goes = once);
+        [1500., 2700., 9100.].map(|t| ages(&r, &k, &e, None, t).len())
+    };
+    assert_eq!((shown(false), shown(true)), ([1, 1, 1], [1, 0, 0]));
+}
+#[test]
 fn a_hit_on_a_minion_out_of_sight_does_not_show() {
     let e = on_spell(On::Hits);
     let slow = Area { delay: Some(0.4), ..Default::default() };

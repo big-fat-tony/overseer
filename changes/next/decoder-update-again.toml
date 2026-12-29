@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The new decoder gets onto your PC again. Its update was undone at the last step every time, so newer parts of the coach, like My view and Where to step, had nothing to show for your games."
+where = "It happens by itself after the update of Overseer, while no game runs"
+test = "Leave Overseer open for a while with no game running, then play a game and open it in 3D. Are My view and Where to step there?"
+known = "If it fails again, Overseer now says which file it was and why."

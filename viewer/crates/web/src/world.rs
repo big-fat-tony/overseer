@@ -300,7 +300,7 @@ impl World {
     }
     /// True if there is more to come and the picture should be made again.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, r: &Replay, t: f64, camera: &Camera3, sight: Sight, numbers: &Numbers, painter: &Painter, size: (f64, f64, f64)) -> Result<bool, JsValue> {
+    pub fn draw(&mut self, r: &Replay, t: f64, camera: &Camera3, along: Along, sight: Sight, numbers: &Numbers, painter: &Painter, size: (f64, f64, f64)) -> Result<bool, JsValue> {
         let began = now();
         let more = self.tend(camera);
         if std::mem::replace(&mut self.loading, more) || more {
@@ -310,10 +310,18 @@ impl World {
         let more = self.sparks.tend(&mut self.renderer, r, more, numbers.helpers.on("effects")) || more;
         self.darken(r, t, sight, numbers.me);
         self.time_units(r, t);
+        let mut places = std::mem::take(&mut self.places);
+        places.panels(numbers.panels);
+        // (while files arrive bodies and bars still get their size: then it is not worth looking back)
+        let steps = places.steps(t, [size.0, size.1], |s| more || self.quiet(r, s, camera, along, sight.team(), numbers));
+        self.places = places;
+        for s in steps {
+            self.step(r, s, t, camera, along, sight, numbers, painter, size)?;
+        }
         let (renderer, own) = (&self.renderer, &self.own);
         let view = sight.team();
         let eye = self.eye(camera);
-        let px = 2. * eye.distance as f64 * (eye.fov as f64 / 2.).tan() / size.1.max(1.);
+        let px = pixel_size(&eye, size.1);
         let (eyes, cover) = (&self.eyes, &self.cover);
         let lit = |team: Team, t: f64, at: [f64; 2]| eyes.lit(r, cover, team, t, at);
         let land = helpers::Land { open: &|a, b| numbers.floor.is_none_or(|f| f.open(a, b)), lit: &lit };
@@ -359,19 +367,96 @@ impl World {
         let decided = now();
         self.renderer.draw(&stage, &eye);
         self.stage = stage;
+        let desk = self.overlay(r, t, &eye, &champions, sight, numbers, painter, size, (&labels, step), camera.follow, busy)?;
+        desk.draw(painter.ctx(), &mut self.places, t)?;
+        if std::mem::take(&mut self.fresh) {
+            mark("taken", "first picture");
+            self.pack.iter().for_each(Pack::no_longer_idle);
+        }
+        self.ms = [decided - began, now() - decided];
+        // (what was taken over last may still wait for the graphics card: while the game stands still nobody else asks for another picture)
+        Ok(more || self.renderer.stats().waiting > 0)
+    }
+    /// The camera as it was at `t`, a little before `now`.
+    fn camera_at(camera: &Camera3, along: Along, t: f64, now: f64) -> Camera3 {
+        let mut camera = camera.clone();
+        if let Some((a, b)) = along(t).zip(along(now)) {
+            (0..2).for_each(|i| camera.at[i] += (a[i] - b[i]) as f32);
+        }
+        camera
+    }
+    /// Is no number that rises in the picture at `t`?
+    fn quiet(&self, r: &Replay, t: f64, camera: &Camera3, along: Along, team: Option<Team>, n: &Numbers) -> bool {
+        let champions = r.champions(t);
+        let middle = along(t).unwrap_or(camera.at.map(f64::from));
+        let near = |at: Option<[f64; 2]>| at.is_some_and(|at| (at[0] - middle[0]).hypot(at[1] - middle[1]) < 2. * f64::from(camera.distance));
+        let of = |p: Who| r.whereabouts(p, t);
+        let hits = match n.damage {
+            Whose::Nobody => None,
+            Whose::Own => n.me.map(Some),
+            Whose::All => Some(None),
+        };
+        let who = match n.gold {
+            Whose::Nobody => 0..0,
+            Whose::Own => n.me.map_or(0..0, |p| p..p + 1),
+            Whose::All => 0..PLAYERS as u8,
+        };
+        !hits.into_iter().any(|me| r.numbers(t, HIT_MS, team, me, |_| true).any(|h| near(of(h.to))))
+            && !r.levels(&champions, t, LEVEL_MS, |_| true).iter().any(|l| near(of(l.0.into())))
+            && !who.into_iter().any(|p| r.gold_for(team, p, t, GOLD_MS).iter().any(|g| near(r.paid_at(team, g).or_else(|| of(p.into())))))
+    }
+    /// Decides at `t` where the words stand, for the pictures after it: `now`. Nothing of it stays on the picture.
+    #[allow(clippy::too_many_arguments)]
+    fn step(&mut self, r: &Replay, t: f64, now: f64, camera: &Camera3, along: Along, sight: Sight, numbers: &Numbers, painter: &Painter, size: (f64, f64, f64)) -> Result<(), JsValue> {
+        let champions = r.champions(t);
+        let camera = Self::camera_at(camera, along, t, now);
+        let eye = self.eye(&camera);
+        let view = sight.team();
+        let mut stage = {
+            let (renderer, own) = (&self.renderer, &self.own);
+            let how = ovr_motion::Options {
+                timings: &self.timings,
+                index: &self.index,
+                model: &|m| renderer.model(m).or_else(|| renderer.model(own.get(m)?.as_deref()?)),
+                things: &self.things,
+                ground: &|x, z| renderer.ground(x, z),
+                view,
+                follow: None,
+                colours: numbers.colours,
+                bare: &[],
+                lit: &|t, at| view.is_some_and(|v| self.eyes.lit(r, &self.cover, v, t, at)),
+            };
+            ovr_motion::stage(r, t, &how)
+        };
+        self.stand_in(numbers.colours, r, t, &mut stage);
+        self.stage = stage;
+        let busy = numbers.me.map_or(0., |me| busy(&champions, me));
+        let (eyes, cover) = (&self.eyes, &self.cover);
+        let lit = |team: Team, t: f64, at: [f64; 2]| eyes.lit(r, cover, team, t, at);
+        let land = helpers::Land { open: &|a, b| numbers.floor.is_none_or(|f| f.open(a, b)), lit: &lit };
+        let step = self.steps.at(r, &self.timings, numbers.me, numbers.helpers, t, &land);
+        let labels = self.steps.labels(r, &self.timings, numbers.me, numbers.helpers, t, &land);
+        let desk = painter.aside(|| self.overlay(r, t, &eye, &champions, sight, numbers, painter, size, (&labels, step), camera.follow, busy))?;
+        desk.step(&mut self.places, t);
+        Ok(())
+    }
+    /// Bars, numbers and words over the picture. What the desk has is not drawn yet.
+    #[allow(clippy::too_many_arguments)]
+    fn overlay(&self, r: &Replay, t: f64, eye: &Eye, champions: &[ChampionNow], sight: Sight, numbers: &Numbers, painter: &Painter, size: (f64, f64, f64), (labels, step): (&[helpers::under::Label], Step), follow: Option<u8>, busy: f64) -> Result<Desk, JsValue> {
         let desk = Desk::new([size.0, size.1], numbers.panels, busy);
         painter.ctx().set_transform(size.2, 0., 0., size.2, 0., 0.)?;
         painter.ctx().clear_rect(0., 0., size.0, size.1);
-        let lens = self.renderer.view(&eye);
+        let lens = self.renderer.view(eye);
         // (how large things are drawn, and where a place is in the picture)
         let k = (size.1 / 1080.).max(1.) * (2600. / eye.distance as f64).clamp(0.6, 1.);
+        let px = pixel_size(eye, size.1);
         let pixel = |at: [f64; 2], up: f32| {
             let [x, z] = at.map(|v| v as f32);
             let p = lens.pixel([x, self.renderer.ground(x, z) + up, z].into())?.map(|v| v as f64 / size.2);
             (p[0] > -60. && p[1] > -60. && p[0] < size.0 + 60. && p[1] < size.1 + 60.).then_some(p)
         };
-        self.bars(r, t, sight, &eye, &champions, painter, size, &desk, numbers, &labels, camera.follow)?;
-        self.numbers(r, t, &eye, &champions, painter, size, view, numbers, &desk);
+        self.bars(r, t, sight, eye, champions, painter, size, &desk, numbers, labels, follow)?;
+        self.numbers(r, t, eye, champions, painter, size, sight.team(), numbers, &desk);
         if eye.distance < 7000. {
             let paper = Paper {
                 ctx: painter.ctx(),
@@ -383,14 +468,7 @@ impl World {
             let lit = |team: Team, t: f64, at: [f64; 2]| self.eyes.lit(r, &self.cover, team, t, at);
             helpers::write(&Now { replay: r, t, me: numbers.me, kept: numbers.kept, colours: numbers.colours, on: numbers.helpers, px, timings: &self.timings, cover: &self.cover, lit: &lit, step }, &paper)?;
         }
-        desk.draw(painter.ctx(), &mut self.places, t)?;
-        if std::mem::take(&mut self.fresh) {
-            mark("taken", "first picture");
-            self.pack.iter().for_each(Pack::no_longer_idle);
-        }
-        self.ms = [decided - began, now() - decided];
-        // (what was taken over last may still wait for the graphics card: while the game stands still nobody else asks for another picture)
-        Ok(more || self.renderer.stats().waiting > 0)
+        Ok(desk)
     }
     /// Whoever the files say nothing about gets numbers of our own.
     fn time_units(&mut self, r: &Replay, t: f64) {
@@ -682,6 +760,14 @@ impl World {
             ((q[0] - s * d[0]).hypot(q[1] - s * d[1]) < wide.max(6.)).then_some(i)
         })
     }
+}
+/// Where the camera goes along, at any time; None: it goes along with nobody.
+pub type Along<'a> = &'a dyn Fn(f64) -> Option<[f64; 2]>;
+/// Where to step to, as `helpers::Now` has it.
+type Step = Option<([f64; 2], Option<[f64; 2]>)>;
+/// How much of the ground a pixel is, in a picture so high.
+fn pixel_size(eye: &Eye, high: f64) -> f64 {
+    2. * eye.distance as f64 * (eye.fov as f64 / 2.).tan() / high.max(1.)
 }
 /// Asks for the models of whoever is on the stage, the nearest first.
 fn want_actors(p: &Pack, stage: &Stage, camera: &Camera3) {

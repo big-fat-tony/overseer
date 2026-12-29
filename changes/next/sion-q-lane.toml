@@ -1,0 +1,5 @@
+kind = "new"
+text = "Sion's Q shows its lane on the ground while he holds it, and flashes as he lets go, whenever the replay says when that is."
+where = "3D replay, spells"
+test = "Watch several of Sion's Qs. Where a lane is drawn, does it lie where the axe comes down, and flash at that moment?"
+known = "In more than half of his Qs (559 of 1002 in our games) the replay does not say when he let go. There is no lane then, only a ring at his feet, as before. Checked on recorded games, not next to the game."

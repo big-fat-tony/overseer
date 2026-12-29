@@ -24,6 +24,9 @@ export function layoutFrom(/** @type {any} */ settings) {
     }
 }
 
+/** Whether the video opens by itself with a review (the `openVideo` setting; on unless switched off). */
+export const opensVideo = (/** @type {any} */ settings) => settings?.openVideo ?? true
+
 /** A usable place: whole numbers, at least 200 × 200; else the fallback. */
 export function placeOr(/** @type {any} */ p, /** @type {Place} */ fallback) {
     const n = (/** @type {any} */ v) => Math.round(Number(v))

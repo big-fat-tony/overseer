@@ -97,6 +97,7 @@ jobs:
         with:
           path: |
             src-tauri/target/release/build/overseer-app
+            src-tauri/target/release/build/overseer-jungle
             src-tauri/target/release/build/overseer-live
             src-tauri/target/release/build/overseer-news
             src-tauri/target/release/build/ovr-format
@@ -129,6 +130,7 @@ jobs:
         with:
           path: |
             src-tauri/target/release/build/overseer-app
+            src-tauri/target/release/build/overseer-jungle
             src-tauri/target/release/build/overseer-live
             src-tauri/target/release/build/overseer-news
             src-tauri/target/release/build/ovr-format

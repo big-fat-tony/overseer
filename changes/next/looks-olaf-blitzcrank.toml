@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Olaf's E no longer lights up a large part of the picture, and Blitzcrank's passive lightning no longer looks like the ultimate on whom it hits."
+where = "3D replay, spells"
+test = "Jump to a fight with Olaf or Blitzcrank. Can you still see who is hit and how?"
+known = "On whom Blitzcrank's ultimate hits, nothing is shown now. The look around Blitzcrank stays."

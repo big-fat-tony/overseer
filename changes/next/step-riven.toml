@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "\"Where to step\" no longer says \"No way out\" when Riven dashes with her E. The dash counted as an area over the whole map."
+where = "3D replay, Helpers, Skill shots, \"Where to step\""
+test = "Play a game against Riven with \"Where to step\" on and watch her E. Does it stay quiet if nothing else comes at you?"

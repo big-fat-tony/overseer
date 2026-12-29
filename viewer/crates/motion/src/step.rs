@@ -4,7 +4,7 @@
 //!
 //! Not in it: leaps, spells whose key is held, what comes with an attack, and ground that goes on hurting once it lies there.
 use crate::far;
-use crate::spells::{grounds, has_shape, line_of, rank, spun, At, Ground, Of, BACK, NEAR};
+use crate::spells::{anywhere, grounds, has_shape, line_of, rank, spun, At, Ground, Of, BACK, NEAR};
 use ovr_player::dodge::{self, Lit};
 use ovr_player::format::{holds, Cast, Ms, Projectile, PLACE_MS, PLAYERS, SLOT_OTHER};
 use ovr_player::Replay;
@@ -173,7 +173,8 @@ fn of_cast(f: &Of, c: &Cast, t: f64) -> Vec<What> {
     }
     let rank = rank(f, c, t);
     let all = grounds(f, a, c, rank, t, go);
-    let all = all.into_iter().take(if a.bend.is_some() { 1 } else { usize::MAX });
+    // (the size of a dash that goes anywhere is no ground: everybody would stand in it)
+    let all = all.into_iter().filter(|g| !anywhere(g)).take(if a.bend.is_some() { 1 } else { usize::MAX });
     let goes = go + a.delay.unwrap_or(0.) as f64 * 1000.;
     let flies = a.kind == Kind::Line && (a.speed.is_some() || a.flies);
     if flies {
@@ -358,6 +359,17 @@ mod tests {
         };
         assert_eq!([q(None), q(Some((550, 900, true))), q(Some((100, 500, false)))], [true; 3], "standing, thrown, and after a dash");
         assert!(!q(Some((550, 900, false))), "in the middle of a dash");
+    }
+    #[test]
+    fn nobody_stands_in_a_spell_that_goes_anywhere() {
+        // Riven's E: a dash whose size in the data is the whole map
+        let of = |radius: f32| {
+            let (r, timings) = game([0, 0], 300, true, None, |_| {});
+            let mut timings = timings.clone();
+            timings.characters[0].spells[1].area.radius = vec![radius];
+            way(r, Box::leak(Box::new(timings)), 0, 1049., &|_, _| true, DARK).map(|s| s.is_some())
+        };
+        assert_eq!([200., 2000., 25000.].map(of), [Some(true), Some(false), None], "a way out, none, and nothing to get out of");
     }
     #[test]
     fn the_clock_of_a_shot_knows_nothing_of_how_it_ends() {

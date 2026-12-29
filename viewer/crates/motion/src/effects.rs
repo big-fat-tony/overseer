@@ -730,7 +730,8 @@ fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), str
     let all: Vec<_> = r.dealt(h, t - (AFTER + AGAIN) as f64, t).collect();
     for (i, d) in all.iter().enumerate().filter(|(_, d)| t - (d.t as f64) < AFTER as f64 && there(d.to) && seen(r, o, d.to, d.t.into())) {
         let Some(name) = &d.spell else { continue };
-        if all[..i].iter().any(|b| b.to == d.to && b.spell == d.spell && d.t - b.t < AGAIN) {
+        // (once for hits that follow each other; one that the team did not see showed nothing)
+        if all[..i].iter().any(|b| b.to == d.to && b.spell == d.spell && d.t - b.t < AGAIN && seen(r, o, b.to, b.t.into())) {
             continue;
         }
         let root = of.and_then(|x| x.spell(name)).map(|s| s.root.as_str()).filter(|r| !r.is_empty());

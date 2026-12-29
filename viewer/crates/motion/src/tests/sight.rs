@@ -315,3 +315,40 @@ fn the_ground_of_the_others_ends_at_the_light() {
         assert_eq!(marks(Kind::OnSelf, view, false).first(), Some(&false), "{view:?}");
     }
 }
+#[test]
+fn a_hit_nobody_saw_hides_no_look_and_moves_no_blow() {
+    use ovr_scene::effects::{Effect, Effects, On, Use};
+    // champion 0 is of the blue team and hurts champion 5, whom blue sees from the first time of `sight` to its second
+    let game = |sight: (Ms, Ms), dealt: &[Ms], attacks: Vec<Attack>, area: Area, t: f64| {
+        let mut champions: Vec<Champion> = (0..6).map(|h| Champion { places: Places::new(&vec![[0, h * 40]; N + 1]), ..Default::default() }).collect();
+        champions[5].seen = vec![sight];
+        champions[0].dealt = dealt.iter().map(|t| Dealt { t: *t, to: 5, spell: Some("S".into()) }).collect();
+        champions[0].attacks = attacks;
+        let players = (0..6).map(|h| Player { champion: if h == 0 { "a" } else { "b" }.into(), ..Default::default() }).collect();
+        let tables = Tables { players: vec![PlayerTable::default(); 6], ..Default::default() };
+        let segment = Segment { t0: 0, champions, casts: vec![north("S", 0, 1000, 0)], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
+        let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }];
+        let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: BLUE, follow: None, bare: &[], lit: &|_, _| false };
+        let looks = Effects {
+            effects: vec![Effect { emitters: vec![], lasts: 0.4, fades: 0., faint: false }],
+            uses: vec![Use { what: name_hash("s"), on: On::Hits, effect: 0, start: 0., goes: false, at: [0.; 3] }],
+            ..Default::default()
+        };
+        let mut s = stage(&r, t, &o);
+        let shapes = s.shapes.clone();
+        crate::effects::effects(&r, t, &o, &crate::effects::Looks { file: &|n| (n == "a_0").then_some(&looks), me: None, others: 1. }, &mut s);
+        (shapes, s.effects.len())
+    };
+    let look = |from, dealt: &[Ms]| game((from, 30_000), dealt, vec![], Area::default(), 2500.).1;
+    assert_eq!([look(0, &[2000, 2400]), look(2200, &[2000, 2400]), look(2200, &[2000])], [0, 1, 0], "the second one of two in sight belongs to the first");
+    // an attack that bears the spell, and its damage a moment after the hit
+    let blow = |until, dealt: &[Ms]| {
+        let area = Area { kind: Kind::Cone, range: vec![300.], angle: Some(60.), lasts: Some(5.), course: Course::Struck, ..Default::default() };
+        game((0, until), dealt, vec![Attack { t: 2000, target: Some(5), fired: None, hit: Some(2300), stopped: None, slot: None, spell: None }], area, 2200.).0
+    };
+    assert!(!blow(1900, &[]).is_empty() && blow(1900, &[2360]) == blow(1900, &[]), "it tells nothing of one out of sight");
+    assert_ne!(blow(30_000, &[2360]), blow(30_000, &[]), "in sight it does");
+}

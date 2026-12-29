@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "With one team's sight, the look of a hit no longer goes missing when an enemy has just come into sight and the same spell had already hit them in the fog."
+where = "3D replay"
+test = "Choose your team's sight and watch a spell that hits many times, such as Garen's E or Malzahar's E, on an enemy who comes out of the fog or a bush: the first hit you can see has its look."

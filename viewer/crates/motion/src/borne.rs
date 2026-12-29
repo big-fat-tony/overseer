@@ -140,7 +140,7 @@ impl<'a> Of<'a> {
         let mine = |n: &str| !root.is_empty() && self.spell(n).is_some_and(|s| s.root == root);
         // the cast is itself the first of them, where he looks; its damage may come a tick before the time the cast tells
         let go = from + c.windup as f64;
-        let first = |h: &&ovr_player::format::Dealt| h.to < PLAYERS as u32 && h.spell.as_deref().is_some_and(mine);
+        let first = |h: &&ovr_player::format::Dealt| h.to < PLAYERS as u32 && h.spell.as_deref().is_some_and(mine) && self.sees(h.to, h.t as f64);
         let go = self.r.dealt(self.by, (go - 2. * LATE).max(from), go).find(first).map_or(go, |h| h.t as f64);
         if let Some(angle) = a.angle.filter(|_| a.kind == Kind::Cone && c.windup > 0 && !c.stopped && t >= from && t < go + FLASH) {
             let at = t.min(go);
@@ -149,7 +149,7 @@ impl<'a> Of<'a> {
         let only = if a.course == Course::Strikes { self.strikes(from, ends) } else { None };
         // (the replay's hit of an attack is the first damage of any kind after it began: a burn may come before the blow itself)
         let real = |who, up: f64, hit: f64| {
-            let of = |h: &&ovr_player::format::Dealt| h.to == who && h.t as f64 >= up && h.spell.as_deref().is_some_and(mine);
+            let of = |h: &&ovr_player::format::Dealt| h.to == who && h.t as f64 >= up && h.spell.as_deref().is_some_and(mine) && self.sees(who, h.t as f64);
             self.r.dealt(self.by, up, hit + SWINGS).find(of).map_or(hit, |h| h.t as f64)
         };
         // (one over the border of two segments may be only in the earlier one)

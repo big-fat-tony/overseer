@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "When Kalista pulls out her spears (E), every champion hurt by it has a ring at their feet for a moment. The same goes for other abilities whose large area is only a thin line."
+where = "3D replay"
+test = "Play a game with Kalista and watch her E in a fight. Does a ring show at the feet of each champion it hurts?"

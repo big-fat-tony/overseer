@@ -157,7 +157,7 @@ fn fills_the_view(g: &Ground) -> bool {
 fn only_sees(g: &Ground) -> bool {
     matches!(*g, Ground::Round { radius, .. } if radius >= SEES)
 }
-fn anywhere(g: &Ground) -> bool {
+pub(crate) fn anywhere(g: &Ground) -> bool {
     matches!(*g, Ground::Round { radius, .. } if radius >= ANYWHERE)
 }
 struct Paint<'a> {
@@ -884,7 +884,7 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
     let shots = spell.map_or(vec![], |s| f.launched(c, &s.root));
     let flies = a.kind == Kind::Line && shots.iter().any(|s| s.1 > 0.);
     let flight = flight(f, a, c, rank);
-    // the hits in its area; the others are shown on whom they hit
+    // the hits in its area; the others are shown on whom they hit, and so are those in an area that is only a line
     let stands = !held && !flies && flight.is_none();
     // (somebody in the bow is hit while it flies by, and not when it lands)
     let within = |h: &Hit| {
@@ -898,8 +898,10 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
         of.iter().take(if a.bend.is_some() { 1 } else { of.len() }).any(|g| g.outside(h.at) <= wide(h.who))
     };
     let (inside, outside): (Vec<Hit>, Vec<Hit>) = came.struck.iter().partition(|h| stands && within(h));
-    for (i, h) in outside.iter().enumerate().filter(|h| h.1.t <= t) {
-        let last = !outside[i + 1..].iter().any(|x| x.who == h.who && x.t <= t);
+    let only_a_line = |h: &Hit| grounds(f, a, c, rank, h.t, go).iter().any(fills_the_view);
+    let marked: Vec<Hit> = if !p.bare && inside.iter().any(only_a_line) { came.struck.clone() } else { outside.clone() };
+    for (i, h) in marked.iter().enumerate().filter(|h| h.1.t <= t) {
+        let last = !marked[i + 1..].iter().any(|x| x.who == h.who && x.t <= t);
         if let Some(at) = f.r.place_of(h.who, t).filter(|_| last && f.sees(h.who, t)) {
             p.feet(at, FEET, 0.75 * fades(t - h.t, FLASH));
         }

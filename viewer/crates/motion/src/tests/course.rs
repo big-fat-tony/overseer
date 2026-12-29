@@ -200,3 +200,14 @@ fn the_same_ground_on_the_same_spot_is_drawn_once() {
         assert_eq!(v.iter().filter(|d| matches!(d.shape, Shape::Disc { radius: 500., inner: 0., .. })).count(), 1);
     });
 }
+#[test]
+fn whom_a_large_ground_hits_has_a_ring() {
+    // champion 1 stands 800 away
+    let rings = |radius: f32, hurt: bool| {
+        let a = Area { kind: Kind::Around, radius: vec![radius], at_once: true, ..Default::default() };
+        let dealt = Dealt { t: 1000, to: 1, spell: Some("S".into()) };
+        let v = drawn_with(a, |_, _| (), Vec::from_iter(hurt.then_some(dealt)), 1010.);
+        v.iter().filter(|s| matches!(s, Shape::Disc { at: [0., 800.], radius, .. } if *radius < 100.)).count()
+    };
+    assert_eq!([rings(1000., true), rings(1000., false), rings(740., true)], [1, 0, 1]);
+}

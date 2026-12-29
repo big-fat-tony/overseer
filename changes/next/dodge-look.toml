@@ -1,0 +1,5 @@
+kind = "new"
+text = "In the dodge trainer you choose your champion and skin by their pictures, as on the Skins page, and your champion stands beside them in what you picked."
+where = "Dodge trainer, You play, Change"
+test = "Press Change and pick a skin. Does your champion wear it at once? Is a skin missing?"
+known = "Chromas come later: the 3D models don't have them yet."

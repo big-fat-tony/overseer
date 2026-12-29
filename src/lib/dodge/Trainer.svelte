@@ -3,7 +3,7 @@
     // web/src/train.rs, WebAssembly), which loads only when this page or a replay opens.
     import { onMount, onDestroy } from "svelte"
     import { convertFileSrc } from "@tauri-apps/api/core"
-    import { dodgeScreen, viewerHeads, viewerState } from "$lib/commands.js"
+    import { dodgeScreen, viewerHeads, viewerState, wadSwapSkins } from "$lib/commands.js"
     import { viewerOptions } from "$lib/review/prepare.js"
     import { ownGames } from "$lib/review/library.js"
     import { TriangleAlert } from "@lucide/svelte"
@@ -37,7 +37,7 @@
             const games = ownGames(files.games ?? [], [])
             const heads = await viewerHeads(games.map((g) => g.gameId)).catch(() => [])
             const list = ownGames(games, heads).map((g) => ({ url: at(`games/${g.gameId}`), title: g.title }))
-            if (!gone) trainer = new made.Trainer(host, { ...viewerOptions(files, at), volume: game?.volume, cursor: game?.cursor, games: list })
+            if (!gone) trainer = new made.Trainer(host, { ...viewerOptions(files, at), volume: game?.volume, cursor: game?.cursor, skins: wadSwapSkins, games: list })
         } catch (e) {
             trouble = `The trainer could not start: ${e}`
         }

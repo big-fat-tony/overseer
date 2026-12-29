@@ -336,7 +336,7 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 .ovr-train-panel .good { color: var(--o-good); } .ovr-train-panel .bad { color: var(--o-bad); }
 .ovr-train-panel ul { margin: 0; padding-left: 18px; font-size: 15px; }
 .ovr-train-set { display: grid; grid-template-columns: 72px 1fr; gap: 10px 12px; } .ovr-train-set > span { color: var(--o-muted); line-height: 28px; }
-.ovr-train-pick { display: flex; flex-wrap: wrap; gap: 4px; }
+.ovr-train-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .ovr .ovr-train-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 14px; background: var(--o-3); border: 1px solid var(--o-line-2); border-radius: 6px; font-weight: 600; } .ovr .ovr-train-btn:hover { border-color: var(--o-muted); }
 .ovr .ovr-train-btn.main { background: var(--o-gold); border-color: var(--o-gold); color: #16120a; }
 .ovr .ovr-train-btn.pick { min-height: 28px; padding: 0 9px; border-radius: 4px; border-color: transparent; background: var(--o-2); font-weight: 400; } .ovr .ovr-train-btn.pick:hover { background: var(--o-3); }
@@ -353,3 +353,19 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 .ovr-train-chart polyline { fill: none; stroke: var(--o-gold); stroke-width: 2; stroke-linejoin: round; pointer-events: none; }
 .ovr-train-best { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; } .ovr-train-best th { color: var(--o-muted); font-weight: 400; text-align: left; } .ovr-train-best td, .ovr-train-best th { padding: 4px 8px 4px 0; border-bottom: 1px solid var(--o-line); white-space: nowrap; } .ovr-train-best .new td { color: var(--o-gold); }
 .ovr-train-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 24px; } .ovr-train-shots div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--o-line); padding: 3px 0; }
+.ovr-train-panel.aside { left: auto; right: 12px; transform: translateY(-50%); width: min(520px, 42%); min-width: 340px; }
+.ovr .ovr-train-btn.me { min-height: 56px; padding: 0 12px 0 0; gap: 10px; background: var(--o-2); overflow: hidden; text-align: left; margin-right: 8px; }
+.ovr-train-btn.me img { width: 44px; height: 56px; object-fit: cover; object-position: center 20%; } .ovr-train-btn.me span { display: grid; min-width: 120px; } .ovr-train-btn.me span span { color: var(--o-muted); font-weight: 400; } .ovr-train-btn.me i { font-style: normal; font-weight: 400; color: var(--o-gold); }
+.ovr-look-champions, .ovr-look-chromas { display: flex; flex-wrap: wrap; gap: 8px; }
+.ovr-look-skins { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); grid-auto-flow: row dense; gap: 12px 10px; }
+.ovr-look-chromas { grid-column: 1 / -1; padding: 10px; border: 1px solid var(--o-line-2); border-radius: 6px; background: var(--o-2); }
+.ovr .ovr-train-btn.look { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; min-height: 0; padding: 0; border: 0; background: none; font-weight: 400; color: var(--o-muted); }
+.ovr .ovr-train-btn.look.small { width: 64px; } .ovr .ovr-look-champions .ovr-train-btn.look.small { width: 52px; }
+.look .art { position: relative; display: block; overflow: hidden; border: 1px solid var(--o-line-2); border-radius: 6px; background: linear-gradient(135deg, var(--a, var(--o-3)) 50%, var(--b, var(--o-3)) 50%); }
+.look.card .art { aspect-ratio: 308 / 560; } .look.small .art { aspect-ratio: 1; }
+.look .art img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center top; }
+.look:hover .art { border-color: var(--o-muted); } .look.on .art { border-color: var(--o-gold); box-shadow: 0 0 0 1px var(--o-gold); }
+.look .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; text-align: center; } .look.on .name { color: var(--o-text); font-weight: 600; }
+.look.q .name { color: color-mix(in srgb, var(--q) 40%, var(--o-muted)); }
+.look.q .art::after { content: ""; position: absolute; right: -14px; bottom: 7px; width: 48px; height: 5px; transform: rotate(-45deg); background: var(--q); opacity: .9; }
+.look .count { position: absolute; left: 6px; bottom: 6px; display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; border-radius: 9px; background: rgba(17, 21, 27, .8); color: var(--o-text); font-size: 11px; font-weight: 600; } .look .count svg { width: 12px; height: 12px; }

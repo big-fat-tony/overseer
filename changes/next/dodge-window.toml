@@ -1,5 +1,4 @@
 kind = "new"
-text = "The dodge trainer can go into its own window without a title bar, as large as your game: over the whole screen if your game is, else in the size and shape your game has. And you choose your champion's skin."
-where = "Dodge trainer, As large as the game at the top right; You play, the second list"
+text = "The dodge trainer can go into its own window without a title bar, as large as your game: over the whole screen if your game is, else in the size and shape your game has."
+where = "Dodge trainer, As large as the game at the top right"
 test = "Press As large as the game. Is everything as large as in League? Esc and then the cross at the top right close it."
-known = "Skins need your League files. Chromas are not among them."

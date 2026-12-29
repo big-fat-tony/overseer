@@ -1,6 +1,7 @@
 //! What the player chose: kept as one line of words.
 use crate::book::{Shot, PLAYED};
-use crate::game::{cast_of_five, Mode, Settings, LEVELS};
+use crate::lane::{five, shuffled, Lane, LANES};
+use crate::game::{Mode, Settings, LEVELS};
 
 /// Units a second: without boots, with boots, with the fast ones.
 pub const SPEEDS: [(f64, &str); 3] = [(330., "No boots"), (355., "Boots"), (380., "Upgraded boots")];
@@ -11,6 +12,7 @@ pub const LOUD: [(f64, &str); 4] = [(0., "Off"), (0.5, "Quieter"), (1., "As in y
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setup {
     pub survive: bool,
+    pub lane: Lane,
     /// Of a practice without an end.
     pub level: u32,
     /// Data Dragon's id.
@@ -29,15 +31,16 @@ pub struct Setup {
 }
 impl Default for Setup {
     fn default() -> Setup {
-        Setup { survive: true, level: 3, me: "Ashe".into(), speed: 1, foes: vec![], ways: false, locked: true, sound: 2, skins: vec![] }
+        Setup { survive: true, lane: Lane::Mid, level: 3, me: "Ashe".into(), speed: 1, foes: vec![], ways: false, locked: true, sound: 2, skins: vec![] }
     }
 }
 impl Setup {
     pub fn words(&self) -> String {
         let flag = |b: bool| u8::from(b);
+        let lane = LANES.iter().position(|l| l.0 == self.lane).unwrap_or(0);
         let Setup { level, me, speed, sound, .. } = self;
         let skins: Vec<String> = self.skins.iter().map(|(c, n)| format!("{c}:{n}")).collect();
-        format!("survive={} level={level} me={me} speed={speed} foes={} ways={} locked={} sound={sound} skins={}", flag(self.survive), self.foes.join(","), flag(self.ways), flag(self.locked), skins.join(","))
+        format!("survive={} lane={lane} level={level} me={me} speed={speed} foes={} ways={} locked={} sound={sound} skins={}", flag(self.survive), self.foes.join(","), flag(self.ways), flag(self.locked), skins.join(","))
     }
     /// What cannot be read stays as usual.
     pub fn parse(s: &str) -> Setup {
@@ -47,6 +50,7 @@ impl Setup {
             let flag = |was: bool| n.map_or(was, |n| n == 1);
             match k {
                 "survive" => x.survive = flag(x.survive),
+                "lane" => x.lane = n.and_then(|n| LANES.get(n as usize)).map_or(x.lane, |l| l.0),
                 "ways" => x.ways = flag(x.ways),
                 "locked" => x.locked = flag(x.locked),
                 "level" => x.level = n.unwrap_or(x.level).clamp(1, LEVELS),
@@ -74,6 +78,11 @@ impl Setup {
             self.skins.push((self.me.clone(), skin));
         }
     }
+    /// Another lane: whoever does not come there is chosen no longer.
+    pub fn go_to(&mut self, lane: Lane) {
+        self.lane = lane;
+        self.foes.retain(|f| lane.has(f));
+    }
     /// Chooses one more who shoots, or no longer; false: there are five already.
     pub fn toggle(&mut self, foe: &str) -> bool {
         if let Some(i) = self.foes.iter().position(|f| f == foe) {
@@ -87,9 +96,9 @@ impl Setup {
     }
     pub fn settings(&self, book: &[Shot], seed: u64) -> Settings {
         let chosen: Vec<Shot> = book.iter().filter(|s| self.foes.iter().any(|f| f == s.champion)).cloned().collect();
-        let shots = cast_of_five(if chosen.is_empty() { book } else { &chosen }, seed);
+        let shots = if chosen.is_empty() { five(book, self.lane, seed) } else { shuffled(&chosen, seed) };
         let mode = if self.survive { Mode::Survive } else { Mode::Practice(self.level) };
-        Settings { mode, speed: SPEEDS[self.speed].0, shots, seed }
+        Settings { mode, speed: SPEEDS[self.speed].0, middle: self.lane.middle(), shots, seed }
     }
 }
 
@@ -99,7 +108,7 @@ mod tests {
     use crate::book::book;
     #[test]
     fn is_the_same_after_a_restart() {
-        let x = Setup { survive: false, level: 7, me: "Jhin".into(), speed: 2, foes: vec!["Lux".into(), "Leona".into()], ways: true, locked: false, sound: 0, skins: vec![("Jhin".into(), 4), ("Ashe".into(), 43)] };
+        let x = Setup { survive: false, lane: Lane::Bot, level: 7, me: "Jhin".into(), speed: 2, foes: vec!["Lux".into(), "Leona".into()], ways: true, locked: false, sound: 0, skins: vec![("Jhin".into(), 4), ("Ashe".into(), 43)] };
         assert_eq!(Setup::parse(&x.words()), x);
         assert_eq!(Setup::parse(&Setup::default().words()), Setup::default());
     }
@@ -120,6 +129,14 @@ mod tests {
         assert_eq!((x.skin(), x.skins.len()), (43, 2));
         x.wear(0);
         assert_eq!((x.skin(), x.skins.len()), (0, 1));
+    }
+    #[test]
+    fn another_lane_has_others() {
+        let mut x = Setup { foes: vec!["Lux".into(), "Zed".into(), "LeeSin".into()], ..Default::default() };
+        x.go_to(Lane::Bot);
+        assert_eq!(x.foes, ["Lux", "LeeSin"]);
+        assert_eq!(x.settings(&book(&Default::default()), 1).middle, Lane::Bot.middle());
+        assert_eq!(Setup::parse("lane=9").lane, Lane::Mid);
     }
     #[test]
     fn at_most_five_enemies() {

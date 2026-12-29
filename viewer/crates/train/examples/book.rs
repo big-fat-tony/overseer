@@ -5,7 +5,7 @@ use ovr_train::book::{book, lacking, Shot};
 use ovr_train::game::{Game, Mode, Settings, LEVELS};
 
 fn comes(s: &Shot, level: u32) -> u32 {
-    let set = Settings { mode: Mode::Practice(level), speed: 355., shots: vec![s.clone()], seed: 1 };
+    let set = Settings { mode: Mode::Practice(level), speed: 355., middle: ovr_train::lane::MIDDLE, shots: vec![s.clone()], seed: 1 };
     let mut g = Game::new(&set, Box::new(|_, _| true));
     g.go_on(60_000.);
     g.tally.hit

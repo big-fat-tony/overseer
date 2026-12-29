@@ -1,17 +1,19 @@
 //! The dodge trainer: champions stand around the player and cast skill shots, as large and as fast as in the game. Nothing here knows a browser.
 //!
 //! [`book`] has the skill shots, [`shot`] says where one is and whom it hits, [`aim`] is how the enemies aim, [`game`] is one round, [`tally`] is what
-//! to learn from it, [`setup`] what the player chose, [`rounds`] what was played so far, [`heard`] says which sounds begin, and [`film`] writes the round down as a piece of a replay, so that the replay viewer can draw it.
+//! to learn from it, [`setup`] what the player chose, [`lane`] where and against whom, [`skins`] in which look, [`rounds`] what was played so far, [`heard`] says which sounds begin, and [`film`] writes the round down as a piece of a replay, so that the replay viewer can draw it.
 //! [`moment`] is the other kind of round: the shots that hit the player in a real game, once more.
 pub mod aim;
 pub mod book;
 pub mod film;
 pub mod game;
 pub mod heard;
+pub mod lane;
 pub mod moment;
 pub mod rounds;
 pub mod setup;
 pub mod shot;
+pub mod skins;
 pub mod tally;
 
 /// A place on the map: to the east, to the north.

@@ -19,7 +19,9 @@
 //! The looks of spells in the viewer's models come with it, but it doesn't wait for them. So
 //! `programs.json` also names the looks that belong to it, and `looks.txt` those that are here.
 //! While they differ, the same call gets only the looks: at each start of overseer and from time
-//! to time, and nobody is told, for the viewer draws plain shapes until they are here.
+//! to time, and nobody is told, for the viewer draws plain shapes until they are here. It is the same
+//! with the program that asks a file server (`file_server.rs`), which is ready before there is one.
+//! All sounds come from there in one go as soon as the password is right.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -30,6 +32,8 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 use super::decode::{last_line, listen, quiet};
+use super::fetched::{server_state, REACHABLE};
+use super::file_server::{self, Access};
 use crate::application::features::recorder::room::{Spare, TOO_FULL};
 use crate::domain::sync_ext::LockExt;
 
@@ -126,6 +130,8 @@ pub trait UpdateHost: Send + Sync {
     fn spare(&self) -> Spare;
     /// Why so many bytes don't fit on the drive of this file beside them. None: they do.
     fn no_room(&self, at: &Path, need: u64) -> Option<String>;
+    /// The server for the viewer's files, if the user has one.
+    fn server(&self) -> Option<Access>;
 }
 
 /// What the Review page is told. Nothing, when the decoder is the one that is wanted.
@@ -150,6 +156,21 @@ pub struct DecoderUpdater {
     wanted: Option<Version>,
     /// How far it is, while it works.
     now: Mutex<Option<(f32, String)>>,
+    /// Wakes `keep_asking`.
+    wake: tokio::sync::Notify,
+    files: Mutex<Files>,
+}
+
+/// How far it is with everything that the file server has for this computer: the looks of spells,
+/// and the sounds. Models never come from there.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Files {
+    /// Not begun, or there is no server.
+    #[default]
+    Unknown,
+    Fetching,
+    Here,
+    Failed(String),
 }
 
 /// Whether this goes by without anybody doing something about the decoder.
@@ -169,6 +190,8 @@ impl DecoderUpdater {
             host,
             wanted: Version::wanted(),
             now: Mutex::default(),
+            wake: Default::default(),
+            files: Mutex::default(),
         })
     }
 
@@ -187,10 +210,13 @@ impl DecoderUpdater {
         (!right).then_some((program, wanted))
     }
 
-    /// The same when the decoder is the right one, and only its looks are not here.
+    /// The same when the decoder is the right one, and only its looks are not here, or what asks a
+    /// file server: that is made ready before there is one, so that a new password is tried at once.
     fn looks_needed(&self) -> Option<(PathBuf, Version)> {
         let (program, wanted, right) = self.there()?;
-        (right && !self.working() && Version::lacks_looks(&program)).then_some((program, wanted))
+        let lacks =
+            || Version::lacks_looks(&program) || !file_server::is_of(&program, &wanted.viewer);
+        (right && !self.working() && lacks()).then_some((program, wanted))
     }
 
     pub fn working(&self) -> bool {
@@ -261,13 +287,85 @@ impl DecoderUpdater {
                 }
                 failed = !matches!(end, End::Done);
             }
-            tokio::time::sleep(AGAIN).await;
+            // (once is enough until something fails: they only change with another overseer)
+            if self.files() != Files::Here {
+                self.fetch_files().await;
+            }
+            tokio::select! {
+                () = tokio::time::sleep(AGAIN) => {}
+                () = self.wake.notified() => self.set_files(Files::Unknown),
+            }
             let me = self.clone();
             let later = tokio::task::spawn_blocking(move || me.later()).await;
             if later.unwrap_or(false) {
                 self.clone().run(false).await;
             }
         }
+    }
+
+    /// The user has another file server: what it takes to ask it is done now, and not some time later.
+    pub fn server_changed(&self) {
+        self.wake.notify_one();
+    }
+
+    pub fn files(&self) -> Files {
+        self.files.lock_or_recover().clone()
+    }
+    fn set_files(&self, files: Files) {
+        *self.files.lock_or_recover() = files;
+    }
+
+    /// The program to call, once it can ask the server that the user has.
+    fn can_fetch(&self) -> Option<(PathBuf, Access)> {
+        let (program, wanted, right) = self.there()?;
+        let ready = right && !self.working() && file_server::is_of(&program, &wanted.viewer);
+        let server = self.host.server().filter(|_| ready)?;
+        Some((program, server))
+    }
+
+    /// One try to get everything that is not here. First it asks whether the password is right, so
+    /// that nothing is said to be on its way when it isn't.
+    async fn fetch_files(self: &Arc<Self>) {
+        let ready = || {
+            let me = self.clone();
+            tokio::task::spawn_blocking(move || me.can_fetch())
+        };
+        if !matches!(ready().await, Ok(Some(_))) {
+            return;
+        }
+        self.no_game().await;
+        let Ok(Some((program, server))) = ready().await else {
+            return;
+        };
+        let said = server_state(Some(&program), Some(server)).await;
+        if said.is_none_or(|s| s.state != REACHABLE) {
+            // (why not, the settings ask themselves)
+            return;
+        }
+        self.set_files(Files::Fetching);
+        let args = ["sounds", "--every"].map(String::from);
+        let done = loop {
+            match self.call(&program, &args, LOOKS_MOST, |_, _| ()).await {
+                End::Busy => tokio::time::sleep(LATER).await,
+                done => break done,
+            }
+        };
+        let mut end = Files::Here;
+        if let End::Failed(why) = done {
+            log::warn!("replays: not all sounds from the file server: {why}");
+            end = Files::Failed(why);
+        }
+        // (they come before, together with what asks the server)
+        if end == Files::Here && self.lacks_looks().await {
+            end = Files::Failed("The looks of spells could not be fetched yet".into());
+        }
+        self.set_files(end);
+    }
+
+    async fn lacks_looks(self: &Arc<Self>) -> bool {
+        let me = self.clone();
+        let lacks = move || me.there().is_some_and(|t| Version::lacks_looks(&t.0));
+        tokio::task::spawn_blocking(lacks).await.unwrap_or(true)
     }
 
     /// One try to get them. None: there was nothing to do.
@@ -280,7 +378,10 @@ impl DecoderUpdater {
         self.no_game().await;
         // (a game takes its time, and the decoder may be another one by now)
         let (program, version) = needed().await.ok()??;
-        Some(self.call(&program, &version, LOOKS_MOST, |_, _| ()).await)
+        Some(
+            self.call(&program, &version.args(), LOOKS_MOST, |_, _| ())
+                .await,
+        )
     }
 
     async fn run(self: Arc<Self>, asked: bool) {
@@ -294,7 +395,7 @@ impl DecoderUpdater {
             self.no_game().await;
             let me = self.clone();
             let heard = move |part, what| *me.now.lock_or_recover() = Some((part, what));
-            match self.call(&program, &version, MOST, heard).await {
+            match self.call(&program, &version.args(), MOST, heard).await {
                 End::Done if Version::beside(&program).as_ref() == Some(&version) => break None,
                 End::Done => break Some("The old decoder is still in its place".into()),
                 End::Failed(why) => break Some(why),
@@ -307,6 +408,7 @@ impl DecoderUpdater {
         }
         let before = self.host.tried().filter(|t| t.version == version);
         let counts = !why.as_deref().is_some_and(passes);
+        let made = why.is_none();
         let times = before.map_or(0, |t| t.times) + u32::from(counts);
         self.host.set_tried(Tried {
             version,
@@ -314,6 +416,10 @@ impl DecoderUpdater {
             times,
         });
         *self.now.lock_or_recover() = None;
+        // (what belongs to the new one: its looks, and what asks a file server)
+        if made {
+            self.wake.notify_one();
+        }
     }
 
     /// Comes back when no game is played.
@@ -332,7 +438,7 @@ impl DecoderUpdater {
     async fn call(
         self: &Arc<Self>,
         program: &Path,
-        version: &Version,
+        args: &[String],
         most: u64,
         heard: impl FnMut(f32, String) + Send + 'static,
     ) -> End {
@@ -344,20 +450,33 @@ impl DecoderUpdater {
             Ok((Some(why), _)) => return End::Failed(why),
             Err(e) => return End::Failed(e.to_string()),
         };
+        // (one from before there were servers takes no such words)
+        let (me, there) = (self.clone(), program.to_path_buf());
+        let server = tokio::task::spawn_blocking(move || {
+            let knows = me.there().is_some_and(|t| t.2) || file_server::known(&there);
+            me.host.server().filter(|_| knows)
+        });
+        let server = server.await.ok().flatten();
         let mut command = Command::new(program);
         // (it looks at the other drives it writes to, and again while it works)
         command
             .env("OVERSEER_RECORDINGS", &spare.recordings)
             .env("OVERSEER_SPARE", spare.bytes.to_string())
-            .args(version.args())
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(server) = &server {
+            server.tell(&mut command);
+        }
         quiet(&mut command, false);
         let mut child = match command.spawn() {
             Ok(c) => c,
             Err(e) => return End::Failed(format!("It does not start: {e}")),
         };
+        if let Some(server) = &server {
+            server.hand_over(&mut child).await;
+        }
         let said = listen(&mut child, heard);
         let status = child.wait().await;
         let said = said.await.unwrap_or_default();
@@ -382,6 +501,7 @@ mod tests {
         tried: Mutex<Option<Tried>>,
         game: std::sync::atomic::AtomicBool,
         full: std::sync::atomic::AtomicBool,
+        server: Mutex<String>,
     }
     impl UpdateHost for Arc<Fake> {
         fn tool(&self) -> Option<PathBuf> {
@@ -405,6 +525,10 @@ mod tests {
         fn no_room(&self, _: &Path, _: u64) -> Option<String> {
             let full = self.full.load(std::sync::atomic::Ordering::SeqCst);
             full.then(|| format!("{TOO_FULL}: 1 GB"))
+        }
+        fn server(&self) -> Option<Access> {
+            let kept = file_server::tests::Kept::default();
+            Access::to(&self.server.lock().unwrap(), &kept)
         }
     }
 
@@ -430,6 +554,12 @@ mod tests {
     fn note(host: &Fake, version: &Version) {
         let text = serde_json::to_string(version).unwrap();
         std::fs::write(host.folder.join(HERE), text).unwrap();
+    }
+    /// What asks a file server is of this commit.
+    fn fetcher(host: &Fake, commit: &str) {
+        let name = format!("ovr-fetch{}", std::env::consts::EXE_SUFFIX);
+        std::fs::write(host.folder.join(name), "").unwrap();
+        std::fs::write(host.folder.join("ovr-fetch.txt"), commit).unwrap();
     }
 
     #[test]
@@ -495,6 +625,75 @@ mod tests {
         assert_eq!((update.state(), update.begin(true)), (None, None));
         std::fs::remove_dir_all(&host.folder).unwrap();
         assert_eq!((update.state(), update.begin(true)), (None, None));
+    }
+
+    #[test]
+    fn what_asks_a_server_is_made_ready_and_used_only_with_one() {
+        let (host, update) = with("server", "");
+        let wanted = Version::wanted().unwrap();
+        note(&host, &wanted);
+        assert!(update.looks_needed().is_some(), "also without a server");
+        fetcher(&host, "another");
+        assert!(update.looks_needed().is_some());
+        *host.server.lock().unwrap() = "https://a.b".into();
+        assert!(update.can_fetch().is_none());
+        fetcher(&host, &wanted.viewer);
+        assert!(update.looks_needed().is_none());
+
+        assert!(update.can_fetch().is_some());
+        *host.server.lock().unwrap() = String::new();
+        assert!(update.can_fetch().is_none());
+        std::fs::remove_dir_all(&host.folder).unwrap();
+    }
+
+    /// The contract with the program, and what the settings are told.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_new_password_is_tried_and_then_everything_is_fetched() {
+        let program = "#!/bin/sh\ncd \"${0%/*}\"\ncat > /dev/null\nall=\"$*\"; echo \"${all%% --server*}\" >> called\n\
+            [ $1 = server ] && { cat state; exit; }\n[ -e good ] || { echo The connection broke off >&2; exit 1; }\n";
+        let (host, update) = with("files", program);
+        let wanted = Version::wanted().unwrap();
+        note(&host, &wanted);
+        fetcher(&host, &wanted.viewer);
+        let write = |name: &str, s: &str| std::fs::write(host.folder.join(name), s).unwrap();
+        let called = || {
+            let all = std::fs::read_to_string(host.folder.join("called")).unwrap_or_default();
+            let _ = std::fs::remove_file(host.folder.join("called"));
+            all
+        };
+        write("state", "wrong");
+        update.fetch_files().await;
+        assert_eq!((called().as_str(), update.files()), ("", Files::Unknown));
+        *host.server.lock().unwrap() = "https://a.b".into();
+        update.fetch_files().await;
+        assert_eq!(
+            (called().as_str(), update.files()),
+            ("server\n", Files::Unknown)
+        );
+        write("state", "reachable");
+        update.fetch_files().await;
+        assert_eq!(called(), "server\nsounds --every\n");
+        assert_eq!(
+            update.files(),
+            Files::Failed("The connection broke off".into())
+        );
+
+        // and while overseer runs, without a new start
+        write("good", "");
+        let keep = tokio::spawn(update.clone().keep_asking());
+        while update.files() != Files::Here {
+            tokio::time::sleep(LOOK).await;
+        }
+        assert_eq!(called(), "server\nsounds --every\n");
+        tokio::time::sleep(AGAIN * 20).await;
+        assert_eq!(called(), "", "once is enough");
+        update.server_changed();
+        while called().is_empty() {
+            tokio::time::sleep(LOOK).await;
+        }
+        keep.abort();
+        std::fs::remove_dir_all(&host.folder).unwrap();
     }
 
     /// The contract with the program: how it is called, and what it says.
@@ -582,6 +781,7 @@ mod tests {
         };
         // a decoder that names none lacks none, and another decoder is not asked for its looks
         note(&host, &wanted);
+        fetcher(&host, &wanted.viewer);
         assert!(update.looks().await.is_none());
         named("abc");
         assert!(update.looks_needed().is_some());

@@ -31,9 +31,10 @@ use crate::application::features::recorder::room::{spare, Spare};
 use crate::application::features::recorder::status::RecorderStatus;
 use crate::application::features::replays::decode::{opens, Decode, DecodeHost, Decoder};
 use crate::application::features::replays::decoder_update::{
-    DecoderUpdate, DecoderUpdater, Tried, UpdateHost,
+    DecoderUpdate, DecoderUpdater, Files, Tried, UpdateHost,
 };
-use crate::application::features::replays::fetched::Fetched;
+use crate::application::features::replays::fetched::{server_state, Fetched, REACHABLE};
+use crate::application::features::replays::file_server::{self, Access, Passwords, Vault};
 use crate::application::features::replays::service::{
     complete_replay_version, Fetch, ReplayService,
 };
@@ -48,6 +49,8 @@ const TOOL: &str = "replayViewer.decoder";
 const AUTO: &str = "replayViewer.decodeNew";
 /// How the last update of the decoder ended.
 const TRIED: &str = "replayViewer.decoderUpdate";
+/// The address of the user's server for the viewer's files.
+const FILE_SERVER: &str = "replayViewer.fileServer";
 /// The user's word for which game a recording shows: path to game id.
 pub const VIDEOS: &str = "replayViewer.videos";
 /// Every pack has this list of what is in it.
@@ -516,13 +519,88 @@ pub async fn viewer_heads(app: AppHandle, games: Vec<u64>) -> Result<Vec<Head>, 
 #[tauri::command]
 pub async fn viewer_sounds(app: AppHandle, champions: Vec<String>) -> Result<Vec<String>, String> {
     let me = app.clone();
-    let asked = tauri::async_runtime::spawn_blocking(move || {
+    let files = tauri::async_runtime::spawn_blocking(move || {
         let files = me.state::<ViewerFiles>();
-        (files.tool(), files.spare())
+        (files.tool(), files.spare(), files.file_server())
     });
-    let (tool, spare) = asked.await.map_err(|e| e.to_string())?;
+    let (tool, spare, server) = files.await.map_err(|e| e.to_string())?;
     let fetched = app.state::<Fetched>();
-    Ok(fetched.sounds(tool.as_deref(), &spare, &champions).await)
+    Ok(fetched
+        .sounds(tool.as_deref(), &spare, server, &champions)
+        .await)
+}
+
+/// The user's server for the viewer's files, as the settings show it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileServer {
+    /// The one that is set.
+    address: String,
+    /// The one that the decoder knows, to be offered when none is set.
+    known: Option<String>,
+    /// Whether there is one for this host. What it is, no page is told.
+    has_password: bool,
+    /// How it is with the server, in the words of the program that asks it, or "fetching" or "here".
+    state: String,
+}
+
+/// None: the decoder on this computer can use no server, so there is nothing to set.
+#[tauri::command]
+pub async fn viewer_file_server(app: AppHandle) -> Result<Option<FileServer>, String> {
+    let updater = app.state::<Arc<DecoderUpdater>>().inner().clone();
+    let files = tauri::async_runtime::spawn_blocking(move || {
+        let files = app.state::<ViewerFiles>();
+        let address = files.file_server_address();
+        let host = file_server::host(&address);
+        let has_password = host.is_some_and(|h| Vault.get(&h).is_some());
+        (files.tool(), files.file_server(), address, has_password)
+    });
+    let (tool, server, address, has_password) = files.await.map_err(|e| e.to_string())?;
+    let said = server_state(tool.as_deref(), server).await;
+    Ok(said.map(|said| FileServer {
+        address,
+        known: said.known,
+        has_password,
+        state: with_files(said.state, updater.files()),
+    }))
+}
+
+/// Once the server can be used, how far it is with the files says more.
+fn with_files(state: String, files: Files) -> String {
+    match files {
+        _ if state != REACHABLE => state,
+        Files::Unknown => state,
+        Files::Fetching => "fetching".into(),
+        Files::Here => "here".into(),
+        Files::Failed(why) => why,
+    }
+}
+
+/// Another address, an empty one for none. `password`: for this host alone, an empty one to forget
+/// it; None: the one that this host has stays.
+#[tauri::command]
+pub async fn viewer_set_file_server(
+    app: AppHandle,
+    address: String,
+    password: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let address = address.trim();
+        if !address.is_empty() {
+            let host = file_server::host(address)
+                .ok_or("The address of the file server has to begin with https://")?;
+            if let Some(password) = password {
+                Vault.set(&host, &password)?;
+            }
+        }
+        let files = app.state::<ViewerFiles>();
+        files.settings.set(FILE_SERVER, address);
+        files.settings.save().map_err(|e| e.to_string())?;
+        app.state::<Arc<DecoderUpdater>>().server_changed();
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Chooses the folder of the decoded games (`games`) or of the models (`models`), or the program
@@ -822,7 +900,22 @@ impl DecodeHost for AppDecodeHost {
     }
 }
 
+impl ViewerFiles {
+    fn file_server_address(&self) -> String {
+        let address = self.settings.get(FILE_SERVER);
+        address
+            .and_then(|a| Some(a.as_str()?.to_string()))
+            .unwrap_or_default()
+    }
+    pub(crate) fn file_server(&self) -> Option<Access> {
+        Access::to(&self.file_server_address(), &Vault)
+    }
+}
+
 impl UpdateHost for AppUpdateHost {
+    fn server(&self) -> Option<Access> {
+        self.files.file_server()
+    }
     fn tool(&self) -> Option<PathBuf> {
         self.files.tool()
     }
@@ -850,6 +943,16 @@ impl UpdateHost for AppUpdateHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wrong_password_is_said_whatever_came_before() {
+        let wrong = "The file server did not accept the password";
+        assert_eq!(with_files(wrong.into(), Files::Here), wrong);
+        let say = |files| with_files(REACHABLE.into(), files);
+        let all = [Files::Unknown, Files::Fetching, Files::Here].map(say);
+        assert_eq!(all, [REACHABLE, "fetching", "here"]);
+        assert_eq!(say(Files::Failed("No room".into())), "No room");
+    }
 
     #[test]
     fn only_games_models_and_the_map_are_served() {

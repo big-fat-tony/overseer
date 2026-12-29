@@ -2,6 +2,7 @@
     // The Review page's decoded games: open one in 3D, and where the files are.
     import { onDestroy, onMount } from "svelte"
     import { open } from "@tauri-apps/plugin-dialog"
+    import FileServer from "$lib/components/review/FileServer.svelte"
     import OthersReplays from "$lib/components/review/OthersReplays.svelte"
     import { byOwner } from "$lib/review/library.js"
     import { decoderLine } from "$lib/review/decoderUpdate.js"
@@ -145,6 +146,7 @@
         {#if files.models && !files.modelsReady}
             <p class="muted small">There are no models in that folder, so Overseer's own are used.</p>
         {/if}
+        <FileServer />
     {/if}
 </section>
 

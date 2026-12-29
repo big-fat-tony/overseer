@@ -29,9 +29,10 @@ use crate::application::news_commands::*;
 use crate::application::recorder_commands::*;
 use crate::application::replay_commands::*;
 use crate::application::replay_viewer::{
-    self, viewer_before, viewer_choose, viewer_decode_new, viewer_decoder_update, viewer_heads,
-    viewer_link_video, viewer_mouse, viewer_prepare, viewer_sounds, viewer_state,
-    viewer_update_decoder, AppDecodeHost, AppUpdateHost, ViewerFiles,
+    self, viewer_before, viewer_choose, viewer_decode_new, viewer_decoder_update,
+    viewer_file_server, viewer_heads, viewer_link_video, viewer_mouse, viewer_prepare,
+    viewer_set_file_server, viewer_sounds, viewer_state, viewer_update_decoder, AppDecodeHost,
+    AppUpdateHost, ViewerFiles,
 };
 use crate::application::review_commands::*;
 use crate::application::support_pillar_commands::*;
@@ -392,6 +393,8 @@ pub fn run(context: tauri::Context, version: Version) {
             viewer_before,
             viewer_mouse,
             viewer_sounds,
+            viewer_file_server,
+            viewer_set_file_server,
             application::viewer_whatif::viewer_what_if,
             application::viewer_whatif::viewer_stats,
             viewer_choose,

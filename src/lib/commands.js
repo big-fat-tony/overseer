@@ -104,6 +104,17 @@ export function viewerUpdateDecoder() {
     return invoke("viewer_update_decoder");
 }
 
+/** The user's own server for the viewer's files. null: the decoder can use none.
+ * @returns {Promise<import("$lib/review/fileServer.js").FileServer>} */
+export function viewerFileServer() {
+    return invoke("viewer_file_server")
+}
+
+/** Another address, "" for none. `password`: for this address alone; null: the one that it has stays. */
+export function viewerSetFileServer(/** @type {string} */ address, /** @type {string | null} */ password) {
+    return invoke("viewer_set_file_server", { address, password })
+}
+
 /** Remembers which game a recording shows. */
 export function viewerLinkVideo(path, gameId) {
     return invoke("viewer_link_video", { path, gameId });

@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The smart camera no longer follows an enemy into the fog, and no longer starts to move a tenth of a second before one comes into sight."
+where = "3D replay, camera"
+test = "Turn on the smart camera and watch a fight in which an enemy goes into the fog: the view doesn't move along with them in the fog, and it makes room for them again only once they are back in sight."

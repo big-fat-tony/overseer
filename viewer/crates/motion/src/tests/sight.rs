@@ -14,12 +14,16 @@ fn game_at(there: Point, view: Option<Team>, t: f64, missile: Option<f32>) -> St
 const PREY: Who = 0x4000_0002;
 /// `whom` they shoot at and strike: champion 5 or `PREY`.
 fn played(there: Point, whom: Who) -> Replay {
+    played_seen(there, whom, vec![(0, 2000)])
+}
+/// `seen`: when blue sees them.
+fn played_seen(there: Point, whom: Who, seen: Vec<(Ms, Ms)>) -> Replay {
     let stands = |p: Point| Champion { places: Places::new(&vec![p; N + 1]), look: Steps::new([(0, 900)]), ..Default::default() };
     let mut champions: Vec<Champion> = (0..6).map(|h| stands([0, h * 2500])).collect();
     champions[0].attacks = vec![Attack { t: 2000, target: Some(whom), fired: Some(2400), hit: Some(3400), stopped: None, slot: None, spell: None }];
     champions[0].dealt = vec![Dealt { t: 2600, to: 5, spell: Some("S".into()) }];
     champions[5].places = Places::new(&(0..=N).map(|i| if i < 22 { [800, 0] } else { there }).collect::<Vec<_>>());
-    champions[5].seen = vec![(0, 2000)];
+    champions[5].seen = seen.clone();
     let minion = Unit {
         id: 0x4000_0001,
         kind: UnitKind::Caster,
@@ -45,7 +49,7 @@ fn played(there: Point, whom: Who) -> Replay {
         team: Team::Red,
         legs: vec![stands(100, [800, 0]), stands(2200, there)],
         strikes: Marks::default(),
-        seen: [vec![(100, 2000)], vec![]],
+        seen: [seen, vec![]],
         ..minion.clone()
     };
     let units = if whom == PREY { vec![minion, prey] } else { vec![minion] };
@@ -111,6 +115,14 @@ fn when_a_blow_begins_tells_nothing_of_how_far_its_target_is() {
     let start = |there, view| unit::swing((&played(there, 5), view), &k, &blow, 2950., |_| [0., 800.]).unwrap().start;
     assert_eq!(start(NORTH, BLUE), start(WEST, BLUE));
     assert_ne!(start(NORTH, None), start(WEST, None));
+    // nor of where it comes back into sight just before the hit; one that is seen all the time is another matter
+    for whom in [5, PREY] {
+        let blow = [ovr_player::Swing { target: whom, ..blow[0] }];
+        let start = |there, seen| unit::swing((&played_seen(there, whom, seen), BLUE), &k, &blow, 2950., |_| [0., 800.]).unwrap().start;
+        let back = || vec![(0, 2000), (2980, 9000)];
+        assert_eq!(start(NORTH, back()), start(WEST, back()), "{whom}");
+        assert_ne!(start(NORTH, vec![(0, 9000)]), start(WEST, vec![(0, 9000)]), "{whom}");
+    }
 }
 #[test]
 fn a_hit_out_of_sight_draws_nothing() {

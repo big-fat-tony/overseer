@@ -170,7 +170,9 @@ fn champions(team: Team, t: Ms, tables: &mut Tables, parts: &mut [Cow<Segment>])
     n
 }
 /// The units and monsters `team` does not see stand elsewhere with another health since.
-fn units(team: Team, t: Ms, camps: bool, parts: &mut [Cow<Segment>]) -> usize {
+/// (A minion stays in its lane: everybody knows how many each lane gets, and none of 69,199 in 71 games ever changed it.)
+fn units(r: &Replay, team: Team, t: Ms, camps: bool, parts: &mut [Cow<Segment>]) -> usize {
+    let ways = r.ways();
     let mut seen = BTreeMap::<Who, Ms>::new();
     for u in parts.iter().flat_map(|p| &p.units).filter(|u| u.team != team) {
         let x = seen.entry(u.id).or_insert(u.born);
@@ -200,7 +202,11 @@ fn units(team: Team, t: Ms, camps: bool, parts: &mut [Cow<Segment>]) -> usize {
             }
             let hp = if since < t0 { (t0.max(u.born), t) } else { (since, t) };
             steps(&mut u.hp, hp, |v| v / 3);
-            let to = u.legs.last().and_then(|l| l.path.last()).map_or([5000; 2], |p| p.map(|x| if x > 7400 { x - 1500 } else { x + 1500 }));
+            let at = u.legs.last().and_then(|l| l.path.last()).copied().unwrap_or([5000; 2]);
+            let by = |x: i16, d: i16| if x > 7400 { x - d } else { x + d };
+            let lane = |p: Point| ways.as_ref().filter(|_| ovr_player::farm::is_lane_minion(u.kind)).map(|w| w.nearest(p.map(f64::from)));
+            let far = [[1500, 1500], [1500, 0], [0, 1500], [-1500, 0], [0, -1500]].map(|d| [by(at[0], d[0]), by(at[1], d[1])]);
+            let to = far.into_iter().find(|p| lane(*p) == lane(at)).unwrap_or(far[0]);
             u.legs.retain(|l| l.t <= since);
             u.legs.push(Leg { t: since + 1, speed: 0, path: vec![to], dash: false });
             let (from, slots, windups) = (u.starts.rows(), std::mem::take(&mut u.slots), std::mem::take(&mut u.windups));
@@ -499,7 +505,7 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
                     "champions" | "cameras" => champions(team, t, &mut tables, &mut other),
                     "starts" => starts(&whole, timings, team, t, &mut other),
                     "their bar" => their_bar(team, more.to_mut()),
-                    _ => units(team, t, kind == "camps", &mut other),
+                    _ => units(&whole, team, t, kind == "camps", &mut other),
                 };
                 if camera || kind == "champions" {
                     let theirs = purses.of.iter_mut().enumerate().filter(|(h, _)| foe(team, *h));

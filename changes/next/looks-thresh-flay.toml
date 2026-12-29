@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The burst of Thresh's flay now shows only on whom the flay hits, no longer on the victims of their plain attacks."
+where = "3D replay, spells"
+test = "Follow Thresh and watch a few plain attacks, then a flay. Does the burst come only with the flay?"

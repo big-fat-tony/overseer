@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The fight card no longer says \"winning\" or \"losing\" where nobody on either side can die within 15 seconds. It says \"If you go in: nobody dies soon\"."
+where = "3D replay, on the fight card in the lower left"
+test = "Pause in a fight where the card gives both sides more than 15 s for a kill, or no kill at all. Does it say that nobody dies soon?"
+known = "What to do now can still say for such a moment that you win the fight. That comes with a later update of the games."

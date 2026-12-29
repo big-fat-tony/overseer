@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The cone of Miss Fortune's Q no longer follows a target that your team has lost sight of while the shot is in the air."
+where = "3D replay, helpers"
+test = "Open a game with Miss Fortune, choose your team's sight, and watch a Q whose target walks into the fog or a bush: the cone behind it stays where the target was last seen."

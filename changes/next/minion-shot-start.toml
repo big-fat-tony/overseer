@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "With one team's sight, when a minion's shot starts no longer depends on where a target out of sight will appear next."
+where = "3D replay"
+test = "Choose your team's sight and watch your caster minions shoot at enemy minions at the edge of the fog: the shots still leave your minions and look as before. The difference is a fraction of a second and hard to see by eye."

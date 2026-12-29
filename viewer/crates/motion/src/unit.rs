@@ -11,6 +11,8 @@ use std::rc::Rc;
 /// The game takes a dead unit away after 4 s; the last of them it fades.
 const GONE: f64 = 4000.;
 const FADE: f64 = 700.;
+/// So often it is asked whether a target is in sight, in milliseconds.
+const LOOK: Ms = 100;
 /// A building this near to a thing of the map is that thing.
 const SAME: f64 = 400.;
 
@@ -97,7 +99,11 @@ fn swing_of((r, view): Seen, k: &Clips, swings: &[Swing], known: &Blows, t: f64,
             // only the hit is known: what comes before it is worked out backwards
             (None, hit) => {
                 let hit = hit.unwrap_or(0);
-                let fly = shoots.and_then(|v| Some(far(from(hit as f64), r.place_for(view, x.target, hit as f64)?) / v as f64 * 1000.));
+                // (where the target is by then nobody knows before, unless they see it all the time: else from where it was known to be)
+                let first = (hit as f64 - AROUND_MS as f64 / 2.).max(0.);
+                let looks = || (0..=(AROUND_MS / 2 / LOOK)).map(|i| first + (i * LOOK) as f64).chain([hit as f64]);
+                let known = if view.is_none() || looks().all(|t| r.visible_to(view, x.target, t)) { hit as f64 } else { first };
+                let fly = shoots.and_then(|v| Some(far(from(hit as f64), r.place_for(view, x.target, known)?) / v as f64 * 1000.));
                 let went = hit as f64 - fly.unwrap_or(0.).min(AROUND_MS as f64 / 2.);
                 blow(went - cast / rate, went, hit, rate)
             }

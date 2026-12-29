@@ -273,21 +273,26 @@ impl Path {
         let mut shown = 0;
         Some(Path::walk(r, screen, |i, t| {
             let Some(at) = all.get_mut(usize::from(player)).and_then(|w| w.step(i)).filter(|_| !downs[i]) else { return Sample::Body };
-            while aim.show.get(shown).is_some_and(|s| s.0 <= t) {
+            // (the picture is on its way here since the step before: what the team learns in between moves it from here on)
+            let before = t.saturating_sub(PLACE_MS);
+            while aim.show.get(shown).is_some_and(|s| s.0 <= before) {
                 shown += 1;
             }
             let list = shown.checked_sub(1).map_or(&[][..], |k| &aim.show[k].1);
             let place = |(p, most): &(u8, Option<u16>)| {
-                let p = all.get_mut(usize::from(*p))?.step(i)?;
+                // (the file goes on showing an enemy for a moment who is out of sight: where they were seen last)
+                let known = [before, t].map(|x| r.known_at(Some(team_of(player)), *p, x));
+                let known = if known[0] < before { known[0] } else { known[1] };
+                let p = if known < t { r.step(*p, (known / PLACE_MS) as usize)?.map(f64::from) } else { all.get_mut(usize::from(*p))?.step(i)? };
                 Some(most.map_or(p, |m| toward(at, p, f64::from(m))))
             };
-            let wish = x.at(t).zip(y.at(t)).filter(|_| as_was.at(t) != Some(1));
+            let wish = x.at(before).zip(y.at(before)).filter(|_| as_was.at(before) != Some(1));
             Sample::There {
                 at,
                 off: wish.map(|(x, y)| [f64::from(x), f64::from(y)]),
                 show: if wish.is_some() { list.iter().filter_map(place).collect() } else { vec![] },
-                hold: hold.at(t) == Some(1),
-                rest: rest.at(t).map_or(0., f64::from),
+                hold: hold.at(before) == Some(1),
+                rest: rest.at(before).map_or(0., f64::from),
             }
         }))
     }
@@ -411,7 +416,7 @@ mod tests {
                         if h == 0 {
                             of(&me)
                         } else if h == 5 {
-                            of(&foe)
+                            Champion { seen: vec![(k * SEGMENT_MS, (k + 1) * SEGMENT_MS)], ..of(&foe) }
                         } else {
                             Champion::default()
                         }
@@ -510,6 +515,41 @@ mod tests {
         assert_eq!(x(WIDE), 7250., "as far as the champion may go: the enemy is still on screen");
         assert_eq!(x(32. / 9.), 8100., "nearly nothing to do on a wide one");
         assert!((7400. ..7600.).contains(&x(4. / 3.)) || x(4. / 3.) == 8000. + 620. * 0.75, "{}", x(4. / 3.));
+    }
+    #[test]
+    fn an_enemy_out_of_sight_moves_no_camera() {
+        // (the list still has them; they are gone from sight at 50 s)
+        let from = |gone: Ms, north: f64| {
+            let mut aim = wish(0, 0);
+            aim.show = vec![(0, vec![(5, None)])];
+            let mut r = game(|_| [8000, 8000], |t| [9100, (8000. + north * (t - 50.).max(0.)) as i16], aim, vec![]);
+            for (k, p) in r.parts.iter_mut().filter_map(|(k, p)| Some((k, std::sync::Arc::get_mut(p)?))) {
+                let s = k * SEGMENT_MS;
+                p.s.champions[5].seen = Some((s, gone.min(s + SEGMENT_MS))).filter(|x| x.0 < x.1).into_iter().collect();
+            }
+            [49_900., 50_500., 53_000., 60_000.].map(|t| way(&r).at(t))
+        };
+        assert_eq!(from(50_000, 200.), from(50_000, -200.));
+        assert_ne!(from(120_000, 200.), from(120_000, -200.), "in sight it goes along");
+    }
+    #[test]
+    fn an_enemy_who_comes_into_sight_moves_no_camera_before() {
+        // (seen from 50.05 s on: the file shows them, and wishes something else, from 50.1 s on)
+        let until = |x: i32, show: Show| {
+            let mut aim = wish(0, 0);
+            aim.x = Steps::new([(0, 0), (50_100, x)]);
+            aim.show = vec![(50_100, show)];
+            let mut r = game(|_| [8000, 8000], |_| [9900, 8000], aim, vec![]);
+            for (k, p) in r.parts.iter_mut().filter_map(|(k, p)| Some((k, std::sync::Arc::get_mut(p)?))) {
+                let s = k * SEGMENT_MS;
+                p.s.champions[5].seen = Some((s.max(50_050), s + SEGMENT_MS)).filter(|x| x.0 < x.1).into_iter().collect();
+            }
+            let p = way(&r);
+            [50_040., 50_099., 51_000.].map(|t| p.at(t))
+        };
+        let (seen, wished, none) = (until(0, vec![(5, None)]), until(600, vec![]), until(0, vec![]));
+        assert!(seen[..2] == none[..2] && wished[..2] == none[..2], "{seen:?} {wished:?}");
+        assert!(seen[2] != none[2] && wished[2] != none[2], "a moment later it goes: {seen:?} {wished:?}");
     }
     #[test]
     fn the_champion_stays_above_what_covers_the_lower_edge() {

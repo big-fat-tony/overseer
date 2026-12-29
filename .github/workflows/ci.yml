@@ -96,8 +96,9 @@ jobs:
       # (nightly, needed for Cargo bindeps). No hard-coded channel here.
       - name: Install Rust toolchain
         working-directory: src-tauri
+        shell: bash
         run: |
-          rustup toolchain install
+          bash ../.github/toolchain.sh
           rustc --version
           cargo --version
 
@@ -134,7 +135,8 @@ jobs:
 
       - name: Install Rust toolchain
         working-directory: src-tauri
-        run: rustup toolchain install
+        shell: bash
+        run: bash ../.github/toolchain.sh
 
       - uses: Swatinem/rust-cache@v2
         with:

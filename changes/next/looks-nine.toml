@@ -1,0 +1,5 @@
+kind = "new"
+text = "More abilities look like in the game: some of Annie's, Aurora's, Bel'Veth's, Briar's, Elise's, Galio's, Illaoi's, Kayle's, LeBlanc's, Lucian's, Maokai's, Nasus's, Neeko's, Nunu's, Rakan's, Rell's, Smolder's, Trundle's, Twisted Fate's, Varus's, Volibear's, Yorick's, Zeri's and Zoe's."
+where = "3D replay"
+test = "Open a game with one of these champions and jump to one of the abilities. Does it look like in the game, and can you still read the health bars?"
+known = "Only part of each champion's abilities. The others keep their plain shapes, such as Aurora's ultimate, Rakan's ultimate and Nunu's snowball. Zyra still looks almost as before, unlike nightly 89 said: only the roots on whom Zyra catches and a small star in the middle of the ultimate are new."

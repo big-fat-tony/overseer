@@ -256,7 +256,9 @@ impl Replay {
         }
         // (she may still turn away: until the shot leaves it is where she stands)
         let from = if t < f64::from(s.fired) { self.whereabouts(by.into(), t).unwrap_or(from) } else { from };
-        Some(Shot { from, at: s.target.and_then(|w| self.whereabouts(w, t)).unwrap_or(at), to: None })
+        // (it flies at them, but where they are is known only as long as her team sees them; and where it hits is not known before)
+        let at = s.target.map_or(Some(at), |w| self.place_for(Some(team_of(by)), w, t))?;
+        Some(Shot { from, at, to: None })
     }
     /// How the last one went, for a moment after it.
     pub fn bounce_word(&self, by: u8, t: f64) -> Option<Word> {
@@ -448,6 +450,17 @@ mod tests {
         assert_eq!(r.bounced(0, 5300.).unwrap(), Shot { from: [0., 0.], at: [500., 0.], to: None });
         assert_eq!(r.bounced(0, 5700.).unwrap().to, Some(([650., 0.], Went::Champion(5), false)));
         assert_eq!(r.bounced(0, 6000.).unwrap().to, Some(([900., 0.], Went::Champion(5), true)));
+        // at a champion who walks off north into the fog: there it stays where they were seen last
+        let gone = |until: Ms| {
+            game(|b, s| {
+                b.shots[0].target = Some(5);
+                let walk: Vec<Point> = (0..=(SEGMENT_MS / PLACE_MS) as i16).map(|i| [500, i * 10]).collect();
+                s.champions[5] = Champion { places: Places::new(&walk), seen: vec![(0, until)], ..Default::default() };
+            })
+        };
+        let at = |until: Ms, t: f64| gone(until).bounced(0, t).unwrap().at;
+        assert_eq!(at(20_000, 5500.), [500., 550.]);
+        assert!(at(5300, 5500.)[1] <= 530. && at(5300, 5400.) == at(5300, 5550.), "{:?}", at(5300, 5500.));
         // told when it is there, not before
         assert_eq!([5800., 5900., 7300., 7400.].map(|t| r.bounce_word(0, t)), [None, Some(Word::Hit(5)), Some(Word::Hit(5)), None]);
         assert_eq!([9999., 10_000., 11_500.].map(|t| r.bounce_word(0, t)), [None, Some(Word::Missed), None]);

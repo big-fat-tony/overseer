@@ -137,7 +137,7 @@ impl Replay {
     /// The same, but what only flickers is not shown: while it changes, the last answer that held stays for a moment, with its own numbers. Not if
     /// somebody came or went. It stays as long when nothing can happen any more, unless one of them is dead.
     pub fn steady_fight(&self, me: Option<u8>, t: Ms) -> Result<Option<&Fight>, String> {
-        let Some(now) = self.fight(me, t)?.filter(|f| changing(f) || f.why == APART) else { return self.fight(me, t) };
+        let Some(now) = self.fight(me, t)?.filter(|f| changing(f) || slow(f) || f.why == APART) else { return self.fight(me, t) };
         let who = |f: &Fight| [0, 1].map(|i| f.sides[i].iter().map(|x| x.player).collect::<Vec<_>>());
         let list = self.fights_of(me).map_or(&[][..], |f| &f.list);
         let mut from = now;
@@ -146,7 +146,7 @@ impl Replay {
             if f.t1 != from.t || t - f.t1 >= STAYS || others {
                 break;
             }
-            if settled(f) {
+            if settled(f) && !(slow(f) && slow(now)) {
                 return Ok(Some(f));
             }
             from = f;
@@ -163,9 +163,14 @@ const LEAD: f64 = 1.25;
 const CLEAR: f64 = 1.5;
 /// How long an answer stays while it changes: as long as the moments the word goes by.
 const STAYS: Ms = 1500;
+/// Nobody on either side dies in the time it is followed: more seconds than that are only its pace drawn on, and nobody wins such a fight.
+fn slow(f: &Fight) -> bool {
+    f.why != APART && f.kill.min(f.die) > FOLLOWED
+}
+const SLOW: &str = "If you go in: nobody dies soon";
 /// It has only just turned: the word and the times do not go together, so neither is shown.
 pub fn changing(f: &Fight) -> bool {
-    if f.why == APART {
+    if f.why == APART || slow(f) {
         return false;
     }
     let faster = f64::from(f.die.max(1)) / f64::from(f.kill.max(1));
@@ -178,7 +183,7 @@ pub fn changing(f: &Fight) -> bool {
 /// A word that has not caught up with the times of its moment gives way to them if they are clear: one side is that much faster, or only one kills
 /// anybody in time. No word says the opposite of `advice`, what the coach says to do at that moment.
 fn of_its_times(mut f: Fight, advice: &str) -> Fight {
-    if f.why == APART {
+    if f.why == APART || slow(&f) {
         return f;
     }
     let faster = f64::from(f.die.max(1)) / f64::from(f.kill.max(1));
@@ -210,6 +215,7 @@ fn of_its_times(mut f: Fight, advice: &str) -> Fight {
 pub fn title(f: &Fight) -> &'static str {
     match f.says {
         _ if f.why == APART => APART,
+        _ if slow(f) => SLOW,
         _ if changing(f) => "Changing",
         _ => said(f.says),
     }
@@ -253,6 +259,9 @@ pub fn seconds(f: &Fight, me: Option<u8>, name: &dyn Fn(u8) -> String) -> [Strin
 }
 /// -1 (they are 4 times as fast) to 1.
 pub fn balance(f: &Fight) -> f64 {
+    if slow(f) {
+        return 0.;
+    }
     (f64::from(f.lead) / MOST).clamp(-1., 1.)
 }
 /// There is a word and times to show.
@@ -261,7 +270,7 @@ pub fn settled(f: &Fight) -> bool {
 }
 /// What decides it most; empty while there is no answer.
 pub fn reason(f: &Fight, t: Ms) -> String {
-    if !settled(f) {
+    if !settled(f) || slow(f) {
         return String::new();
     }
     // (who leaves or is too far is not one of them: the table says so)
@@ -558,6 +567,35 @@ mod tests {
         assert_eq!(says(Says::Even, 40, 62, [us, them], ""), "If you go in: even");
     }
     #[test]
+    fn nobody_wins_where_nobody_dies_in_time() {
+        for says in [Says::Winning, Says::Even, Says::Losing] {
+            // half a minute for a kill against none at all, as it plays and paused
+            let f = Fight { says, kill: 333, die: NEVER, falls: [None, None], ..one(1000, 2000) };
+            for f in [f.clone(), of_its_times(f, "")] {
+                assert_eq!((title(&f), balance(&f), reason(&f, 1000)), (SLOW, 0., String::new()));
+                assert_eq!(times(&f, Some(3), &|p| p.to_string()), ["You need 33.3 s for a kill", "They kill nobody"]);
+            }
+        }
+        // one side is quick enough
+        let quick = Fight { says: Says::Winning, kill: FOLLOWED, die: NEVER, ..one(1000, 2000) };
+        assert_eq!(title(&quick), "If you go in: winning");
+    }
+    #[test]
+    fn a_coach_that_calls_a_slow_fight_won_is_not_repeated() {
+        // the games made until data 4 have the word with these times
+        let slow = |t, t1| Fight { says: Says::Winning, lead: 128, kill: 333, die: NEVER, falls: [None, None], why: "2 against 1".into(), ..one(t, t1) };
+        let card = |list: Vec<Fight>, still: bool, t: Ms| {
+            let mut r = game(Some(Fights { me: Some(3), why_not: String::new(), list }));
+            r.set_still(still);
+            title(&r.fight_card(Some(3), t).unwrap().unwrap())
+        };
+        assert_eq!([false, true].map(|still| card(vec![slow(1000, 9000)], still, 1200)), [SLOW; 2], "playing and paused");
+        // after a quick one: while it plays that one stays for a moment, and half a second of it is not shown
+        let after = || vec![one(1000, 2000), slow(2000, 2500), slow(2500, 9000)];
+        assert_eq!([2100, 3499, 3500, 8000].map(|t| card(after(), false, t)), ["If you go in: slightly winning", "If you go in: slightly winning", SLOW, SLOW]);
+        assert_eq!(card(after(), true, 2100), SLOW, "paused it is of its moment");
+    }
+    #[test]
     fn no_word_against_the_advice() {
         for (kill, die) in [(18, 60), (60, 18), (40, 62), (62, 40), (50, 50)] {
             for says in [Says::Winning, Says::Ahead, Says::Even, Says::Behind, Says::Losing] {
@@ -603,6 +641,11 @@ mod tests {
             for (kill, die) in times_of.iter().flat_map(|k| times_of.map(|d| (*k, d))) {
                 let f = Fight { says, kill, die, falls: [None, None], ..one(0, 1) };
                 let (word, [a, b]) = (title(&f), times(&f, Some(3), &|p| format!("P{p}")));
+                // (that one and no other where nobody dies in 15 s)
+                assert_eq!(word == SLOW, kill.min(die) > 150, "{word}: {a}, {b}");
+                if word == SLOW {
+                    continue;
+                }
                 let Some(who) = told(word) else {
                     assert_eq!((word, a.as_str(), b.as_str()), ("Changing", "Too early to say who'd win", ""));
                     continue;
@@ -617,12 +660,12 @@ mod tests {
     #[test]
     fn a_headline_changes_with_what_it_says_and_not_a_moment_too_late() {
         // the word turns at 2 s: the last answer stays 1.5 s while it cannot be told, and not at all once it can
-        let turns = |die| Fight { says: Says::Losing, kill: 300, die, ..one(2000, 9000) };
+        let turns = |die| Fight { says: Says::Losing, kill: 100, die, ..one(2000, 9000) };
         let at = |die, t| {
             let r = game(Some(Fights { me: Some(3), why_not: String::new(), list: vec![one(1000, 2000), turns(die)] }));
             title(r.steady_fight(Some(3), t).unwrap().unwrap())
         };
         assert_eq!([1999, 2000].map(|t| at(42, t)), ["If you go in: slightly winning", "If you go in: losing"]);
-        assert_eq!([2000, 3499, 3500].map(|t| at(400, t)), ["If you go in: slightly winning", "If you go in: slightly winning", "Changing"]);
+        assert_eq!([2000, 3499, 3500].map(|t| at(130, t)), ["If you go in: slightly winning", "If you go in: slightly winning", "Changing"]);
     }
 }

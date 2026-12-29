@@ -196,6 +196,8 @@ jobs:
       READY_LIBRARY: "yes"
       # "no": where the library did change, all of it is compiled, and not only what the change touches (about a minute more)
       READY_PARTS: "yes"
+      # "no": cargo unpacks a nightly's crates by itself, one after another (.github/unpack.sh; some seconds more, on a slow disk many)
+      READY_CRATES: "yes"
 
     steps:
       - uses: actions/checkout@v4
@@ -279,6 +281,7 @@ jobs:
         run: |
           bash .github/wait-for.sh "what is new" news news & news=$!
           unset GH_TOKEN
+          if [ "${{ github.event_name }}" = push ] && [ "$READY_CRATES" = yes ]; then bash .github/unpack.sh || true; fi
           if [ "${{ github.event_name }}" = push ] && [ "$BOXED_TAURI" = yes ]; then
             bash .github/boxed-tauri.sh --target x86_64-pc-windows-msvc
           else

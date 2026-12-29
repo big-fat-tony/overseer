@@ -190,11 +190,15 @@ fn a_second_press_out_of_sight_is_not_told() {
 /// Champion 0 stands at 0 0 in red's sight and throws "s"; its star leaves at `t` from `from`, 2000 units east of him or beside him, and flies north. Red
 /// sees the ground north of 1500 only. What is drawn, the shot of its look, and whether champion 5, in its way, is told to step aside.
 fn star(t: Ms, from: Point, view: Option<Team>, now: f64) -> (String, usize, bool) {
+    star_at(3500, t, from, view, now)
+}
+/// The same, with champion 5 so far north.
+fn star_at(north_of: i16, t: Ms, from: Point, view: Option<Team>, now: f64) -> (String, usize, bool) {
     let stands = |at| Champion { places: Places::new(&vec![at; N + 1]), seen: vec![(0, 30_000)], ..Default::default() };
     let shot = Projectile { by: 0, slot: 0, t, from, to: [from[0], 4000], speed: 1000, end: None, spell: "smissile".into() };
     let cast = Cast { windup: 250, total: 250, ..north("S", 0, 1750, 0) };
     let mut champions = vec![stands([0, 0]); 6];
-    champions[5] = stands([from[0], 3500]);
+    champions[5] = stands([from[0], north_of]);
     let segment = Segment { t0: 0, champions, casts: vec![cast], projectiles: vec![shot], ..Default::default() };
     let players = (0..6).map(|_| Player { champion: "a".into(), ..Default::default() }).collect();
     let tables = Tables { players: vec![PlayerTable::default(); 6], ..Default::default() };
@@ -226,6 +230,8 @@ fn a_shot_from_something_unseen_shows_from_where_it_comes_into_sight() {
     assert!(looks == 1 && step && drawn.contains("1500.0") && !drawn.contains(" 0.0], to: [1950.0"), "{drawn}");
     assert_eq!(star(1940, [2000, -60], red, 4500.), (drawn, looks, step), "from further back it is the same");
     assert!(star(2000, [100, 0], red, 2500.).2, "one of his own is known at once");
+    assert_eq!(star_at(1700, 2000, [2000, 0], red, 3250.), nothing, "close to one of theirs, but still in the dark: nobody has seen it yet");
+    assert_eq!(star_at(1700, 2000, [2000, 0], red, 3600.).1, 1, "in sight");
 }
 /// Champion 0 of blue shoots north from its own place at 2.0 s, with 1000 units a second, at champion 5, who stands 3500 away: the shot and its look end at
 /// the edge of the light for red alone, but not on the last stretch before them.
@@ -249,13 +255,16 @@ fn a_shot_of_the_others_ends_at_the_light() {
         let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare, lit: &|_, _| false };
         let mut s = stage(&r, now, &o);
         crate::effects::effects(&r, now, &o, &crate::effects::Looks { file: &|n| (n == "a_0").then_some(&looks), me: None, others: 1. }, &mut s);
-        let bolts: Vec<bool> = s.shapes.iter().filter(|d| matches!(d.shape, Shape::Bolt { .. })).map(|d| d.lit).collect();
+        let bolts: Vec<f32> = s.shapes.iter().filter(|d| matches!(d.shape, Shape::Bolt { .. })).map(|d| d.lit).collect();
         (bolts, s.effects.iter().filter(|p| p.flies).map(|p| p.lit).collect::<Vec<_>>())
     };
-    let both = |lit| (vec![lit], vec![lit]);
+    let both = |lit: f32| (vec![lit], vec![lit]);
     let red = Some(Team::Red);
-    assert_eq!([marks(red, 4000., &[]), marks(red, 4900., &[]), marks(red, 5100., &[])], [both(true), both(true), both(false)]);
-    assert_eq!([marks(BLUE, 4000., &[]), marks(None, 4000., &[]), marks(red, 4000., &[(0, 0)])], [both(false), both(false), both(false)], "the last: the dodge list shows it");
+    // (it comes up before that: half there at 575 units and 2925 from where it began)
+    assert_eq!([marks(red, 4000., &[]), marks(red, 4800., &[]), marks(red, 5100., &[])], [both(1.), both(1.), both(0.)]);
+    assert_eq!([marks(BLUE, 4000., &[]), marks(None, 4000., &[]), marks(red, 4000., &[(0, 0)])], [both(0.), both(0.), both(0.)], "the last: the dodge list shows it");
+    let half = marks(red, 4925., &[]);
+    assert!([half.0[0], half.1[0]].iter().all(|x| (x - 0.5).abs() < 0.02), "{half:?}");
 }
 /// The ground of a spell ends where the watching team's light does, if the other team cast it: its outline as its look.
 #[test]
@@ -279,10 +288,10 @@ fn the_ground_of_the_others_ends_at_the_light() {
         let mut s = stage(r, 2300., &o);
         let ground = |d: &&Drawn| !matches!(d.shape, Shape::Bolt { .. } | Shape::Beam { .. });
         if bare {
-            return s.shapes.iter().filter(ground).map(|d| d.lit).collect::<Vec<_>>();
+            return s.shapes.iter().filter(ground).map(|d| d.lit > 0.).collect::<Vec<_>>();
         }
         crate::effects::effects(r, 2300., &o, &crate::effects::Looks { file: &|n| (n == "a_0").then_some(&looks), me: None, others: 1. }, &mut s);
-        s.effects.iter().map(|p| p.lit).collect()
+        s.effects.iter().map(|p| p.lit > 0.).collect()
     };
     for (view, cut) in [(None, false), (BLUE, false), (Some(Team::Red), true)] {
         for kind in [Kind::Around, Kind::Circle, Kind::Line] {

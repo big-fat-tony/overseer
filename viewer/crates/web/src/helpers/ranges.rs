@@ -38,7 +38,7 @@ const TIMED: f64 = 84.;
 /// A line around a place, `wide` pixels from every height, its outer side at `radius`.
 fn line(at: [f64; 2], radius: f64, wide: f64, [r, g, b]: [f32; 3], alpha: f64, px: f64) -> Drawn {
     let inner = (1. - wide * px / radius).max(0.5) as f32;
-    Drawn { shape: Shape::Disc { at: at.map(|v| v as f32), radius: radius as f32, inner, turn: 0., angle: PI }, colour: [r, g, b, alpha as f32], glows: false, lit: false }
+    Drawn { shape: Shape::Disc { at: at.map(|v| v as f32), radius: radius as f32, inner, turn: 0., angle: PI }, colour: [r, g, b, alpha as f32], glows: false, lit: 0. }
 }
 /// A range with a glow on its inner side. `strong`, 0-1: the two across a lane, and whoever can hit the player now.
 fn circle(c: &Circle, colour: [f32; 3], strong: f64, px: f64) -> Drawn {
@@ -50,12 +50,12 @@ fn circle(c: &Circle, colour: [f32; 3], strong: f64, px: f64) -> Drawn {
 fn ring(at: [f64; 2], radius: f64, wide: f64, [glow, deep]: [f64; 2], share: f64, [r, g, b]: [f32; 3], alpha: f64) -> Drawn {
     let (turn, angle) = (share as f32 * PI, share as f32 * PI);
     let shape = Shape::Ring { at: at.map(|v| v as f32), radius: radius as f32, wide: wide as f32, glow: glow as f32, deep: deep as f32, turn, angle };
-    Drawn { shape, colour: [r, g, b, alpha as f32], glows: false, lit: false }
+    Drawn { shape, colour: [r, g, b, alpha as f32], glows: false, lit: 0. }
 }
 /// As wide as a body: a line in the colour of their side, filled in the other one while somebody there can hit them.
 fn foot(f: &Foot, [own, other]: [[f32; 3]; 2], px: f64) -> [Drawn; 2] {
     let full = Shape::Disc { at: f.at.map(|v| v as f32), radius: FOOT as f32, inner: 0., turn: 0., angle: PI };
-    let fill = Drawn { shape: full, colour: [other[0], other[1], other[2], 0.75 * f.held as f32], glows: false, lit: false };
+    let fill = Drawn { shape: full, colour: [other[0], other[1], other[2], 0.75 * f.held as f32], glows: false, lit: 0. };
     [fill, ring(f.at, FOOT, 5f64.max(1.6 * px), [0.; 2], 1., own, 0.9)]
 }
 fn timers(n: &Now, me: u8, out: &mut Ground) {
@@ -84,7 +84,7 @@ pub fn shapes(n: &Now, out: &mut Ground) {
         if high - low >= 1. {
             let c = if d.mine > d.theirs { GREEN } else { RED };
             let shape = Shape::Disc { at: d.at.map(|v| v as f32), radius: high as f32, inner: (low / high) as f32, turn: 0., angle: PI };
-            out.at(Rank::Danger).push(Drawn { shape, colour: [c[0], c[1], c[2], (if open { 0.45 } else { 0.2 } * d.shown) as f32], glows: false, lit: false });
+            out.at(Rank::Danger).push(Drawn { shape, colour: [c[0], c[1], c[2], (if open { 0.45 } else { 0.2 } * d.shown) as f32], glows: false, lit: 0. });
         }
         if open {
             // (not of the band's rank: its edge is there already, and a second one would be left out)

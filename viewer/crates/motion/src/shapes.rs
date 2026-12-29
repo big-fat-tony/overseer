@@ -25,8 +25,8 @@ struct Flight {
     k: f64,
     radius: f32,
     colour: [f32; 4],
-    /// Of the other team, and not about to be there: only where the watching team sees the ground.
-    lit: bool,
+    /// How much it loses where the watching team does not see the ground.
+    lit: f32,
 }
 fn bolt(o: &Options, f: Flight, s: &mut Stage) {
     let long = far(f.from, f.to).max(1.);
@@ -39,9 +39,9 @@ fn bolt(o: &Options, f: Flight, s: &mut Stage) {
     s.shapes.push(Drawn { shape: Shape::Bolt { at: at(f.k), tail: at(tail), radius: f.radius }, colour: f.colour, glows: true, lit: f.lit });
 }
 
-/// Does it stop at the edge of the light, `k` of the way from `from` to `to`, for all of which it takes `long` milliseconds?
+/// How much does it lose without light, `k` of the way from `from` to `to`, for all of which it takes `long` milliseconds?
 #[allow(clippy::too_many_arguments)]
-fn dark(r: &Replay, o: &Options, by: Team, from: [f64; 2], to: [f64; 2], k: f64, long: f64, t: f64) -> bool {
+fn dark(r: &Replay, o: &Options, by: Team, from: [f64; 2], to: [f64; 2], k: f64, long: f64, t: f64) -> f32 {
     hidden(r, o.view, by, [0, 1].map(|i| from[i] + k * (to[i] - from[i])), far(from, to) / long.max(1.), t)
 }
 

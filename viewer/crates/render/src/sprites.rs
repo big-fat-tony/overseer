@@ -29,7 +29,7 @@ pub struct Corner {
     pub second: [f32; 2],
     pub colour: [u8; 4],
     /// Layers of the pictures; bits: 1 adds, 2 solid, 4 the second erodes, 8 there is no second, 16 the picture ends at its edge, 32 the second
-    /// one does, [`LIT`], [`FLIES`]; nothing.
+    /// one does, [`LIT`], [`FLIES`]; how much of it goes without light.
     pub what: [u8; 4],
     /// Of 255: how much is gone, how soft its edge is; how much nearer to the eye it counts, in units and in steps of [`COARSE`].
     pub more: [u8; 4],
@@ -452,7 +452,7 @@ pub fn add(p: &Played, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>,
             bits |= if on { bit } else { 0 };
         }
         let turned = if e.upright { Mat3::IDENTITY } else { axes(p) };
-        let w = With { e, p, view, ground, what: [own, second.map_or(0, |s| s.0), bits | if p.lit { LIT } else { 0 } | if p.flies { FLIES } else { 0 }, 0], axes: turned };
+        let w = With { e, p, view, ground, what: [own, second.map_or(0, |s| s.0), bits | if p.lit > 0. { LIT } else { 0 } | if p.flies { FLIES } else { 0 }, (p.lit * 255.) as u8], axes: turned };
         let to = &mut out[usize::from(!e.lies)];
         let sprites = births.iter().filter_map(|(k, b)| w.sprite(*k, *b, ended, seed));
         if let Form::Trail(tile) = e.form {
@@ -494,7 +494,7 @@ mod tests {
             tied: [0.; 3],
             strength: 1.,
             scale: 1.,
-            lit: false,
+            lit: 0.,
         }
     }
     fn drawn(e: Emitter, p: &Played) -> Vec<Corner> {

@@ -108,7 +108,7 @@ fn what_is_marked_ends_at_the_light() {
         let of = |range: std::ops::Range<usize>| (0..360 * 640).filter(|i| range.contains(&(i % 640)) && now[i * 4..i * 4 + 3] != bare[i * 4..i * 4 + 3]).count();
         [of(0..230) > 0, of(410..640) > 0]
     };
-    assert_eq!([changed(&shape(true)), changed(&shape(false))], [[false, true], [true, true]], "outline");
-    assert_eq!([changed(&bolts(true)), changed(&bolts(false))], [[false, true], [true, true]], "shot");
-    assert_eq!([changed(&look(true)), changed(&look(false))], [[false, true], [true, true]], "look");
+    assert_eq!([changed(&shape(1.)), changed(&shape(0.))], [[false, true], [true, true]], "outline");
+    assert_eq!([changed(&bolts(1.)), changed(&bolts(0.5)), changed(&bolts(0.))], [[false, true], [true, true], [true, true]], "shot");
+    assert_eq!([changed(&look(1.)), changed(&look(0.5)), changed(&look(0.))], [[false, true], [true, true], [true, true]], "look");
 }

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "New looks of abilities show from the next replay you open, without a restart of Overseer. If they or a new decoder could not be fetched, Overseer tries again by itself: at every start and about every half hour, never while you play."
+where = "3D replay"
+test = "After an update leave Overseer open, and open a replay before and after the new looks are here. Does the second one show them?"
+known = "A replay that is open keeps the looks it began with. Until the new ones are here you see the old ones, or plain shapes."

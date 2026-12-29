@@ -185,6 +185,7 @@ fn setup_services(
     let decoder_updater = DecoderUpdater::new(Box::new(viewer_files.clone()));
     app.manage(decoder_updater.clone());
     decoder_updater.start(false);
+    tauri::async_runtime::spawn(decoder_updater.clone().keep_asking());
     app.manage(match_stats.store().clone());
     let decoder = Decoder::new(Box::new(AppDecodeHost {
         files: viewer_files,

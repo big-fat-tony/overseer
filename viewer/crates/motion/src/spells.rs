@@ -145,7 +145,7 @@ struct Paint<'a> {
     /// Its ground is drawn by somebody else (`Options::bare`).
     bare: bool,
     /// Its ground shows only where the watching team sees it: see [`cut`].
-    lit: bool,
+    lit: f32,
 }
 /// Does the ground of `by`'s spells stop at the edge of the light? For the other team only, and never with everybody's eyes.
 pub(crate) fn cut(o: &Options, by: u8) -> bool {
@@ -156,18 +156,22 @@ pub(crate) fn cut(o: &Options, by: u8) -> bool {
 const NEARLY: f64 = 300.;
 /// It is at somebody when its edge touches theirs: half as wide as the wide ones, and as a champion.
 const TOUCH: f64 = 200.;
-/// Does a shot of the other team stop at the edge of the light, at `at` and `fast` units a millisecond? Not close to a living champion of `view`. (What
-/// the dodge list shows does not either: `Options::bare`.)
-pub(crate) fn hidden(r: &Replay, view: Option<Team>, by: Team, at: At, fast: f64, t: f64) -> bool {
-    let near = |h: u8| r.champion_body(h, t).filter(|b| b.fell(t as Ms).is_none()).and_then(|b| b.at(t)).is_some_and(|p| far(p, at) <= fast * NEARLY + TOUCH);
-    view.is_some_and(|v| v != by && !(0..PLAYERS as u8).filter(|h| side(*h) == v).any(near))
+/// And before that it comes up over so many milliseconds: a jump would look like a second shot.
+const COMES_UP: f64 = 150.;
+/// How much a shot of the other team loses where `view` does not see the ground, at `at` and `fast` units a millisecond: 1 all of it, 0 nothing, as close
+/// to a living champion of `view`. (What the dodge list shows loses nothing either: `Options::bare`.)
+pub(crate) fn hidden(r: &Replay, view: Option<Team>, by: Team, at: At, fast: f64, t: f64) -> f32 {
+    let Some(v) = view.filter(|v| *v != by) else { return 0. };
+    let body = |h: u8| r.champion_body(h, t).filter(|b| b.fell(t as Ms).is_none()).and_then(|b| b.at(t));
+    let near = (0..PLAYERS as u8).filter(|h| side(*h) == v).filter_map(body).map(|p| far(p, at)).fold(f64::MAX, f64::min);
+    ((near - TOUCH - fast * NEARLY) / (fast * COMES_UP).max(1.)).clamp(0., 1.) as f32
 }
 impl Paint<'_> {
     /// A piece of the ground of a spell.
     fn put(&mut self, shape: Shape, alpha: f32) {
         self.add(shape, alpha, self.lit);
     }
-    fn add(&mut self, shape: Shape, alpha: f32, lit: bool) {
+    fn add(&mut self, shape: Shape, alpha: f32, lit: f32) {
         let [r, g, b] = self.colour;
         if alpha > 0.004 {
             self.s.shapes.push(Drawn { shape, colour: [r, g, b, alpha], glows: false, lit });
@@ -175,7 +179,7 @@ impl Paint<'_> {
     }
     /// From somebody to somebody: no ground.
     fn line(&mut self, from: At, to: At, half: f32, alpha: f32) {
-        self.add(Shape::Band { from: flat(from), to: flat(to), half }, alpha, false);
+        self.add(Shape::Band { from: flat(from), to: flat(to), half }, alpha, 0.);
     }
     fn band(&mut self, from: At, to: At, half: f32, alpha: f32) {
         self.put(Shape::Band { from: flat(from), to: flat(to), half }, alpha);
@@ -259,15 +263,15 @@ impl Paint<'_> {
         self.edge(g, 0.4 * k);
     }
     fn feet(&mut self, at: At, radius: f32, alpha: f32) {
-        self.add(Shape::Disc { at: flat(at), radius, inner: 0.86, turn: 0., angle: PI }, alpha, false);
+        self.add(Shape::Disc { at: flat(at), radius, inner: 0.86, turn: 0., angle: PI }, alpha, 0.);
     }
     /// A ring that has filled up to `k`, clockwise from north.
     fn dial(&mut self, at: At, k: f32) {
-        self.add(Shape::Disc { at: flat(at), radius: 1.45 * FEET, inner: 0.86, turn: 0., angle: PI }, 0.22, false);
-        self.add(Shape::Disc { at: flat(at), radius: 1.45 * FEET, inner: 0.86, turn: PI * k, angle: PI * k }, 0.75, false);
+        self.add(Shape::Disc { at: flat(at), radius: 1.45 * FEET, inner: 0.86, turn: 0., angle: PI }, 0.22, 0.);
+        self.add(Shape::Disc { at: flat(at), radius: 1.45 * FEET, inner: 0.86, turn: PI * k, angle: PI * k }, 0.75, 0.);
     }
     /// What flies along a lane, at `k` of its way: the way it has come, its own width under it, and the edge of all of it.
-    fn flying(&mut self, o: &Options, from: At, to: At, half: f32, k: f64, hides: &dyn Fn(At) -> bool) {
+    fn flying(&mut self, o: &Options, from: At, to: At, half: f32, k: f64, hides: &dyn Fn(At) -> f32) {
         let long = far(from, to);
         let (at, back) = (ahead(from, to, long * k), ahead(from, to, (long * k - 2. * half as f64).max(0.)));
         self.edge(&Ground::Lane { from, to, half }, 0.45);
@@ -277,13 +281,13 @@ impl Paint<'_> {
         }
         self.bolt(o, from, to, k, (half * 0.4).clamp(14., 45.), hides);
     }
-    fn bolt(&mut self, o: &Options, from: At, to: At, k: f64, radius: f32, hides: &dyn Fn(At) -> bool) {
+    fn bolt(&mut self, o: &Options, from: At, to: At, k: f64, radius: f32, hides: &dyn Fn(At) -> f32) {
         let long = far(from, to).max(1.);
         self.shot(o, &|k| ahead(from, to, long * k), long, k, radius, hides);
     }
-    /// The same on any way: `on` says where it is at which share of it, `hides` whether it stops at the edge of the light there ([`hidden`]).
+    /// The same on any way: `on` says where it is at which share of it, `hides` how much it loses there without light ([`hidden`]).
     #[allow(clippy::too_many_arguments)]
-    fn shot(&mut self, o: &Options, on: &dyn Fn(f64) -> At, long: f64, k: f64, radius: f32, hides: &dyn Fn(At) -> bool) {
+    fn shot(&mut self, o: &Options, on: &dyn Fn(f64) -> At, long: f64, k: f64, radius: f32, hides: &dyn Fn(At) -> f32) {
         let at = |k: f64| {
             let p = flat(on(k));
             [p[0], (o.ground)(p[0], p[1]) + CHEST as f32, p[1]]
@@ -328,8 +332,7 @@ impl<'a> Of<'a> {
             let (from, to, k) = way(a, m, t);
             a.and_then(|a| a.bend.as_ref()).map_or_else(|| ahead(from, to, far(from, to) * k), |b| on_bow(from, to, b, k))
         };
-        let lit = |t: f64, at: At| (self.lit)(t, at) || !self.hides(at, m.speed as f64 / 1000., t);
-        seen_from(self.r, m, &at, m.end.map_or(t, |e| t.min(e.into())), &lit)
+        seen_from(self.r, m, &at, m.end.map_or(t, |e| t.min(e.into())), self.lit)
     }
     /// The cast a missile of his came from, and on which key that is.
     pub fn cast_of(&self, m: &Projectile, t: f64) -> (Option<&'a Cast>, u8) {
@@ -337,8 +340,8 @@ impl<'a> Of<'a> {
         let of = spell.filter(|s| !s.root.is_empty()).and_then(|s| self.casts(t).filter(|c| self.spell(&c.spell).is_some_and(|x| x.root == s.root)).last());
         (of, of.map(|c| c.slot).or(spell.and_then(|s| s.slot)).unwrap_or(m.slot))
     }
-    /// Does a shot of his stop at the edge of the light there: see [`hidden`].
-    fn hides(&self, at: At, fast: f64, t: f64) -> bool {
+    /// How much a shot of his loses there where its ground is not seen: see [`hidden`].
+    fn hides(&self, at: At, fast: f64, t: f64) -> f32 {
         hidden(self.r, self.view, side(self.by), at, fast, t)
     }
     pub fn spell(&self, name: &str) -> Option<&'a Spell> {
@@ -941,7 +944,7 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
             p.whole(&Ground::Round { at: ahead(x.from, x.to, way), radius }, t, start, at, 0.);
         } else if t < x.ends() {
             let (fast, listed) = (long / (x.ends() - x.go).max(1.), p.bare);
-            p.flying(o, x.from, x.to, x.half, a.flown(((t - x.go) / 1000.) as f32).unwrap_or(0.) as f64 / long, &|at| !listed && f.hides(at, fast, t));
+            p.flying(o, x.from, x.to, x.half, a.flown(((t - x.go) / 1000.) as f32).unwrap_or(0.) as f64 / long, &|at| if listed { 0. } else { f.hides(at, fast, t) });
         }
         if t < until(x.go) {
             let to = end.map_or(x.to, |e| ahead(x.from, x.to, e.1));
@@ -1092,10 +1095,10 @@ fn missiles(f: &Of, t: f64, o: &Options, s: &mut Stage) {
         }
         let Some((_, seen)) = f.comes_from(m, t) else { continue };
         let (of, slot) = f.cast_of(m, t);
-        let mut p = Paint { s, colour: colour(side(f.by), slot), edge: EDGE, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by) };
+        let mut p = Paint { s, colour: colour(side(f.by), slot), edge: EDGE, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into() };
         let (from, to, k) = way(spell.map(|s| &s.area), m, t);
         let listed = p.bare;
-        let hides = |at: At| !listed && f.hides(at, m.speed as f64 / 1000., t);
+        let hides = |at: At| if listed { 0. } else { f.hides(at, m.speed as f64 / 1000., t) };
         // thrown onto its area: it flies over what lies between
         let thrown =
             of.is_some_and(|c| f.spell(&c.spell).is_some_and(|s| s.area.kind == Kind::Circle) && c.aim.is_some_and(|a| far(a.map(f64::from), to) < 200.));
@@ -1172,7 +1175,7 @@ fn glows(r: &Replay, t: f64, shown: &dyn Fn(u8) -> bool, s: &mut Stage) {
         let kinds = [(jump(&hp, 1.), [0.35, 1., 0.45], 1.1), (jump(&shield, 1.), [1., 1., 0.9], 1.25), (jump(&hp, -1.), [1., 0.1, 0.05], 0.95)];
         for (i, colour, size) in kinds.into_iter().filter_map(|k| Some((k.0?, k.1, k.2))) {
             let k = 1. - i as f32 / 4.;
-            Paint { s, colour, edge: EDGE, bare: false, lit: false }.feet(c.at, FEET * size, 0.65 * k);
+            Paint { s, colour, edge: EDGE, bare: false, lit: 0. }.feet(c.at, FEET * size, 0.65 * k);
         }
     }
 }
@@ -1387,7 +1390,7 @@ pub fn spells(r: &Replay, t: f64, o: &Options, shown: &dyn Fn(u8) -> bool, s: &m
                 t,
                 rank(&f, c, t),
                 o,
-                &mut Paint { s, colour: colour(side(f.by), c.slot), edge, bare: o.bare.contains(&(f.by, c.slot)), lit: cut(o, f.by) },
+                &mut Paint { s, colour: colour(side(f.by), c.slot), edge, bare: o.bare.contains(&(f.by, c.slot)), lit: cut(o, f.by).into() },
             );
         }
         for (c, slot) in f.parts(t) {
@@ -1395,14 +1398,14 @@ pub fn spells(r: &Replay, t: f64, o: &Options, shown: &dyn Fn(u8) -> bool, s: &m
             let edge = if slot == 3 { 1.6 * EDGE } else { EDGE };
             // (its hits are shown with the whole cast)
             let came = Came { struck: vec![], again: None };
-            cast(&f, c, &came, t, rank(&f, &whole, t), o, &mut Paint { s, colour: colour(side(f.by), slot), edge, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by) });
+            cast(&f, c, &came, t, rank(&f, &whole, t), o, &mut Paint { s, colour: colour(side(f.by), slot), edge, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into() });
         }
         if shown(f.by) {
-            body(&f, t, &mut Paint { s, colour: [1.; 3], edge: EDGE, bare: false, lit: false });
+            body(&f, t, &mut Paint { s, colour: [1.; 3], edge: EDGE, bare: false, lit: 0. });
         }
         for (at, radius, began, hits, slot) in f.fallen(t, |_| true).into_iter().filter(|x| x.2 <= t) {
             let edge = if slot == 3 { 1.6 * EDGE } else { EDGE };
-            let mut p = Paint { s, colour: colour(side(f.by), slot), edge, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by) };
+            let mut p = Paint { s, colour: colour(side(f.by), slot), edge, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into() };
             p.whole(&Ground::Round { at, radius }, t, began, hits, 0.);
         }
         missiles(&f, t, o, s);

@@ -507,7 +507,7 @@ fn a_look_left_behind_ends_at_the_light() {
         let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
         let mut s = stage(&r, 1300., &o);
         effects(&r, 1300., &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
-        s.effects.iter().map(|p| p.lit).collect::<Vec<_>>()
+        s.effects.iter().map(|p| p.lit > 0.).collect::<Vec<_>>()
     };
     let (blue, red) = (Some(Team::Blue), Some(Team::Red));
     assert_eq!([cut(vec![12], red), cut(vec![], red), cut(vec![12], blue), cut(vec![12], None)], [[true], [false], [false], [false]]);

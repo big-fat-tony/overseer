@@ -11,9 +11,15 @@
 //! decoder until the new one works, and speaks as the decoder does: lines `progress <0 to 1> <what it does>`, and the last line it
 //! writes as an error says why it failed. Where that program is missing, nothing happens.
 //!
-//! Overseer calls it once for each decoder that is wanted. When that fails (the computer may have
-//! been offline), the next starts of overseer try again, `TRIES` in all, and then only the user
-//! does. Who goes back to the old one is left with it.
+//! Overseer calls it once for each decoder that is wanted. When that fails, the next starts of
+//! overseer try again, `TRIES` in all, and then only the user does. That it could not be fetched
+//! doesn't count: this is tried again from time to time. Who goes back to the old one is left
+//! with it.
+//!
+//! The looks of spells in the viewer's models come with it, but it doesn't wait for them. So
+//! `programs.json` also names the looks that belong to it, and `looks.txt` those that are here.
+//! While they differ, the same call gets only the looks: at each start of overseer and from time
+//! to time, and nobody is told, for the viewer draws plain shapes until they are here.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -29,6 +35,16 @@ use crate::domain::sync_ext::LockExt;
 const WANTED: &str = include_str!("../../../../decoder.json");
 /// Beside the decoder: which one it is. Older ones have no such file.
 const HERE: &str = "programs.json";
+/// Beside the decoder: which looks of spells are here.
+const LOOKS: &str = "looks.txt";
+/// What the program says when it could not fetch what it needs.
+const OFFLINE: &str = "GitHub can't be reached";
+/// How often it is asked again for what could not be fetched.
+const AGAIN: Duration = if cfg!(test) {
+    Duration::from_millis(1)
+} else {
+    Duration::from_secs(30 * 60)
+};
 /// What the program says when another one like it is at work.
 const BUSY: &str = "runs already";
 /// How long until it is asked again then.
@@ -53,6 +69,17 @@ impl Version {
     fn beside(program: &Path) -> Option<Self> {
         let file = std::fs::read(program.with_file_name(HERE)).ok()?;
         serde_json::from_slice(&file).ok()
+    }
+    /// Whether this decoder names looks that are not here. Older ones name none.
+    fn lacks_looks(program: &Path) -> bool {
+        #[derive(Deserialize)]
+        struct Note {
+            looks: Option<String>,
+        }
+        let note = std::fs::read(program.with_file_name(HERE)).ok();
+        let note = note.and_then(|n| serde_json::from_slice::<Note>(&n).ok());
+        let here = std::fs::read_to_string(program.with_file_name(LOOKS)).unwrap_or_default();
+        note.and_then(|n| n.looks).is_some_and(|l| l != here.trim())
     }
     /// The number of the decoder that is here.
     pub(super) fn data(tool: &Path) -> Option<u32> {
@@ -130,13 +157,25 @@ impl DecoderUpdater {
         })
     }
 
-    /// The program to call and the decoder it should make, when another one is here.
-    fn needed(&self) -> Option<(PathBuf, Version)> {
+    /// The program to call, the decoder that is wanted, and whether that one is here.
+    fn there(&self) -> Option<(PathBuf, Version, bool)> {
         let name = format!("ovr-bring{}", std::env::consts::EXE_SUFFIX);
         let program = self.host.tool()?.with_file_name(name);
-        let wanted = self.wanted.clone()?;
-        (program.is_file() && Version::beside(&program).as_ref() != Some(&wanted))
-            .then_some((program, wanted))
+        let wanted = self.wanted.clone().filter(|_| program.is_file())?;
+        let right = Version::beside(&program).as_ref() == Some(&wanted);
+        Some((program, wanted, right))
+    }
+
+    /// The program to call and the decoder it should make, when another one is here.
+    fn needed(&self) -> Option<(PathBuf, Version)> {
+        let (program, wanted, right) = self.there()?;
+        (!right).then_some((program, wanted))
+    }
+
+    /// The same when the decoder is the right one, and only its looks are not here.
+    fn looks_needed(&self) -> Option<(PathBuf, Version)> {
+        let (program, wanted, right) = self.there()?;
+        (right && !self.working() && Version::lacks_looks(&program)).then_some((program, wanted))
     }
 
     pub fn working(&self) -> bool {
@@ -182,6 +221,54 @@ impl DecoderUpdater {
         tauri::async_runtime::spawn(async move { me.run(asked).await });
     }
 
+    /// Whether the decoder that is wanted could not be fetched the last time.
+    fn offline(&self) -> bool {
+        let tried = self
+            .host
+            .tried()
+            .filter(|t| Some(&t.version) == self.wanted.as_ref());
+        tried
+            .and_then(|t| t.why)
+            .is_some_and(|w| w.contains(OFFLINE))
+    }
+
+    /// Asks again for what could not be fetched, for as long as overseer runs.
+    pub async fn keep_asking(self: Arc<Self>) {
+        let mut failed = false;
+        loop {
+            if let Some(end) = self.looks().await {
+                match &end {
+                    End::Done => log::info!("replays: the looks of spells are here"),
+                    // (once, not every time)
+                    End::Failed(why) if !failed => {
+                        log::warn!("replays: no looks of spells for now: {why}");
+                    }
+                    _ => {}
+                }
+                failed = !matches!(end, End::Done);
+            }
+            tokio::time::sleep(AGAIN).await;
+            let me = self.clone();
+            let offline = tokio::task::spawn_blocking(move || me.offline()).await;
+            if offline.unwrap_or(false) {
+                self.clone().run(false).await;
+            }
+        }
+    }
+
+    /// One try to get them. None: there was nothing to do.
+    async fn looks(self: &Arc<Self>) -> Option<End> {
+        let needed = || {
+            let me = self.clone();
+            tokio::task::spawn_blocking(move || me.looks_needed())
+        };
+        needed().await.ok()??;
+        self.no_game().await;
+        // (a game takes its time, and the decoder may be another one by now)
+        let (program, version) = needed().await.ok()??;
+        Some(self.call(&program, &version, |_, _| ()).await)
+    }
+
     async fn run(self: Arc<Self>, asked: bool) {
         let me = self.clone();
         let begun = tokio::task::spawn_blocking(move || me.begin(asked)).await;
@@ -191,7 +278,9 @@ impl DecoderUpdater {
         log::info!("replays: another decoder is wanted, and is being made");
         let why = loop {
             self.no_game().await;
-            match self.call(&program, &version).await {
+            let me = self.clone();
+            let heard = move |part, what| *me.now.lock_or_recover() = Some((part, what));
+            match self.call(&program, &version, heard).await {
                 End::Done if Version::beside(&program).as_ref() == Some(&version) => break None,
                 End::Done => break Some("The old decoder is still in its place".into()),
                 End::Failed(why) => break Some(why),
@@ -203,7 +292,8 @@ impl DecoderUpdater {
             Some(why) => log::warn!("replays: no new decoder: {why}"),
         }
         let before = self.host.tried().filter(|t| t.version == version);
-        let times = before.map_or(0, |t| t.times) + 1;
+        let counts = !why.as_ref().is_some_and(|w| w.contains(OFFLINE));
+        let times = before.map_or(0, |t| t.times) + u32::from(counts);
         self.host.set_tried(Tried {
             version,
             why,
@@ -224,7 +314,12 @@ impl DecoderUpdater {
         }
     }
 
-    async fn call(self: &Arc<Self>, program: &Path, version: &Version) -> End {
+    async fn call(
+        &self,
+        program: &Path,
+        version: &Version,
+        heard: impl FnMut(f32, String) + Send + 'static,
+    ) -> End {
         let mut command = Command::new(program);
         command
             .args(version.args())
@@ -236,10 +331,7 @@ impl DecoderUpdater {
             Ok(c) => c,
             Err(e) => return End::Failed(format!("It does not start: {e}")),
         };
-        let me = self.clone();
-        let said = listen(&mut child, move |part, what| {
-            *me.now.lock_or_recover() = Some((part, what));
-        });
+        let said = listen(&mut child, heard);
         let status = child.wait().await;
         let said = said.await.unwrap_or_default();
         match status {
@@ -430,6 +522,80 @@ mod tests {
             run.await.unwrap();
             assert_eq!(called(), before + "x\n");
         }
+        std::fs::remove_dir_all(&host.folder).unwrap();
+    }
+
+    /// The decoder is the right one, and the network was down when its looks were fetched.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn looks_are_asked_for_until_they_are_here_and_nobody_is_told() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let wanted = Version::wanted().unwrap();
+        // fails twice, the second time because another one is at work, and then brings them
+        let program = "#!/bin/sh\ncd \"${0%/*}\"\necho x >> called\necho 'progress 0.5 Half'\n\
+            case $(wc -l < called) in *1) echo No >&2; exit 1;; *2) echo 'ovr-bring runs already' >&2; exit 1;; esac\n\
+            echo abc > looks.txt\n";
+        let (host, update) = with("looks", program);
+        let called = || std::fs::read_to_string(host.folder.join("called")).unwrap_or_default();
+        let named = |looks: &str| {
+            let mut note = serde_json::to_value(&wanted).unwrap();
+            note["looks"] = looks.into();
+            std::fs::write(host.folder.join(HERE), note.to_string()).unwrap();
+        };
+        // a decoder that names none lacks none, and another decoder is not asked for its looks
+        note(&host, &wanted);
+        assert!(update.looks().await.is_none());
+        named("abc");
+        assert!(update.looks_needed().is_some());
+        *update.now.lock().unwrap() = Some((0., String::new()));
+        assert!(update.looks_needed().is_none(), "it is at work");
+        *update.now.lock().unwrap() = None;
+
+        host.game.store(true, SeqCst);
+        let keep = tokio::spawn(update.clone().keep_asking());
+        tokio::time::sleep(LOOK * 20).await;
+        assert_eq!(called(), "", "a game is played");
+        host.game.store(false, SeqCst);
+        while update.looks_needed().is_some() {
+            assert_eq!((update.state(), host.tried()), (None, None));
+            tokio::time::sleep(LOOK).await;
+        }
+        tokio::time::sleep(AGAIN * 20).await;
+        assert_eq!(called(), "x\n".repeat(3), "and then no more");
+        keep.abort();
+        std::fs::remove_dir_all(&host.folder).unwrap();
+    }
+
+    /// What can't be fetched is asked for until it comes; what is really wrong is not.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn only_a_decoder_that_could_not_be_fetched_is_tried_again_while_overseer_runs() {
+        let wanted = Version::wanted().unwrap();
+        let (host, update) = with(
+            "offline",
+            "#!/bin/sh\ncd \"${0%/*}\"\necho x >> called\n[ $(wc -l < called) -gt 5 ] || { echo \"It has no access, or GitHub can't be reached\" >&2; exit 1; }\n\
+             echo 'It could not be built' >&2\nexit 1\n",
+        );
+        let called = || std::fs::read_to_string(host.folder.join("called")).unwrap_or_default();
+        update.clone().run(false).await;
+        assert!(update.offline());
+        assert_eq!(host.tried().unwrap().times, 0);
+        let keep = tokio::spawn(update.clone().keep_asking());
+        while update.offline() || update.working() {
+            tokio::time::sleep(LOOK).await;
+        }
+        // five times nothing came, which is more than `TRIES`; the sixth time it could not be built
+        tokio::time::sleep(AGAIN * 20).await;
+        assert_eq!(called(), "x\n".repeat(6), "it is not built in circles");
+        let (version, why, times) = (wanted, Some("It could not be built".into()), 1);
+        let tried = Tried {
+            version,
+            why,
+            times,
+        };
+        assert_eq!(host.tried(), Some(tried));
+        assert!(update.begin(false).is_some(), "at the next start");
+        keep.abort();
         std::fs::remove_dir_all(&host.folder).unwrap();
     }
 

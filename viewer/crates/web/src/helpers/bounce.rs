@@ -35,7 +35,7 @@ fn flat(p: [f64; 2]) -> [f32; 2] {
     p.map(|x| x as f32)
 }
 fn lies(shape: Shape, [r, g, b]: [f32; 3], alpha: f32) -> Drawn {
-    Drawn { shape, colour: [r, g, b, alpha], glows: false, lit: false }
+    Drawn { shape, colour: [r, g, b, alpha], glows: false, lit: 0. }
 }
 /// The cones behind `at`, seen from `from`: the first one darker, the short wide one as light as the second, a line where they end.
 fn cone(n: &Now, from: [f64; 2], at: [f64; 2], out: &mut Vec<Drawn>) {

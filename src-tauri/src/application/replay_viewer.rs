@@ -94,6 +94,9 @@ pub struct ViewerState {
     decode_new: bool,
     /// The chosen folder holds a pack.
     models_ready: bool,
+    /// Another one as soon as anything in the pack but a model has changed: the viewer keeps what
+    /// it has read for the next replay only while this stays the same.
+    models_version: Option<String>,
     /// The map's ground lies beside the games.
     map_ready: bool,
     games: Vec<DecodedGame>,
@@ -233,6 +236,23 @@ enum Wanted<'a> {
     Game(u64),
     Model(&'a str),
     Map,
+}
+
+/// The lists, timings and looks of spells of a pack, by when each file was written.
+fn version_of(pack: &Path) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut all: Vec<_> = [pack.to_path_buf(), pack.join("effect")]
+        .iter()
+        .flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten())
+        .filter_map(|f| {
+            let about = f.metadata().ok().filter(|m| m.is_file())?;
+            Some((f.path(), about.len(), about.modified().ok()))
+        })
+        .collect();
+    all.sort();
+    let mut hash = DefaultHasher::new();
+    all.hash(&mut hash);
+    format!("{:016x}", hash.finish())
 }
 
 /// What an address asks for: `/games/<id>`, `/models/<folder>/<name>.ova` or `/map11.ovmap`.
@@ -458,6 +478,7 @@ pub async fn viewer_state(app: AppHandle) -> Result<ViewerState, String> {
             decode_new: files.decode_new(),
             folder: folder.display().to_string(),
             models_ready: models.as_ref().is_some_and(|m| m.join(PACK_LIST).is_file()),
+            models_version: models.as_deref().map(version_of),
             models: models.map(|m| m.display().to_string()),
         }
     })
@@ -828,6 +849,28 @@ mod tests {
         ] {
             assert_eq!(wanted(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_pack_has_another_version_when_a_look_changed() {
+        let dir = folder("pack-version");
+        std::fs::create_dir_all(dir.join("effect")).unwrap();
+        let write = |f: &str, s: &str| std::fs::write(dir.join(f), s).unwrap();
+        write("effects-3.ova", "list");
+        write("effect/a_0.ova", "a");
+        let first = version_of(&dir);
+        assert_eq!(version_of(&dir), first);
+        // the same name and size, written later
+        let file = std::fs::File::options()
+            .write(true)
+            .open(dir.join("effect/a_0.ova"));
+        let later = SystemTime::now() + std::time::Duration::from_secs(5);
+        file.unwrap().set_modified(later).unwrap();
+        let second = version_of(&dir);
+        assert_ne!(second, first);
+        write("timings-9.ova", "t");
+        assert_ne!(version_of(&dir), second);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A decoded game with these champions, as the decoder writes it.

@@ -67,7 +67,7 @@ pub fn shapes(n: &Now, out: &mut Vec<Drawn>) {
                 shape: Shape::Disc { at, radius: RING, inner, turn: share * PI, angle: share * PI },
                 colour: colour(h.kills, alpha),
                 glows: false,
-                lit: false,
+                lit: 0.,
             })
         };
         match h.share {

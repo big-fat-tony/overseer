@@ -251,11 +251,13 @@ struct ShapeOut {
         a *= r * r * (3.0 - 2.0 * r);
         c += vec3f(0.6) * r * r * r;
     }
-    var glows = i.kind.z;
-    if glows > 1.5 {
-        glows -= 2.0;
+    // (hundredths of it that go where the ground is not seen)
+    let loses = floor((i.kind.z + 0.5) * 0.5);
+    let glows = i.kind.z - 2.0 * loses;
+    if loses > 0.5 {
         // (a shot shows a little beyond the edge: better than one that flickers there)
-        a *= select(light(i.at), min(light(i.at) * 4.0, 1.0), abs(i.kind.y - 1.0) < 0.5);
+        let v = select(light(i.at), min(light(i.at) * 4.0, 1.0), abs(i.kind.y - 1.0) < 0.5);
+        a *= mix(1.0, v, loses * 0.01);
     }
     return vec4f(c * a, a * (1.0 - glows));
 }

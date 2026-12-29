@@ -63,6 +63,7 @@ struct Out {
         var v = textureSampleLevel(seen, smooth_clamp, (i.at - g.vision.xy) * g.vision.z, 0.0).r;
         // (a shot shows a little beyond the edge, as in shader.wgsl)
         if (bits & 128u) != 0u { v = min(v * 4.0, 1.0); }
+        v = mix(1.0, v, f32(i.what.w) / 255.0);
         if (bits & 2u) != 0u && v < 0.5 { discard; }
         c.a *= v;
     }

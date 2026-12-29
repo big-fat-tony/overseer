@@ -767,7 +767,7 @@ fn sight(s: &str) -> Sight {
 #[wasm_bindgen]
 impl Viewer {
     /// `options`: `map` (address of the terrain, map11.ovmap), `icons` (Data Dragon's cdn folder), `panel: false` (only map and timeline),
-    /// `assets` (address of a pack of models; what it lacks, or all without it, comes from ovr-own), `view: "flat"` or `"webgl"` (not WebGPU), for tests,
+    /// `assets` (address of a pack of models; what it lacks, or all without it, comes from ovr-own), `pack` (its version: with another one nothing is taken over from the viewer before), `view: "flat"` or `"webgl"` (not WebGPU), for tests,
     /// `rank` (see `setRank`), `keys: "page"` (keys work anywhere on the page, not only when the viewer has the focus).
     #[wasm_bindgen(constructor)]
     pub fn new(host: HtmlElement, options: JsValue) -> Result<Viewer, JsValue> {
@@ -833,7 +833,7 @@ impl Viewer {
         v.run()?;
         v.get_map(words("map"));
         if words("view").as_deref() != Some("flat") {
-            v.get_world(words("assets").map(|u| u.trim_end_matches('/').to_string()), words("view").as_deref() == Some("webgl"));
+            v.get_world(words("assets").map(|u| u.trim_end_matches('/').to_string()), words("pack"), words("view").as_deref() == Some("webgl"));
         }
         Ok(v)
     }
@@ -1144,7 +1144,7 @@ impl Viewer {
         });
         n.unwrap_or(0)
     }
-    fn get_world(&self, url: Option<String>, only_webgl: bool) {
+    fn get_world(&self, url: Option<String>, version: Option<String>, only_webgl: bool) {
         let (app, tell, pack) = (Rc::downgrade(&self.app), self.tell.clone(), url.clone().map(Pack::new));
         self.app.borrow_mut().comes = Some(pack.clone());
         wasm_bindgen_futures::spawn_local(async move {
@@ -1154,7 +1154,7 @@ impl Viewer {
                 let stage = app.borrow().panel.stage.clone();
                 stage.insert_before(c, stage.first_child().as_ref()).ok()
             };
-            let kept = world::unpark(url.as_deref(), only_webgl).await;
+            let kept = world::unpark(url.as_deref(), version.as_deref(), only_webgl).await;
             let made = match kept {
                 Some(w) => put(&w.canvas).map(|_| w).ok_or(String::new()),
                 None => {
@@ -1164,7 +1164,7 @@ impl Viewer {
                     }
                     c.set_width(c.client_width().max(1) as u32);
                     c.set_height(c.client_height().max(1) as u32);
-                    let made = World::new(c.clone(), pack, only_webgl).await;
+                    let made = World::new(c.clone(), pack, version, only_webgl).await;
                     made.inspect_err(|_| c.remove())
                 }
             };

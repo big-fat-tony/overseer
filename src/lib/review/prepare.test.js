@@ -26,7 +26,7 @@ describe("replayAsked", () => {
 describe("viewerOptions", () => {
     const at = (/** @type {string} */ path) => "viewer://localhost/" + path
     it("gives the addresses of what is there", () => {
-        expect(viewerOptions({ modelsReady: true, mapReady: true }, at)).toEqual({ assets: "viewer://localhost/models", map: "viewer://localhost/map11.ovmap", keys: "page", rank: "", whatif: true })
+        expect(viewerOptions({ modelsReady: true, modelsVersion: "1f", mapReady: true }, at)).toEqual({ assets: "viewer://localhost/models", pack: "1f", map: "viewer://localhost/map11.ovmap", keys: "page", rank: "", whatif: true })
         expect(viewerOptions({ modelsReady: false, mapReady: false }, at)).toEqual({ keys: "page", rank: "", whatif: true })
     })
     it("says the user's rank", () => {

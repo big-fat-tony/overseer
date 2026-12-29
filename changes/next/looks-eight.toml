@@ -1,0 +1,5 @@
+kind = "new"
+text = "More abilities look like in the game: some of Bard's, Braum's, Janna's, Zyra's, Mel's, Sivir's, Sona's, Xayah's, Taric's and Kalista's, Teemo's mushroom as it flies and Sett's ultimate."
+where = "3D replay"
+test = "Open a game with one of these champions and jump to one of the abilities. Does it look like in the game, and can you still read the health bars?"
+known = "Only part of each champion's abilities. The others keep their plain shapes, such as Bard's tunnel, Braum's ultimate and Janna's ultimate."

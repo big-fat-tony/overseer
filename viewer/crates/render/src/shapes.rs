@@ -18,12 +18,14 @@ pub struct Corner {
     /// 1 at the edge, 0 in the middle.
     pub edge: [f32; 2],
     pub colour: [f32; 4],
-    /// Inner radius; 1: in the air, 2: a line with a glow inside; 1: only adds light, and 2 more: only where the ground is seen; how strong that glow is.
+    /// Inner radius; 1: in the air, 2: a line with a glow inside; 1: only adds light, and 2 more for each hundredth it loses where the ground is not seen; how strong that glow is.
     pub kind: [f32; 4],
 }
+/// In so many steps a shape loses by the light, as in shader.wgsl.
+const LOSES: f32 = 100.;
 /// The third number of `Corner::kind`.
 fn adds(d: &Drawn) -> f32 {
-    f32::from(d.glows) + 2. * f32::from(d.lit)
+    f32::from(d.glows) + 2. * (d.lit * LOSES).round()
 }
 pub fn on_ground(s: &Shape) -> bool {
     matches!(s, Shape::Disc { .. } | Shape::Ring { .. } | Shape::Fan { .. } | Shape::Band { .. } | Shape::Piece { .. })
@@ -134,7 +136,7 @@ mod tests {
     fn made(shape: Shape) -> Vec<Corner> {
         let g = Ground { low: [0.; 2], cell: 100., width: 3, height: 3, heights: vec![0., 0., 0., 50., 50., 50., 100., 100., 100.], cells: vec![] };
         let mut out = vec![];
-        add(&Drawn { shape, colour: [1.; 4], glows: false, lit: false }, &g, &View::new(&crate::eye::usual([100., 0., 100.]), (100, 100)), &mut out);
+        add(&Drawn { shape, colour: [1.; 4], glows: false, lit: 0. }, &g, &View::new(&crate::eye::usual([100., 0., 100.]), (100, 100)), &mut out);
         out
     }
     #[test]

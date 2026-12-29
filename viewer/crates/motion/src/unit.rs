@@ -339,7 +339,7 @@ pub fn units(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
         let at = b.at(u.gone.map_or(t, |g| t.min(g as f64))).map(|x| x as f32);
         if let Some(radius) = mark(o, &file).filter(|_| dead.is_none()) {
             let [r, g, b] = crate::spells::colour(u.team, 0);
-            let disc = |inner, alpha| Drawn { shape: Shape::Disc { at, radius, inner, turn: 0., angle: std::f32::consts::PI }, colour: [r, g, b, alpha], glows: false, lit: false };
+            let disc = |inner, alpha| Drawn { shape: Shape::Disc { at, radius, inner, turn: 0., angle: std::f32::consts::PI }, colour: [r, g, b, alpha], glows: false, lit: 0. };
             s.shapes.extend([disc(0., 0.3), disc(0.86, 0.85)]);
         }
         s.actors.push(Actor {

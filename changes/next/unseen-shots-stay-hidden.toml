@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "With one team's sight, an enemy's shot that nobody on that team has seen yet no longer shows over dark ground just because it is close to a champion."
+where = "3D replay, spells"
+test = "Pick one team's sight and watch a fight at the edge of the fog. Does a shot ever appear on dark ground although nobody on that team could have seen it before?"

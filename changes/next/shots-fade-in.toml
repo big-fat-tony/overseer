@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "With one team's sight, an enemy's shot over dark ground now fades in shortly before it reaches a champion of that team, instead of appearing at once."
+where = "3D replay, spells"
+known = "A shot that crosses a dark spot still goes and comes back with the light on the ground, such as some arrows of Ashe's volley."
+test = "Pick one team's sight and follow a champion who gets shot at from the fog. Do shots that crossed dark ground come up softly just before they arrive?"

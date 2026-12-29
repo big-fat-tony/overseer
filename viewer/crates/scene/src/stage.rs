@@ -67,8 +67,9 @@ pub struct Drawn {
     /// With alpha.
     pub colour: [f32; 4],
     pub glows: bool,
-    /// Only where the watching team sees the ground: an area of the other team. For all else, false.
-    pub lit: bool,
+    /// How much of it goes where the watching team does not see the ground: 1 for an area of the other team, less for a shot that is about to be at
+    /// somebody, else 0.
+    pub lit: f32,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eye {

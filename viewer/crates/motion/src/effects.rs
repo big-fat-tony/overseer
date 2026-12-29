@@ -249,13 +249,13 @@ fn at_target(r: &Replay, t: f64, o: &Options, c: &Cast, files: &[String; 2]) -> 
     let (from, at) = (on(o, from, CHEST), on(o, at, CHEST));
     Some(Shot { by: c.by.into(), slot: c.slot, spell: c.spell.to_lowercase(), files: files.clone(), start: go, end, from, at, hits: None })
 }
-/// Does a shot stop at the edge of the light at `t`? As the plain drawing of it.
-fn dark(r: &Replay, o: &Options, x: &Shot, t: f64) -> bool {
+/// How much does a shot lose without light at `t`? As the plain drawing of it.
+fn dark(r: &Replay, o: &Options, x: &Shot, t: f64) -> f32 {
     let building = || r.tables()?.buildings.iter().find(|b| b.id == x.by).map(|b| b.team);
-    let Some(by) = (if x.by < PLAYERS as Who { Some(side(x.by as u8)) } else { r.unit_body(x.by, t).map(|b| b.u.team).or_else(building) }) else { return false };
+    let Some(by) = (if x.by < PLAYERS as Who { Some(side(x.by as u8)) } else { r.unit_body(x.by, t).map(|b| b.u.team).or_else(building) }) else { return 0. };
     // (what the dodge list shows)
     if o.bare.iter().any(|b| Who::from(b.0) == x.by && b.1 == x.slot) {
-        return false;
+        return 0.;
     }
     let (from, at) = ([x.from[0], x.from[2]].map(f64::from), [x.at[0], x.at[2]].map(f64::from));
     crate::spells::hidden(r, o.view, by, at, far(from, at) / (t.min(x.end) - x.start).max(1.), t)
@@ -314,7 +314,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         }
         if let (Some(over), Some(who)) = (one.over, x.hits.filter(|w| seen(r, o, *w, x.end))) {
             // (whom it hit is in sight)
-            let one = Played { lit: false, ..one };
+            let one = Played { lit: 0., ..one };
             for u in e.of(what, On::Hits).iter().filter(|u| over < e.effects[u.effect as usize].lasts.min(1.5)) {
                 // (it goes along with whom it hit, as long as they are in sight: else it would show where they went)
                 let at = r.place_of(who, t).filter(|_| there(who)).map_or(x.at, |p| on(o, p, CHEST));
@@ -392,7 +392,7 @@ fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), a
                 tied: at,
                 strength,
                 scale: 1.,
-                lit: false,
+                lit: 0.,
             });
         }
     }
@@ -491,7 +491,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                     tied: left.unwrap_or(now),
                     strength,
                     scale: 1.,
-                    lit: crate::spells::cut(o, h) && (ground || left.is_some()),
+                    lit: (crate::spells::cut(o, h) && (ground || left.is_some())).into(),
                 });
             }
         }
@@ -530,7 +530,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                 tied: at,
                 strength,
                 scale: 1.,
-                lit: false,
+                lit: 0.,
             });
         }
     }
@@ -575,7 +575,7 @@ fn grounds(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
                 tied: at,
                 strength,
                 scale: 1.,
-                lit: crate::spells::cut(o, h),
+                lit: crate::spells::cut(o, h).into(),
             });
         }
     }
@@ -608,7 +608,7 @@ fn given(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                 tied: on(o, from, CHEST),
                 strength: strength(to),
                 scale: 1.,
-                lit: false,
+                lit: 0.,
             });
         }
     }
@@ -641,7 +641,7 @@ fn arrives(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
                 tied: at,
                 strength,
                 scale: 1.,
-                lit: false,
+                lit: 0.,
             });
         }
     }
@@ -719,7 +719,7 @@ fn struck<'a>(
                 tied: on(o, from, CHEST),
                 strength: strength(to) * (1. - age / (AFTER as f32 / 1000.)).clamp(0., 0.25) * 4.,
                 scale: 1.,
-                lit: false,
+                lit: 0.,
             });
         }
     }
@@ -756,7 +756,7 @@ fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), str
                 tied: on(o, from, CHEST),
                 strength: strength(d.to) * (1. - age / (AFTER as f32 / 1000.)).clamp(0., 0.25) * 4.,
                 scale: 1.,
-                lit: false,
+                lit: 0.,
             });
         }
     }

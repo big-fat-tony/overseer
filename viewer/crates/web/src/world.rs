@@ -95,6 +95,8 @@ pub struct World {
     things: Vec<Thing>,
     /// None: everything is our own.
     pack: Option<Pack>,
+    /// The pack's version as the page told it: its timings and looks are read once.
+    version: Option<String>,
     only_webgl: bool,
     /// The champions' models of this game and of the one before: only they are kept, else memory grows with every game.
     games: [Vec<String>; 2],
@@ -124,7 +126,7 @@ pub struct World {
 
 impl World {
     /// Err if there is no graphics card. If nothing can be read at the pack's address it is done without.
-    pub async fn new(canvas: HtmlCanvasElement, pack: Option<Pack>, only_webgl: bool) -> Result<World, String> {
+    pub async fn new(canvas: HtmlCanvasElement, pack: Option<Pack>, version: Option<String>, only_webgl: bool) -> Result<World, String> {
         // all at the same time, and the files first: the graphics card may keep the page busy
         let files = pack.clone().map(|p| (ahead(p.clone().get::<Index>("index")), ahead(p.clone().timings()), ahead(p.land())));
         if let Some(p) = pack.clone() {
@@ -158,7 +160,7 @@ impl World {
         timings.characters.sort_by(|a, b| a.name.cmp(&b.name));
         let renderer = card.await?;
         let index = there.as_ref().map_or_else(Rc::default, Pack::index);
-        let mut w = World { sparks: crate::sparks::Sparks::new(there.as_ref().map(Pack::address)), canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), eyes: Default::default(), dark: None, things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
+        let mut w = World { sparks: crate::sparks::Sparks::new(there.as_ref().map(Pack::address)), canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), eyes: Default::default(), dark: None, things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, version, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
         let (land, file) = match land {
             Some((x, file)) => (x.land, Some((file, [x.vertices, x.indices]))),
             None => (Land { terrain: ovr_own::rift::terrain(), finer: vec![] }, None),
@@ -743,10 +745,10 @@ pub fn park(w: World) {
     }
 }
 /// The one that was kept, if it is of the same pack and the graphics card still has it.
-pub async fn unpark(address: Option<&str>, only_webgl: bool) -> Option<World> {
+pub async fn unpark(address: Option<&str>, version: Option<&str>, only_webgl: bool) -> Option<World> {
     let (mut w, timer) = PARKED.take()?;
     window().clear_timeout_with_handle(timer);
-    if w.pack.as_ref().map(Pack::address).as_deref() != address || w.only_webgl != only_webgl || !w.renderer.alive() || context_lost(&w.canvas) {
+    if w.pack.as_ref().map(Pack::address).as_deref() != address || w.version.as_deref() != version || w.only_webgl != only_webgl || !w.renderer.alive() || context_lost(&w.canvas) {
         return None;
     }
     if let Some(p) = w.pack.clone() {
@@ -790,5 +792,5 @@ fn coach_shape(d: &Draw, red: bool) -> Option<Drawn> {
         Shape::Line { from, to, half } => (Solid::Band { from: from.map(f32::from), to: to.map(f32::from), half: (half as f32).max(8.) }, if half > 0 { 0.35 } else { 0.8 }),
         Shape::Say => return None,
     };
-    Some(Drawn { shape, colour: [c[0], c[1], c[2], alpha], glows: false, lit: false })
+    Some(Drawn { shape, colour: [c[0], c[1], c[2], alpha], glows: false, lit: 0. })
 }

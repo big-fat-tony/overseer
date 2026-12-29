@@ -56,7 +56,7 @@ jobs:
         working-directory: src-tauri
         shell: bash
         run: |
-          cargo test --release --lib -p overseer-app --config by-content.toml
+          cargo test --release --lib -p overseer-app -p overseer-jungle --config by-content.toml
           # with Tauri as it was published, as a stable release has it
           grep -A2 -x 'name = "tauri"' <(tr -d '\r' < Cargo.lock) | grep '^source = "registry+'
         env:

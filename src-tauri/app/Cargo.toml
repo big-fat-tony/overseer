@@ -1,0 +1,71 @@
+[package]
+name = "overseer-app"
+# (stays so: the version is that of ../Cargo.toml)
+version = "0.0.1"
+description = "Overseer itself, all but what is new in every version (../src/main.rs)"
+edition = "2021"
+# (no build script: cargo goes by the dates of what it reads, and would compile all of this anew after each checkout)
+build = false
+
+[lib]
+name = "overseer_lib"
+path = "../src/lib.rs"
+crate-type = ["rlib"]
+
+[dependencies]
+tauri = { version = "2", features = ["unstable", "protocol-asset"] }
+tauri-plugin-opener = "2"
+tauri-plugin-log = "2"
+serde_json = "1"
+tokio = { version = "1.48", features = ["full"] }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+tungstenite        = { version = "0.28", default-features = false, features = ["rustls-tls-webpki-roots"] }
+
+rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde", "clock"] }
+log = "0.4"
+anyhow = "1.0.100"
+futures-util = "0.3.31"
+dirs = "6.0.0"
+sysinfo = "0.37.2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "blocking", "stream"] }
+dashmap = "7.0.0-rc2"
+serde = { version = "1.0.228", features = ["derive"] }
+async-trait = "0.1.89"
+tauri-plugin-store = "2.4.1"
+tauri-plugin-dialog = "2"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+# YouTube uploads: the refresh token lives in the Windows Credential Manager; PKCE needs sha2 + rand
+keyring = { version = "3", features = ["windows-native"] }
+sha2 = "0.10"
+rand = "0.8"
+whisper-rs = "0.16.0"
+# Live review overlay (application/features/live): the vision models as ONNX on the GPU (CUDA,
+# CPU fallback); the FFT is the camera-pan estimate (OpenCV's phaseCorrelate)
+overseer-live = { path = "../crates/live" }
+# What is new in each version, from the updater's manifest and from the file built in
+overseer-news = { path = "../../changes/tool" }
+# Skins: League's WAD archives (zstd, XXH3/XXH64)
+zstd = "0.13"
+# 3D viewer: the head of a decoded game (patch, champions)
+ovr-format = { path = "../../viewer/crates/format" }
+# where the mouse was while playing: the recorder writes it, the 3D viewer reads it
+ovr-mouse = { path = "../../viewer/crates/mouse" }
+xxhash-rust = { version = "0.8", features = ["xxh3", "xxh64"] }
+regex = "1"
+
+[dev-dependencies]
+# a clock that tests can stop, so that none of them waits
+tokio = { version = "1.48", features = ["test-util"] }
+
+[target.'cfg(windows)'.dependencies]
+libobs-recorder = { git = "https://github.com/big-fat-tony/libobs-recorder.git", rev = "fc85edafa0d428b84d3a313d44517899ca0fff2e" }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"
+
+[features]
+# Whisper on an NVIDIA GPU (needs the CUDA toolkit to build); without it Whisper runs on the CPU.
+whisper-cuda = ["whisper-rs/cuda"]

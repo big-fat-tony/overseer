@@ -192,6 +192,8 @@ jobs:
     env:
       # "no": nightlies too are built with Tauri as it was published (.github/boxed-tauri.sh says what is different; about a minute more)
       BOXED_TAURI: "yes"
+      # "no": a nightly compiles the app's library itself each time, also if it is the same as before (about a minute more)
+      READY_LIBRARY: "yes"
 
     steps:
       - uses: actions/checkout@v4
@@ -211,6 +213,26 @@ jobs:
           shared-key: release-${{ hashFiles('src-tauri/patches/*', 'src-tauri/boxed.toml', 'src-tauri/nightly.toml', '.github/boxed-tauri.sh') }}
           cache-directories: ~/AppData/Local/ort.pyke.io
           save-if: false
+
+      # The app's library, compiled before from the very same sources (caches.yml), if there is one. cargo looks at all sources again, and
+      # compiles what is not the same. Only for nightlies: a stable release compiles all of ours, or fails.
+      - name: Which library
+        id: library
+        if: github.event_name == 'push' && env.READY_LIBRARY == 'yes'
+        shell: bash
+        run: echo "sum=$(bash .github/library.sh)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        if: steps.library.outputs.sum != ''
+        continue-on-error: true
+        with:
+          path: |
+            src-tauri/target/release/build/overseer-app
+            src-tauri/target/release/build/overseer-live
+            src-tauri/target/release/build/overseer-news
+            src-tauri/target/release/build/ovr-format
+            src-tauri/target/release/build/ovr-mouse
+          key: library-${{ steps.library.outputs.sum }}
 
       # The page is built by the job `page`: of all of node's packages, this job only needs Tauri's own tool, and keeps that.
       - uses: actions/cache@v4

@@ -304,8 +304,30 @@ fn setup_services(
     Ok(())
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
+/// What is new in every version. src/main.rs brings it, so that this library stays the same if nothing else changed.
+pub struct Version {
+    pub number: &'static str,
+    /// news.json, written by `overseer-news` when a release is built; empty in a build from source
+    pub news: &'static str,
+    /// decoder.json
+    pub decoder: &'static str,
+}
+
+static VERSION: std::sync::OnceLock<Version> = std::sync::OnceLock::new();
+
+fn version() -> &'static Version {
+    #[cfg(test)]
+    return VERSION.get_or_init(|| Version {
+        number: "0.0.1",
+        news: include_str!("../news.json"),
+        decoder: include_str!("../decoder.json"),
+    });
+    #[cfg(not(test))]
+    VERSION.get().expect("run() sets it before all else")
+}
+
+pub fn run(context: tauri::Context, version: Version) {
+    let _ = VERSION.set(version);
     let (league_pub, ingame_pub) = init_core();
 
     tauri::Builder::default()
@@ -427,7 +449,7 @@ pub fn run() {
             support_pillar_lists
         ])
         .setup(move |app| setup_services(app, league_pub, ingame_pub))
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building overseer")
         .run(|app, event| {
             // The pop-out video belongs to the main window: it goes when the main window does.
@@ -478,7 +500,7 @@ mod tests {
         let lock = include_str!("../Cargo.lock").replace('\r', "");
         let (_, tauri) = lock.split_once("\nname = \"tauri\"\nversion = \"").unwrap();
         let version = tauri.split('"').next().unwrap();
-        let patches: Vec<_> = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/patches"))
+        let patches: Vec<_> = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../patches"))
             .unwrap()
             .map(|f| f.unwrap().file_name().into_string().unwrap())
             .collect();

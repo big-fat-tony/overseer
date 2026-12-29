@@ -76,7 +76,7 @@ fn cached(name: &str, gen: impl FnOnce() -> Vec<BuiltWad>) -> Vec<BuiltWad> {
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("..")
+                .join("../..")
                 .join("tools")
                 .join("replay")
                 .join("mirrors")

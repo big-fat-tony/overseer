@@ -1,9 +1,14 @@
-# `cargo build --config nightly.toml`: only for nightlies. The app's own crate takes a fifth less time to compile so, and is a little slower;
-# all others, overseer-live among them, are compiled as for a stable release. stable-settings.yml tests the app with a stable release's settings.
+# `cargo build --config nightly.toml`: only for nightlies. The app's own two crates take a fifth less time to compile so, and are a little
+# slower; all others, overseer-live among them, are compiled as for a stable release. stable-settings.yml tests the app with a stable release's settings.
 [unstable]
 profile-rustflags = true
 
 [profile.release.package.overseer]
+opt-level = 2
+codegen-units = 256
+rustflags = ["-Clto=off"]
+
+[profile.release.package.overseer-app]
 opt-level = 2
 codegen-units = 256
 rustflags = ["-Clto=off"]

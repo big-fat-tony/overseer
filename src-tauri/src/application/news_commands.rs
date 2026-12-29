@@ -4,9 +4,6 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 use tauri_plugin_store::StoreExt;
 
-/// Written by `overseer-news` when a release is built, so the installer's signature covers it. Empty
-/// in a build from source.
-const BUILT_IN: &str = include_str!("../../news.json");
 /// The version whose news were shown last.
 const SEEN_KEY: &str = "app.newsSeen";
 
@@ -35,7 +32,7 @@ pub fn get_news(app: AppHandle, in_use: State<InUse>) -> Result<News, String> {
     let seen = store.get(SEEN_KEY);
     let current = app.package_info().version.to_string();
     let news = news(
-        BUILT_IN,
+        crate::version().news,
         &current,
         seen.as_ref().and_then(Value::as_str),
         in_use.0,
@@ -76,7 +73,7 @@ mod tests {
 
     #[test]
     fn a_build_without_news_still_starts() {
-        assert!(serde_json::from_str::<Value>(BUILT_IN).is_ok());
+        assert!(serde_json::from_str::<Value>(crate::version().news).is_ok());
         assert!(news("", "0.2.4", None, true).versions.is_empty());
     }
 }

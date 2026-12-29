@@ -96,7 +96,7 @@ async fn get(http: &Client, key: &str, url: &str, id: &str) -> Result<Value, Rio
         // Riot's firewall turns away clients without a User-Agent of their own (error 1010)
         .header(
             "User-Agent",
-            concat!("overseer/", env!("CARGO_PKG_VERSION")),
+            format!("overseer/{}", crate::version().number),
         )
         .timeout(Duration::from_secs(30))
         .send()

@@ -32,7 +32,6 @@ use tokio::process::Command;
 use super::decode::{last_line, listen, quiet};
 use crate::domain::sync_ext::LockExt;
 
-const WANTED: &str = include_str!("../../../../decoder.json");
 /// Beside the decoder: which one it is. Older ones have no such file.
 const HERE: &str = "programs.json";
 /// Beside the decoder: which looks of spells are here.
@@ -64,7 +63,7 @@ pub struct Version {
 
 impl Version {
     fn wanted() -> Option<Self> {
-        serde_json::from_str(WANTED).ok()
+        serde_json::from_str(crate::version().decoder).ok()
     }
     fn beside(program: &Path) -> Option<Self> {
         let file = std::fs::read(program.with_file_name(HERE)).ok()?;

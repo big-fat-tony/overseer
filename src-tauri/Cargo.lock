@@ -3102,10 +3102,26 @@ dependencies = [
 name = "overseer"
 version = "0.0.1"
 dependencies = [
+ "build-helper",
+ "libobs-recorder",
+ "overseer-app",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-log",
+ "tauri-plugin-opener",
+ "tauri-plugin-store",
+ "tauri-plugin-updater",
+]
+
+[[package]]
+name = "overseer-app"
+version = "0.0.1"
+dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
- "build-helper",
  "chrono",
  "dashmap",
  "dirs",
@@ -3127,7 +3143,6 @@ dependencies = [
  "sha2",
  "sysinfo",
  "tauri",
- "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-log",
  "tauri-plugin-opener",

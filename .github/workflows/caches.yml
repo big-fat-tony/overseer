@@ -15,6 +15,14 @@ on:
       - "src-tauri/boxed.toml"
       - "src-tauri/nightly.toml"
       - ".github/boxed-tauri.sh"
+      # (what the app's library is compiled from: library.sh)
+      - "src-tauri/src/**"
+      - "src-tauri/app/**"
+      - "src-tauri/crates/**"
+      - "viewer/crates/format/**"
+      - "viewer/crates/mouse/**"
+      - "changes/tool/**"
+      - ".github/library.sh"
       - ".github/workflows/caches.yml"
   workflow_dispatch:
 
@@ -65,9 +73,62 @@ jobs:
           bash .github/boxed-tauri.sh --target x86_64-pc-windows-msvc
           cd src-tauri
           cargo build --release --lib --features tauri/custom-protocol --config by-content.toml --config nightly.toml --config boxed.toml
-          cargo clean --release -p overseer
+          cargo clean --release -p overseer -p overseer-app
         env:
           OVERSEER_ENABLE_UPDATER: "1"
+
+  # The app's library as a nightly has it, for the nightlies after this one that do not change it.
+  library:
+    name: library
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: library
+        shell: bash
+        run: echo "sum=$(bash .github/library.sh)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: |
+            src-tauri/target/release/build/overseer-app
+            src-tauri/target/release/build/overseer-live
+            src-tauri/target/release/build/overseer-news
+            src-tauri/target/release/build/ovr-format
+            src-tauri/target/release/build/ovr-mouse
+          key: library-${{ steps.library.outputs.sum }}
+          lookup-only: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: src-tauri
+        shell: bash
+        run: bash ../.github/toolchain.sh
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: release-${{ hashFiles('src-tauri/patches/*', 'src-tauri/boxed.toml', 'src-tauri/nightly.toml', '.github/boxed-tauri.sh') }}
+          cache-directories: ~/AppData/Local/ort.pyke.io
+          save-if: false
+      - if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mkdir -p build && touch build/index.html
+          bash .github/boxed-tauri.sh --target x86_64-pc-windows-msvc
+          bash .github/ort-in-place.sh src-tauri/target/release{,/examples,/deps}
+          cd src-tauri
+          cargo build --release --lib --features tauri/custom-protocol --config by-content.toml --config nightly.toml --config boxed.toml
+        env:
+          OVERSEER_ENABLE_UPDATER: "1"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            src-tauri/target/release/build/overseer-app
+            src-tauri/target/release/build/overseer-live
+            src-tauri/target/release/build/overseer-news
+            src-tauri/target/release/build/ovr-format
+            src-tauri/target/release/build/ovr-mouse
+          key: library-${{ steps.library.outputs.sum }}
 
   clippy:
     name: clippy

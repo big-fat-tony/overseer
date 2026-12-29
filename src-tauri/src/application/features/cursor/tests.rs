@@ -382,7 +382,7 @@ fn the_recorder_writes_what_the_replay_reads() {
     let file = play(1, 60_000, look, game);
     let at = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../viewer/crates/mouse/contract/minute.mouse"
+        "/../../viewer/crates/mouse/contract/minute.mouse"
     );
     if std::env::var_os("OVERSEER_WRITE").is_some() {
         std::fs::write(at, &file).unwrap();

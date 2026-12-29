@@ -173,3 +173,30 @@ fn a_trail_goes_on_however_long_it_is_on() {
     let there = [5000., 25_000., 32_000., 40_000., 70_000.].map(|t| stage(&r, t, &o).shapes.iter().any(|d| matches!(d.shape, Shape::Piece { .. })));
     assert_eq!(there, [true; 5]);
 }
+/// What a spell around its caster draws after 1.0 s: how strong its ground is at the most, 0 for none, and how many lines it has.
+fn ground_and_lines(radius: f32, hurt: bool, t: f64) -> (f32, usize) {
+    let a = Area { kind: Kind::Around, radius: vec![radius], at_once: true, ..Default::default() };
+    let dealt = Dealt { t: 1000, to: 1, spell: Some("S".into()) };
+    let v = drawn_colours(a, |_, _| (), Vec::from_iter(hurt.then_some(dealt)), t);
+    let ground = |d: &Drawn| matches!(d.shape, Shape::Disc { radius: r, inner: 0., .. } if r > 100.).then_some(d.colour[3]);
+    let line = |d: &&Drawn| matches!(d.shape, Shape::Disc { radius: r, inner, .. } if r == radius && inner > 0.9);
+    (v.iter().filter_map(ground).fold(0., f32::max), v.iter().filter(line).count())
+}
+#[test]
+fn what_would_fill_the_view_has_only_its_line() {
+    let (near, large) = (ground_and_lines(500., false, 1010.), ground_and_lines(1650., false, 1010.));
+    assert!(near.0 > 0.3 && near.1 == 1, "{near:?}");
+    assert_eq!((large, ground_and_lines(1650., true, 1010.)), ((0., 1), (0., 1)));
+    let hurt = ground_and_lines(900., true, 1010.);
+    assert!(hurt.0 > 0. && hurt.0 <= 0.1 && hurt.1 == 1, "{hurt:?}");
+    assert_eq!(ground_and_lines(25000., false, 1010.), (0., 0), "anywhere on the map is no area");
+}
+#[test]
+fn the_same_ground_on_the_same_spot_is_drawn_once() {
+    // (the hit of the second press belongs to both)
+    let a = || Area { kind: Kind::Around, radius: vec![500.], at_once: true, ..Default::default() };
+    leaps_and_casts(vec![of_s("s", a())], vec![north("S", 0, 3000, 0), north("S", 0, 3000, 0)], vec![], |r, o| {
+        let v = stage(r, 3010., o).shapes;
+        assert_eq!(v.iter().filter(|d| matches!(d.shape, Shape::Disc { radius: 500., inner: 0., .. })).count(), 1);
+    });
+}

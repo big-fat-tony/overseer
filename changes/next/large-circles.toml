@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "Very large circles, such as Quinn's W and Rek'Sai's W, no longer colour the whole picture for a moment. They show as a thin line. Riven's E no longer shows an area over the whole map."
+where = "3D replay"
+test = "Play a game with Quinn, Rek'Sai or Riven and watch the moment of Quinn's W, Rek'Sai's W or Riven's E. Does the picture keep its colours?"

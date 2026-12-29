@@ -137,6 +137,29 @@ fn sides(way: &[(At, f32)]) -> Vec<[At; 2]> {
     };
     (0..way.len()).map(one).collect()
 }
+/// A round ground from this radius on fills more than a third of the picture of the usual camera: only its line is drawn, see [`Paint::fill`].
+const FILLS: f32 = 720.;
+/// How strong its ground is all the same once it hurt somebody.
+const FAINT: f32 = 0.1;
+/// What reaches this far only shows who is there (Quinn's and Rek'Sai's W): never more than a line.
+const SEES: f32 = 1500.;
+/// From this radius on the data means "anywhere on the map", not an area (Riven's E: 25000).
+const ANYWHERE: f32 = 7000.;
+/// By its whole size, not by how much of it is filled so far.
+fn fills_the_view(g: &Ground) -> bool {
+    match *g {
+        Ground::Round { radius, .. } => radius >= FILLS,
+        Ground::Lane { from, to, half } => half >= FILLS && far(from, to) >= FILLS as f64,
+        Ground::Slice { radius, angle, .. } => radius * (angle / PI).min(1.).sqrt() >= FILLS,
+        Ground::Strip { .. } => false,
+    }
+}
+fn only_sees(g: &Ground) -> bool {
+    matches!(*g, Ground::Round { radius, .. } if radius >= SEES)
+}
+fn anywhere(g: &Ground) -> bool {
+    matches!(*g, Ground::Round { radius, .. } if radius >= ANYWHERE)
+}
 struct Paint<'a> {
     s: &'a mut Stage,
     colour: [f32; 3],
@@ -146,6 +169,8 @@ struct Paint<'a> {
     bare: bool,
     /// Its ground shows only where the watching team sees it: see [`cut`].
     lit: f32,
+    /// It hurt somebody in its ground by now.
+    hurt: bool,
 }
 /// Does the ground of `by`'s spells stop at the edge of the light? For the other team only, and never with everybody's eyes.
 pub(crate) fn cut(o: &Options, by: u8) -> bool {
@@ -173,8 +198,10 @@ impl Paint<'_> {
     }
     fn add(&mut self, shape: Shape, alpha: f32, lit: f32) {
         let [r, g, b] = self.colour;
-        if alpha > 0.004 {
-            self.s.shapes.push(Drawn { shape, colour: [r, g, b, alpha], glows: false, lit });
+        let one = Drawn { shape, colour: [r, g, b, alpha], glows: false, lit };
+        // (a hit of the second part of a spell can bring up the first one again, on the same spot: Rek'Sai's W)
+        if alpha > 0.004 && !self.s.shapes.contains(&one) {
+            self.s.shapes.push(one);
         }
     }
     /// From somebody to somebody: no ground.
@@ -223,11 +250,13 @@ impl Paint<'_> {
             }
         }
     }
-    /// The first `k` of it, 0-1, from where it begins.
+    /// The first `k` of it, 0-1, from where it begins. What would cover the whole view has only its line, and a faint ground if it hurt somebody.
     fn fill(&mut self, g: &Ground, k: f32, alpha: f32) {
-        if k <= 0.01 || self.bare {
+        let large = fills_the_view(g);
+        if k <= 0.01 || self.bare || large && (!self.hurt || only_sees(g)) {
             return;
         }
+        let alpha = if large { alpha.min(FAINT) } else { alpha };
         match *g {
             Ground::Round { at, radius } => self.put(Shape::Disc { at: flat(at), radius: radius * k, inner: 0., turn: 0., angle: PI }, alpha),
             Ground::Lane { from, to, half } => self.band(from, ahead(from, to, far(from, to) * k as f64), half, alpha),
@@ -251,7 +280,7 @@ impl Paint<'_> {
         }
         let k = fades(t - hits, FLASH);
         if k > 0. {
-            self.fill(g, 1., 0.42 * k);
+            self.fill(g, 1., if fills_the_view(g) { FAINT } else { 0.42 } * k);
             self.edge(g, 0.8 * k);
         }
         if t < ends {
@@ -275,7 +304,7 @@ impl Paint<'_> {
         let long = far(from, to);
         let (at, back) = (ahead(from, to, long * k), ahead(from, to, (long * k - 2. * half as f64).max(0.)));
         self.edge(&Ground::Lane { from, to, half }, 0.45);
-        if !self.bare {
+        if !self.bare && half < FILLS {
             self.band(from, back, half, 0.07);
             self.add(Shape::Band { from: flat(back), to: flat(at), half }, 0.42, hides(at));
         }
@@ -865,6 +894,7 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
         }
         let mut of = grounds(f, a, c, rank, h.t, go);
         of.extend(follows(f, a, c, rank).filter(|x| (x.1 - LATE..=x.2 + NEAR).contains(&h.t)).map(|x| x.0));
+        of.retain(|g| !anywhere(g));
         of.iter().take(if a.bend.is_some() { 1 } else { of.len() }).any(|g| g.outside(h.at) <= wide(h.who))
     };
     let (inside, outside): (Vec<Hit>, Vec<Hit>) = came.struck.iter().partition(|h| stands && within(h));
@@ -874,6 +904,7 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
             p.feet(at, FEET, 0.75 * fades(t - h.t, FLASH));
         }
     }
+    p.hurt = inside.iter().any(|h| h.t <= t);
     // the damage itself, where it says when
     let real = |v: &[Hit], hits: f64| v.iter().map(|h| h.t).filter(|x| (x - hits).abs() <= NEAR).min_by(|a, b| (a - hits).abs().total_cmp(&(b - hits).abs()));
 
@@ -956,7 +987,8 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
     if struck {
         f.blows(a, c, rank, t).iter().for_each(|(g, up, hit)| p.whole(g, t, *up, *hit, 0.));
     }
-    let all = if struck { vec![] } else { grounds(f, a, c, rank, t, go) };
+    let mut all = if struck { vec![] } else { grounds(f, a, c, rank, t, go) };
+    all.retain(|g| !anywhere(g));
     if let Some(g) = all.first() {
         let (hits, flies) = lands(f, a, g, &shots, go);
         let hits = real(&inside, hits).unwrap_or(hits);
@@ -1095,7 +1127,7 @@ fn missiles(f: &Of, t: f64, o: &Options, s: &mut Stage) {
         }
         let Some((_, seen)) = f.comes_from(m, t) else { continue };
         let (of, slot) = f.cast_of(m, t);
-        let mut p = Paint { s, colour: colour(side(f.by), slot), edge: EDGE, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into() };
+        let mut p = Paint { s, colour: colour(side(f.by), slot), edge: EDGE, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into(), hurt: false };
         let (from, to, k) = way(spell.map(|s| &s.area), m, t);
         let listed = p.bare;
         let hides = |at: At| if listed { 0. } else { f.hides(at, m.speed as f64 / 1000., t) };
@@ -1175,7 +1207,7 @@ fn glows(r: &Replay, t: f64, shown: &dyn Fn(u8) -> bool, s: &mut Stage) {
         let kinds = [(jump(&hp, 1.), [0.35, 1., 0.45], 1.1), (jump(&shield, 1.), [1., 1., 0.9], 1.25), (jump(&hp, -1.), [1., 0.1, 0.05], 0.95)];
         for (i, colour, size) in kinds.into_iter().filter_map(|k| Some((k.0?, k.1, k.2))) {
             let k = 1. - i as f32 / 4.;
-            Paint { s, colour, edge: EDGE, bare: false, lit: 0. }.feet(c.at, FEET * size, 0.65 * k);
+            Paint { s, colour, edge: EDGE, bare: false, lit: 0., hurt: false }.feet(c.at, FEET * size, 0.65 * k);
         }
     }
 }
@@ -1390,7 +1422,7 @@ pub fn spells(r: &Replay, t: f64, o: &Options, shown: &dyn Fn(u8) -> bool, s: &m
                 t,
                 rank(&f, c, t),
                 o,
-                &mut Paint { s, colour: colour(side(f.by), c.slot), edge, bare: o.bare.contains(&(f.by, c.slot)), lit: cut(o, f.by).into() },
+                &mut Paint { s, colour: colour(side(f.by), c.slot), edge, bare: o.bare.contains(&(f.by, c.slot)), lit: cut(o, f.by).into(), hurt: false },
             );
         }
         for (c, slot) in f.parts(t) {
@@ -1398,14 +1430,22 @@ pub fn spells(r: &Replay, t: f64, o: &Options, shown: &dyn Fn(u8) -> bool, s: &m
             let edge = if slot == 3 { 1.6 * EDGE } else { EDGE };
             // (its hits are shown with the whole cast)
             let came = Came { struck: vec![], again: None };
-            cast(&f, c, &came, t, rank(&f, &whole, t), o, &mut Paint { s, colour: colour(side(f.by), slot), edge, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into() });
+            cast(
+                &f,
+                c,
+                &came,
+                t,
+                rank(&f, &whole, t),
+                o,
+                &mut Paint { s, colour: colour(side(f.by), slot), edge, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into(), hurt: false },
+            );
         }
         if shown(f.by) {
-            body(&f, t, &mut Paint { s, colour: [1.; 3], edge: EDGE, bare: false, lit: 0. });
+            body(&f, t, &mut Paint { s, colour: [1.; 3], edge: EDGE, bare: false, lit: 0., hurt: false });
         }
         for (at, radius, began, hits, slot) in f.fallen(t, |_| true).into_iter().filter(|x| x.2 <= t) {
             let edge = if slot == 3 { 1.6 * EDGE } else { EDGE };
-            let mut p = Paint { s, colour: colour(side(f.by), slot), edge, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into() };
+            let mut p = Paint { s, colour: colour(side(f.by), slot), edge, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into(), hurt: false };
             p.whole(&Ground::Round { at, radius }, t, began, hits, 0.);
         }
         missiles(&f, t, o, s);

@@ -617,10 +617,11 @@ fn flashes(area: Area, dealt: &[Dealt], change: impl Fn(&mut Cast), t: f64) -> (
 #[test]
 fn what_hits_several_times_flashes_each_time() {
     let area = |radius| Area { kind: Kind::Around, radius: vec![radius], ..Default::default() };
+    let there = || Area { kind: Kind::Circle, range: vec![900.], radius: vec![250.], ..Default::default() };
     let hit = |t, spell: &str| Dealt { t, to: 1, spell: Some(spell.into()) };
-    // it goes off at 1500; champion 1 is 800 away, and takes damage at 2000, 2500 and 3000
+    // it goes off at 1500; champion 1 stands in it, and takes damage at 2000, 2500 and 3000
     let v = [hit(2000, "S"), hit(2500, "SMis"), hit(3000, "S")];
-    let at = |t| flashes(area(900.), &v, |_| (), t);
+    let at = |t| flashes(there(), &v, |_| (), t);
     assert_eq!((at(1510.).0, at(1510.).3), (0, 1), "there, but nobody was hurt yet");
     for t in [2000., 2500., 3000.] {
         let (n, bright, rings, _) = at(t + 5.);
@@ -634,14 +635,14 @@ fn what_hits_several_times_flashes_each_time() {
     assert_eq!((at(1510.).0, at(2005.).0), (1, 0), "the area flashes as it lands, as always");
     // another spell, and one that never went off
     let other = [hit(2000, "X"), Dealt { t: 2500, to: 1, spell: None }];
-    assert_eq!((flashes(area(900.), &other, |_| (), 2005.).0, flashes(area(900.), &other, |_| (), 2505.).0), (0, 0));
-    assert_eq!(flashes(area(900.), &v, |c| c.stopped = true, 2005.).0, 0);
+    assert_eq!((flashes(there(), &other, |_| (), 2005.).0, flashes(there(), &other, |_| (), 2505.).0), (0, 0));
+    assert_eq!(flashes(there(), &v, |c| c.stopped = true, 2005.).0, 0);
 }
 #[test]
 fn a_long_channel_flashes_to_its_end() {
     // longer than casts are looked for otherwise, over the time a cast stays in the pieces of the file
     let v: Vec<Dealt> = (0..20).map(|i| Dealt { t: 2000 + i * 500, to: 1, spell: Some("S".into()) }).collect();
-    let area = || Area { kind: Kind::Around, radius: vec![900.], ..Default::default() };
+    let area = || Area { kind: Kind::Circle, range: vec![900.], radius: vec![250.], ..Default::default() };
     assert!(v.iter().all(|h| flashes(area(), &v, |_| (), h.t as f64 + 5.).0 == 1));
     assert_eq!(flashes(area(), &v, |_| (), 12_000.).0, 0);
 }

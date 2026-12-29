@@ -29,11 +29,13 @@ impl Replay {
         let by = |e: &Effect| e.by.filter(|w| self.visible_to(team, *w, e.t.into()));
         now.filter_map(|e| Some(Lasts { name: self.lasting.names.get(usize::from(e.name))?, since: e.t, by: by(e) })).collect()
     }
-    /// The same with what was gone at most `back` ms before `t`, and since when: (what, when it was gone).
+    /// The same with what was gone at most `back` ms before `t`, and since when: (what, when it was gone). What ended out of the sight of `team` it does
+    /// not know.
     pub fn lasted(&self, team: Option<Team>, on: u8, t: Ms, back: Ms) -> Vec<(Lasts<'_>, Option<Ms>)> {
         let there = self.visible_to(team, on.into(), t.into());
         let all = self.lasting.on.get(usize::from(on)).filter(|_| there).map_or(&[][..], |v| v);
-        let now = all[..all.partition_point(|e| e.t <= t)].iter().filter(|e| t < e.t1.saturating_add(back));
+        let known = |e: &&Effect| t < e.t1 || t < e.t1.saturating_add(back) && self.visible_to(team, on.into(), e.t1.into());
+        let now = all[..all.partition_point(|e| e.t <= t)].iter().filter(known);
         let by = |e: &Effect| e.by.filter(|w| self.visible_to(team, *w, e.t.into()));
         let one = |e: &Effect| Some((Lasts { name: self.lasting.names.get(usize::from(e.name))?, since: e.t, by: by(e) }, Some(e.t1).filter(|g| *g <= t)));
         now.filter_map(one).collect()
@@ -46,12 +48,16 @@ mod tests {
 
     /// Red's 6 is seen from 2 s to 5 s, and 7 never. Something burns on 0 by each of them, and 6 has a shield from 4 s to 6 s.
     fn game() -> Replay {
+        seen(vec![(2000, 5000)])
+    }
+    /// The same with 6 seen at these times.
+    fn seen(times: Vec<(Ms, Ms)>) -> Replay {
         let e = |t, t1, name, by| Effect { t, t1, name, by };
         let mut on = vec![vec![]; 10];
         on[0] = vec![e(3000, 7000, 0, Some(6)), e(3500, 7000, 0, Some(7)), e(3600, 7000, 9, Some(6))];
         on[6] = vec![e(4000, 6000, 1, Some(6))];
         let mut champions = vec![Champion { places: Places::new(&[[500, 500]; 301]), ..Default::default() }; 10];
-        champions[6].seen = vec![(2000, 5000)];
+        champions[6].seen = times;
         let meta = Meta { end: 30_000, players: vec![Player::default(); 10], ..Default::default() };
         let mut r = Replay::default();
         let f = write(&meta, &Tables::default(), None, None, &[Segment { champions, ..Default::default() }]);
@@ -80,6 +86,11 @@ mod tests {
         let at = |team, t| r.lasted(team, 6, t, 500).iter().map(|x| (x.0.name, x.1)).collect::<Vec<_>>();
         assert_eq!([3999, 5999, 6000, 6499, 6500].map(|t| at(None, t)), [vec![], vec![("shield", None)], vec![("shield", Some(6000))], vec![("shield", Some(6000))], vec![]]);
         assert!(at(Some(Team::Blue), 6000).is_empty(), "blue does not see them any more");
+    }
+    #[test]
+    fn what_ended_out_of_sight_is_not_told_when_they_come_back() {
+        let at = |back| seen(vec![(2000, 5000), (back, 9000)]).lasted(Some(Team::Blue), 6, 6300, 500).len();
+        assert_eq!([6200, 5900].map(at), [0, 1], "it ended at 6 s");
     }
     #[test]
     fn older_files_have_none() {

@@ -152,7 +152,7 @@ pub struct View<'a> {
     pub sight: Sight,
     /// Corners of what the big picture shows, drawn on the small map.
     pub window: Option<[[f64; 2]; 4]>,
-    /// Who is followed: the coach draws for them.
+    /// Who is followed, or was last: the coach draws for them.
     pub follow: Option<u8>,
     pub colours: Colours,
 }
@@ -212,7 +212,7 @@ impl Painter {
         if !self.mini {
             self.shots(v)?;
         }
-        let me = v.camera.follow.or(v.replay.meta().and_then(|m| m.pov));
+        let me = v.follow.or(v.replay.meta().and_then(|m| m.pov));
         let mut l: Vec<&ChampionNow> = champions.iter().filter(|c| visible(v, c)).collect();
         l.sort_by_key(|c| (!c.dead, Some(c.player) == me));
         for x in l.iter().filter(|_| !self.mini) {

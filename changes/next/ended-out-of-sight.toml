@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "With one team's sight, an enemy who comes back into view no longer shows the end of a shield or another effect that was already over while they were hidden"
+where = "3D replay, one team's sight, as an enemy comes out of the fog"
+test = "Choose your team's sight and watch enemies with shields come out of the fog. Does a shield ever flash up and vanish at once?"

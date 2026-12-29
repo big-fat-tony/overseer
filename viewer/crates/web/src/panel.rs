@@ -95,6 +95,8 @@ pub enum Hold {
     /// Nobody is followed.
     Nobody,
     Smart,
+    /// As the player's own was.
+    Mine,
     /// Always in the middle.
     Locked,
     /// The mouse has the camera.
@@ -104,6 +106,7 @@ impl Hold {
     pub fn word(self) -> &'static str {
         match self {
             Hold::Smart => "smart",
+            Hold::Mine => "my view",
             Hold::Locked => "locked",
             Hold::Free => "free",
             Hold::Nobody => "off",
@@ -226,6 +229,7 @@ pub struct Panel {
     pub side: HtmlElement,
     pub mini: HtmlElement,
     hud: Hud,
+    mates: crate::hud::Mates,
     /// The timeline and the buttons, over the lower edge of the picture.
     pub bar: HtmlElement,
     pub track: HtmlElement,
@@ -248,6 +252,8 @@ pub struct Panel {
     colours: Colours,
     all: HtmlElement,
     camera: (HtmlElement, Words),
+    /// Beside "my view": how much there is behind it just now.
+    pub view: &'static str,
     /// Over the picture while the mouse has the camera.
     back: (HtmlElement, Words),
     /// (of what is told in the last seconds; where)
@@ -309,8 +315,6 @@ pub struct Panel {
     /// The switch over the list, and whether the reader wants every note open.
     all_switch: Option<HtmlElement>,
     pub all_notes: bool,
-    /// One's own champion is green, not yellow.
-    pub own_green: bool,
     pub over_list: bool,
     /// Width and height of the list when it was last looked at.
     list_size: [i32; 2],
@@ -413,7 +417,7 @@ pub fn event_words(r: &Replay, w: &What, colours: Colours) -> String {
         What::Epic { name, team, .. } => format!("{}: {}", team.as_ref().map_or("Not known who", side), crate::tip::monster(name)),
         What::Building { kind, lane, team, .. } => {
             let (what, lane) = building_words(*kind, *lane);
-            format!("{} lost its {lane}{what}", side(team))
+            format!("{} lost {} {lane}{what}", side(team), colours.whose())
         }
     }
 }
@@ -477,6 +481,7 @@ impl Panel {
         let _ = note.element().set_attribute("role", "status");
         let hud = Hud::new(&stage);
         let mini = add(&stage, "div", "ovr-mini");
+        let mates = crate::hud::Mates::new(&stage);
         let mouse = mouse::Frame::new(&stage);
         let board = add(&stage, "div", "ovr-board");
         let about = add(&stage, "div", "ovr-about");
@@ -558,7 +563,7 @@ impl Panel {
         class(&helpers, "ovr-numbers", true);
         text(&helpers, "span", "", "Helpers");
         ask(&helpers, "helpers");
-        let camera = icon_button(&tools, icons::VIDEO, "Camera: smart, or locked on the champion; after moving it yourself, back to the one followed (C)");
+        let camera = icon_button(&tools, icons::VIDEO, "Camera: smart, as yours was while you played (if your mouse was saved), or locked on the champion; after moving it yourself, back to the one followed (C)");
         class(&camera, "ovr-numbers", true);
         ask(&camera, "camera");
         let camera = (camera.clone(), Words::new(add(&camera, "span", "")));
@@ -570,14 +575,14 @@ impl Panel {
         let all = button(icons::MAP, "Whole map (M)", "all");
         button(icons::INFO, "Keys, and what this replay does not know (I)", "about");
         Panel {
-            root: root.clone(), fold, stage, menu, mouse, parts, side, mini, hud, bar, track, marks, done, head, there, time, total, kills: [kb, kr], towers: [tb, tr], play, playing: None, speeds, speed, sights, heads: vec![], colours: Colours::default(), all, camera, back,
+            root: root.clone(), fold, stage, menu, mouse, parts, side, mini, hud, mates, bar, track, marks, done, head, there, time, total, kills: [kb, kr], towers: [tb, tr], play, playing: None, speeds, speed, sights, heads: vec![], colours: Colours::default(), all, camera, view: "", back,
             say, note, about, board: (board, table), feed, deals: None, deals_told, camps, numbers, rows: vec![], lanes: vec![], lanes_open: false,
             now: Words::new(document().create_element("p").expect("p").unchecked_into()),
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
             count: Words::new(document().create_element("p").expect("p").unchecked_into()),
             next: Words::new(document().create_element("p").expect("p").unchecked_into()),
             did: Words::new(document().create_element("p").expect("p").unchecked_into()),
-            card: None, whose: None, words: None, word_marks: vec![], to: None, made: (None, None, None), lane: (None, None), asks: false, kept: None, list: None, listed: vec![], tools: vec![], chosen: Chosen::default(), jump: None, uses: Uses::default(), times: None, steps: None, goal: None, start: None, current: None, picked: None, all_switch: None, all_notes: false, own_green: false, over_list: false, list_size: [0; 2],
+            card: None, whose: None, words: None, word_marks: vec![], to: None, made: (None, None, None), lane: (None, None), asks: false, kept: None, list: None, listed: vec![], tools: vec![], chosen: Chosen::default(), jump: None, uses: Uses::default(), times: None, steps: None, goal: None, start: None, current: None, picked: None, all_switch: None, all_notes: false, over_list: false, list_size: [0; 2],
         }
     }
 
@@ -602,6 +607,7 @@ impl Panel {
         self.deals_told.1.set_text_content(None);
         self.feed.0.clear();
         self.feed.1.set_text_content(None);
+        self.mates.clear();
     }
     fn clear_words(&mut self) {
         self.words.take().into_iter().chain(self.word_marks.drain(..)).for_each(|e| e.remove());
@@ -615,7 +621,7 @@ impl Panel {
     }
     /// Where something fixed lies over the picture, in pixels of the picture: small map, what was told, the followed champion, open menus.
     pub fn rooms(&self) -> Vec<Room> {
-        const FIXED: &str = ".ovr-top, .ovr-camps, .ovr-told, .ovr-say, .ovr-note, .ovr-hud, .ovr-hud-channel.on, .ovr-hud-boons .on, .ovr-hud-deals > div, .ovr-back.on, .ovr-mini, .ovr-mouse, .ovr-menu, .ovr-about, .ovr-parts, .ovr-board, .ovr-bar.on, .ovr-fold";
+        const FIXED: &str = ".ovr-top, .ovr-camps, .ovr-told, .ovr-say, .ovr-note, .ovr-hud, .ovr-hud-channel.on, .ovr-hud-boons .on, .ovr-hud-deals > div, .ovr-back.on, .ovr-mini, .ovr-mates.on, .ovr-mouse, .ovr-menu, .ovr-about, .ovr-parts, .ovr-board, .ovr-bar.on, .ovr-fold";
         self.rooms_of(FIXED)
     }
     fn rooms_of(&self, which: &str) -> Vec<Room> {
@@ -642,7 +648,15 @@ impl Panel {
     }
     /// What moves so, in pixels of the picture: small map, own bar.
     pub fn moving(&self) -> [Vec<Room>; 2] {
-        [".ovr-mini", ".ovr-hud"].map(|e| self.rooms_of(e))
+        [".ovr-mini, .ovr-mates.on", ".ovr-hud"].map(|e| self.rooms_of(e))
+    }
+    /// The small map as large and on the side as in the player's own game.
+    pub fn show_corner(&self, scale: i32, left: bool) {
+        let size = [f64::from(self.stage.client_width()), f64::from(self.stage.client_height())];
+        let [map, mate] = ovr_player::shown::corner(scale, size);
+        style(&self.stage, "--mini", &format!("{map}px"));
+        style(&self.stage, "--mate", &format!("{mate}px"));
+        class(&self.stage, "ovr-left", left);
     }
     pub fn show_board(&self, on: bool) {
         class(&self.board.0, "on", on);
@@ -873,7 +887,7 @@ impl Panel {
             ask(&b, &format!("follow {of}"));
         }
         if let Some(team) = self.kept {
-            text(&e, "p", "ovr-none", &format!("{}.", crate::helpers::eyes(team, Colours::of(follow))));
+            text(&e, "p", "ovr-none", &format!("{}.", crate::helpers::eyes(team, self.colours)));
             return;
         }
         let why = r.no_words(follow);
@@ -1188,7 +1202,7 @@ impl Panel {
             ("1 to 9, 0", "follow a champion; the same key again: whole map"),
             ("S", "hide or show the coach's notes"),
             ("M", "whole map"),
-            ("C", "smart or locked camera; after moving it yourself: back to it"),
+            ("C", "smart camera, my view or locked; after moving it yourself: back to it"),
             ("Alt + arrows", "move the camera; so do dragging, the wheel, the left, right and upper edge of the picture and the small map"),
             ("V", "vision: all, blue, red"),
             ("H", "helpers: ranges, last hits, skill shots and more"),
@@ -1246,8 +1260,8 @@ impl Panel {
             press(&r.row, follow == Some(i as u8));
         }
         press(&self.all, follow.is_none());
-        press(&self.camera.0, hold == Hold::Smart);
-        self.camera.1.set(hold.word());
+        press(&self.camera.0, matches!(hold, Hold::Smart | Hold::Mine));
+        self.camera.1.set(if hold == Hold::Mine { self.view } else { hold.word() });
         class(&self.back.0, "on", hold == Hold::Free);
         self.back.1.set(if smart { "Smart camera (C)" } else { "Back to the champion (C)" });
         for ((b, w), n) in self.numbers.iter().zip(numbers) {
@@ -1282,12 +1296,14 @@ impl Panel {
         true
     }
     /// The words, a few times a second. `since`: where the last jump in time went.
+    /// `now`: who is followed; `follow`: who is, or was last, for the whole map keeps their words.
     /// `team`: with whose eyes; what that team does not know is not written.
     #[allow(clippy::too_many_arguments)]
-    pub fn update(&mut self, r: &Replay, t: Ms, since: Ms, follow: Option<u8>, team: Option<Team>, icons: &str, book: &Book) {
-        self.hud.update(r, t, follow, team, icons, book);
+    pub fn update(&mut self, r: &Replay, t: Ms, since: Ms, [now, follow]: [Option<u8>; 2], colours: Colours, team: Option<Team>, icons: &str, book: &Book) {
+        self.hud.update(r, t, now, team, icons, book);
+        self.mates.update(r, t, follow.or(r.meta().and_then(|m| m.pov)), team, icons);
         let Some(m) = r.meta() else { return };
-        let turned = self.dress(Colours::of(follow).green(self.own_green), m.pov);
+        let turned = self.dress(colours, m.pov);
         let _ = self.track.set_attribute("aria-valuenow", &(t / 1000).to_string());
         let _ = self.track.set_attribute("aria-valuetext", &clock(t as f64, false));
         let scores: Vec<_> = (0..self.rows.len() as u8).map(|h| r.score_for(team, h, t)).collect();
@@ -1357,7 +1373,7 @@ impl Panel {
         self.tell_lane(m, r.matchup(follow, t));
         self.tell_lanes(r, m, &if self.lane.1.is_some() { r.lanes(follow, t) } else { vec![] }, team, icons);
         self.tell_events(r, m, t, icons);
-        self.tell_deals(r, m, [since, t], follow, team, icons, book);
+        self.tell_deals(r, m, [since, t], now, team, icons, book);
         self.camps.set(&coming(r, t));
         class(self.camps.element(), "on", r.shown().is_some());
     }

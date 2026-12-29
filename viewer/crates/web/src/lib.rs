@@ -19,6 +19,7 @@ mod icons;
 mod load;
 mod paint;
 mod over;
+mod mine;
 mod panel;
 mod parts;
 mod sparks;
@@ -74,12 +75,15 @@ struct App {
     camera3: Camera3,
     /// The view of the last picture: on its way back to the one followed it is not yet where `camera3` is.
     drawn: Camera3,
-    /// Who was followed last, for the key that goes back to them.
+    /// Who was followed last in this replay. The words, helpers, teammates and colours are theirs also on the whole map; the key goes back to them.
     last: Option<u8>,
     /// Arrow keys that are down (left, right, up, down), and where the pointer rests at the edge of the picture, since when; never, if the
     /// camera was given back meanwhile: then it has to leave the edge first.
     arrows: [bool; 4],
     edge: Option<([f32; 2], f64)>,
+    /// Where the player's own camera was; whether it has the camera now, and how far away the camera was before.
+    mine: mine::MyView,
+    on_mine: Option<f32>,
     /// The way of the smart camera, and for whom and what it was worked out.
     way: Option<(WayKey, Option<aim::Path>)>,
     sight: Sight,
@@ -126,6 +130,8 @@ struct App {
     switches: helpers::Switches,
     board: ovr_player::shown::Board,
     bar: ovr_player::shown::Bar,
+    /// The small map: how large, and is it on the left?
+    corner: (i32, bool),
     /// The pointer asks for the timeline (None: it stays as it is), and so does a key that went to one of its buttons.
     low: Option<bool>,
     on_bar: bool,
@@ -186,8 +192,9 @@ impl App {
     fn following(&self) -> Option<u8> {
         if self.world.is_some() { self.camera3.follow } else { self.camera.follow }
     }
+    /// By the one followed last: the whole map does not turn them.
     fn colours(&self) -> Colours {
-        Colours::of(self.following()).green(self.switches.on(helpers::OWN_GREEN))
+        Colours::of(self.last).green(self.switches.on(helpers::OWN_GREEN))
     }
     fn follow(&mut self, p: Option<u8>) {
         match p.filter(|p| self.replay.meta().is_some_and(|m| (*p as usize) < m.players.len())) {
@@ -208,10 +215,34 @@ impl App {
     fn goes_smart(&self) -> bool {
         self.switches.on(helpers::SMART) && self.replay.has_aims()
     }
+    /// Whether there may be a view of the player's own for the one followed.
+    fn has_mine(&self) -> bool {
+        let whose = self.replay.orders.as_ref().map(|o| o.player);
+        whose.is_some() && self.camera3.follow == whose && self.panel.mouse.track().is_some() && !matches!(self.mine, mine::MyView::Never(_))
+    }
+    /// Works out the player's own view as soon as all of the game is there, a few milliseconds a picture.
+    fn find_mine(&mut self) {
+        const A_PICTURE: f64 = 4.;
+        let whole = self.filled && self.replay.end() > 0 && self.replay.loaded() >= self.replay.end();
+        let (Some(w), Some(track), false) = (&self.world, self.panel.mouse.track(), self.mine.done()) else { return };
+        if !whole {
+            return;
+        }
+        let until = now() + A_PICTURE;
+        self.mine.go(&self.replay, track, |x, y| w.renderer.ground(x, y), || now() < until);
+        if self.mine.done() {
+            self.panel.mouse.fits(&match &self.mine {
+                mine::MyView::Never(why) => format!("My view: {why}"),
+                m => m.mine().map(|m| m.check().iter().map(|(what, n)| format!("{what}: {n}")).collect::<Vec<_>>().join("\n")).unwrap_or_default(),
+            });
+            self.touch();
+        }
+    }
     fn hold(&self) -> Hold {
         match self.camera3.follow.filter(|_| self.world.is_some()) {
             None => Hold::Nobody,
             Some(_) if self.camera3.free => Hold::Free,
+            Some(_) if self.switches.on(helpers::MINE) && self.has_mine() => Hold::Mine,
             Some(_) if self.goes_smart() => Hold::Smart,
             Some(_) => Hold::Locked,
         }
@@ -223,9 +254,33 @@ impl App {
         let Some(me) = self.replay.champions(t).iter().find(|c| c.player == p).map(|c| c.at) else { return };
         self.camera.look_at(me);
         let hold = self.hold();
+        let mine = if hold == Hold::Mine { self.mine.at(self.clock.t()) } else { None };
+        let word = match mine {
+            Some(p) if p.guess => "my view, a guess",
+            Some(_) => "my view",
+            None if self.mine.mine().is_none() => "my view: working it out",
+            None if self.goes_smart() => "my view: unknown here, smart",
+            None => "my view: unknown here, locked",
+        };
+        // (the button's words are written before the picture is made)
+        self.words.0 |= std::mem::replace(&mut self.panel.view, word) != word && hold == Hold::Mine;
+        // (a view that comes or goes is another view asked for, but by the game's clock: after a jump it is simply there)
+        let mut was = None;
+        if mine.is_some() != self.on_mine.is_some() {
+            was = (hold != Hold::Free && self.clock.playing()).then(|| self.camera3.stands(now()));
+            match self.on_mine.take() {
+                Some(before) if hold != Hold::Free => self.camera3.distance = before,
+                Some(_) => {}
+                None => self.on_mine = Some(self.camera3.distance),
+            }
+        }
         let at = match hold {
             Hold::Free => return,
-            Hold::Smart => {
+            Hold::Mine if mine.is_some() => mine.map_or(me, |p| {
+                self.camera3.distance = p.distance as f32;
+                p.at
+            }),
+            Hold::Smart | Hold::Mine if self.goes_smart() => {
                 let (w, h) = (self.painter.canvas.client_width().max(1), self.painter.canvas.client_height().max(1));
                 let key = (p, self.sight.team(), 100 * w / h, h, self.replay.loaded(), self.replay.has_aims());
                 if self.way.as_ref().is_none_or(|x| x.0 != key) {
@@ -237,6 +292,9 @@ impl App {
             _ => me,
         };
         self.camera3.look_at(at.map(|v| v as f32));
+        if let Some(was) = was {
+            self.camera3.glide_from(was, now());
+        }
     }
     /// A hand takes the camera, wherever it is just then. False: there is only the flat map, or nothing yet.
     fn take(&mut self) -> bool {
@@ -267,10 +325,10 @@ impl App {
     }
     fn do_it(&mut self, a: Ask) {
         // (whoever asks for another view sees where it goes; a jump in time is one for the camera too)
-        let glides = matches!(&a, Ask::Follow(_) | Ask::Camera | Ask::Sight(_)) || matches!(&a, Ask::Helper(id) if id == helpers::SMART);
+        let glides = matches!(&a, Ask::Follow(_) | Ask::Camera | Ask::Sight(_)) || matches!(&a, Ask::Helper(id) if id == helpers::SMART || id == helpers::MINE);
         let was = glides.then(|| self.camera3.stands(now()));
         self.do_that(a);
-        if let Some(was) = was.filter(|_| matches!(self.hold(), Hold::Smart | Hold::Locked)) {
+        if let Some(was) = was.filter(|_| matches!(self.hold(), Hold::Smart | Hold::Mine | Hold::Locked)) {
             self.go_along(self.clock.t());
             self.camera3.glide_from(was, now());
             self.edge = self.edge.map(|e| (e.0, f64::INFINITY));
@@ -336,8 +394,18 @@ impl App {
                     self.follow(who.or(Some(0)))
                 }
                 Hold::Free => self.camera3.back(),
-                Hold::Smart | Hold::Locked => {
-                    self.switches.toggle(helpers::SMART);
+                hold => {
+                    // smart, the player's own if there is one, locked
+                    match hold {
+                        Hold::Smart if self.has_mine() => self.switches.toggle(helpers::MINE),
+                        Hold::Mine => {
+                            self.switches.toggle(helpers::MINE);
+                            if self.switches.on(helpers::SMART) {
+                                self.switches.toggle(helpers::SMART);
+                            }
+                        }
+                        _ => self.switches.toggle(helpers::SMART),
+                    }
                     self.camera3.back();
                     self.panel.menu.show(&self.switches, &self.replay);
                 }
@@ -409,8 +477,7 @@ impl App {
     }
     /// Whose helpers; None: nobody's, or not for these eyes.
     fn whose(&self) -> Option<u8> {
-        let to = self.following();
-        self.replay.helped(to).filter(|_| self.replay.kept_from(to).is_none())
+        self.replay.helped(self.last).filter(|_| self.replay.kept_from(self.last).is_none())
     }
     /// True if the key was for the viewer.
     fn key(&mut self, e: &KeyboardEvent) -> bool {
@@ -539,6 +606,7 @@ impl App {
         }
         if let Some((w, h)) = self.painter.fit(window().device_pixel_ratio()) {
             self.camera.resize(w, h);
+            self.panel.show_corner(self.corner.0, self.corner.1);
             // (the buttons may take one line more or less)
             self.panel.show_bar(self.bar.on());
             if let Some(x) = &mut self.world {
@@ -567,7 +635,7 @@ impl App {
                     self.out.push(("event", object(&[("time", at.into()), ("kind", kind.into()), ("text", words.into())])));
                 }
                 // (once its story is over, as in the list: the name says how it went)
-                let to = self.following();
+                let to = self.last;
                 let heard = self.replay.coach(to).moments.iter().enumerate().filter(|(i, _)| self.replay.hears(to, *i)).map(|x| x.1);
                 for m in heard.filter(|m| (m.t1 as f64) > self.told && m.t1 as f64 <= t) {
                     self.out.push(("event", object(&[("time", (m.t as f64 / 1000.).into()), ("kind", "coach".into()), ("text", m.name.as_str().into()), ("tool", m.tool.as_str().into())])));
@@ -576,12 +644,12 @@ impl App {
             self.told = t;
             self.out.push(("time", (t / 1000.).into()));
         }
+        self.find_mine();
         self.say_what_comes();
         if self.words.0 && (now - self.words.1 >= WORDS_MS || !self.clock.playing()) {
             self.words = (false, now);
             self.panel.all_notes = self.switches.on(helpers::ALL_NOTES.id);
-            self.panel.own_green = self.switches.on(helpers::OWN_GREEN);
-            self.panel.update(&self.replay, t as u32, self.jumped as u32, self.following(), self.sight.team(), &self.icons, &self.book);
+            self.panel.update(&self.replay, t as u32, self.jumped as u32, [self.following(), self.last], self.colours(), self.sight.team(), &self.icons, &self.book);
             self.panel.parts.update(&self.replay, self.whose(), t as u32);
             self.switches.opened(self.panel.parts.is_open());
             self.panel.choices(self.clock.speed(), self.sight, self.following(), self.hold(), self.goes_smart(), [self.gold, self.damage]);
@@ -609,12 +677,16 @@ impl App {
         let what = Some((t as u32 / 1000, self.camera3.at, pack.index().champions.len(), pack.things().len()));
         if self.ahead != what {
             self.ahead = what;
-            world::look_ahead(pack, &self.replay, t, &self.camera3);
+            world::look_ahead(pack, &self.replay, t, &self.camera3, self.colours());
         }
     }
     /// Where the user's mouse was in this game, if it was saved.
     fn set_mouse(&mut self, saved: Option<ovr_mouse::Saved>) {
+        self.corner = helpers::Switches::minimap(saved.as_ref());
+        self.panel.show_corner(self.corner.0, self.corner.1);
         self.panel.mouse.set(saved);
+        self.panel.mouse.fits("");
+        (self.mine, self.on_mine) = Default::default();
         self.panel.menu.mouse = self.panel.mouse.there();
         self.panel.menu.show(&self.switches, &self.replay);
         self.touch();
@@ -626,6 +698,8 @@ impl App {
         }
         self.go_along(t);
         let (view, glides) = self.camera3.shown(now());
+        let real = self.on_mine.filter(|_| self.hold() == Hold::Mine).and(self.mine.mine()).map(|m| m.mouse_time(t));
+        self.panel.mouse.over(real, [f64::from(self.painter.canvas.client_width()), f64::from(self.painter.canvas.client_height())]);
         self.drawn = view;
         if glides {
             self.dirty.set(true);
@@ -634,7 +708,7 @@ impl App {
         let (w, h, ratio) = size;
         let corners = [[0., 0.], [w, 0.], [w, h], [0., h]];
         let mut seen = corners.map(|p| self.camera.to_map(p));
-        let numbers = world::Numbers { gold: self.gold, damage: self.damage, me: self.replay.helped(self.following()), kept: self.replay.kept_from(self.following()), colours: self.colours(), helpers: &self.switches, panels: &self.fixed, floor: self.floor.as_ref() };
+        let numbers = world::Numbers { gold: self.gold, damage: self.damage, me: self.replay.helped(self.last), kept: self.replay.kept_from(self.last), colours: self.colours(), helpers: &self.switches, panels: &self.fixed, floor: self.floor.as_ref() };
         let big = match &mut self.world {
             Some(x) => {
                 x.paused(!self.clock.playing());
@@ -656,7 +730,7 @@ impl App {
         let small = self.mini.paint(&View { camera: &self.mini_camera, window, ..self.view() }).and_then(|_| {
             // (nothing on the small map asks for the size of a pixel or of a spell)
             let (none, cover) = (ovr_scene::Timings::default(), ovr_scene::sight::Cover::default());
-            let now = helpers::Now { replay: &self.replay, t, me: self.replay.helped(self.following()), kept: self.replay.kept_from(self.following()), colours: self.colours(), on: &self.switches, px: 1., timings: &none, cover: &cover, lit: &|_, _, _| false, step: None };
+            let now = helpers::Now { replay: &self.replay, t, me: self.replay.helped(self.last), kept: self.replay.kept_from(self.last), colours: self.colours(), on: &self.switches, px: 1., timings: &none, cover: &cover, lit: &|_, _, _| false, step: None };
             helpers::map(&now, self.mini.ctx(), &self.mini_camera)
         });
         for e in [big, small].into_iter().filter_map(Result::err) {
@@ -664,7 +738,7 @@ impl App {
         }
     }
     fn view(&self) -> View<'_> {
-        View { replay: &self.replay, t: self.clock.t(), camera: &self.camera, sight: self.sight, window: None, follow: self.following(), colours: self.colours() }
+        View { replay: &self.replay, t: self.clock.t(), camera: &self.camera, sight: self.sight, window: None, follow: self.last, colours: self.colours() }
     }
     /// The pointer went from one pixel to another with the map in its hand.
     fn pull(&mut self, from: [f64; 2], to: [f64; 2]) {
@@ -854,6 +928,8 @@ impl Viewer {
             comes: None,
             ahead: None,
             camera3: Camera3::default(),
+            mine: Default::default(),
+            on_mine: None,
             drawn: Camera3::default(),
             last: None,
             arrows: [false; 4],
@@ -891,6 +967,7 @@ impl Viewer {
             switches: helpers::Switches::load(),
             board: Default::default(),
             bar: Default::default(),
+            corner: helpers::Switches::minimap(None),
             low: Some(false),
             on_bar: false,
             floor: None,
@@ -1434,7 +1511,7 @@ impl Viewer {
                     return;
                 }
                 let by = (-e.delta_y() * lines * 0.0015).clamp(-0.7, 0.7).exp();
-                if app.hold() == Hold::Smart {
+                if matches!(app.hold(), Hold::Smart | Hold::Mine) {
                     app.take();
                 }
                 app.camera.zoom(by, p);
@@ -1460,7 +1537,7 @@ impl Viewer {
                 // a click that trembles is no drag
                 if far + dx.hypot(dy) > 4. {
                     if app.turning {
-                        if app.hold() == Hold::Smart {
+                        if matches!(app.hold(), Hold::Smart | Hold::Mine) {
                             app.take();
                         }
                         app.camera3.turn(dx as f32 * 0.005, dy as f32 * 0.004);

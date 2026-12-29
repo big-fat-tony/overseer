@@ -192,6 +192,16 @@ fn what_would_fill_the_view_has_only_its_line() {
     assert_eq!(ground_and_lines(25000., false, 1010.), (0., 0), "anywhere on the map is no area");
 }
 #[test]
+fn a_large_ground_that_stays_is_faint_as_long_as_it_lies_there() {
+    let at = |radius: f32, t: f64| {
+        let a = Area { kind: Kind::Around, radius: vec![radius], at_once: true, lasts: Some(8.), ..Default::default() };
+        let ground = |d: &Drawn| matches!(d.shape, Shape::Disc { radius: r, inner: 0., .. } if r > 100.).then_some(d.colour[3]);
+        drawn_colours(a, |_, _| (), vec![], t).iter().filter_map(ground).fold(0., f32::max)
+    };
+    assert!([1010., 5000., 8500.].iter().all(|t| at(750., *t) > 0. && at(750., *t) <= 0.1), "nobody has to be hurt");
+    assert_eq!((at(750., 9500.), at(1650., 5000.)), (0., 0.), "it is over, and what only shows who is there");
+}
+#[test]
 fn the_same_ground_on_the_same_spot_is_drawn_once() {
     // (the hit of the second press belongs to both)
     let a = || Area { kind: Kind::Around, radius: vec![500.], at_once: true, ..Default::default() };

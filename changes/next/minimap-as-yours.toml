@@ -1,0 +1,4 @@
+kind = "better"
+text = "In the 3D replay the minimap is as large as in your own game and on the same side, once a game was recorded with your mouse; until then it has League's largest size. Above it are your four teammates, with level, health, mana and whether their ultimate is ready. Click one to follow them."
+where = "3D replay"
+test = "Do the minimap and the teammates above it look like in your game?"

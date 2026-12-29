@@ -1,0 +1,4 @@
+kind = "better"
+text = "The areas of Trundle's W and Kindred's W show faintly on the ground for as long as they lie there, not only as a line at the moment of the cast."
+where = "3D replay"
+test = "Play a game with Trundle or Kindred and watch their W. Does the area stay for about 8 seconds, and can you still see everybody in it?"

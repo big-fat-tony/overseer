@@ -1,0 +1,4 @@
+kind = "better"
+text = "\"Watch the video\" in the 3D replay now plays the video as fast as the replay ran. A video goes up to 4x, so from 8x and 16x it plays at 4x."
+where = "3D replay, Watch the video"
+test = "Set the replay to 0.5x and press Watch the video. Does the video play at half speed too?"

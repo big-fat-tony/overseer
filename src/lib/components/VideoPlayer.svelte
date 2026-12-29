@@ -198,7 +198,8 @@
     let shift = 0
     let error = ""
     let now = 0
-    let speed = 1
+    /** how fast it plays */
+    export let speed = 1
     let fullscreen = false
     let showHelp = false
     // H: the HUD notes for this game's bot lane, as the HUD showed them in the game

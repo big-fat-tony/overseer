@@ -718,8 +718,7 @@ fn of_game(p: &Pack, r: &Replay) -> Vec<String> {
     list
 }
 /// Before there is a picture: asks for what will be in it.
-pub fn look_ahead(p: &Pack, r: &Replay, t: f64, camera: &Camera3) {
-    let colours = Colours::of(camera.follow);
+pub fn look_ahead(p: &Pack, r: &Replay, t: f64, camera: &Camera3, colours: Colours) {
     let index = p.index();
     if r.meta().is_none() || index.champions.is_empty() {
         return;

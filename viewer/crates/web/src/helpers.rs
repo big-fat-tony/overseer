@@ -47,7 +47,9 @@ pub const SMART: &str = "camera";
 pub const EDGE: &str = "edge";
 /// One's own champion is green, not yellow.
 pub const OWN_GREEN: &str = "own-green";
-const VIEW: [Helper; 2] = [Helper { id: SMART, group: "Camera", name: "Smart camera", tip: "Follows as a good player looks: ahead in lane, toward the enemies in a fight, ahead of the way when walking. Off: the champion stays in the middle", on: true }, Helper { id: EDGE, group: "Camera", name: "Move at the edge", tip: "The pointer resting at the edge of the picture moves the camera, as in the game; not while it is locked on the champion", on: true }];
+/// The camera goes where the player's own did.
+pub const MINE: &str = "my-view";
+const VIEW: [Helper; 3] = [Helper { id: MINE, group: "Camera", name: "My view", tip: "The camera moves as yours did while you played, with your mouse where it was. Worked out from your clicks and camera keys; where that says too little, the camera chosen below takes over", on: false }, Helper { id: SMART, group: "Camera", name: "Smart camera", tip: "Follows as a good player looks: ahead in lane, toward the enemies in a fight, ahead of the way when walking. Off: the champion stays in the middle", on: true }, Helper { id: EDGE, group: "Camera", name: "Move at the edge", tip: "The pointer resting at the edge of the picture moves the camera, as in the game; not while it is locked on the champion", on: true }];
 /// Only the words for one's rank; the ranks to choose from stand below it.
 pub const FOR_RANK: &str = "rank";
 /// The speed of a moment that was chosen from the list, with `SLOW` on.
@@ -72,6 +74,8 @@ fn known() -> impl Iterator<Item = &'static Helper> {
 }
 const KEPT: &str = "overseer.viewer.helpers";
 const KEPT_SIDE: &str = "overseer.viewer.side";
+/// "30000 1": the minimap's size and side in the game of the last recording.
+const KEPT_MAP: &str = "overseer.viewer.minimap";
 const KEPT_RANK: &str = "overseer.viewer.rank";
 
 /// Which are on, and the rank chosen by hand, both kept in the browser.
@@ -85,7 +89,7 @@ pub struct Card {
     at: Cell<Option<Room>>,
 }
 impl Switches {
-    fn storage() -> Option<web_sys::Storage> {
+    pub fn storage() -> Option<web_sys::Storage> {
         window().local_storage().ok()?
     }
     pub fn load() -> Switches {
@@ -101,6 +105,24 @@ impl Switches {
     /// Leaves out the words for higher ranks, if that is on.
     pub fn leave_out(&self, r: &mut Replay) {
         r.for_my_rank(self.on(FOR_RANK), self.1.rank());
+    }
+    /// How large the small map is in the player's own game, and is it on the left? From the settings saved with the mouse: of this game, else of the last one that
+    /// had them, for they hardly change; else the largest, which is the easiest to read.
+    pub fn minimap(saved: Option<&ovr_mouse::Saved>) -> (i32, bool) {
+        use ovr_mouse::{format::Setting, Saved};
+        let kept = Switches::storage();
+        if let Some(Saved::Whole(t)) = saved {
+            if let Some(scale) = t.setting(Setting::MinimapScale) {
+                let left = t.setting(Setting::MinimapFlipped).is_some_and(|v| v > 0);
+                if let Some(s) = kept {
+                    let _ = s.set_item(KEPT_MAP, &format!("{scale} {}", u8::from(left)));
+                }
+                return (scale, left);
+            }
+        }
+        let words = kept.and_then(|s| s.get_item(KEPT_MAP).ok()?).unwrap_or_default();
+        let read = words.split_once(' ').and_then(|(s, l)| Some((s.parse().ok()?, l == "1")));
+        read.unwrap_or((ovr_player::shown::LARGEST, false))
     }
     /// Are the notes beside the picture open? As it was left last time.
     pub fn side(&self) -> bool {
@@ -397,10 +419,12 @@ impl Menu {
         let there = |id: &str| match id {
             FOR_RANK => r.has_ranks(),
             mouse::MOUSE => self.mouse,
+            MINE => self.mouse && r.orders.is_some(),
             _ => bounce::there(id, r),
         };
         for (id, name) in &self.groups {
-            let _ = name.toggle_attribute_with_force("hidden", !there(id));
+            // (the cameras begin with one that is not in every game)
+            let _ = name.toggle_attribute_with_force("hidden", !there(id) && *id != MINE);
         }
         for (i, b) in self.ranks.iter().enumerate() {
             let on = s.1.hand().map_or(0, |r| usize::from(r) + 1) == i;

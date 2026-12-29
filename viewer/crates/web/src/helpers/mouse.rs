@@ -1,8 +1,9 @@
-//! Where the user's own mouse was, if Overseer saved it while they played: a small picture of their screen, not a dot on the map, for where their camera
-//! stood is not known. What there is to see is worked out in `ovr_mouse`.
+//! Where the user's own mouse was, if Overseer saved it while they played: a small picture of their screen, and over the picture itself while "My view" has
+//! the camera. What there is to see is worked out in `ovr_mouse`.
 use super::Helper;
 use crate::dom::*;
-use ovr_mouse::{Saved, Shown};
+use ovr_mouse::{Saved, Shown, Track};
+use std::rc::Rc;
 use web_sys::{Element, HtmlElement};
 
 pub const MOUSE: &str = "mouse";
@@ -10,7 +11,7 @@ pub const LIST: &[Helper] = &[Helper {
     id: MOUSE,
     group: "Your mouse",
     name: "Mouse on your screen",
-    tip: "A small picture of your screen with the mouse as it was while you played, and its way of the last half second. Where that is on the map is not known: your camera was not saved",
+    tip: "A small picture of your screen with the mouse as it was while you played, and its way of the last half second. Below it: how well your clicks say where your camera was, for the camera \"My view\"",
     on: false,
 }];
 
@@ -24,6 +25,10 @@ pub struct Frame {
     way: Element,
     pointer: Element,
     not: Words,
+    /// How well "My view" fits.
+    fits: Words,
+    /// Over the picture, at its real place.
+    real: Element,
     saved: Option<Saved>,
     tall: f64,
 }
@@ -45,7 +50,10 @@ impl Frame {
         let way = draw(&svg, "polyline", &[]);
         let pointer = draw(&svg, "path", &[("d", "M0 0V14L3.6 10.8L6 16L8.4 14.9L6 9.8H10.6Z")]);
         let not = Words::new(add(&screen, "span", ""));
-        Frame { e, screen, svg, way, pointer, not, saved: None, tall: 0. }
+        let fits = Words::new(add(&e, "div", "ovr-mouse-fits"));
+        let real = draw(stage, "svg", &[("class", "ovr-mouse-real"), ("aria-hidden", "true"), ("hidden", "")]);
+        draw(&real, "path", &[("d", "M1 1V19.7L6 15.2L9.4 22.5L12.8 21L9.4 13.8H15.9Z")]);
+        Frame { e, screen, svg, way, pointer, not, fits, real, saved: None, tall: 0. }
     }
     /// Of the game that is loaded; None: nothing was saved, or another game comes.
     pub fn set(&mut self, saved: Option<Saved>) {
@@ -54,6 +62,25 @@ impl Frame {
         self.tall = WIDE / shape;
         style(&self.screen, "aspect-ratio", &format!("{shape:.4}"));
         let _ = self.svg.set_attribute("viewBox", &format!("0 0 {WIDE} {:.2}", self.tall));
+    }
+    pub fn track(&self) -> Option<&Rc<Track>> {
+        if let Some(Saved::Whole(t)) = &self.saved { Some(t) } else { None }
+    }
+    /// What "My view" says of itself, line by line.
+    pub fn fits(&self, words: &str) {
+        self.fits.set(words);
+    }
+    /// The mouse over the picture, `size` large, as it stood on the screen at that time. The picture shows as much from top to bottom as the game does, so
+    /// it is the height that counts, from the middle. None: "My view" does not have the camera.
+    pub fn over(&self, t: Option<f64>, size: [f64; 2]) {
+        let at = t.filter(|t| *t >= 0.).and_then(|t| match self.saved.as_ref()?.at(t as u32) {
+            Shown::At(way) => way.first().copied(),
+            Shown::Not(_) => None,
+        });
+        let _ = self.real.toggle_attribute_with_force("hidden", at.is_none());
+        if let (Some([x, y]), Some(saved)) = (at, &self.saved) {
+            let _ = self.real.set_attribute("style", &format!("transform:translate({:.1}px,{:.1}px)", size[0] / 2. + (x - 0.5) * saved.shape() * size[1], y * size[1]));
+        }
     }
     pub fn there(&self) -> bool {
         self.saved.is_some()

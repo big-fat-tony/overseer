@@ -237,6 +237,13 @@ impl Timings {
     }
 }
 impl Timing {
+    /// Ends the name of an entry that says how long a spell takes until it goes off and nothing else, for programs that have no replay. A replay
+    /// carries the windup of each cast, so the viewer asks for none of these.
+    pub const WINDUP: &'static str = "#windup";
+    /// Seconds, without attack speed of one's own; None: `Spell::cast` is right, or nobody measured it.
+    pub fn windup_without_replay(&self, spell: &str) -> Option<f32> {
+        self.spell(&format!("{spell}{}", Timing::WINDUP))?.cast
+    }
     pub fn clip(&self, id: u32) -> Option<f32> {
         self.clips.binary_search_by_key(&id, |c| c.0).ok().map(|i| self.clips[i].1)
     }

@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The whole map (M) stays with the champion you followed last: colours, notes, helpers and teammates no longer jump back to somebody else. And it now says \"Allies lost their tower\", not \"its\"."
+where = "3D replay and flat map: follow somebody of the other team, then press M"
+test = "Do colours and notes stay the same when you go to the whole map and back?"

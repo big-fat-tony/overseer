@@ -1,6 +1,7 @@
 //! What there is to see at a moment, by the moment alone: a jump shows what playing shows, at any speed.
 use crate::format::{self, Why};
 use crate::Track;
+use std::rc::Rc;
 
 /// So much of the way before is shown with it, in steps of this.
 pub const TRAIL_MS: u32 = 600;
@@ -16,7 +17,7 @@ pub enum Shown {
 
 /// What was handed over for a game.
 pub enum Saved {
-    Whole(Track),
+    Whole(Rc<Track>),
     /// Damaged, cut off, or of a newer Overseer.
     Not(&'static str),
 }
@@ -25,7 +26,7 @@ impl Saved {
     pub fn read(file: &[u8]) -> Option<Saved> {
         let newer = file.starts_with(format::MAGIC) && file.get(format::MAGIC.len()).is_some_and(|v| *v > format::VERSION);
         (!file.is_empty()).then(|| match Track::read(file) {
-            Ok(t) => Saved::Whole(t),
+            Ok(t) => Saved::Whole(t.into()),
             Err(_) if newer => Saved::Not("Saved by a newer Overseer: it can't be read here"),
             Err(_) => Saved::Not("The file is damaged: it can't be read"),
         })
@@ -68,7 +69,7 @@ fn words(why: Option<Why>) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format::{block, head, Gap, Record, Sample, Tick, Window};
+    use crate::format::{block, head, Gap, Record, Sample, Setting, Tick, Window};
 
     const WINDOW: Window = Window { x: 0, y: 0, w: 1000, h: 500, dpi: 96 };
     /// The game begins 5 s after the recording. The mouse goes a pixel to the right every 100 ms, and is away from 20 s to 21 s of the game.
@@ -80,6 +81,14 @@ mod tests {
         all.extend(ticks);
         all.extend([moves(6000, 25_000), moves(26_000, 59_000), Record::Gap(Gap { from: 25_000, to: 26_000, why: Why::OtherWindow })]);
         Track::read(&[head(), block(&all)].concat()).unwrap()
+    }
+    #[test]
+    fn the_games_own_settings_are_those_of_the_last_run_that_has_them() {
+        let run = |at: u64, all: &[(Setting, i32)]| [Record::Run(at), Record::Settings(all.to_vec())];
+        let all = [run(1, &[(Setting::MinimapScale, 10_000), (Setting::MinimapFlipped, 0)]), run(2, &[(Setting::MinimapScale, 30_000)])].concat();
+        let t = Track::read(&[head(), block(&all)].concat()).unwrap();
+        let has = [Setting::MinimapScale, Setting::MinimapFlipped, Setting::HudScale].map(|s| t.setting(s));
+        assert_eq!(has, [Some(30_000), Some(0), None]);
     }
     #[test]
     fn the_place_comes_with_the_way_to_it() {

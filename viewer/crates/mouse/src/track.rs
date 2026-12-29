@@ -1,7 +1,7 @@
 //! A recording read back: where was the mouse at this game time? One that is not whole is not read at all.
 
 use crate::clock::{self, Stretch};
-use crate::format::{self, Gap, Record, Sample, Tick, Why, Window};
+use crate::format::{self, Action, Gap, Key, Record, Sample, Setting, Tick, Why, Window};
 
 /// Where the mouse was, in physical pixels from the upper left corner of the game's picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -18,6 +18,9 @@ struct Run {
     moves: Vec<Vec<Sample>>,
     gaps: Vec<Gap>,
     clock: Vec<Stretch>,
+    settings: Vec<(Setting, i32)>,
+    watched: Vec<(u32, Vec<Action>)>,
+    keys: Vec<Key>,
 }
 
 /// The mouse of one match.
@@ -40,7 +43,10 @@ impl Track {
                 continue;
             };
             match r {
-                Record::Run(_) | Record::Match(_) | Record::Settings(_) | Record::Watched(..) | Record::Key(_) => {}
+                Record::Run(_) | Record::Match(_) => {}
+                Record::Settings(s) => run.settings = s,
+                Record::Watched(t, all) => run.watched.push((t, all)),
+                Record::Key(k) => run.keys.push(k),
                 Record::Window(t, w) => run.windows.push((t, w)),
                 Record::Tick(c) => run.ticks.push(c),
                 Record::Moves(m) if m.is_empty() => {}
@@ -58,6 +64,33 @@ impl Track {
     pub fn shape(&self) -> Option<f64> {
         let w = self.runs.iter().find_map(|r| r.windows.first())?.1;
         (w.w > 0 && w.h > 0).then(|| f64::from(w.w) / f64::from(w.h))
+    }
+
+    /// The game's own, as they were when the last run began.
+    pub fn setting(&self, s: Setting) -> Option<i32> {
+        self.runs.iter().rev().find_map(|r| r.settings.iter().find(|x| x.0 == s)).map(|x| x.1)
+    }
+    /// Since when every press of this is saved, by game time. (The first run says it for all: what a later one can't read is rare.)
+    pub fn watched(&self, a: Action) -> Option<u32> {
+        let since = |r: &Run| clock::game(&r.clock, r.watched.iter().find(|w| w.1.contains(&a))?.0.max(r.ticks.first()?.t));
+        let all: Vec<_> = self.runs.iter().map(since).collect();
+        // (a run that does not say: from the next one that does)
+        let from = all.iter().rposition(Option::is_none).map_or(0, |i| i + 1);
+        *all.get(from)?
+    }
+    /// All presses by game time: (down, up, which).
+    pub fn presses(&self) -> Vec<(u32, u32, Action)> {
+        let mut all = vec![];
+        for r in &self.runs {
+            for (i, k) in r.keys.iter().enumerate().filter(|k| k.1.down) {
+                let up = r.keys[i + 1..].iter().find(|u| u.action == k.action).map_or(k.t, |u| u.t);
+                if let Some(from) = clock::game(&r.clock, k.t) {
+                    all.push((from, clock::game(&r.clock, up).unwrap_or(from).max(from), k.action));
+                }
+            }
+        }
+        all.sort_by_key(|k| k.0);
+        all
     }
 
     /// `Err`: nothing was saved then, and why; without a reason before the first and after the last.

@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "\"Where to step\" knew some walls wrongly: in about 120 thin strips across the map, wall and open ground were mixed up. It could show a way through a wall, or say that there was no way out when there was one."
+where = "3D replay, Helpers (H): Where to step"
+test = "Watch a few dodges near walls. Does every arrow lead to a place you could have walked to?"

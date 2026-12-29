@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "\"3D replay\" in a video you play from \"Recent videos\" on Home now goes to that moment of the game. It asked which game it was, though Overseer knew."
+where = "Home, Recent videos, Play, then 3D replay (R)"
+test = "Play a video from Home and press R. Does the 3D replay show the same moment?"

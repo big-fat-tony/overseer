@@ -5,6 +5,7 @@ use crate::bounce::Bounces;
 use crate::breakdown::{Breakdown, Inputs};
 use crate::fight::*;
 use crate::lasting::Lasting;
+use crate::orders::Orders;
 use crate::own::Own;
 use crate::purse::Purses;
 use crate::ranks::Ranks;
@@ -43,6 +44,7 @@ const LASTING: u8 = 20;
 const BREAKDOWN: u8 = 21;
 const INPUTS: u8 = 22;
 const OWN: u8 = 23;
+const ORDERS: u8 = 24;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Section {
@@ -66,6 +68,7 @@ pub enum Section {
     Assumed(Assumed),
     Lasting(Lasting),
     Own(Own),
+    Orders(Orders),
     Breakdown(Breakdown),
     Inputs(Inputs),
 }
@@ -206,6 +209,7 @@ pub fn with(mut file: Vec<u8>, s: &Section) -> Vec<u8> {
         Section::Assumed(x) => section(f, ASSUMED, x),
         Section::Lasting(x) => section(f, LASTING, x),
         Section::Own(x) => section(f, OWN, x),
+        Section::Orders(x) => section(f, ORDERS, x),
         Section::Breakdown(x) => section(f, BREAKDOWN, x),
         Section::Inputs(x) => section(f, INPUTS, x),
     }
@@ -323,6 +327,12 @@ pub fn with_own(mut file: Vec<u8>, o: &Own) -> Vec<u8> {
     file
 }
 
+/// `file` with the followed player's own orders at its end.
+pub fn with_orders(mut file: Vec<u8>, o: &Orders) -> Vec<u8> {
+    section(&mut file, ORDERS, o);
+    file
+}
+
 /// `file` with what Azir's soldiers reach at its end.
 pub fn with_soldiers(mut file: Vec<u8>, s: &Soldiers) -> Vec<u8> {
     section(&mut file, SOLDIERS, s);
@@ -395,6 +405,7 @@ impl Reader {
                 ASSUMED => Some(Section::Assumed(open(kind, d, plain)?)),
                 LASTING => Some(Section::Lasting(open(kind, d, plain)?)),
                 OWN => Some(Section::Own(open(kind, d, plain)?)),
+                ORDERS => Some(Section::Orders(open(kind, d, plain)?)),
                 BREAKDOWN => Some(Section::Breakdown(open(kind, d, plain)?)),
                 INPUTS => Some(Section::Inputs(open(kind, d, plain)?)),
                 SOLDIERS => Some(Section::Soldiers(open(kind, d, plain)?)),
@@ -576,6 +587,7 @@ mod tests {
             Section::Assumed(Assumed::default()),
             Section::Lasting(Lasting::default()),
             Section::Own(Own::default()),
+            Section::Orders(Orders { player: 3, to: vec![(90_000, [1274, 13_256]), (230, [-4, 0])] }),
             Section::Breakdown(Breakdown::default()),
             Section::Inputs(Inputs::default()),
             Section::Aims(Aims::default()),

@@ -2,7 +2,7 @@
 use ovr_format::Team;
 
 /// As in the game with its usual setting: the team of the one that is followed is blue and the other one red, whichever side of the map they play
-/// on. While nobody is followed each side of the map has its own colour. Only for what is shown: who sees what, and where things stand, goes by the
+/// on. On the whole map it stays the team of the one followed last. Until somebody is followed in a game each side of the map has its own colour. Only for what is shown: who sees what, and where things stand, goes by the
 /// team itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Colours {
@@ -15,7 +15,7 @@ pub struct Colours {
 pub const OWN: &str = "#f0f04a";
 pub const OWN_GREEN: &str = "#3ddc97";
 impl Colours {
-    /// `follow`: the number of the player that is followed.
+    /// `follow`: the number of the player that is followed, or was last in this game.
     pub fn of(follow: Option<u8>) -> Colours {
         Colours { own: follow.map(|p| if p < 5 { Team::Blue } else { Team::Red }), you: follow, green: false }
     }
@@ -49,6 +49,14 @@ impl Colours {
     /// The two sides have each other's colours.
     pub fn turned(self) -> bool {
         self.own == Some(Team::Red)
+    }
+    /// "Blue lost its tower", "Allies lost their tower".
+    pub fn whose(self) -> &'static str {
+        if self.own.is_some() {
+            "their"
+        } else {
+            "its"
+        }
     }
     /// What a team is called, so that no "Blue" is written in red.
     pub fn name(self, team: Team) -> &'static str {
@@ -92,6 +100,11 @@ mod tests {
         let c = Colours::of(Some(8));
         assert_eq!([c.own(), c.green(true).own(), c.green(true).green(false).own()], [OWN, OWN_GREEN, OWN]);
         assert!(c.green(true) != c && c.green(true).shown(Red) == Blue, "only that colour");
+    }
+    #[test]
+    fn allies_are_several() {
+        let lost = |follow| [Blue, Red].map(|t| format!("{} lost {}", Colours::of(follow).name(t), Colours::of(follow).whose()));
+        assert_eq!((lost(None), lost(Some(8))), (["Blue lost its", "Red lost its"].map(String::from), ["Enemies lost their", "Allies lost their"].map(String::from)));
     }
     #[test]
     fn names_fit_the_colours() {

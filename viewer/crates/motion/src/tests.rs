@@ -184,6 +184,24 @@ fn casts_dashes_and_what_breaks_them() {
     });
 }
 #[test]
+fn a_windup_for_programs_without_a_replay_changes_no_picture() {
+    let (r, index) = (game(), Index::default());
+    let all = |t: &Timings| -> Vec<Stage> {
+        let o = Options { timings: t, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        (0..400).map(|i| stage(&r, 3900. + i as f64 * 16., &o)).collect()
+    };
+    let plain = all(&timings());
+    let mut more = timings();
+    let me = more.characters.iter_mut().find(|c| c.name == "test").unwrap();
+    me.spells.push(Spell { name: format!("testq{}", Timing::WINDUP), cast: Some(0.75), ..Default::default() });
+    assert_eq!((me.windup_without_replay("TestQ"), me.windup_without_replay("testw")), (Some(0.75), None));
+    assert!(all(&more) == plain);
+    // the spell's own number does: that is why it does not stand there
+    let mut own = timings();
+    own.characters.iter_mut().flat_map(|c| &mut c.spells).for_each(|s| s.cast = Some(0.75));
+    assert!(all(&own) != plain);
+}
+#[test]
 fn feet_go_as_far_as_the_body() {
     with(|at| {
         let phase = |t| who(&at(t), 0).now.t;

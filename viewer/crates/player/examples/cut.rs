@@ -138,6 +138,14 @@ fn cut(s: &Section, t: Ms) -> Option<Section> {
             steps(&mut x.xp, t);
             Section::Own(x)
         }
+        Section::Orders(mut x) => {
+            let mut at = 0;
+            x.to.retain(|o| {
+                at += o.0;
+                at <= t
+            });
+            Section::Orders(x)
+        }
         // (bytes for another program; fog_check of the coach holds them against those of a game cut off)
         Section::Inputs(x) => Section::Inputs(x),
         Section::Bounces(mut b) => {

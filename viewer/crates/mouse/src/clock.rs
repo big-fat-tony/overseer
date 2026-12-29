@@ -61,6 +61,19 @@ impl Stretch {
     }
 }
 
+/// What the game's clock said at a local time; None: nobody knows, or it stood still.
+pub fn game(all: &[Stretch], t: u32) -> Option<u32> {
+    let t = i64::from(t);
+    let one = |s: &Stretch| {
+        let (first, last) = (s.knots.first()?, s.knots.last()?);
+        let i = s.knots.partition_point(|k| k.0 <= t).clamp(1, s.knots.len() - 1);
+        let (a, b) = (s.knots[i - 1], s.knots[i]);
+        let game = if t < last.0 && t > first.0 { a.1 + (t - a.0) * (b.1 - a.1) / (b.0 - a.0).max(1) } else { t + if t <= first.0 { first.1 - first.0 } else { last.1 - last.0 } };
+        (t >= first.0 - BEYOND_MS && t <= last.0 + BEYOND_MS && game >= s.between.0 && game <= s.between.1).then_some(game)
+    };
+    all.iter().find_map(one)?.try_into().ok()
+}
+
 /// The local time at which the game's clock said `game`; None: nobody knows.
 pub fn local(all: &[Stretch], game: u32) -> Option<u32> {
     let find = |beyond| all.iter().find_map(|s| s.local(game.into(), beyond));
@@ -80,6 +93,7 @@ mod tests {
             for g in (1000..40_000).step_by(10).filter(|g| *g != pause) {
                 let t = if g < pause { g } else { g + long };
                 let found = local(&all, g).unwrap_or_else(|| panic!("{pause} {long}: nothing at {g}"));
+                assert!(super::game(&all, t).is_some_and(|x| x.abs_diff(g) <= 100), "{pause} {long}: back from {t}");
                 assert!(found.abs_diff(t) <= 100, "{pause} {long}: {g} is at {t}, not {found}");
             }
         }

@@ -171,7 +171,7 @@ impl Replay {
         let mut out: Vec<OnBar> = vec![];
         for l in self.lasting(team.or(Some(mine)), h, t) {
             let spell = SPELLS.iter().find(|s| s.0 == l.name);
-            if spell.is_none() && !self.is_shield(h, l.since, t) {
+            if spell.is_none() && !(l.name.contains("shield") && self.is_shield(h, l.since, t)) {
                 continue;
             }
             let by = player(l.by);
@@ -240,6 +240,8 @@ mod tests {
             e(13_000, 15_500, 1, Some(1)),
             e(13_100, 15_500, 1, Some(1)),
             e(14_000, 30_000, 2, Some(0)),
+            // (it came with the shield and is none)
+            e(13_000, 15_500, 4, Some(2)),
         ];
         on[3] = vec![e(1000, 6200, 0, Some(5)), e(2000, 12_100, 3, Some(3))];
         let mut champions = vec![Champion { places: Places::new(&[[500, 500]; 301]), ..Default::default() }; 10];
@@ -254,7 +256,7 @@ mod tests {
         let meta = Meta { end: 60_000, players: vec![Player::default(); 10], ..Default::default() };
         let mut r = Replay::default();
         let f = write(&meta, &Tables { players, ..Default::default() }, None, None, &[s]);
-        let names = ["summonerdot", "someshield", "shieldthatblocksnothing", "summonerhaste"].map(String::from).to_vec();
+        let names = ["summonerdot", "someshield", "shieldthatblocksnothing", "summonerhaste", "haste"].map(String::from).to_vec();
         r.push(&with_lasting(f, &Lasting { names, on })).unwrap();
         r
     }

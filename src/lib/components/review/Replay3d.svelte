@@ -9,6 +9,7 @@
     import { askAgainIn, viewerOptions, wordsFor } from "$lib/review/prepare.js"
     import { lanes } from "$lib/review/library.js"
     import { recordingFor, videoTime } from "$lib/videos/match.js"
+    import { videoSpeed } from "$lib/videos/player.js"
     import { playedAt } from "$lib/videos/filter.js"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
     import { ArrowLeft, Rotate3d, TriangleAlert, Clapperboard, RotateCw, FileCog, Hourglass, Link } from "@lucide/svelte"
@@ -22,6 +23,8 @@
     /** How fast, and whether it plays at once: as the video that was left for it. */
     export let speed = 1
     export let play = false
+    /** How fast the replay runs now. */
+    let pace = speed
 
     /** @type {HTMLElement} */
     let host
@@ -98,6 +101,7 @@
             viewer = new made.Viewer(host, viewerOptions(files, at, rank))
             // (a fight with something changed; an older viewer never asks)
             viewer.on("whatif", whatIf)
+            viewer.on("state", (/** @type {{ speed: number }} */ s) => (pace = s.speed))
             await viewer.load(at(`games/${gameId}`))
             if (gone) return
             goOn({ t: start, speed, play })
@@ -175,6 +179,7 @@
         const seconds = viewer ? viewer.time : start
         viewer?.pause()
         playing = {
+            speed: videoSpeed(pace),
             path: video.path,
             start: seconds > 0 ? videoTime(video, seconds * 1000, 0) : 0,
             title: video.title || video.name,
@@ -267,7 +272,7 @@
 </div>
 
 {#if playing}
-    <VideoPlayer info={playing.info} path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
+    <VideoPlayer speed={playing.speed} info={playing.info} path={playing.path} start={playing.start} title={playing.title} chapters={playing.chapters}
                  {gameId} overReplay={ready && !trouble} on:replay={backTo3d} on:close={() => (playing = null)} />
 {/if}
 

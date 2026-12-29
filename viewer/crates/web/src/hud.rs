@@ -2,7 +2,7 @@
 use crate::book::{words, Book};
 use crate::dom::*;
 use crate::pictures::Picture;
-use crate::paint::SLOTS;
+use crate::paint::{player_team, SLOTS};
 use ovr_player::format::*;
 use ovr_player::bar::{fit, OnBar};
 use ovr_player::words::clock_left;
@@ -22,6 +22,102 @@ struct Bar {
     now: HtmlElement,
     shield: HtmlElement,
     words: Words,
+}
+/// The cooldown an ability of this player is in, as far as is known: from when to when.
+fn cooling(r: &Replay, p: u8, slot: usize, t: Ms, known: Ms, s: &ovr_player::Score) -> Option<(Ms, Ms)> {
+    let all = &r.tables()?.players.get(p as usize)?.cooldowns;
+    let had = all[..all.partition_point(|c| c.0 <= t)].iter().rev();
+    let last = had.filter(|c| c.1 as usize == slot).find(|c| known == t || s.ready_at[slot.min(5)] == Some(c.2));
+    last.filter(|c| c.2 > t).map(|c| (c.0, c.2))
+}
+fn done(from: Ms, to: Ms, t: Ms) -> String {
+    format!("{:.3}", (t - from) as f64 / (to - from).max(1) as f64)
+}
+
+/// The four teammates in a row above the small map, as in the game: portrait, level, health, mana, and whether the ultimate is ready. Nothing else, as the game
+/// does not say more there either.
+pub struct Mates {
+    root: HtmlElement,
+    all: Vec<Mate>,
+    /// Whose they are.
+    of: Option<u8>,
+}
+struct Mate {
+    e: HtmlElement,
+    face: Picture,
+    level: Words,
+    dead: Words,
+    ult: HtmlElement,
+    hp: HtmlElement,
+    mana: HtmlElement,
+}
+impl Mates {
+    pub fn new(stage: &HtmlElement) -> Mates {
+        let root = add(stage, "div", "ovr-mates");
+        let one = |_| {
+            let e = add(&root, "button", "");
+            let _ = e.set_attribute("type", "button");
+            let face = add(&e, "span", "ovr-mate-face");
+            let line = |of: &str| add(&add(&e, "span", of), "i", "");
+            let (hp, mana) = (line("ovr-mate-hp"), line("ovr-mate-mana"));
+            Mate {
+                face: Picture::face(face.clone(), ""),
+                dead: Words::new(add(&face, "b", "")),
+                level: Words::new(add(&e, "small", "")),
+                ult: add(&e, "span", "ovr-mate-ult"),
+                hp,
+                mana,
+                e,
+            }
+        };
+        Mates { all: (0..4).map(one).collect(), root, of: None }
+    }
+    /// For another game: the same place there is somebody else.
+    pub fn clear(&mut self) {
+        self.of = None;
+    }
+    /// `of`: the one followed, else the player of the replay. True: they came or went.
+    pub fn update(&mut self, r: &Replay, t: Ms, of: Option<u8>, team: Option<Team>, icons: &str) -> bool {
+        let m = r.meta().filter(|m| m.players.len() == 10);
+        // (the other team has no such row)
+        let of = of.filter(|p| *p < 10 && m.is_some() && team.is_none_or(|x| x == player_team(*p)));
+        let changed = self.of.is_some() != of.is_some();
+        class(&self.root, "on", of.is_some());
+        let whose = std::mem::replace(&mut self.of, of);
+        let (Some(m), Some(of)) = (m, of) else { return changed };
+        let champions = r.champions(t as f64);
+        let part = |e: &HtmlElement, now: Option<i32>, full: Option<i32>| {
+            let part = full.filter(|f| *f > 0).map_or(0., |f| f64::from(now.unwrap_or(0).max(0)) / f64::from(f));
+            style(e, "width", &format!("{:.1}%", 100. * part.min(1.)));
+        };
+        for (p, x) in (of / 5 * 5..of / 5 * 5 + 5).filter(|p| *p != of).zip(&self.all) {
+            let who = &m.players[p as usize];
+            if whose != Some(of) {
+                x.face.named(&who.name);
+                x.face.set(&if m.icons.is_empty() { String::new() } else { format!("{icons}/{}/img/champion/{}.png", m.icons, who.champion) });
+                let words = format!("Follow {} ({})", who.name, (p + 1) % 10);
+                tip(&x.e, &format!("say {words}"));
+                let _ = x.e.set_attribute("aria-label", &words);
+                let _ = x.e.set_attribute("data-do", &format!("follow {p}"));
+            }
+            let c = champions.iter().find(|c| c.player == p);
+            let (s, known) = (r.score_for(team, p, t), r.known_at(team, p, t));
+            let dead = c.is_some_and(|c| c.dead);
+            class(&x.e, "dead", dead);
+            x.level.set(&s.level.map_or("?".into(), |l| l.to_string()));
+            x.dead.set(&c.filter(|c| c.dead).map_or(String::new(), |c| c.back.map_or("-".into(), |b| b.saturating_sub(t).div_ceil(1000).to_string())));
+            part(&x.hp, c.and_then(|c| c.hp).filter(|_| !dead), c.and_then(|c| c.hp_max));
+            part(&x.mana, c.and_then(|c| c.mana), c.and_then(|c| c.mana_max));
+            let waits = cooling(r, p, 3, t, known, &s);
+            let has = r.rank(p, 3, known).is_some_and(|n| n > 0);
+            class(&x.ult, "ready", has && waits.is_none());
+            class(&x.ult, "cooling", has && waits.is_some());
+            if let Some((from, to)) = waits {
+                style(&x.ult, "--done", &done(from, to, t));
+            }
+        }
+        changed
+    }
 }
 pub struct Hud {
     root: HtmlElement,
@@ -242,8 +338,6 @@ impl Hud {
             self.channel_words.set(if teleport { "Teleport" } else { "Recall" });
         }
         self.tell_lasting(p, r.on_bar(team, p, t), m, icons);
-        let cooldowns = r.tables().and_then(|x| x.players.get(p as usize)).map_or(&[][..], |x| &x.cooldowns);
-        let cooldowns: Vec<_> = cooldowns[..cooldowns.partition_point(|c| c.0 <= t)].iter().filter(|c| known == t || s.ready_at[c.1.min(5) as usize] == Some(c.2)).collect();
         let cast: Vec<u8> = r.casts(t as f64, 350).filter(|k| k.by == p && !k.stopped && known == t).map(|k| k.slot).collect();
         for (i, k) in self.keys.iter().enumerate() {
             let file = who.spells.get(i).map_or("", |s| s.as_str());
@@ -252,15 +346,15 @@ impl Hud {
             style(&k.rank, "width", &format!("{}px", 7 * if i < 4 { r.rank(p, i as u8, known).unwrap_or(0) } else { 0 }));
             let unlearned = i < 4 && r.rank(p, i as u8, known) == Some(0);
             class(&k.e, "unlearned", unlearned);
-            let last = cooldowns.iter().rev().find(|c| c.1 as usize == i).filter(|c| c.2 > t);
+            let last = cooling(r, p, i, t, known, &s);
             class(&k.e, "cooling", last.is_some());
             let cost = r.rank(p, i as u8, known).filter(|_| i < 4).and_then(|n| book.cost(&who.champion, i, n));
             class(&k.e, "dry", cost.is_some_and(|c| r.too_little(team, p, i as u8, t, c)));
             class(&k.e, "cast", cast.contains(&(i as u8)));
-            if let Some(&&(from, _, to)) = last {
-                style(&k.e, "--done", &format!("{:.3}", (t - from) as f64 / (to - from).max(1) as f64));
+            if let Some((from, to)) = last {
+                style(&k.e, "--done", &done(from, to, t));
             }
-            k.left.set(&if unlearned { String::new() } else { r.cooldown(last.map_or(0, |c| c.2 - t), true) });
+            k.left.set(&if unlearned { String::new() } else { r.cooldown(last.map_or(0, |c| c.1 - t), true) });
         }
         for (slot, (e, i)) in self.items.iter().zip(&s.items).enumerate() {
             tip(e.element(), &format!("item {p} {slot}"));

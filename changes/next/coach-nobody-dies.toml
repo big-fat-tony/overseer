@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "\"What to do now\" no longer says that you win or lose a fight in which nobody can die within 15 seconds. It says so again as soon as somebody can."
+where = "3D replay, What to do now, during long or careful fights"
+test = "Pause where the fight card says \"nobody dies soon\". Does \"What to do now\" keep from saying who wins, too?"
+known = "Only in games decoded with this version."

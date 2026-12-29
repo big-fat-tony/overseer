@@ -92,6 +92,20 @@ pub fn wants_bar(at: [f64; 2], size: [f64; 2], tall: f64, [maps, bars]: [&[Room]
     Some(up <= tall.max(LOW))
 }
 
+/// The game's MinimapScale at its largest, in ten-thousandths, as it is saved.
+pub const LARGEST: i32 = 30_000;
+/// How wide the small map and each of the four teammates above it are, in pixels of a picture of this size, as large as the game has them on a screen that
+/// fits into it. The game's own files draw the map 310 and a teammate 72 wide on a screen 1200 high. At the largest setting the map is half as large again, as
+/// pictures of the game show; that 1.0 is the drawn size and that it goes evenly between them is assumed. How the HUD's own setting changes the
+/// teammates is not known, so it does not.
+pub fn corner(scale: i32, [w, h]: [f64; 2]) -> [f64; 2] {
+    let one = h.min(w * 9. / 16.) / 1200.;
+    let times = 0.75 + 0.25 * f64::from(scale.clamp(0, LARGEST)) / 10_000.;
+    // (still to be read in a small picture)
+    let map = (310. * times * one).max(100.).min(0.45 * h);
+    [map.round(), (72. * one).max(40.).min(map / 4.).floor()]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +123,14 @@ mod tests {
         b.hello(2000.);
         assert!(!b.look(5900., Some(false)) && b.on());
         assert!(b.look(6000., Some(false)));
+    }
+    #[test]
+    fn the_small_map_is_as_large_as_in_the_game() {
+        assert_eq!(corner(LARGEST, [1920., 1080.]), [419., 64.], "21.8 % of the width");
+        assert_eq!(corner(10_000, [1920., 1080.]), [279., 64.]);
+        assert_eq!(corner(LARGEST, [900., 1000.])[0], 196., "of a screen that fits into the picture");
+        assert_eq!(corner(0, [480., 263.]), [100., 25.]);
+        assert_eq!(corner(90_000, [1920., 1080.]), corner(LARGEST, [1920., 1080.]));
     }
     #[test]
     fn the_pointer_asks_for_it_low_in_the_picture_but_not_on_the_small_map() {

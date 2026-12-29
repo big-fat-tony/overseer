@@ -3,6 +3,12 @@
 export const SKIP_S = 5
 export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4]
 
+/** `speed` as near as a video plays it: the 3D replay goes slower and faster than that. */
+export const videoSpeed = (/** @type {number} */ speed) => Math.min(SPEEDS[SPEEDS.length - 1], Math.max(SPEEDS[0], speed || 1))
+
+/** What the player is given for a whole recording. Its `info` says which game it is: without it the 3D replay has to ask. */
+export const fromStart = (/** @type {any} */ row) => ({ path: row.path, start: 0, title: row.title || row.name, chapters: row.info?.chapters ?? [], info: row.info })
+
 /** One step faster (dir 1) or slower (dir -1) than `speed`, staying within SPEEDS. */
 export function stepSpeed(/** @type {number} */ speed, /** @type {number} */ dir) {
     if (dir > 0) return SPEEDS.find((s) => s > speed + 1e-6) ?? SPEEDS[SPEEDS.length - 1]

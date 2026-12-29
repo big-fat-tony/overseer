@@ -7,6 +7,7 @@
     import { findMistakes, csBaseline, MISTAKES } from "$lib/stats/mistakes.js"
     import { habitHint, sessions } from "$lib/stats/sessions.js"
     import { recordingFor, videoTime } from "$lib/videos/match.js"
+    import { fromStart } from "$lib/videos/player.js"
     import { playedAt, resultOf, opponentOf } from "$lib/videos/filter.js"
     import { clock } from "$lib/stats/format.js"
     import { NAV } from "$lib/nav.js"
@@ -140,7 +141,7 @@
                         </div>
                         <div class="cluster">
                             {#if lastVideo}
-                                <button class="btn btn-primary" on:click={() => (playing = { path: lastVideo.path, start: 0, title: lastVideo.title, chapters: lastVideo.info?.chapters ?? [], info: lastVideo.info })}>
+                                <button class="btn btn-primary" on:click={() => (playing = fromStart(lastVideo))}>
                                     <Play size={16} strokeWidth={1.75} aria-hidden="true" />Watch
                                 </button>
                             {/if}
@@ -243,7 +244,7 @@
                             </div>
                             <span class="cluster">
                                 <ReviewButton gameId={r.info?.gameId} video={r.path} kind="btn-sm row-action" />
-                                <button class="btn btn-sm row-action" on:click={() => (playing = { path: r.path, start: 0, title: r.title || r.name, chapters: r.info?.chapters ?? [] })}>
+                                <button class="btn btn-sm row-action" on:click={() => (playing = fromStart(r))}>
                                     <Play size={14} aria-hidden="true" />Play
                                 </button>
                             </span>

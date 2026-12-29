@@ -1,0 +1,5 @@
+kind = "new"
+text = "\"My view\": the camera moves as yours did while you played, with your mouse where it was. Overseer works it out from your clicks and your camera keys. Where they say too little, the smart camera takes over, and the camera button says so."
+where = "3D replay of your own game with a saved mouse, the camera button or C, or Helpers, Camera"
+test = "Under Helpers, turn on \"Mouse on your screen\" and send us the lines below the small picture. Then watch a fight with \"My view\": is that what you saw while playing? Does the camera jump anywhere it did not?"
+known = "Tried with made-up mouse recordings only, not yet with a real one. The game has to be decoded again with this version. In games saved without camera keys it is shown less often. Dragging the camera and the arrow keys are not saved."

@@ -123,6 +123,8 @@ pub struct Replay {
     pub(crate) lasting: Lasting,
     /// The followed player's bar and their experience.
     pub(crate) own: Option<(Own, Rows)>,
+    /// For the player's own camera only (`ovr_mouse::view`).
+    pub orders: Option<Orders>,
     /// With whose eyes the page looks.
     pub(crate) eyes: Option<Team>,
     /// No words at all.
@@ -200,6 +202,7 @@ impl Replay {
                 let xp = x.xp.rows();
                 self.own = Some((x, xp));
             }
+            Section::Orders(x) => self.orders = Some(x),
             Section::Told(x) => self.told = Some(x),
             Section::Ranges(r) => self.ranges = Some(r.into()),
             Section::Aims(a) => self.aims = a,

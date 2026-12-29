@@ -97,7 +97,8 @@ impl Floor {
             let mut a = last.map(f64::from);
             for b in o.iter().map(|b| b.map(f64::from)) {
                 // the rows whose middle it crosses, and where: as in `inside`
-                let row = |y: f64| ((y - min[1]) / SQUARE + 0.5).floor().clamp(0., size[1] as f64) as usize;
+                // (a corner on a row's very middle belongs to the edge above it only, there too)
+                let row = |y: f64| ((y - min[1]) / SQUARE - 0.5).ceil().clamp(0., size[1] as f64) as usize;
                 for (j, r) in rows.iter_mut().enumerate().take(row(a[1].max(b[1]))).skip(row(a[1].min(b[1]))) {
                     let y = min[1] + (j as f64 + 0.5) * SQUARE;
                     if (a[1] > y) != (b[1] > y) {
@@ -232,6 +233,18 @@ mod tests {
         assert!(RiftMap::decode(&huge).is_err());
     }
 
+    #[test]
+    fn a_corner_on_the_middle_of_a_row() {
+        // corners at 10, 50 and 90: the middles of the rows 0, 2 and 4, beside edges that go on up, turn back and lie flat
+        let walls = vec![vec![[20, 10], [150, 50], [90, 90], [60, 50], [40, 90], [5, 50]], vec![[100, 10], [180, 10], [180, 30], [100, 50]]];
+        let m = RiftMap { max: [200, 100], walls, ..RiftMap::default() };
+        let f = Floor::new(&m);
+        for (i, wall) in f.wall.iter().enumerate() {
+            let [x, y] = [i % f.size[0], i / f.size[0]].map(|k| (k as f32 + 0.5) * SQUARE as f32);
+            assert_eq!(*wall, inside(&m.walls, x, y), "at {x} {y}");
+        }
+        assert!(f.wall.contains(&true) && f.wall.contains(&false));
+    }
     #[test]
     fn even_odd() {
         let walls = sample().walls;

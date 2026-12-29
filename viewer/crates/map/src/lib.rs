@@ -131,7 +131,8 @@ impl Floor {
         let wall = |r: Vec<f64>| (0..size[0]).map(move |i| r.iter().filter(|x| **x > min[0] + (i as f64 + 0.5) * SQUARE).count() % 2 == 1).collect::<Vec<_>>();
         Floor { min, size, wall: rows.into_iter().flat_map(wall).collect() }
     }
-    fn wall(&self, p: [f64; 2]) -> bool {
+    /// Is there a wall, or no map any more?
+    pub fn wall(&self, p: [f64; 2]) -> bool {
         let [i, j] = [0, 1].map(|k| ((p[k] - self.min[k]) / SQUARE).floor());
         i < 0. || j < 0. || i >= self.size[0] as f64 || j >= self.size[1] as f64 || self.wall[j as usize * self.size[0] + i as usize]
     }

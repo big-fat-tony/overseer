@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Playing with or against Mel, you see her spells again. When Overseer showed another player's Mel in her default skin, the list of her effects was left behind, so her spells were invisible. She was the only champion with this fault."
+where = "In the game, with the skin changer on"
+test = "In your next game with a Mel in it, look at her Q, E and R. Can you see all of them?"
+known = "Found in the game's files, and not yet tried in a real game."

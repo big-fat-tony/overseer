@@ -163,6 +163,15 @@ impl Cover {
     pub fn at(&self, seen: &[u8], at: [f32; 2]) -> bool {
         self.square(at).and_then(|i| seen.get(i)).is_some_and(|v| *v > 0)
     }
+    /// Where the squares lie: their south west corner, and how long all of them are together.
+    pub fn place(&self) -> ([f32; 2], f32) {
+        (self.low, self.cell * self.side as f32)
+    }
+    /// What is not seen as a picture (RGBA, the north on top), black and at most `deep` of 255 thick.
+    pub fn shade(&self, seen: &[u8], deep: u8) -> Vec<u8> {
+        let rows = seen.chunks_exact(self.side.max(1)).rev();
+        rows.flatten().flat_map(|v| [0, 0, 0, (u16::from(255 - v) * u16::from(deep) / 255) as u8]).collect()
+    }
     /// Without hard steps from square to square.
     pub fn soft(&self, seen: &[u8]) -> Vec<u8> {
         let n = self.side as i32;
@@ -194,6 +203,15 @@ mod tests {
         assert_eq!(open([325., 325.], [225., 325.]), 0, "beside it");
         assert_eq!(open([225., 25.], [225., 125.]), 255);
         assert!((1..255).contains(&open([225., 25.], [225., 375.])), "less and less");
+    }
+    #[test]
+    fn what_is_not_seen_is_dark_and_the_north_is_on_top() {
+        let c = cover();
+        let mut seen = vec![0; 400];
+        seen[0] = 255;
+        let p = c.shade(&seen, 100);
+        assert_eq!((p.len(), &p[..4], &p[19 * 20 * 4..][..8]), (1600, &[0, 0, 0, 100][..], &[0, 0, 0, 0, 0, 0, 0, 100][..]));
+        assert_eq!(c.place(), ([0.; 2], 1000.));
     }
     #[test]
     fn walls_and_brush_hide() {

@@ -26,6 +26,9 @@ use tauri::{AppHandle, Manager, State, UriSchemeContext, UriSchemeResponder, Wry
 use tauri_plugin_store::Store;
 
 use crate::application::features::cursor;
+use crate::application::features::recorder::config::RecorderConfig;
+use crate::application::features::recorder::room::{spare, Spare};
+use crate::application::features::recorder::status::RecorderStatus;
 use crate::application::features::replays::decode::{opens, Decode, DecodeHost, Decoder};
 use crate::application::features::replays::decoder_update::{
     DecoderUpdate, DecoderUpdater, Tried, UpdateHost,
@@ -199,6 +202,12 @@ impl ViewerFiles {
 
     fn heads(&self, games: &[u64]) -> Vec<Head> {
         read_heads(&self.games(), games, &self.heads)
+    }
+
+    /// What the recordings need.
+    fn spare(&self) -> Spare {
+        let get = |key: &str| self.settings.get(format!("feature.Recorder.{key}"));
+        spare(&RecorderConfig::of(get))
     }
 
     fn decode_new(&self) -> bool {
@@ -767,6 +776,16 @@ pub struct AppDecodeHost {
     pub files: ViewerFiles,
     pub store: Arc<MatchStatsStore>,
     pub updater: Arc<DecoderUpdater>,
+    pub recorder: Arc<RecorderStatus>,
+}
+/// Gives the updater of the decoder what it needs.
+pub struct AppUpdateHost {
+    pub files: ViewerFiles,
+    pub recorder: Arc<RecorderStatus>,
+}
+/// Also while the video is still saved after a game.
+fn playing(recorder: &RecorderStatus) -> bool {
+    recorder.busy() || game_running()
 }
 
 impl DecodeHost for AppDecodeHost {
@@ -793,25 +812,35 @@ impl DecodeHost for AppDecodeHost {
         self.updater.working()
     }
     fn playing(&self) -> bool {
-        game_running()
+        playing(&self.recorder)
+    }
+    fn no_room(&self, at: &Path, need: u64) -> Option<String> {
+        self.files.spare().lacks(at, need)
     }
 }
 
-impl UpdateHost for ViewerFiles {
+impl UpdateHost for AppUpdateHost {
     fn tool(&self) -> Option<PathBuf> {
-        ViewerFiles::tool(self)
+        self.files.tool()
     }
     fn tried(&self) -> Option<Tried> {
-        serde_json::from_value(self.settings.get(TRIED)?).ok()
+        serde_json::from_value(self.files.settings.get(TRIED)?).ok()
     }
     fn set_tried(&self, tried: Tried) {
-        self.settings.set(TRIED, serde_json::json!(tried));
-        if let Err(e) = self.settings.save() {
+        let settings = &self.files.settings;
+        settings.set(TRIED, serde_json::json!(tried));
+        if let Err(e) = settings.save() {
             log::warn!("replays: the end of the decoder's update can't be saved: {e}");
         }
     }
     fn playing(&self) -> bool {
-        game_running()
+        playing(&self.recorder)
+    }
+    fn spare(&self) -> Spare {
+        self.files.spare()
+    }
+    fn no_room(&self, at: &Path, need: u64) -> Option<String> {
+        self.files.spare().lacks(at, need)
     }
 }
 

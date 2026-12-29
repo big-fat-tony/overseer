@@ -1,0 +1,5 @@
+kind = "new"
+text = "See the enemies' cooldowns above their health bars: four abilities and both summoner spells, with the seconds left. Dim means your team has not seen them use it yet, or the replay doesn't say. \"~\" means about. In fights of five or more, only the ultimate and the summoner spells show."
+where = "3D replay, Overlays, Cooldowns: \"Enemies' cooldowns over their bars\" (on at first) and \"Your team's cooldowns over their bars\" (off at first)"
+test = "Follow a player and watch a lane and then a team fight. Can you read it, and does it cover anything you need?"
+known = "You only see what your side saw them use, so a spell can look ready when it was used again out of sight. The number of charges is not shown. The player you follow has none above the head: theirs are in the bar at the bottom."

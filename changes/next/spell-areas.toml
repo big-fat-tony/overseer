@@ -1,0 +1,5 @@
+kind = "better"
+text = "Less paint in fights: the coloured area of a spell goes away while the game's own look of it can be seen on the same ground. In Overlays you choose Usual, Always or Off for \"Areas of spells\". \"Rings at a hit\" has its own switch, and \"All off\" turns off both."
+where = "3D replay, Overlays (H), Spells and dodging"
+test = "Watch a team fight with Usual, then with Off. Is there a spell whose area you miss, or one whose area is still in the way?"
+known = "About 4 in 10 areas give way so far; the others stay because the look here doesn't show their ground well enough. With Off, a few spells are hardly to be seen."

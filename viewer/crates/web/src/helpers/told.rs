@@ -1,4 +1,4 @@
-//! What an ultimate did, and in a corner what the helpers that are on have nothing to say about for this player. What they say is in `ovr_player::told`.
+//! What an ultimate did, and in a corner why no ground of spells is drawn. What they say is in `ovr_player::told`.
 use super::desk::width;
 use super::{Helper, Now, Paper};
 use crate::over::words;
@@ -42,10 +42,7 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     if r.loaded() < r.end() {
         return Ok(());
     }
-    for says in [other_patch(n), r.nothing_for(me, |id| n.on.on(id))].into_iter().flatten() {
-        corner(p, &says)?;
-    }
-    Ok(())
+    other_patch(n).map_or(Ok(()), |says| corner(p, &says))
 }
 /// A line in the corner, if there is room.
 pub fn corner(p: &Paper, says: &str) -> Result<(), JsValue> {

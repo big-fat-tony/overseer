@@ -4,6 +4,7 @@
 //! calls; what a body did a moment ago, and how far the change from it has come, is worked out anew from the times in the replay.
 mod borne;
 mod champion;
+pub mod camps;
 pub mod clips;
 mod course;
 mod crowd;
@@ -13,7 +14,9 @@ pub mod eye;
 mod eyes;
 mod fog;
 mod laid;
+pub mod platings;
 mod presses;
+mod real;
 mod shapes;
 mod spells;
 mod step;
@@ -75,11 +78,24 @@ const TURN: f64 = 1000.;
 
 /// The picture at `t` milliseconds of game time.
 pub fn stage(r: &Replay, t: f64, o: &Options) -> Stage {
+    stage_with(r, t, o, Areas::Always, true)
+}
+/// When the ground of a spell is drawn, with the lines between champions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Areas {
+    /// Only while the game's own look of the spell does not show it: [`effects::effects`] takes it away where that is really there.
+    #[default]
+    Usual,
+    Always,
+    Never,
+}
+/// The same. `hits`: rings at whoever a spell hits, and short glows at the feet of who is hurt, healed or shielded. What flies is there in any case.
+pub fn stage_with(r: &Replay, t: f64, o: &Options, areas: Areas, hits: bool) -> Stage {
     let mut s = Stage { seconds: (t / 1000.) as f32, layer: layer(r, t), ..Default::default() };
     champion::champions(r, t, o, true, &mut s);
     unit::units(r, t, o, None, &mut s);
     unit::buildings(r, t, o, None, &mut s);
-    shapes::shapes(r, t, o, &mut s);
+    shapes::shapes(r, t, o, (areas, hits), &mut s);
     s
 }
 /// Only who is there, where, and how tall, as in [`stage`]: enough for the bars and words over them, and quick. What they do is not worked out.

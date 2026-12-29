@@ -1,0 +1,112 @@
+//! What a floating health bar shows besides the health: its lines, and what was just lost.
+use crate::replay::Replay;
+use ovr_format::{Ms, Team, Who, PLAYERS, SEGMENT_MS};
+
+/// How many lines stand between two thousands in a champion's bar, by how much health it holds at least.
+const BETWEEN: [(i32, u32); 9] = [(0, 9), (3000, 7), (3500, 6), (4000, 5), (5000, 4), (6000, 3), (7000, 2), (9000, 1), (10000, 0)];
+
+/// The lines in a champion's bar that holds `all`: where, 0-1, and whether it is one of a thousand.
+pub fn lines(all: i32) -> impl Iterator<Item = (f64, bool)> {
+    let each = BETWEEN.iter().rev().find(|l| l.0 <= all).map_or(10, |l| l.1 + 1);
+    (1..).map(move |i: u32| (f64::from(i) * 1000. / f64::from(each) / f64::from(all), i.is_multiple_of(each))).take_while(|l| l.0 < 1.)
+}
+
+/// Lost health stays so long in the bar, and then runs out of it in so long. Both judged by eye.
+const WAITS_MS: f64 = 450.;
+const RUNS_MS: f64 = 450.;
+const LOST_MS: Ms = (WAITS_MS + RUNS_MS) as Ms;
+
+/// How far a bar still reaches, in health, that holds `now`. `had`: what it held before, each with how many milliseconds ago that ended.
+pub fn reaches(now: i32, had: impl IntoIterator<Item = (i32, f64)>) -> f64 {
+    let left = |ago: f64| {
+        let x = (1. - (ago - WAITS_MS) / RUNS_MS).clamp(0., 1.);
+        // (slower at its end)
+        x * x * (3. - 2. * x)
+    };
+    had.into_iter().map(|(h, ago)| f64::from(now) + f64::from(h - now) * left(ago)).fold(f64::from(now), f64::max)
+}
+/// Since when `t` is in one of the spans.
+fn since(spans: &[(Ms, Ms)], t: Ms) -> Option<Ms> {
+    spans.iter().find(|s| s.0 <= t && t < s.1).map(|s| s.0)
+}
+
+impl Replay {
+    /// How far the health bar of somebody still reaches, in health, while what was just lost waits and runs out. `team`: whose eyes; what was lost before they saw it is not told. None: its
+    /// health is not known.
+    pub fn reaches(&self, who: Who, t: f64, team: Option<Team>) -> Option<f64> {
+        let ms = t.max(0.) as Ms;
+        let from = ms.saturating_sub(LOST_MS).max(team.map_or(Some(0), |x| self.seen_since(who, ms, x))?);
+        let mut rows = self.healths(who, from);
+        if from / SEGMENT_MS != ms / SEGMENT_MS {
+            rows.extend(self.healths(who, ms));
+        }
+        rows.retain(|r| r.0 <= ms);
+        let now = rows.last()?.1;
+        Some(reaches(now, rows.windows(2).filter(|w| w[1].0 > from).map(|w| (w[0].1, t - f64::from(w[1].0)))))
+    }
+    /// Every change of its health in the part of the game around `t`.
+    fn healths(&self, who: Who, t: Ms) -> Vec<(Ms, i32)> {
+        if let Some(rows) = self.building_healths(who) {
+            return rows.to_vec();
+        }
+        let rows = |p: &crate::replay::Part| if (who as usize) < PLAYERS { p.champions.get(who as usize).map(|c| c.hp.to_vec()) } else { p.unit.get(&who).map(|i| p.units[*i][0].to_vec()) };
+        self.part(t).and_then(rows).unwrap_or_default()
+    }
+    /// Since when a team sees somebody without a break, as far as the last part of the game tells; 0: always. None: it doesn't now.
+    fn seen_since(&self, who: Who, t: Ms, team: Team) -> Option<Ms> {
+        let of = |t: Ms| {
+            let p = self.part(t)?;
+            if (who as usize) < PLAYERS {
+                let own = (who < 5) == (team == Team::Blue);
+                return if own { Some(0) } else { since(&p.s.champions.get(who as usize)?.seen, t) };
+            }
+            let Some(u) = p.unit.get(&who).map(|i| &p.s.units[*i]) else { return self.building_healths(who).map(|_| 0) };
+            if u.team == team { Some(0) } else { since(&u.seen[(team == Team::Red) as usize], t) }
+        };
+        let at = of(t)?;
+        let began = t / SEGMENT_MS * SEGMENT_MS;
+        Some(if at == began && at > 0 { of(at - 1).unwrap_or(at) } else { at })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_every_hundred_and_fewer_in_a_long_bar() {
+        let of = |all| (lines(all).filter(|l| !l.1).count(), lines(all).filter(|l| l.1).count());
+        assert_eq!([600, 1000, 2100, 3000, 5000, 9500, 12000].map(of), [(5, 0), (9, 0), (18, 2), (21, 2), (20, 4), (9, 9), (0, 11)]);
+        let v: Vec<_> = lines(2000).collect();
+        assert_eq!((v[0], v[9], v.len()), ((0.05, false), (0.5, true), 19));
+        assert_eq!(lines(1).count(), 0);
+    }
+    #[test]
+    fn lost_health_waits_and_then_runs_out() {
+        let at = |ago| reaches(400, [(600, ago)]);
+        assert_eq!((at(0.), at(WAITS_MS), at(WAITS_MS + RUNS_MS)), (600., 600., 400.));
+        assert!(at(WAITS_MS + RUNS_MS / 2.) == 500. && at(5000.) == 400.);
+        // a second blow: the first part runs out, the new one waits
+        assert_eq!(reaches(300, [(600, 5000.), (400, 10.)]), 400.);
+        // healed: nothing is lost
+        assert_eq!(reaches(700, [(600, 0.)]), 700.);
+    }
+    #[test]
+    fn seen_since_the_span_began() {
+        assert_eq!([5, 10, 19, 20].map(|t| since(&[(10, 20)], t)), [None, Some(10), Some(10), None]);
+    }
+    #[test]
+    fn what_was_lost_out_of_sight_is_not_told() {
+        use ovr_format::*;
+        let mut champions = vec![Champion::default(); 10];
+        champions[5].hp = Steps::new([(0, 1000), (5000, 600), (5200, 500)]);
+        champions[5].seen = vec![(5100, 9000)];
+        let meta = Meta { end: SEGMENT_MS, players: vec![Player::default(); 10], ..Default::default() };
+        let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&meta, &tables, None, None, &[Segment { champions, ..Default::default() }])).unwrap();
+        let at = |t, team| r.reaches(5, t, team);
+        assert_eq!([at(5150., None), at(5150., Some(Team::Red)), at(5150., Some(Team::Blue))], [Some(1000.), Some(1000.), Some(600.)]);
+        assert_eq!((at(5250., Some(Team::Blue)), at(5050., Some(Team::Blue)), at(9000., None)), (Some(600.), None, Some(500.)));
+    }
+}

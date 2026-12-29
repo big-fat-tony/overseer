@@ -167,9 +167,12 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 .ovr-menu-head { position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; padding: 8px 6px 6px; background: var(--o-1); } .ovr .ovr-menu-head button { padding: 4px 12px; border: 1px solid var(--o-line-2); font-weight: 600; } .ovr .ovr-menu-head button:hover { background: var(--o-3); border-color: #45546a; }
 .ovr-menu .ovr-side-name { margin: 0; color: var(--o-muted); }
 .ovr button.ovr-switch { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 5px 6px; font-size: 13px; text-align: left; } .ovr button.ovr-switch[hidden] { display: none; } .ovr button.ovr-switch:hover { background: var(--o-2); }
+.ovr-switch small { display: block; margin-right: 8px; color: var(--o-muted); font-size: 11.5px; line-height: 1.3; } .ovr-switch small:empty { display: none; }
+.ovr-three { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 3px 6px; font-size: 13px; } .ovr-three[hidden] { display: none; } .ovr-three div { display: flex; }
+.ovr .ovr-three button { padding: 1px 7px; border: 1px solid var(--o-line-2); border-radius: 0; font-size: 12px; } .ovr .ovr-three button + button { margin-left: -1px; } .ovr .ovr-three button.on { background: rgba(200, 170, 110, .12); border-color: rgba(200, 170, 110, .45); z-index: 1; position: relative; }
 .ovr-ranks { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 6px 6px; }
 .ovr .ovr-ranks button { padding: 2px 8px; border: 1px solid var(--o-line-2); font-size: 12px; } .ovr .ovr-ranks button:hover { border-color: #45546a; } .ovr .ovr-ranks button.on { background: rgba(200, 170, 110, .12); border-color: rgba(200, 170, 110, .45); }
-.ovr-switch::after, .ovr-all::after { content: ""; width: 26px; height: 14px; border-radius: 7px; background: radial-gradient(circle at 7px 50%, var(--o-text) 4.5px, transparent 5px) var(--o-line-2); }
+.ovr-switch::after, .ovr-all::after { content: ""; flex: none; width: 26px; height: 14px; border-radius: 7px; background: radial-gradient(circle at 7px 50%, var(--o-text) 4.5px, transparent 5px) var(--o-line-2); }
 .ovr-switch[aria-checked="true"]::after, .ovr-all[aria-checked="true"]::after { background: radial-gradient(circle at 19px 50%, #16120a 4.5px, transparent 5px) var(--o-gold); }
 
 /* scoreboard and coach */

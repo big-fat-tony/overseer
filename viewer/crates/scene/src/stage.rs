@@ -71,6 +71,18 @@ pub struct Drawn {
     /// somebody, else 0.
     pub lit: f32,
 }
+/// The ground of a spell that is drawn plain.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Area {
+    /// Whose spell: (player, slot).
+    pub of: (u8, u8),
+    /// All of the ground, discs and bands, however much of it is filled so far.
+    pub whole: Vec<Shape>,
+    /// Something flies along it.
+    pub flies: bool,
+    /// What of [`Stage::shapes`] stands for it.
+    pub drawn: Vec<Shape>,
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eye {
     /// What it looks at: x, y, z.
@@ -88,6 +100,10 @@ pub struct Stage {
     pub actors: Vec<Actor>,
     pub shapes: Vec<Drawn>,
     pub effects: Vec<crate::effects::Played>,
+    /// The grounds of spells among the shapes, for who has something better to show there (`ovr_motion::Areas::Usual`).
+    pub areas: Vec<Area>,
+    /// Those of the shapes that are rings at whoever is hit, hurt, healed or shielded.
+    pub rings: Vec<Shape>,
     /// State of the map: 0 the usual one, else the dragon's (bit of `Piece::layers`).
     pub layer: u8,
 }

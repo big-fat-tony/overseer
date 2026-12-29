@@ -114,6 +114,7 @@ pub(crate) fn laid(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
                     strength: strength * left,
                     scale: 1.,
                     lit: cut(o, f.by).into(),
+                    of: Some((f.by, c.slot)),
                 });
             }
         }
@@ -163,6 +164,7 @@ pub(crate) fn held(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
                 strength,
                 scale: 1.,
                 lit: 0.,
+                of: Some((f.by, c.slot)),
             });
         }
     }

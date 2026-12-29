@@ -1,7 +1,7 @@
 //! What lies between the bodies: the spells, and the shots of attacks, minions and turrets.
 use crate::clips::Clips;
 use crate::spells::{colour as tone, hidden, spells, CHEST};
-use crate::{far, unit, Options};
+use crate::{far, unit, Areas, Options};
 use ovr_player::format::{BuildingKind, Ms, Team, UnitKind};
 use ovr_player::{Replay, Swing};
 use ovr_scene::stage::{Drawn, Shape, Stage};
@@ -45,12 +45,22 @@ fn dark(r: &Replay, o: &Options, by: Team, from: [f64; 2], to: [f64; 2], k: f64,
     hidden(r, o.view, by, [0, 1].map(|i| from[i] + k * (to[i] - from[i])), far(from, to) / long.max(1.), t)
 }
 
-pub fn shapes(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
+pub fn shapes(r: &Replay, t: f64, o: &Options, (areas, hits): (Areas, bool), s: &mut Stage) {
     let ms = t.max(0.) as Ms;
     // only what flies from or to somebody in the picture
     let shown: std::collections::HashSet<u32> = s.actors.iter().map(|a| a.id).collect();
     let side = |h: u8| if h < 5 { Team::Blue } else { Team::Red };
+    // (before them are the marks of things that have no look, as a trap: they stay)
+    let things = s.shapes.len();
     spells(r, t, o, &|h| shown.contains(&(h as u32)), s);
+    let rings = std::mem::take(&mut s.rings);
+    if areas == Areas::Never || !hits {
+        let of_spells = s.shapes.split_off(things);
+        s.shapes.extend(of_spells.into_iter().filter(|d| d.glows || if rings.contains(&d.shape) { hits } else { areas != Areas::Never }));
+    }
+    if areas != Areas::Usual {
+        s.areas.clear();
+    }
     for h in 0..10u8 {
         let Some(b) = r.champion_body(h, t).filter(|_| shown.contains(&(h as u32))) else { continue };
         for a in &b.c.attacks {

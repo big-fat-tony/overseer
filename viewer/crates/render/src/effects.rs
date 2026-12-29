@@ -35,6 +35,22 @@ pub struct Sparks {
     /// Pictures that did not go up with this frame and have to with the next.
     pub waiting: usize,
 }
+/// A picture at a quarter of its size, unpacked.
+pub fn small(t: &Texture) -> Option<Vec<[u8; 4]>> {
+    let n = (SIDE / 4) as usize;
+    // (the levels before it are 16 and 4 times as large)
+    let (bytes, before) = (n * n, 20 * n * n);
+    let blocks = t.data.get(before..before + bytes).filter(|_| t.pixels == Pixels::Bc3 && t.width == SIDE && t.height == SIDE)?;
+    let mut out = vec![[0; 4]; n * n];
+    for (i, b) in blocks.as_chunks::<16>().0.iter().enumerate() {
+        let mut four = [0; 64];
+        bcdec_rs::bc3(b, &mut four, 16);
+        for (k, p) in four.as_chunks::<4>().0.iter().enumerate() {
+            out[(i / (n / 4) * 4 + k / 4) * n + i % (n / 4) * 4 + k % 4] = *p;
+        }
+    }
+    Some(out)
+}
 impl Sparks {
     pub fn new(device: &wgpu::Device, frame: &wgpu::BindGroupLayout, format: wgpu::TextureFormat, samples: u32) -> Sparks {
         let shader = device.create_shader_module(wgpu::include_wgsl!("effects.wgsl"));
@@ -97,8 +113,9 @@ impl Sparks {
         }
     }
     /// One whose pictures are not all there is left out: its shots stay plain streaks, where it would show nothing.
-    pub fn add(&mut self, name: &str, e: Effects) {
+    pub fn add(&mut self, name: &str, mut e: Effects) {
         if e.whole(|id| self.pictures.contains_key(&id)) {
+            e.measure(|id| small(self.pictures.get(&id)?));
             self.files.insert(name.into(), e);
         }
     }

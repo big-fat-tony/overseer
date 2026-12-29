@@ -95,14 +95,14 @@ pub struct Notes {
     pub picked: Option<usize>,
     pub all: bool,
 }
-/// `team`: with whose eyes; what that team does not know is not told.
+/// `team`: with whose eyes; what that team does not know is not told. `health`: of the n-th building, as far as they know.
 #[allow(clippy::too_many_arguments)]
-pub fn tell(over: &Over, r: &Replay, t: f64, team: Option<Team>, colours: Colours, book: &Book, notes: &Notes) -> Option<Told> {
+pub fn tell(over: &Over, r: &Replay, t: f64, team: Option<Team>, colours: Colours, book: &Book, notes: &Notes, health: &dyn Fn(usize) -> Option<i32>) -> Option<Told> {
     match over {
         Over::Key(k) => key(k, r, t, team, colours, book, notes),
         Over::Who(w) if (*w as usize) < PLAYERS => champion(*w as u8, r, t, team, book),
         Over::Who(w) => unit(*w, r, t, colours),
-        Over::Building(i) => building(*i, r, t, team, colours),
+        Over::Building(i) => building(*i, r, t, team, colours, health(*i)),
         Over::Time(at) => Some(Told::new(clock(*at, false), "")),
     }
 }
@@ -409,7 +409,7 @@ fn unit(id: Who, r: &Replay, t: f64, colours: Colours) -> Option<Told> {
     }
     Some(x)
 }
-fn building(i: usize, r: &Replay, t: f64, team: Option<Team>, colours: Colours) -> Option<Told> {
+fn building(i: usize, r: &Replay, t: f64, team: Option<Team>, colours: Colours, health: Option<i32>) -> Option<Told> {
     let b = r.buildings(t as Ms).nth(i)?;
     let (kind, lane) = crate::panel::building_words(b.building.kind, b.building.lane);
     let name = format!("{lane}{kind}");
@@ -419,7 +419,7 @@ fn building(i: usize, r: &Replay, t: f64, team: Option<Team>, colours: Colours) 
         x.say("Destroyed");
         return Some(x);
     }
-    if let (Some(h), Some(m)) = (b.hp, b.building.hp_max) {
+    if let (Some(h), Some(m)) = (health, b.building.hp_max) {
         x.row("Health", format!("{} / {}", thousands(h), thousands(m)));
     }
     let known = |w: Who| r.champions(t).iter().find(|c| Who::from(c.player) == w).is_none_or(|c| r.seen_by(team, c, t as Ms));

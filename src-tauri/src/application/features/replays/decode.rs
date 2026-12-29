@@ -37,6 +37,10 @@ const LOOK: Duration = Duration::from_secs(2);
 /// How often it looks for new replays.
 const NEW: Duration = Duration::from_secs(30);
 
+/// A game is some 5 MB. While it is decoded its packets need some 100 MB, and more when nothing was
+/// learned of its patch yet.
+const MOST: u64 = 1_000_000_000;
+
 /// What it needs from the app around it. The answers may come from the disk.
 pub trait DecodeHost: Send + Sync {
     /// The program, when it is on this computer.
@@ -47,7 +51,10 @@ pub trait DecodeHost: Send + Sync {
     fn new_replays(&self) -> Vec<(i64, PathBuf)>;
     /// The champion the user played, by its number.
     fn champion(&self, game_id: i64) -> Option<i64>;
+    /// Also while a game is recorded or its video saved.
     fn playing(&self) -> bool;
+    /// Why so many bytes don't fit on the drive of this folder beside the next recordings. None: they do.
+    fn no_room(&self, at: &Path, need: u64) -> Option<String>;
     /// The program itself is being updated: older games wait for the new one.
     fn updating(&self) -> bool;
 }
@@ -71,6 +78,8 @@ struct Jobs {
     asked: VecDeque<(i64, PathBuf)>,
     now: Option<(i64, f32, String)>,
     failed: HashMap<i64, String>,
+    /// Asked for when the drive was too full. It is made by itself when there is room, if it is new.
+    no_room: HashMap<i64, String>,
     held: bool,
 }
 
@@ -196,7 +205,8 @@ impl Decoder {
                 for_game: jobs.held,
             });
         }
-        jobs.failed.get(&id).cloned().map(Decode::Failed)
+        let why = jobs.failed.get(&id).or_else(|| jobs.no_room.get(&id));
+        why.cloned().map(Decode::Failed)
     }
 
     /// Next in line, before the ones nobody asked for.
@@ -204,6 +214,7 @@ impl Decoder {
         {
             let mut jobs = self.jobs.lock_or_recover();
             jobs.failed.remove(&id);
+            jobs.no_room.remove(&id);
             let known = jobs.now.as_ref().is_some_and(|n| n.0 == id);
             if !known && !jobs.asked.iter().any(|a| a.0 == id) {
                 jobs.asked.push_back((id, replay));
@@ -243,6 +254,26 @@ impl Decoder {
         }
     }
 
+    /// Nothing, when there is no room to decode this game. Who asked for it is told.
+    fn if_it_fits(&self, next: Next) -> Next {
+        let Next::Game(id, _, why) = &next else {
+            return next;
+        };
+        let places = [self.host.games(), std::env::temp_dir()];
+        let Some(full) = places.iter().find_map(|at| self.host.no_room(at, MOST)) else {
+            self.jobs.lock_or_recover().no_room.clear();
+            return next;
+        };
+        if *why != Why::Asked {
+            return Next::Nothing;
+        }
+        let mut jobs = self.jobs.lock_or_recover();
+        jobs.asked.retain(|a| a.0 != *id);
+        jobs.no_room.insert(*id, full);
+        // (somebody may have asked for another one)
+        Next::Soon
+    }
+
     /// Runs for as long as overseer does.
     pub async fn run(self: Arc<Self>) {
         loop {
@@ -251,6 +282,7 @@ impl Decoder {
                 let tool = me.host.tool()?;
                 let next = me.next(&tool);
                 let playing = next != Next::Nothing && me.host.playing();
+                let next = if playing { next } else { me.if_it_fits(next) };
                 Some((tool, next, playing))
             });
             let look = look.await.ok().flatten();
@@ -536,8 +568,13 @@ mod tests {
         folder: PathBuf,
         new: Vec<(i64, PathBuf)>,
         playing: Arc<AtomicBool>,
+        full: Arc<AtomicBool>,
     }
     impl DecodeHost for Fake {
+        fn no_room(&self, _: &Path, _: u64) -> Option<String> {
+            let full = self.full.load(Ordering::SeqCst);
+            full.then(|| "too little room".into())
+        }
         fn tool(&self) -> Option<PathBuf> {
             Some(self.folder.join("not-there"))
         }
@@ -569,6 +606,7 @@ mod tests {
             folder: dir.clone(),
             new: vec![(3, "3".into()), (2, "2".into())],
             playing: playing.clone(),
+            full: Arc::default(),
         }));
         let tool = dir.join("not-there");
         assert_eq!(d.next(&tool), Next::Game(2, "2".into(), Why::New));
@@ -602,6 +640,35 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn without_room_who_asked_is_told_and_new_games_wait() {
+        let dir = std::env::temp_dir().join(format!("overseer-full-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let full = Arc::new(AtomicBool::new(true));
+        let d = Decoder::new(Box::new(Fake {
+            folder: dir.clone(),
+            new: vec![(2, "2".into())],
+            playing: Arc::default(),
+            full: full.clone(),
+        }));
+        let tool = dir.join("not-there");
+        let new = Next::Game(2, "2".into(), Why::New);
+        d.ask(1, "1".into());
+        assert_eq!(d.if_it_fits(d.next(&tool)), Next::Soon);
+        let Some(Decode::Failed(why)) = d.state(1) else {
+            panic!("nobody is told");
+        };
+        assert!(why.contains("too little room"), "{why}");
+        assert_eq!(d.next(&tool), new);
+        assert_eq!(d.if_it_fits(d.next(&tool)), Next::Nothing);
+        assert_eq!(d.state(2), None);
+        // room was made
+        full.store(false, Ordering::SeqCst);
+        assert_eq!(d.if_it_fits(d.next(&tool)), new);
+        assert_eq!(d.state(1), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// One that an older decoder made: tried once by itself, and to be watched all the while.
     #[cfg(unix)]
     #[tokio::test]
@@ -625,6 +692,7 @@ mod tests {
             folder: dir.clone(),
             new: vec![(1, "1".into())],
             playing: Arc::default(),
+            full: Arc::default(),
         }));
         let older = Next::Game(1, "1".into(), Why::Older);
         // (a decoder that doesn't say what it is makes nothing again)
@@ -676,6 +744,7 @@ mod tests {
                 folder: dir.clone(),
                 new: vec![(2, "2".into()), (1, "1".into())],
                 playing: Arc::default(),
+                full: Arc::default(),
             }))
         };
 

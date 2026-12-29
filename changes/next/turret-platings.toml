@@ -1,0 +1,5 @@
+kind = "new"
+text = "Turrets have their platings, on the minimap and on their health bar: outer, inner and inhibitor turrets each with their own. Of an enemy turret you see one gone once your team has seen the turret."
+where = "3D replay"
+test = "Do the platings of a turret fall at the same moment as in your game?"
+known = "Games of other patches than 16.24 show none yet."

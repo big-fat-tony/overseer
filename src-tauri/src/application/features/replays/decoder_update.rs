@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 use super::decode::{last_line, listen, quiet};
+use crate::application::features::recorder::room::{Spare, TOO_FULL};
 use crate::domain::sync_ext::LockExt;
 
 /// Beside the decoder: which one it is. Older ones have no such file.
@@ -44,6 +45,11 @@ const AGAIN: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(30 * 60)
 };
+/// An update writes at most so much: 1.8 GB when all programs are built for the first time, and
+/// 0.2 GB of new programs and looks, for a while in three places.
+const MOST: u64 = 2_500_000_000;
+/// The same when only the looks come.
+const LOOKS_MOST: u64 = 500_000_000;
 /// What the program says when another one like it is at work.
 const BUSY: &str = "runs already";
 /// How long until it is asked again then.
@@ -114,7 +120,12 @@ pub trait UpdateHost: Send + Sync {
     fn tool(&self) -> Option<PathBuf>;
     fn tried(&self) -> Option<Tried>;
     fn set_tried(&self, tried: Tried);
+    /// Also while a game is recorded or its video saved.
     fn playing(&self) -> bool;
+    /// What must stay free for recordings.
+    fn spare(&self) -> Spare;
+    /// Why so many bytes don't fit on the drive of this file beside them. None: they do.
+    fn no_room(&self, at: &Path, need: u64) -> Option<String>;
 }
 
 /// What the Review page is told. Nothing, when the decoder is the one that is wanted.
@@ -139,6 +150,11 @@ pub struct DecoderUpdater {
     wanted: Option<Version>,
     /// How far it is, while it works.
     now: Mutex<Option<(f32, String)>>,
+}
+
+/// Whether this goes by without anybody doing something about the decoder.
+fn passes(why: &str) -> bool {
+    why.contains(OFFLINE) || why.starts_with(TOO_FULL)
 }
 
 enum End {
@@ -220,15 +236,14 @@ impl DecoderUpdater {
         tauri::async_runtime::spawn(async move { me.run(asked).await });
     }
 
-    /// Whether the decoder that is wanted could not be fetched the last time.
-    fn offline(&self) -> bool {
+    /// Whether nothing was wrong with the decoder that is wanted the last time: it could not be
+    /// fetched, or the drive was too full.
+    fn later(&self) -> bool {
         let tried = self
             .host
             .tried()
             .filter(|t| Some(&t.version) == self.wanted.as_ref());
-        tried
-            .and_then(|t| t.why)
-            .is_some_and(|w| w.contains(OFFLINE))
+        tried.and_then(|t| t.why).is_some_and(|w| passes(&w))
     }
 
     /// Asks again for what could not be fetched, for as long as overseer runs.
@@ -248,8 +263,8 @@ impl DecoderUpdater {
             }
             tokio::time::sleep(AGAIN).await;
             let me = self.clone();
-            let offline = tokio::task::spawn_blocking(move || me.offline()).await;
-            if offline.unwrap_or(false) {
+            let later = tokio::task::spawn_blocking(move || me.later()).await;
+            if later.unwrap_or(false) {
                 self.clone().run(false).await;
             }
         }
@@ -265,7 +280,7 @@ impl DecoderUpdater {
         self.no_game().await;
         // (a game takes its time, and the decoder may be another one by now)
         let (program, version) = needed().await.ok()??;
-        Some(self.call(&program, &version, |_, _| ()).await)
+        Some(self.call(&program, &version, LOOKS_MOST, |_, _| ()).await)
     }
 
     async fn run(self: Arc<Self>, asked: bool) {
@@ -279,7 +294,7 @@ impl DecoderUpdater {
             self.no_game().await;
             let me = self.clone();
             let heard = move |part, what| *me.now.lock_or_recover() = Some((part, what));
-            match self.call(&program, &version, heard).await {
+            match self.call(&program, &version, MOST, heard).await {
                 End::Done if Version::beside(&program).as_ref() == Some(&version) => break None,
                 End::Done => break Some("The old decoder is still in its place".into()),
                 End::Failed(why) => break Some(why),
@@ -291,7 +306,7 @@ impl DecoderUpdater {
             Some(why) => log::warn!("replays: no new decoder: {why}"),
         }
         let before = self.host.tried().filter(|t| t.version == version);
-        let counts = !why.as_ref().is_some_and(|w| w.contains(OFFLINE));
+        let counts = !why.as_deref().is_some_and(passes);
         let times = before.map_or(0, |t| t.times) + u32::from(counts);
         self.host.set_tried(Tried {
             version,
@@ -313,14 +328,27 @@ impl DecoderUpdater {
         }
     }
 
+    /// Calls the program, unless there is no room for the `most` that it writes.
     async fn call(
-        &self,
+        self: &Arc<Self>,
         program: &Path,
         version: &Version,
+        most: u64,
         heard: impl FnMut(f32, String) + Send + 'static,
     ) -> End {
+        let (me, at) = (self.clone(), program.to_path_buf());
+        let room =
+            tokio::task::spawn_blocking(move || (me.host.no_room(&at, most), me.host.spare()));
+        let spare = match room.await {
+            Ok((None, spare)) => spare,
+            Ok((Some(why), _)) => return End::Failed(why),
+            Err(e) => return End::Failed(e.to_string()),
+        };
         let mut command = Command::new(program);
+        // (it looks at the other drives it writes to, and again while it works)
         command
+            .env("OVERSEER_RECORDINGS", &spare.recordings)
+            .env("OVERSEER_SPARE", spare.bytes.to_string())
             .args(version.args())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -353,6 +381,7 @@ mod tests {
         folder: PathBuf,
         tried: Mutex<Option<Tried>>,
         game: std::sync::atomic::AtomicBool,
+        full: std::sync::atomic::AtomicBool,
     }
     impl UpdateHost for Arc<Fake> {
         fn tool(&self) -> Option<PathBuf> {
@@ -366,6 +395,16 @@ mod tests {
         }
         fn playing(&self) -> bool {
             self.game.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn spare(&self) -> Spare {
+            Spare {
+                recordings: self.folder.clone(),
+                bytes: 7,
+            }
+        }
+        fn no_room(&self, _: &Path, _: u64) -> Option<String> {
+            let full = self.full.load(std::sync::atomic::Ordering::SeqCst);
+            full.then(|| format!("{TOO_FULL}: 1 GB"))
         }
     }
 
@@ -577,10 +616,10 @@ mod tests {
         );
         let called = || std::fs::read_to_string(host.folder.join("called")).unwrap_or_default();
         update.clone().run(false).await;
-        assert!(update.offline());
+        assert!(update.later());
         assert_eq!(host.tried().unwrap().times, 0);
         let keep = tokio::spawn(update.clone().keep_asking());
-        while update.offline() || update.working() {
+        while update.later() || update.working() {
             tokio::time::sleep(LOOK).await;
         }
         // five times nothing came, which is more than `TRIES`; the sixth time it could not be built
@@ -594,6 +633,35 @@ mod tests {
         };
         assert_eq!(host.tried(), Some(tried));
         assert!(update.begin(false).is_some(), "at the next start");
+        keep.abort();
+        std::fs::remove_dir_all(&host.folder).unwrap();
+    }
+
+    /// Nothing is started that would fill the drive, and it goes on by itself when there is room.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn without_room_for_recordings_the_update_waits_and_says_so() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (host, update) = with(
+            "full",
+            "#!/bin/sh\necho \"$OVERSEER_SPARE $OVERSEER_RECORDINGS\" >> \"${0%/*}/called\"\necho No >&2\nexit 1\n",
+        );
+        host.full.store(true, SeqCst);
+        update.clone().run(false).await;
+        let called = || std::fs::read_to_string(host.folder.join("called")).unwrap_or_default();
+        assert_eq!((called(), host.tried().unwrap().times), (String::new(), 0));
+        let Some(DecoderUpdate::Failed { why }) = update.state() else {
+            panic!("nobody is told");
+        };
+        assert!(why.starts_with(TOO_FULL));
+        let keep = tokio::spawn(update.clone().keep_asking());
+        tokio::time::sleep(AGAIN * 20).await;
+        assert_eq!(called(), "");
+        host.full.store(false, SeqCst);
+        while update.later() || update.working() {
+            tokio::time::sleep(LOOK).await;
+        }
+        assert_eq!(called(), format!("7 {}\n", host.folder.display()));
         keep.abort();
         std::fs::remove_dir_all(&host.folder).unwrap();
     }

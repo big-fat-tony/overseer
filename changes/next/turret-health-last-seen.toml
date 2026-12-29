@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "With your team's view, an enemy turret, inhibitor or nexus keeps the health your team last saw until you see it again. When one falls it shows at once, as in the game."
+where = "3D replay and flat map: view of your team"
+test = "Damage an enemy turret and leave: does its bar stay as it was until somebody of your team is there again?"

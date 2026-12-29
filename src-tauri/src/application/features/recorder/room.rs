@@ -1,7 +1,7 @@
 //! Is there room on the drive for the next recording? A video that ends because the drive is full
 //! may not play at all, so this is said before the game.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::config::RecorderConfig;
@@ -45,6 +45,43 @@ fn guess(cfg: &RecorderConfig) -> u64 {
     (bits / 8. * LONG) as u64
 }
 
+/// What everything else that writes large files leaves free on the drive of the recordings: three
+/// times the largest recent one, for the video, its copy with chapters and one more game.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spare {
+    pub recordings: PathBuf,
+    pub bytes: u64,
+}
+/// At least so much.
+const LEAST: u64 = 10_000_000_000;
+
+pub fn spare(cfg: &RecorderConfig) -> Spare {
+    Spare {
+        recordings: cfg.folder.clone(),
+        bytes: (next_recording(cfg) * 3).max(LEAST),
+    }
+}
+
+impl Spare {
+    /// None: `need` bytes fit on the drive of `at` and leave enough. Else why not, for the player.
+    pub fn lacks(&self, at: &Path, need: u64) -> Option<String> {
+        let (free, same) = drive_room::free_beside(at, &self.recordings)?;
+        self.says(free, same, need)
+    }
+
+    fn says(&self, free: u64, same_drive: bool, need: u64) -> Option<String> {
+        let need = need.saturating_add(if same_drive { self.bytes } else { OTHERS });
+        (free < need).then(|| {
+            let why = drive_room::line(free, need);
+            format!("{TOO_FULL}: {why} so that your next recordings fit too")
+        })
+    }
+}
+/// How much stays free on other drives.
+const OTHERS: u64 = 2_000_000_000;
+/// With these words begins every such line. The decoder's own updater says them too.
+pub const TOO_FULL: &str = "There is too little room on the drive";
+
 /// A line for the player when the next recording, and the second copy that is written to put the
 /// chapters in, don't fit.
 pub fn warning(cfg: &RecorderConfig) -> Option<String> {
@@ -77,6 +114,31 @@ mod tests {
         let lost = says(3 * GB, 4 * GB).unwrap();
         assert!(lost.contains("stop in the middle"), "{lost}");
         assert!(lost.contains("3.0 GB are free") && lost.contains("9.2 GB are needed"));
+    }
+
+    #[test]
+    fn others_leave_room_for_the_next_recordings() {
+        let at = std::env::temp_dir();
+        let spare_of = |bytes| Spare {
+            recordings: at.clone(),
+            bytes,
+        };
+        assert!(spare_of(u64::MAX).lacks(&at, 1).is_some());
+        let of = spare_of(12);
+        assert_eq!(of.says(15, true, 3), None);
+        assert_eq!(of.says(OTHERS + 3, false, 3), None);
+        assert!(of.says(OTHERS + 2, false, 3).is_some());
+        let why = of.says(14, true, 3).unwrap();
+        assert!(why.starts_with(TOO_FULL), "{why}");
+        // three times what the settings say, and never less than 10 GB
+        let folder = at.join("overseer-no-recordings");
+        let cfg = |quality: &str| RecorderConfig {
+            folder: folder.clone(),
+            quality: quality.into(),
+            ..Default::default()
+        };
+        assert_eq!(spare(&cfg("low")).bytes, LEAST);
+        assert_eq!(spare(&cfg("max")).bytes, next_recording(&cfg("max")) * 3);
     }
 
     #[test]

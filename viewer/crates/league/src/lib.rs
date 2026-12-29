@@ -11,6 +11,8 @@ pub const CURSOR: &str = "trainer/cursor.ova";
 /// That over an enemy.
 pub const ENEMY: &str = "trainer/cursor-enemy.ova";
 pub const FLASH: &str = "trainer/flash.ova";
+/// What a last hit of one's own sounds like, one cast.
+pub const GOLD: &str = "trainer/gold.ova";
 /// The names of all the others, one a line. So nothing is asked for that isn't there, and of a pack without them only this.
 pub const LIST: &str = "trainer/list.ova";
 /// The sounds of a skill shot.

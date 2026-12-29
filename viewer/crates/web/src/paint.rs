@@ -10,6 +10,9 @@ use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{CanvasRenderingContext2d as Ctx, CanvasWindingRule, HtmlCanvasElement, Path2d};
 
+pub mod small;
+use small::{Dark, Small};
+
 pub const BLUE: &str = "#4aa3ff";
 pub const RED: &str = "#ff5a5f";
 const NEUTRAL: &str = "#e0b050";
@@ -144,6 +147,8 @@ pub struct Painter {
     pub icons: String,
     /// The small map in the corner: faces, dots and pings, no bars or words.
     mini: bool,
+    /// The game's pictures for it, if the pack has them.
+    pub small: Option<Rc<Small>>,
     size: (f64, f64, f64),
 }
 /// What a picture of one moment needs.
@@ -157,6 +162,18 @@ pub struct View<'a> {
     /// Who is followed, or was last: the coach draws for them.
     pub follow: Option<u8>,
     pub colours: Colours,
+    /// Of the n-th building, as far as these eyes know: see `platings::Counter::health`.
+    pub health: &'a dyn Fn(usize) -> Option<i32>,
+    /// What the coach marks is drawn.
+    pub marks: bool,
+    /// For the small map: what the team doesn't see, where each nexus stands, and how large a pixel of the game's own drawing is here.
+    pub dark: Option<&'a Dark>,
+    pub nexus: Vec<(Team, [f64; 2])>,
+    /// Of each building how many platings it has left, and of how many.
+    pub platings: Vec<Option<(usize, usize)>>,
+    /// For the small map with one team's eyes: the camps it takes to be there.
+    pub camps: Vec<&'a ovr_player::format::Camp>,
+    pub pixel: f64,
 }
 impl View<'_> {
     fn colour(&self, t: Team) -> &'static str {
@@ -169,7 +186,7 @@ impl Painter {
         let one: HtmlCanvasElement = document().create_element("canvas")?.unchecked_into();
         one.set_width(1);
         one.set_height(1);
-        Ok(Painter { c: context(&canvas)?, aside: (context(&one)?, Cell::new(false)), canvas, pictures: Pictures::new(dirty), ground: None, icons, mini, size: (0., 0., 0.) })
+        Ok(Painter { c: context(&canvas)?, aside: (context(&one)?, Cell::new(false)), canvas, pictures: Pictures::new(dirty), ground: None, icons, mini, small: None, size: (0., 0., 0.) })
     }
     /// Fits the canvas to its place on the page: Some(width, height) if that changed.
     pub fn fit(&mut self, ratio: f64) -> Option<(f64, f64)> {
@@ -200,6 +217,9 @@ impl Painter {
     }
 
     pub fn paint(&self, v: &View) -> Result<(), JsValue> {
+        if let Some(m) = &self.small {
+            return self.small(v, m);
+        }
         let c = &self.c;
         let (w, h, ratio) = self.size;
         c.set_transform(ratio, 0., 0., ratio, 0., 0.)?;
@@ -212,7 +232,7 @@ impl Painter {
         c.set_text_baseline("middle");
         let champions = v.replay.champions(v.t);
         self.buildings(v, &champions)?;
-        if !self.mini {
+        if !self.mini && v.marks {
             self.draws(v)?;
         }
         // small things first, so that nothing important is under them
@@ -224,6 +244,10 @@ impl Painter {
         if !self.mini {
             self.shots(v)?;
         }
+        self.champions(v, &champions)?;
+        self.over_all(v)
+    }
+    fn champions(&self, v: &View, champions: &[ChampionNow]) -> Result<(), JsValue> {
         let me = v.follow.or(v.replay.meta().and_then(|m| m.pov));
         let mut l: Vec<&ChampionNow> = champions.iter().filter(|c| visible(v, c)).collect();
         l.sort_by_key(|c| (!c.dead, Some(c.player) == me));
@@ -233,13 +257,25 @@ impl Painter {
         for x in &l {
             self.champion(v, x)?;
         }
+        Ok(())
+    }
+    /// The times of the camps, the pings, and what the big picture shows.
+    fn over_all(&self, v: &View) -> Result<(), JsValue> {
         // when the camps come back
         for (c, next) in v.replay.gone_for(v.sight.team(), v.t as Ms) {
-            let left = ovr_player::words::clock_left(next as f64 - v.t);
-            self.words(&left, v.camera.to_screen(c.at.map(f64::from)), if self.mini { 9.5 } else { 12. }, "#f0dc9a")?;
+            let (left, colour, size) = ovr_player::small::back(next as f64 - v.t);
+            self.words(&left, v.camera.to_screen(c.at.map(f64::from)), if self.mini { size * self.size.0 } else { 12. }, colour)?;
         }
         self.pings(v)?;
-        if let Some(w) = v.window {
+        if let Some(w) = v.window.filter(|_| self.small.is_some()) {
+            // (the game has a white box there, as wide as the ground at the upper edge of the picture)
+            let p = w.map(|p| v.camera.to_screen(p));
+            let edge = |i: usize, f: fn(f64, f64) -> f64| p.iter().map(|p| p[i]).reduce(f).unwrap_or(0.);
+            let (x, y) = (edge(0, f64::min), edge(1, f64::min));
+            self.c.set_stroke_style_str("#ffffff");
+            self.c.set_line_width(2. * v.pixel);
+            self.c.stroke_rect(x, y, edge(0, f64::max) - x, edge(1, f64::max) - y);
+        } else if let Some(w) = v.window {
             self.c.begin_path();
             w.iter().map(|p| v.camera.to_screen(*p)).for_each(|p| self.c.line_to(p[0], p[1]));
             self.c.close_path();
@@ -342,7 +378,7 @@ impl Painter {
     // ------------------------------------------------------------------------------------ things on the map
     fn buildings(&self, v: &View, champions: &[ChampionNow]) -> Result<(), JsValue> {
         let s = v.camera.scale();
-        for b in v.replay.buildings(v.t as Ms) {
+        for (n, b) in v.replay.buildings(v.t as Ms).enumerate() {
             let x = b.building;
             let p = v.camera.to_screen(x.at.map(f64::from));
             if x.kind == BuildingKind::Fountain || !self.on_screen(p, 80.) {
@@ -368,7 +404,7 @@ impl Painter {
                 self.circle(p, r * 0.35)?;
                 self.fill(colour);
                 if s > 0.07 {
-                    self.bar([p[0], p[1] - r - 8.], (220. * s).clamp(24., 70.), 4., b.hp, x.hp_max, 0, colour)?;
+                    self.bar([p[0], p[1] - r - 8.], (220. * s).clamp(24., 70.), 4., (v.health)(n), x.hp_max, 0, colour)?;
                 }
                 let aim = v.replay.shot_at(&b, champions, v.sight.team(), v.t as Ms);
                 if let Some(q) = aim.map(|c| v.camera.to_screen(c.at)) {
@@ -484,7 +520,11 @@ impl Painter {
     fn champion(&self, v: &View, x: &ChampionNow) -> Result<(), JsValue> {
         let c = &self.c;
         let p = v.camera.to_screen(x.at);
-        let r = if self.mini { self.size.0 * 0.042 } else { Self::radius(v.camera) };
+        let r = match &self.small {
+            Some(_) => self.head(v),
+            None if self.mini => self.size.0 * 0.042,
+            None => Self::radius(v.camera),
+        };
         if self.mini && x.dead || !self.on_screen(p, 80.) {
             return Ok(());
         }
@@ -513,7 +553,7 @@ impl Painter {
         if x.unsure {
             self.dash(4., 3.);
         }
-        self.stroke(colour, if v.camera.follow == Some(x.player) { 3.5 } else { 2.5 });
+        self.stroke(colour, if self.small.is_some() { 2. * v.pixel } else if v.camera.follow == Some(x.player) { 3.5 } else { 2.5 });
         self.solid();
         if self.mini {
             return Ok(());

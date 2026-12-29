@@ -39,6 +39,17 @@ pub fn default_folder() -> PathBuf {
 }
 
 impl RecorderConfig {
+    /// As the settings are now; `get` gives the value of a key.
+    pub fn of(get: impl Fn(&str) -> Option<Value>) -> Self {
+        let keys = ["folder", "quality", "resolution", "fps"];
+        let all = keys
+            .into_iter()
+            .filter_map(|k| Some((k.to_string(), get(k)?)));
+        let mut cfg = Self::default();
+        cfg.apply(&Value::Object(all.collect()));
+        cfg
+    }
+
     /// Apply whichever keys are present; `FeatureManager` passes either all saved settings
     /// or one changed key.
     pub fn apply(&mut self, settings: &Value) {

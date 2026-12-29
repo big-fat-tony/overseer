@@ -1,6 +1,7 @@
 //! The replay's sounds: attacks and abilities of the champions, their deaths and their way home, and the turrets, from files that came with the pack or a
 //! little later. Without them it is silent.
 use crate::ears::{Ears, Piece, Sounding, USUAL};
+use crate::gold::Gold;
 use crate::{load, log};
 use ovr_league::bank::{bank_file, Bank, Layer};
 use ovr_league::ears::{chosen, ears, first, kept, Fresh, Matters};
@@ -49,6 +50,8 @@ pub struct Noise {
     /// By whom, on whom, and its audio.
     fresh: Fresh<(u32, Option<u32>, u16)>,
     files: Rc<Files>,
+    /// Of a last hit.
+    pub gold: Option<Gold>,
     pub on: bool,
     /// 0 to 1.
     pub loud: f64,
@@ -82,6 +85,7 @@ impl Noise {
             lasting: vec![],
             fresh: Fresh::default(),
             files: Default::default(),
+            gold: None,
             on,
             loud,
             quiet: false,
@@ -266,6 +270,12 @@ impl Noise {
             if followed && h.spell == DEATH {
                 one(SHARED, OWN_DEATH);
             }
+        }
+    }
+    /// Whom one follows made a last hit.
+    pub fn play_gold(&self) {
+        if let (Some(g), Some(e)) = (&self.gold, self.ears.as_ref().filter(|e| e.awake())) {
+            g.play(e, self.loud);
         }
     }
     /// For tests: how many champions are ready, how many pieces of audio, how many of those this browser could not read, how many sounds began.

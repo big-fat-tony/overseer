@@ -1,4 +1,5 @@
 //! Health bars over the 3D picture, drawn as the game does.
+use ovr_player::health::lines;
 use ovr_player::room::{apart, pairs, Room};
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::JsValue;
@@ -6,12 +7,146 @@ use web_sys::{CanvasRenderingContext2d as Ctx, HtmlImageElement};
 
 pub enum Bar<'a> {
     /// `face`: its portrait, before the level.
-    Champion { name: &'a str, face: Option<HtmlImageElement>, level: Option<i32>, mana: Option<(i32, i32)>, shield: i32, control: &'a str, back: Option<String>, recall: Option<f64>, chips: Vec<Chip> },
-    Unit { width: f64, height: f64 },
+    Champion { name: &'a str, face: Option<HtmlImageElement>, level: Option<i32>, mana: Option<(i32, i32)>, resource: Resource, shield: i32, control: &'a str, back: Option<String>, recall: Option<f64>, chips: Vec<Chip> },
+    /// A minion, a monster, a building. `lines`: where a dark line stands, in health.
+    Plain { frame: Frame, lines: Vec<f64> },
     /// A piece for every hit it takes, and over them how much of its time is left, 0-1; None: it has none, or nobody is told.
     Ward { left: Option<f64> },
-    /// Turrets, inhibitors, the nexus: with a golden frame, in thirds.
-    Building,
+}
+/// What is around a bar that isn't a champion's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Frame {
+    /// Minions and the small ones of a camp.
+    Small,
+    /// Super minions.
+    Medium,
+    /// Monsters: golden, as all below.
+    Monster,
+    Baron,
+    Inhibitor,
+    /// Turrets and the nexus.
+    Turret,
+}
+/// What a frame measures, all in the interface's own measure, a 1200th of the picture's height: the health in it, what is beside, above and below that, how far its tip and the points at
+/// its sides stand out.
+struct Measures {
+    health: [f64; 2],
+    side: f64,
+    above: f64,
+    below: f64,
+    tip: f64,
+    points: f64,
+}
+impl Frame {
+    fn measures(self) -> Measures {
+        let of = |health, side, above, below, tip, points| Measures { health, side, above, below, tip, points };
+        match self {
+            Frame::Small => of([60., 4.], 1., 1., 1., 0., 0.),
+            Frame::Medium => of([90., 4.], 1., 1., 1., 0., 0.),
+            Frame::Monster => of([143., 12.], 4., 7., 5., 5., 0.),
+            Frame::Baron => of([168., 13.], 6., 7., 5., 9., 6.),
+            Frame::Inhibitor => of([143., 10.], 4., 4., 4., 5., 0.),
+            Frame::Turret => of([238., 13.], 8., 7., 5., 9., 8.),
+        }
+    }
+}
+/// What a champion pays with, by the colour of its bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Resource {
+    #[default]
+    Mana,
+    Energy,
+    Fury,
+    Heat,
+    /// Flow, courage and the like.
+    Other,
+}
+impl Resource {
+    /// By the word that League's own data has for it.
+    pub fn of(name: &str) -> Resource {
+        match name {
+            "" | "Mana" => Resource::Mana,
+            "Energy" => Resource::Energy,
+            "Fury" | "Rage" | "Ferocity" | "Frenzy" | "Blood Well" | "Crimson Rush" => Resource::Fury,
+            "Heat" => Resource::Heat,
+            _ => Resource::Other,
+        }
+    }
+    fn colour(self) -> &'static str {
+        match self {
+            Resource::Mana => "#42aade",
+            Resource::Energy => "#d6c629",
+            Resource::Fury => "#e62d29",
+            Resource::Heat => "#d67b2c",
+            Resource::Other => "#afb1af",
+        }
+    }
+}
+/// A line at every so much health of a bar that holds `full`.
+pub fn every(step: f64, full: Option<i32>) -> Vec<f64> {
+    let full = f64::from(full.unwrap_or(0));
+    (1..).map(|i| f64::from(i) * step).take_while(|l| *l < full - 1.).collect()
+}
+/// Whose bar it is: one's own champion's, in yellow or in green, one of one's own side, of the other one, of nobody.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Own,
+    OwnGreen,
+    Ally,
+    Enemy,
+    Neutral,
+}
+/// The health in a champion's bar from its upper edge to the lower one, each piece this many of eleven rows high.
+type Rows = [(f64, &'static str); 5];
+impl Side {
+    fn rows(self) -> Rows {
+        match self {
+            Side::Own => [(1., "#efd75a"), (3., "#f3d969"), (2., "#e5c03d"), (2., "#dfb22a"), (3., "#c5a619")],
+            Side::OwnGreen => [(1., "#5adb58"), (3., "#67db62"), (2., "#56ac45"), (2., "#469431"), (3., "#378a21")],
+            Side::Ally => [(1., "#63c2f7"), (3., "#6cc0f2"), (2., "#3aa6ef"), (2., "#3296da"), (3., "#198ac5")],
+            Side::Enemy => [(2., "#d0786e"), (2., "#cb7368"), (2., "#ac392f"), (2., "#a63023"), (3., "#9a261b")],
+            Side::Neutral => [(1., "#e8c06a"), (3., "#ecc573"), (2., "#d9a441"), (2., "#c8932f"), (3., "#b07f22")],
+        }
+    }
+    /// Of the plain bars, which are one colour and darker below.
+    fn plain(self) -> &'static str {
+        match self {
+            Side::Own => "#f3d969",
+            Side::OwnGreen => "#67db62",
+            Side::Ally => "#4fb4f7",
+            Side::Enemy => "#dc4b3c",
+            Side::Neutral => "#e0b050",
+        }
+    }
+    /// Behind the level.
+    fn level(self) -> [&'static str; 2] {
+        match self {
+            Side::Own => ["#3c3505", "#312a00"],
+            Side::Enemy => ["#420703", "#340400"],
+            _ => ["#10283a", "#001c2c"],
+        }
+    }
+    /// What was just lost: a clear dark yellow; on what is yellow itself a red one.
+    fn lost(self) -> &'static str {
+        if self == Side::Neutral { "#ef5100" } else { "#ffaa00" }
+    }
+}
+/// The interface's own measure at size 1, a picture 1080 pixels high.
+const UNIT: f64 = 1080. / 1200.;
+/// A champion's whole bar, and in it: the level, the health, the mana below it; left, top, width, height.
+const WHOLE: [f64; 2] = [136., 29.];
+const LEVEL: [f64; 4] = [3., 3., 21., 23.];
+const HEALTH: [f64; 4] = [27., 6., 105., 11.];
+const MANA: [f64; 4] = [27., 20., 105., 3.];
+/// Champions' bars get no smaller than this, else nobody can read the level.
+const LEAST: f64 = 0.6;
+/// How far the upper edge of the health is over the lower edge of the whole bar, which floats over the head.
+pub fn stands(bar: &Bar, k: f64) -> f64 {
+    match bar {
+        Bar::Champion { .. } => (WHOLE[1] - HEALTH[1]) * UNIT * k.max(LEAST),
+        Bar::Plain { frame, .. } => plain_size(bar, k)[1] + { let m = frame.measures(); (m.below + m.tip) * UNIT * k },
+        Bar::Ward { .. } => plain_size(bar, k)[1],
+    }
 }
 /// A spell over a champion's bar.
 pub struct Chip {
@@ -20,23 +155,25 @@ pub struct Chip {
     pub letter: &'static str,
     /// The seconds left; empty: it is ready.
     pub says: String,
+    /// Nothing is known of it.
+    pub dim: bool,
     /// How much of the wait is left, 0-1.
     pub part: f64,
 }
 pub struct Over<'a> {
-    /// Where the bar's middle goes, in pixels of the page.
+    /// Where the bar's middle goes, in pixels of the page, and the upper edge of the health: see [`stands`].
     pub at: [f64; 2],
-    pub colour: &'a str,
+    pub side: Side,
     /// (now, full); None: not known.
     pub hp: Option<(i32, i32)>,
-    /// How much it had a moment ago, if that was more: what it lost shows for a moment.
-    pub before: Option<f64>,
+    /// How far the bar still reaches, in health, if that is more: what was just lost, see `Replay::reaches`.
+    pub reaches: Option<f64>,
     pub bar: Bar<'a>,
 }
 pub const FONT: &str = "Barlow, 'Segoe UI', system-ui, sans-serif";
 const DARK: &str = "#0b1014";
 /// A spell is this wide and high, six are as wide as the bar; and what is between two.
-const CHIP: f64 = 21.;
+const CHIP: f64 = 19.;
 const GAP: f64 = 2.;
 /// So much higher the name stands for them.
 const CHIPS: f64 = CHIP + 2.;
@@ -52,12 +189,14 @@ fn ward(k: f64) -> [f64; 4] {
 /// How wide and high a unit's or a building's bar is, without its frame.
 pub fn plain_size(bar: &Bar, k: f64) -> [f64; 2] {
     match *bar {
-        Bar::Unit { width, height } => [width * k, (height * k).max(2.)],
+        Bar::Plain { frame, .. } => {
+            let [w, h] = frame.measures().health.map(|v| v * UNIT * k);
+            [w.round(), h.round().max(2.)]
+        }
         Bar::Ward { left } => {
             let [w, line, gap, h] = ward(k);
             [w, h + if left.is_some() { line + gap } else { 0. }]
         }
-        Bar::Building => [236. * k, 13. * k],
         Bar::Champion { .. } => [0.; 2],
     }
 }
@@ -154,6 +293,19 @@ pub struct Float {
     pub colour: &'static str,
     pub size: f64,
     pub alpha: f64,
+    /// A coin stands beside it.
+    pub coin: bool,
+}
+/// A coin of that size, its middle there.
+pub fn coin(c: &Ctx, x: f64, y: f64, size: f64) -> Result<(), JsValue> {
+    c.begin_path();
+    c.arc(x, y, size * 0.42, 0., std::f64::consts::TAU)?;
+    c.set_fill_style_str("#fdd22e");
+    c.fill();
+    c.set_stroke_style_str("#463600");
+    c.set_line_width(size * 0.12);
+    c.stroke();
+    Ok(())
 }
 fn fill(c: &Ctx, colour: &str, x: f64, y: f64, w: f64, h: f64) {
     if is_aside() {
@@ -162,9 +314,23 @@ fn fill(c: &Ctx, colour: &str, x: f64, y: f64, w: f64, h: f64) {
     c.set_fill_style_str(colour);
     c.fill_rect(x, y, w.max(0.), h);
 }
-/// The filled part, with the shield after it; a hatch if nothing is known.
-fn health(c: &Ctx, o: &Over, shield: i32, x: f64, y: f64, w: f64, h: f64) -> f64 {
-    fill(c, "rgba(8,12,16,0.92)", x, y, w, h);
+/// One colour over the other in a box, each so many rows high; to whole pixels, else there are seams.
+fn rows(c: &Ctx, all: &[(f64, &str)], [x, y, w, h]: [f64; 4]) {
+    let sum: f64 = all.iter().map(|r| r.0).sum();
+    let mut at = 0.;
+    for (high, colour) in all {
+        let from = (h * at / sum).round();
+        at += high;
+        fill(c, colour, x, y + from, w, (h * at / sum).round() - from);
+    }
+}
+const SHIELD: [(f64, &str); 3] = [(4., "#d3d3d3"), (4., "#bdbdbd"), (3., "#9f9f9f")];
+/// A plain bar gets darker from above to below.
+const SHADE: [(f64, &str); 4] = [(2., "rgba(255,255,255,0.12)"), (1., "rgba(0,0,0,0.12)"), (1., "rgba(0,0,0,0.26)"), (1., "rgba(0,0,0,0.38)")];
+/// What a bar is filled with: the health, what was just lost, the shield; a hatch if nothing is known. Returns how much health the whole bar is; 0: not known.
+fn health(c: &Ctx, o: &Over, shield: i32, place: [f64; 4]) -> f64 {
+    let [x, y, w, h] = place;
+    fill(c, "rgba(8,8,11,0.89)", x, y, w, h);
     let Some((now, full)) = o.hp.filter(|h| h.1 > 0) else {
         let mut i = 0.;
         while i < w {
@@ -173,15 +339,95 @@ fn health(c: &Ctx, o: &Over, shield: i32, x: f64, y: f64, w: f64, h: f64) -> f64
         }
         return 0.;
     };
+    let now = now.max(0);
     let all = full.max(now + shield) as f64;
-    if let Some(b) = o.before.filter(|b| *b > now as f64) {
-        fill(c, "#f2d9c0", x, y, w * (b / all).min(1.), h);
+    let wide = |v: f64| (w * (v / all).min(1.)).round();
+    let has = if now > 0 { wide(now as f64).max(1.) } else { 0. };
+    let to = has + (wide((now + shield) as f64) - wide(now as f64));
+    if let Bar::Champion { .. } = o.bar {
+        rows(c, &o.side.rows(), [x, y, has, h]);
+    } else {
+        fill(c, o.side.plain(), x, y, has, h);
+        rows(c, &SHADE, [x, y, has, h]);
     }
-    fill(c, o.colour, x, y, w * now.max(0) as f64 / all, h);
-    // lighter above, as a rounded bar would be
-    fill(c, "rgba(255,255,255,0.18)", x, y, w * now.max(0) as f64 / all, h * 0.4);
-    fill(c, "#d9dfe6", x + w * now.max(0) as f64 / all, y, w * shield as f64 / all, h);
+    rows(c, &SHIELD, [x + has, y, to - has, h]);
+    if let Some(b) = o.reaches.filter(|b| *b > (now + shield) as f64) {
+        fill(c, o.side.lost(), x + to, y, wide(b) - to, h);
+    }
     all
+}
+/// A bar's own frame; `place`: of the health in it.
+fn frame(c: &Ctx, f: Frame, [x, y, w, h]: [f64; 4], k: f64) {
+    let m = f.measures();
+    let u = UNIT * k;
+    if matches!(f, Frame::Small | Frame::Medium) {
+        return fill(c, "#0b0b0e", x - 1., y - 1., w + 2., h + 2.);
+    }
+    if is_aside() {
+        return;
+    }
+    let [side, above, below] = [m.side, m.above, m.below].map(|v| (v * u).round().max(2.));
+    let (left, top, right, low) = (x - side, y - above, x + w + side, y + h + below);
+    let mid = x + w / 2.;
+    // a point that stands out: at the sides, and the tip below
+    let point = |colour: &str, a: [f64; 2], b: [f64; 2], out: [f64; 2]| {
+        c.begin_path();
+        c.move_to(a[0], a[1]);
+        c.line_to(out[0], out[1]);
+        c.line_to(b[0], b[1]);
+        c.close_path();
+        c.set_fill_style_str(colour);
+        c.fill();
+    };
+    let (points, tip) = (m.points * u, m.tip * u);
+    for (colour, less) in [("#2c200b", 0.), ("#a58e52", 1.)] {
+        if points > 0. {
+            let half = (h + above + below) * 0.27 - less;
+            let at = (top + low) / 2.;
+            point(colour, [left, at - half], [left, at + half], [left - points + less, at]);
+            point(colour, [right, at - half], [right, at + half], [right + points - less, at]);
+        }
+        let half = tip * 1.1 + 1. - less;
+        point(colour, [mid - half, low - less], [mid + half, low - less], [mid, low + tip - less]);
+    }
+    fill(c, "#2c200b", left, top, right - left, low - top);
+    fill(c, "#c5b284", left + 1., top + 1., right - left - 2., low - top - 2.);
+    // darker at the sides and below
+    fill(c, "#735521", left + 1., top + 2., right - left - 2., low - top - 3.);
+    fill(c, "#94793a", x - 1., y + h, w + 2., below - 1.);
+    if above >= 5. {
+        // two lines with a dark one between them
+        fill(c, "#2c200b", left + 2., top + 2., right - left - 4., 1.);
+        fill(c, "#deca9c", left + 2., top + 3., right - left - 4., above - 4.);
+    }
+    fill(c, "#000810", x - 1., y - 1., w + 2., h + 2.);
+}
+/// A box with round corners.
+fn round(c: &Ctx, colour: &str, [x, y, w, h]: [f64; 4], r: f64) {
+    if is_aside() {
+        return;
+    }
+    c.begin_path();
+    let _ = c.round_rect_with_f64(x, y, w, h, r);
+    c.set_fill_style_str(colour);
+    c.fill();
+}
+/// The frame of a champion's bar with the box for the level; `x`, `y`: of the whole.
+fn champion_frame(c: &Ctx, side: Side, [x, y]: [f64; 2], u: f64) {
+    let place = |[l, t, w, h]: [f64; 4], less: f64| [x + (l + less) * u, y + (t + less) * u, (w - 2. * less) * u, (h - 2. * less) * u];
+    let (level, body) = ([0., 0., 27., 29.], [23., 2., 113., 25.]);
+    for (colour, less) in [("rgba(0,0,0,0.43)", 0.), ("#6e6e69", 1.), ("#434441", 2.), ("#080808", 3.)] {
+        round(c, colour, place(level, less), (4. - less).max(1.) * u);
+        boxed(c, colour, place(body, less));
+    }
+    // the line between the health and the mana
+    boxed(c, "#3f3b3a", place([26., 18., 107., 1.], 0.));
+    let [a, b] = side.level();
+    boxed(c, a, place([LEVEL[0], LEVEL[1], LEVEL[2], 8.], 0.));
+    boxed(c, b, place([LEVEL[0], LEVEL[1] + 8., LEVEL[2], LEVEL[3] - 8.], 0.));
+}
+fn boxed(c: &Ctx, colour: &str, [x, y, w, h]: [f64; 4]) {
+    fill(c, colour, x, y, w, h);
 }
 fn room(c: &Ctx, o: &Over, k: f64) -> Option<Room> {
     let Bar::Champion { name, face, control, back, recall, chips, .. } = &o.bar else { return None };
@@ -194,22 +440,25 @@ fn room(c: &Ctx, o: &Over, k: f64) -> Option<Room> {
         let w = wide(b, 20. * k) / 2. + 2.;
         return Some([x - w, y - 11. * k, x + w, y + 11. * k]);
     }
-    let k = k.max(0.6);
-    let w = [131. * k + 4. + if face.is_some() { 2. * FACE * k } else { 0. }, wide(name, 12. * k), wide(control, 13. * k)].into_iter().fold(0., f64::max) / 2.;
-    let top = if !control.is_empty() { 33. } else if !name.is_empty() { 17. } else { 3. } + if chips.is_empty() { 0. } else { CHIPS };
-    let bottom = if recall.is_some() { 24. } else { 19. };
+    let k = k.max(LEAST);
+    let w = [WHOLE[0] * UNIT * k + 2. + if face.is_some() { 2. * FACE * k } else { 0. }, wide(name, 12. * k), wide(control, 13. * k)].into_iter().fold(0., f64::max) / 2.;
+    let top = if !control.is_empty() { 34. } else if !name.is_empty() { 18. } else { 6. } + if chips.is_empty() { 0. } else { CHIPS };
+    let bottom = if recall.is_some() { 27. } else { 21. };
     Some([x - w, y - top * k, x + w, y + bottom * k])
 }
 /// The same of a unit's or a building's bar.
 fn plain_room(o: &Over, k: f64) -> Option<Room> {
-    let edge = match o.bar {
-        Bar::Unit { .. } | Bar::Ward { .. } => 1.,
-        Bar::Building => 3.,
-        Bar::Champion { .. } => return None,
-    };
     let [w, h] = plain_size(&o.bar, k);
     let [x, y] = o.at.map(f64::round);
-    Some([x - w / 2. - edge, y - edge, x + w / 2. + edge, y + h + edge])
+    let [side, above, below] = match o.bar {
+        Bar::Plain { frame, .. } => {
+            let m = frame.measures();
+            [m.side + m.points, m.above, m.below + m.tip].map(|v| (v * UNIT * k).max(1.))
+        }
+        Bar::Ward { .. } => [1.; 3],
+        Bar::Champion { .. } => return None,
+    };
+    Some([x - w / 2. - side, y - above, x + w / 2. + side, y + h + below])
 }
 /// Spells beside each other around a place: as they are when ready; else dark, the part that is left more so, with the seconds.
 fn spells(c: &Ctx, all: &[Chip], [x, y]: [f64; 2], k: f64) -> Result<(), JsValue> {
@@ -219,11 +468,13 @@ fn spells(c: &Ctx, all: &[Chip], [x, y]: [f64; 2], k: f64) -> Result<(), JsValue
     for i in all {
         let (top, mid) = (y - s / 2., [left + s / 2., y]);
         fill(c, DARK, left, top, s, s);
+        c.set_global_alpha(if i.dim { 0.4 } else { 1. });
         match &i.picture {
             Some(p) => c.draw_image_with_html_image_element_and_dw_and_dh(p, left + 1., top + 1., s - 2., s - 2.)?,
             None if i.says.is_empty() => words(c, i.letter, mid[0], y + 0.5, 13. * k, "#ece9e1")?,
             None => {}
         }
+        c.set_global_alpha(1.);
         if !i.says.is_empty() {
             fill(c, "rgba(8,12,16,0.55)", left, top, s, s);
             c.save();
@@ -236,7 +487,7 @@ fn spells(c: &Ctx, all: &[Chip], [x, y]: [f64; 2], k: f64) -> Result<(), JsValue
             c.set_fill_style_str("rgba(8,12,16,0.4)");
             c.fill();
             c.restore();
-            words(c, &i.says, mid[0], y + 0.5, if i.says.len() > 2 { 11. } else { 13. } * k, "#ece9e1")?;
+            words(c, &i.says, mid[0], y + 0.5, if i.says.len() > 2 { 9.5 } else { 13. } * k, "#ece9e1")?;
         }
         left += step;
     }
@@ -270,10 +521,14 @@ pub fn paint(c: &Ctx, all: &[Over], k: f64, Stand { who, up, before, mut rooms }
         let [x, mut y] = o.at.map(f64::round);
         y -= who.iter().position(|w| *w == i).map_or(0., |n| up[n].round());
         match &o.bar {
-            Bar::Unit { width, height } => {
-                let (w, h) = (width * k, (height * k).max(2.));
-                fill(c, DARK, x - w / 2. - 1., y - 1., w + 2., h + 2.);
-                health(c, o, 0, x - w / 2., y, w, h);
+            Bar::Plain { frame: f, lines } => {
+                let [w, h] = plain_size(&o.bar, k);
+                let place = [(x - w / 2.).round(), y, w, h];
+                frame(c, *f, place, k);
+                let all = health(c, o, 0, place);
+                for l in lines.iter().filter(|l| **l < all) {
+                    fill(c, "#000000", (place[0] + w * l / all).round(), y, (2. * UNIT * k).round().max(1.), h);
+                }
             }
             Bar::Ward { left } => {
                 let ([w, line, gap, h], [_, tall]) = (ward(k), plain_size(&o.bar, k));
@@ -284,69 +539,61 @@ pub fn paint(c: &Ctx, all: &[Over], k: f64, Stand { who, up, before, mut rooms }
                 }
                 let y = y + tall - h;
                 let Some((now, full)) = o.hp.filter(|h| h.1 > 0) else {
-                    health(c, o, 0, x, y, w, h);
+                    health(c, o, 0, [x, y, w, h]);
                     continue;
                 };
                 let edge = |i: i32| ((w + gap) * f64::from(i) / f64::from(full)).round();
                 for i in 0..now.min(full) {
                     let (from, wide) = (x + edge(i), edge(i + 1) - edge(i) - gap);
-                    fill(c, o.colour, from, y, wide, h);
+                    fill(c, o.side.plain(), from, y, wide, h);
                     fill(c, "rgba(0,0,0,0.3)", from, y + (h / 2.).round(), wide, h - (h / 2.).round());
                 }
             }
-            Bar::Building => {
-                let (w, h) = (236. * k, 13. * k);
-                let left = x - w / 2.;
-                fill(c, "#8a7440", left - 3., y - 3., w + 6., h + 6.);
-                fill(c, DARK, left - 1., y - 1., w + 2., h + 2.);
-                health(c, o, 0, left, y, w, h);
-                (1..3).for_each(|i| fill(c, DARK, left + w * i as f64 / 3. - 1., y, 2., h));
-            }
-            Bar::Champion { name, face, level, mana, shield, control, back, recall, chips } => {
+            Bar::Champion { name, face, level, mana, resource, shield, control, back, recall, chips } => {
                 if let Some(b) = back {
                     words(c, b, x, y, 20. * k, "#ece9e1")?;
                     continue;
                 }
-                let k = k.max(0.6);
-                let (w, h, box_w) = (108. * k, 11. * k, 23. * k);
-                let left = x - (w + box_w) / 2.;
-                fill(c, DARK, left - 1.5, y - 1.5, box_w + w + 4., h + 6. * k + 3.);
+                let k = k.max(LEAST);
+                let u = UNIT * k;
+                let whole = [x - WHOLE[0] * u / 2., y - HEALTH[1] * u];
+                let place = |p: [f64; 4]| [(whole[0] + p[0] * u).round(), (whole[1] + p[1] * u).round(), (p[2] * u).round(), (p[3] * u).round().max(2.)];
                 if let Some(f) = face {
                     let s = FACE * k;
-                    fill(c, o.colour, left - 1.5 - s, y - 5. * k, s, s);
-                    c.draw_image_with_html_image_element_and_dw_and_dh(f, left + 0.5 - s, y - 5. * k + 2., s - 4., s - 4.)?;
+                    let left = whole[0] - s + 1.;
+                    fill(c, o.side.plain(), left, whole[1] + u, s, s);
+                    c.draw_image_with_html_image_element_and_dw_and_dh(f, left + 2., whole[1] + u + 2., s - 4., s - 4.)?;
                 }
-                words(c, &level.map_or("?".into(), |l| l.to_string()), left + box_w / 2., y + (h + 5. * k) / 2. + 0.5, 13. * k, "#ece9e1")?;
-                let bx = left + box_w;
-                let all = health(c, o, *shield, bx, y, w, h);
-                // a line every hundred, a stronger one every thousand
+                champion_frame(c, o.side, whole, u);
+                words(c, &level.map_or("?".into(), |l| l.to_string()), whole[0] + (LEVEL[0] + LEVEL[2] / 2.) * u, whole[1] + (LEVEL[1] + LEVEL[3] / 2.) * u + 0.5, 14. * u, "#ebffff")?;
+                let bar = place(HEALTH);
+                let [bx, by, w, h] = bar;
+                let all = health(c, o, *shield, bar);
+                // a short line every hundred, a long one every thousand; fewer in a long bar
                 if all > 0. {
-                    let mut n = 100;
-                    while (n as f64) < all {
-                        let thousand = n % 1000 == 0;
-                        fill(c, "rgba(0,0,0,0.75)", bx + w * n as f64 / all - 0.5, y, if thousand { 2. } else { 1. }, if thousand { h } else { h * 0.55 });
-                        n += 100;
+                    for (part, thousand) in lines(all as i32) {
+                        let (wide, high) = if thousand { ((2. * u).round().max(1.), h) } else { (1., (h * 6. / 11.).round()) };
+                        fill(c, if thousand { "#000000" } else { "rgba(0,0,0,0.75)" }, (bx + w * part).round(), by, wide, high);
                     }
                 }
-                let my = y + h + 1.5 * k;
+                let below = place(MANA);
+                let [_, my, _, mh] = below;
                 match mana {
-                    Some((n, f)) if *f > 0 => {
-                        fill(c, "rgba(8,12,16,0.92)", bx, my, w, 3.5 * k);
-                        fill(c, "#6fb4f2", bx, my, w * (*n).clamp(0, *f) as f64 / *f as f64, 3.5 * k);
-                    }
-                    Some(_) => fill(c, "#2a323c", bx, my, w, 3.5 * k),
+                    Some((n, f)) if *f > 0 => fill(c, resource.colour(), bx, my, w * (*n).clamp(0, *f) as f64 / *f as f64, mh),
+                    Some(_) => {}
                     // not known
-                    None => (0..6).for_each(|i| fill(c, "#59636f", bx + w * i as f64 / 6., my, w / 12., 3.5 * k)),
+                    None => (0..6).for_each(|i| fill(c, "#59636f", bx + w * i as f64 / 6., my, w / 12., mh)),
                 }
                 let up = if chips.is_empty() { 0. } else { CHIPS * k };
-                spells(c, chips, [x, y - 3. - CHIP * k / 2.], k)?;
-                words(c, name, x, y - up - 10. * k, 12. * k, "#ece9e1")?;
+                spells(c, chips, [x, whole[1] - 1. - CHIP * k / 2.], k)?;
+                words(c, name, x, y - up - 13. * u, 12. * k, "#ece9e1")?;
                 if !control.is_empty() {
-                    words(c, control, x, y - up - 25. * k, 13. * k, "#ffd166")?;
+                    words(c, control, x, y - up - 13. * u - 15. * k, 13. * k, "#ffd166")?;
                 }
                 if let Some(d) = recall {
-                    fill(c, DARK, bx - 1., my + 6. * k, w + 2., 5. * k);
-                    fill(c, "#8fe3ff", bx, my + 7. * k, w * d.clamp(0., 1.), 3. * k);
+                    let ry = whole[1] + WHOLE[1] * u;
+                    fill(c, DARK, bx - 1., ry, w + 2., 5. * k);
+                    fill(c, "#8fe3ff", bx, ry + k, w * d.clamp(0., 1.), 3. * k);
                 }
             }
         }

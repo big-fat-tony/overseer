@@ -230,10 +230,44 @@ impl Timings {
     pub fn without_areas(&self) -> Timings {
         let mut t = self.clone();
         t.characters.iter_mut().flat_map(|c| &mut c.spells).for_each(|s| s.area = Area::default());
-        t
+        t.without_platings()
+    }
+    /// They too are of one patch only.
+    pub fn without_platings(mut self) -> Timings {
+        self.characters.retain(|c| !c.name.starts_with(PLATINGS));
+        self
+    }
+    /// Those of a kind of turret: "outer", "inner", "inhibitor". None: it has none, or the pack does not know.
+    pub fn platings(&self, kind: &str) -> Option<Platings> {
+        let t = self.of(&format!("{PLATINGS}{kind}"))?;
+        let of = |v: &[(u32, f32)]| v.iter().map(|x| x.1).collect();
+        Some(Platings { full: t.speed, lines: of(&t.clips), falls: of(&t.paces), until: t.spells.first().and_then(|s| s.cast) })
     }
     pub fn of(&self, name: &str) -> Option<&Timing> {
         self.characters.binary_search_by(|c| c.name.as_str().cmp(name)).ok().map(|i| &self.characters[i])
+    }
+}
+/// Begins the names of the entries that are no characters but the platings of a kind of turret. They are written into the fields of a [`Timing`], for
+/// a new field would be a new version of the file, and a viewer from before never asks for these names.
+const PLATINGS: &str = "#platings ";
+/// The platings of a kind of turret, all in health, the first to fall first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Platings {
+    /// Health of a turret that nobody has hit.
+    pub full: f32,
+    /// Where the game divides the turret's bar.
+    pub lines: Vec<f32>,
+    /// At this health, or less, one is gone: a little above its line.
+    pub falls: Vec<f32>,
+    /// Seconds into the game from which there are none any more; None: they stay.
+    pub until: Option<f32>,
+}
+impl Platings {
+    /// How the file has it.
+    pub fn entry(&self, kind: &str) -> Timing {
+        let of = |v: &[f32]| (0..).zip(v.iter().copied()).collect();
+        let until = self.until.map(|s| Spell { name: "until".into(), cast: Some(s), ..Default::default() });
+        Timing { name: format!("{PLATINGS}{kind}"), speed: self.full, clips: of(&self.lines), paces: of(&self.falls), spells: until.into_iter().collect(), ..Default::default() }
     }
 }
 impl Timing {
@@ -267,6 +301,15 @@ fn a_game_of_another_patch_gets_no_areas() {
     assert_eq!(crate::timings_before_of("16.22.1"), format!("{}-16-22", crate::TIMINGS_BEFORE));
     // a server of packs may refuse other letters
     assert!(crate::timings_of("16.22").bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+}
+#[test]
+fn platings_are_of_one_patch() {
+    let some = Platings { full: 1000., lines: vec![700., 300.], falls: vec![710., 310.], until: Some(60.) };
+    let t = Timings { patch: "1.2".into(), characters: vec![some.entry("outer"), Timing { name: "x".into(), ..Default::default() }] };
+    let t = Timings::read(&crate::to_bytes(&t)).unwrap();
+    assert_eq!((t.platings("outer"), t.platings("inner")), (Some(some), None));
+    let other = t.without_areas();
+    assert_eq!((other.platings("outer"), other.characters.len()), (None, 1));
 }
 #[test]
 fn the_version_before_is_read_too() {

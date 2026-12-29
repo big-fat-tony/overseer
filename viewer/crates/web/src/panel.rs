@@ -46,6 +46,7 @@ pub enum Ask {
     /// The menu of overlays, one of its switches, and all: off, or as usual.
     Helpers,
     Overlays(bool),
+    Areas(ovr_motion::Areas),
     Helper(String),
     /// What the card of the fight is made of, open or closed.
     Parts,
@@ -137,6 +138,7 @@ impl Ask {
             "camera" => Ask::Camera,
             "helpers" => Ask::Helpers,
             "overlays" => Ask::Overlays(rest == "usual"),
+            "areas" => Ask::Areas(crate::helpers::areas_of(rest)?),
             "parts" => Ask::Parts,
             "lanes" => Ask::Lanes,
             "flip" => Ask::Flip(Click::parse(rest)?),

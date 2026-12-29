@@ -15,6 +15,7 @@ mod count;
 mod cursor;
 mod dom;
 mod ears;
+mod gold;
 mod helpers;
 mod hud;
 mod icons;
@@ -150,6 +151,8 @@ struct App {
     on_bar: bool,
     /// Where one can walk.
     floor: Option<ovr_map::Floor>,
+    /// The same walls, and what is known of the turrets, for as long as there is no pack with a map.
+    flat: (ovr_scene::sight::Cover, ovr_motion::platings::Counter),
 }
 /// Player, with the eyes of which team, 100 times the width over the height, the height in pixels, up to when the game is there, and whether the
 /// wishes are.
@@ -159,6 +162,14 @@ fn arrow(key: &str) -> Option<usize> {
     ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].iter().position(|k| *k == key)
 }
 type Shared = Rc<RefCell<App>>;
+/// The walls of the flat map, for whom a turret hides from. Its brush is left out: no building stands in any.
+fn walls(floor: &ovr_map::Floor) -> ovr_scene::sight::Cover {
+    const CELL: f32 = 50.;
+    const SIDE: u32 = 300;
+    let middle = |i: u32| (f64::from(i) + 0.5) * f64::from(CELL);
+    let cells = (0..SIDE * SIDE).map(|i| u8::from(floor.wall([middle(i % SIDE), middle(i / SIDE)]))).collect();
+    ovr_scene::sight::Cover::new(&ovr_scene::Ground { low: [0.; 2], cell: CELL, width: SIDE, height: SIDE, heights: vec![], cells })
+}
 
 fn object(fields: &[(&str, JsValue)]) -> JsValue {
     let o = js_sys::Object::new();
@@ -424,16 +435,16 @@ impl App {
                         _ => self.switches.toggle(helpers::SMART),
                     }
                     self.camera3.back();
-                    self.panel.menu.show(&self.switches, &self.replay);
+                    self.show_menu();
                 }
             },
             Ask::Helpers => {
-                self.panel.menu.show(&self.switches, &self.replay);
+                self.show_menu();
                 self.panel.menu.toggle();
             }
             Ask::Overlays(usual) => {
                 self.switches.overlays(usual);
-                self.panel.menu.show(&self.switches, &self.replay);
+                self.show_menu();
             }
             Ask::Lanes => {
                 self.panel.lanes_open = !self.panel.lanes_open;
@@ -458,15 +469,19 @@ impl App {
                 self.replay.as_it_was();
                 self.touch();
             }
+            Ask::Areas(a) => {
+                self.switches.set_areas(a);
+                self.show_menu();
+            }
             Ask::Rank(r) => {
                 self.switches.choose_rank(r);
                 self.switches.leave_out(&mut self.replay);
-                self.panel.menu.show(&self.switches, &self.replay);
+                self.show_menu();
             }
             Ask::Helper(id) => {
                 self.switches.toggle(&id);
                 self.switches.leave_out(&mut self.replay);
-                self.panel.menu.show(&self.switches, &self.replay);
+                self.show_menu();
             }
         }
     }
@@ -678,6 +693,10 @@ impl App {
             self.panel.parts.update(&self.replay, self.whose(), t as u32);
             self.switches.opened(self.panel.parts.is_open());
             self.panel.choices(self.clock.speed(), self.sight, self.following(), self.hold(), self.goes_smart(), [helpers::NEWS, helpers::TIMES, helpers::MARKS].map(|id| self.switches.on(id)));
+            // (somebody else may be followed by now, and the 3D picture come)
+            if self.panel.menu.is_open() {
+                self.show_menu();
+            }
             self.fixed = self.panel.rooms();
             self.look();
         }
@@ -700,6 +719,9 @@ impl App {
         if let Some(w) = self.world.as_ref().filter(|_| t > was && self.noise.audible()) {
             let all = ovr_motion::heard::heard(&self.replay, w.timings(), self.sight.team(), was, t);
             self.noise.play(&self.replay, t, &all, self.drawn.at.map(f64::from), self.last, now);
+            if self.last.is_some_and(|p| self.replay.last_hits(self.sight.team(), p, was, t) > 0) {
+                self.noise.play_gold();
+            }
         }
     }
     /// While the 3D picture is on its way: what it waits for.
@@ -715,6 +737,9 @@ impl App {
             world::look_ahead(pack, &self.replay, t, &self.camera3, self.colours());
         }
     }
+    fn show_menu(&self) {
+        self.panel.menu.show(&self.switches, &self.replay, self.replay.helped(self.last), self.world.is_none() && self.comes.is_none());
+    }
     /// Where the user's mouse was in this game, if it was saved.
     fn set_mouse(&mut self, saved: Option<ovr_mouse::Saved>) {
         self.corner = helpers::Switches::minimap(saved.as_ref());
@@ -723,7 +748,7 @@ impl App {
         self.panel.mouse.fits("");
         (self.mine, self.on_mine) = Default::default();
         self.panel.menu.mouse = self.panel.mouse.there();
-        self.panel.menu.show(&self.switches, &self.replay);
+        self.show_menu();
         self.touch();
     }
     fn paint(&mut self) {
@@ -745,7 +770,11 @@ impl App {
         let (w, h, ratio) = size;
         let corners = [[0., 0.], [w, 0.], [w, h], [0., h]];
         let mut seen = corners.map(|p| self.camera.to_map(p));
-        let numbers = world::Numbers { gold: self.switches.whose(helpers::GOLD), damage: self.switches.whose(helpers::DAMAGE), me: self.replay.helped(self.last), kept: self.replay.kept_from(self.last), colours: self.colours(), helpers: &self.switches, panels: &self.fixed, floor: self.floor.as_ref() };
+        let resource = |p: u8| {
+            let kind = || self.book.champion(&self.replay.meta()?.players.get(p as usize)?.champion).and_then(|c| book::words(&c, &["partype"]));
+            over::Resource::of(&kind().unwrap_or_default())
+        };
+        let numbers = world::Numbers { gold: self.switches.whose(helpers::GOLD), damage: self.switches.whose(helpers::DAMAGE), me: self.replay.helped(self.last), kept: self.replay.kept_from(self.last), colours: self.colours(), helpers: &self.switches, panels: &self.fixed, floor: self.floor.as_ref(), resource: &resource };
         let (hold, smart, team, who) = (self.hold(), self.goes_smart(), self.sight.team(), self.following());
         let (replay, mine, way, high) = (&self.replay, &self.mine, &self.way, f64::from(self.camera3.distance / eye::FAR));
         // (as `go_along` has it)
@@ -773,11 +802,16 @@ impl App {
                 let (c, all) = (self.painter.ctx(), &self.painter.canvas);
                 c.set_transform(1., 0., 0., 1., 0., 0.).map(|_| c.clear_rect(0., 0., all.width() as f64, all.height() as f64))
             }
-            None => self.painter.paint(&self.view()),
+            None => self.painter.paint(&self.view(&|n| self.health(n))),
         };
         // (seen from high above, the frame would be the whole small map)
         let window = (self.world.is_none() || !self.camera3.far_away()).then_some(seen);
-        let small = self.mini.paint(&View { camera: &self.mini_camera, window, ..self.view() }).and_then(|_| {
+        // (only the game's own pictures have a place for them)
+        let world = self.world.as_ref().filter(|_| self.mini.small.is_some());
+        let (dark, nexus, platings) = world.map_or((None, vec![], vec![]), |w| (w.dark(), w.nexus(), w.platings(&self.replay, self.sight.team(), t)));
+        let camps = world.zip(self.sight.team()).map_or(vec![], |(w, team)| w.camps(&self.replay, team, t));
+        let pixel = ovr_player::shown::corner(self.corner.0, [w, h]).pixel;
+        let small = self.mini.paint(&View { camera: &self.mini_camera, window, dark, nexus, platings, camps, pixel, ..self.view(&|n| self.health(n)) }).and_then(|_| {
             // (nothing on the small map asks for the size of a pixel or of a spell)
             let (none, cover) = (ovr_scene::Timings::default(), ovr_scene::sight::Cover::default());
             let now = helpers::Now { replay: &self.replay, t, me: self.replay.helped(self.last), kept: self.replay.kept_from(self.last), colours: self.colours(), on: &self.switches, px: 1., timings: &none, cover: &cover, lit: &|_, _, _| false, step: None };
@@ -787,8 +821,13 @@ impl App {
             log(&e);
         }
     }
-    fn view(&self) -> View<'_> {
-        View { replay: &self.replay, t: self.clock.t(), camera: &self.camera, sight: self.sight, window: None, follow: self.last, colours: self.colours() }
+    fn view<'a>(&'a self, health: &'a dyn Fn(usize) -> Option<i32>) -> View<'a> {
+        View { replay: &self.replay, t: self.clock.t(), camera: &self.camera, sight: self.sight, window: None, follow: self.last, colours: self.colours(), health, marks: self.switches.on(helpers::MARKS), dark: None, nexus: vec![], platings: vec![], camps: vec![], pixel: 1. }
+    }
+    /// The health of the n-th building as far as the chosen team knows, the same on all maps and in the tip.
+    fn health(&self, n: usize) -> Option<i32> {
+        let (cover, known) = self.world.as_ref().filter(|w| w.cover.side() > 0).map_or((&self.flat.0, &self.flat.1), |w| (&w.cover, &w.platings));
+        known.health(&self.replay, cover, self.sight.team(), n, self.clock.t())
     }
     /// The pointer went from one pixel to another with the map in its hand.
     fn pull(&mut self, from: [f64; 2], to: [f64; 2]) {
@@ -860,7 +899,7 @@ impl App {
     /// The nearest thing on one of the flat maps.
     fn on_map(&self, p: [f64; 2], small: bool) -> Option<Over> {
         let (painter, camera) = if small { (&self.mini, &self.mini_camera) } else { (&self.painter, &self.camera) };
-        let v = View { camera, ..self.view() };
+        let v = View { camera, ..self.view(&|_| None) };
         let t = v.t;
         let far = |at: [f64; 2]| {
             let q = camera.to_screen(at);
@@ -896,7 +935,7 @@ impl App {
             *was = enemy;
             style(&self.painter.canvas, "cursor", &c.words(enemy));
         }
-        let told = over.and_then(|o| tip::tell(&o, &self.replay, self.clock.t(), self.sight.team(), self.colours(), &self.book, &notes));
+        let told = over.and_then(|o| tip::tell(&o, &self.replay, self.clock.t(), self.sight.team(), self.colours(), &self.book, &notes, &|n| self.health(n)));
         // (beside the menu: over it, it would hide the next switches)
         let at = at.map_or([0.; 2], |(at, e)| [self.panel.menu.right_of(e).unwrap_or(at[0]), at[1]]);
         self.tip.show(told, at, self.panel.root(), self.replay.meta());
@@ -1064,6 +1103,7 @@ impl Viewer {
             low: Some(false),
             on_bar: false,
             floor: None,
+            flat: Default::default(),
         };
         app.panel.show_side(app.switches.side());
         app.panel.show_sound(app.noise.on, app.noise.loud);
@@ -1072,6 +1112,7 @@ impl Viewer {
         v.listen(words("keys").as_deref() == Some("page"));
         v.run()?;
         v.get_map(words("map"));
+        v.get_gold(words("assets").map(|u| u.trim_end_matches('/').to_string()));
         v.get_cursor(words("assets").map(|u| u.trim_end_matches('/').to_string()), option(&options, "cursor").and_then(|v| v.as_f64()));
         if words("view").as_deref() != Some("flat") {
             v.get_world(words("assets").map(|u| u.trim_end_matches('/').to_string()), words("pack"), words("view").as_deref() == Some("webgl"));
@@ -1148,7 +1189,7 @@ impl Viewer {
         self.with(|a| {
             a.switches.know_rank(ovr_player::rank_of(tier));
             a.switches.leave_out(&mut a.replay);
-            a.panel.menu.show(&a.switches, &a.replay);
+            a.show_menu();
             a.touch()
         });
     }
@@ -1358,7 +1399,7 @@ impl Viewer {
     }
     /// Milliseconds to draw one picture at the current moment, over `n` in a row.
     pub fn measure(&self, n: u32) -> f64 {
-        self.with(|a| a.painter.measure(&a.view(), n.max(1)).unwrap_or(f64::NAN)).unwrap_or(f64::NAN)
+        self.with(|a| a.painter.measure(&a.view(&|n| a.health(n)), n.max(1)).unwrap_or(f64::NAN)).unwrap_or(f64::NAN)
     }
     /// How it stands: the moment, who is followed, from where one looks and what is chosen, as plain values for `setState`, also of a viewer in
     /// another window. (The switches are not in it: they are kept in the browser.)
@@ -1471,6 +1512,7 @@ impl Viewer {
             a.replay = Replay::default();
             a.clock = Clock::default();
             a.noise.forget();
+            a.flat.1.forget();
             a.camera.show_all();
             a.camera3.whole_map();
             (a.way, a.last) = (None, None);
@@ -1487,6 +1529,22 @@ impl Viewer {
             a.load
         });
         n.unwrap_or(0)
+    }
+    /// The sound of the followed one's last hits. As with the cursor: it can come a few minutes later.
+    fn get_gold(&self, assets: Option<String>) {
+        let (Some(assets), app, tell) = (assets, Rc::downgrade(&self.app), self.tell.clone()) else { return };
+        wasm_bindgen_futures::spawn_local(async move {
+            for _ in 0..CURSOR_TIMES {
+                let gold = gold::Gold::get(&assets).await;
+                let Some(app) = app.upgrade() else { return };
+                if gold.is_some() {
+                    with(&app, &tell, |a| a.noise.gold = gold);
+                    return;
+                }
+                drop(app);
+                load::pause(CURSOR_AGAIN_MS).await;
+            }
+        });
     }
     /// The game's cursor instead of the usual pointer. An older pack does not have it, and a new one comes a few minutes later than the app.
     fn get_cursor(&self, assets: Option<String>, scale: Option<f64>) {
@@ -1512,6 +1570,19 @@ impl Viewer {
     fn get_world(&self, url: Option<String>, version: Option<String>, only_webgl: bool) {
         let (app, tell, pack) = (Rc::downgrade(&self.app), self.tell.clone(), url.clone().map(Pack::new));
         self.app.borrow_mut().comes = Some(pack.clone());
+        if let Some(p) = pack.clone() {
+            let app = app.clone();
+            // (an older pack has none: then the small map is our own)
+            wasm_bindgen_futures::spawn_local(async move {
+                let Ok(m) = p.get::<ovr_scene::small::SmallMap>(ovr_scene::small::SMALL).await else { return };
+                let made = paint::small::Small::new(m).await;
+                if let (Ok(m), Some(app)) = (made.inspect_err(log), app.upgrade()) {
+                    let mut a = app.borrow_mut();
+                    a.mini.small = Some(Rc::new(m));
+                    a.dirty.set(true);
+                }
+            });
+        }
         wasm_bindgen_futures::spawn_local(async move {
             // under everything else
             let put = |c: &web_sys::HtmlCanvasElement| {
@@ -1576,6 +1647,7 @@ impl Viewer {
             match (got, app.upgrade()) {
                 (Ok((g, floor)), Some(app)) => {
                     let mut a = app.borrow_mut();
+                    a.flat.0 = walls(&floor);
                     a.floor = Some(floor);
                     let g = Rc::new(g);
                     a.mini.ground = Some(g.clone());

@@ -1,6 +1,7 @@
 //! Two invented games that are the same but for one thing: what the page says of a moment has to be the same in both, if that thing is only known
 //! later (`later`), or if it happened where the team did not see it (`unseen`). One rule a test, and each proves too that the thing does show where
 //! it is known.
+use crate::waits::presses;
 use crate::more::foes;
 use crate::Replay;
 use ovr_format::*;
@@ -38,6 +39,10 @@ fn note(t: Ms, t1: Ms, name: &str) -> Moment {
 fn draw(t: Ms, t1: Ms) -> Draw {
     Draw { t, t1, shape: Shape::Say, tone: Tone::Plain, text: "here".into() }
 }
+fn casts(w: &mut World, h: u8, row: (Ms, u8, Ms)) {
+    w.tables.players[usize::from(h)].cooldowns.push(row);
+    w.part.casts.extend(presses(h, &[row]));
+}
 fn world() -> World {
     let stands = |at: Point| Champion {
         places: Places::new(&vec![at; N + 1]),
@@ -64,7 +69,7 @@ fn world() -> World {
         tables: Tables { players: vec![table; 10], ..Default::default() },
         shown: Shown::default(),
         coach,
-        part: Segment { champions, ..Default::default() },
+        part: Segment { champions, casts: (0..10).flat_map(|h| presses(h, &[(2000, 0, 24_000)])).collect(), ..Default::default() },
         fights: Fights { me: Some(0), why_not: String::new(), list: vec![card(19_000, 21_000, 40)] },
         purses: Purses { of: vec![Steps::new([(0, 500)]); 10] },
     }
@@ -200,7 +205,7 @@ mod later {
     #[test]
     fn a_cast() {
         for what in ["keys", "above"] {
-            later(20_500, what, |w| w.tables.players[5].cooldowns.push((20_100, 0, 29_000)));
+            later(20_500, what, |w| casts(w, 5, (20_100, 0, 29_000)));
         }
     }
     #[test]
@@ -281,7 +286,7 @@ mod unseen {
     #[test]
     fn what_he_casts() {
         for what in ["keys", "above"] {
-            unseen(what, |w| w.tables.players[6].cooldowns.push((THEN, 0, 29_000)));
+            unseen(what, |w| casts(w, 6, (THEN, 0, 29_000)));
         }
     }
     #[test]
@@ -306,7 +311,9 @@ mod unseen {
     fn when_a_camp_comes_back() {
         let camp = |w: &mut World| w.shown.camps.push(Camp { name: "gromp".into(), at: [2000, 8000], up: 5000, cleared: Some(THEN), next: Some(90_000) });
         assert_eq!(differs(&ONE.1, &twin(camp), NOW), [""; 0], "nobody can tell who saw it");
+        let dragon = |w: &mut World| w.shown.camps.push(Camp { name: "dragon_fire".into(), at: [9800, 4400], up: 5000, cleared: Some(THEN), next: Some(90_000) });
         assert_eq!([None, Some(Team::Blue)].map(|team| twin(camp).gone_for(team, NOW).count()), [1, 0]);
+        assert_eq!(twin(dragon).gone_for(Some(Team::Blue), NOW).count(), 1, "a dragon's fall is told to all");
     }
     #[test]
     fn a_new_level_of_his() {

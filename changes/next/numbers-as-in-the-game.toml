@@ -1,0 +1,5 @@
+kind = "better"
+text = "Minion kills feel closer to League: your last hits have a sound, and the gold jumps up beside a coin. Damage numbers fly off in a bow, critical hits are large. Sizes, colors and speed are read from League's own files."
+where = "3D replay, over minions and champions"
+test = "Follow yourself and kill a few minions with the sound on. Is that the right sound for a last hit? If not, say what you hear in the game instead. Do the numbers look right, too large or too small?"
+known = "About one last hit in ten has no sound yet. Which size is for damage given and which for damage taken is my reading of League's files. By eye: the coin, where a number starts, when it shrinks. Not proven: that this sound is the last hit, and the 4 s a body lies."

@@ -14,6 +14,7 @@ pub mod effects;
 pub mod extras;
 pub mod land;
 pub mod sight;
+pub mod small;
 mod pose;
 pub mod stage;
 mod timings;

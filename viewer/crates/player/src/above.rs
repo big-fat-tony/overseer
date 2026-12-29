@@ -12,6 +12,10 @@ pub struct Above {
     pub left: Ms,
     /// How much of the whole wait that is, 0-1.
     pub part: f64,
+    /// False: the number is only about right.
+    pub sure: bool,
+    /// False: nothing can be said of it. An enemy's that nobody saw used, or one used without a word on how long it takes.
+    pub known: bool,
 }
 /// In a fight there is room for the ultimate and the summoner spells alone.
 const FEW: [u8; 3] = [3, 4, 5];
@@ -49,16 +53,11 @@ impl Replay {
             let at = if foe { self.cast_seen(h, slot, t) } else { ready[usize::from(slot)] };
             let learned = slot > 3 || if foe { self.key_left(h, slot, t).is_some() } else { at.is_some() || self.rank(h, slot, t) != Some(0) };
             let left = at.map_or(0, |a| a.saturating_sub(t));
-            learned.then(|| Above { slot, left, part: self.part_left(h, slot, at, left) })
+            let part = self.waiting(Some(team_of(me)), h, slot, t).map_or(0., |(from, to)| f64::from(to - t) / f64::from(to - from));
+            learned.then(|| Above { slot, left, part, sure: !self.doubtful(h, slot, t, foe), known: self.known_wait(h, slot, t, foe) })
         };
         let slots = if fight { &FEW[..] } else { &ALL[..] };
         slots.iter().filter_map(|s| one(*s)).collect()
-    }
-    /// `at`: when it is ready, which tells the cast.
-    fn part_left(&self, h: u8, slot: u8, at: Option<Ms>, left: Ms) -> f64 {
-        let Some(at) = at.filter(|_| left > 0) else { return 0. };
-        let cast = self.tables().and_then(|x| x.players.get(usize::from(h))?.cooldowns.iter().rev().find(|c| c.1 == slot && c.2 == at));
-        cast.map_or(1., |c| (f64::from(left) / f64::from(at.saturating_sub(c.0).max(1))).min(1.))
     }
 }
 
@@ -70,8 +69,12 @@ mod tests {
     /// Blue's 0 and 1, red's 5 at level 6, seen for the first 5 s. Everybody used Q at 4 s, the ultimate at 9 s and Flash at 4 s.
     /// `n` of blue's stand together with red's, the others far off.
     fn game(n: usize) -> Replay {
+        game_at(n, Steps::new([(0, 6)]))
+    }
+    fn game_at(n: usize, level: Steps) -> Replay {
         let casts = vec![(4000, 0, 14_000), (4000, 4, 304_000), (9000, 3, 89_000)];
-        let table = PlayerTable { level: Steps::new([(0, 6)]), cooldowns: casts, ..Default::default() };
+        let pressed = (0..10).flat_map(|h| crate::waits::presses(h, &casts)).collect();
+        let table = PlayerTable { level, cooldowns: casts, ..Default::default() };
         let mut champions = vec![Champion { places: Places::new(&[[500, 500]; 301]), ..Default::default() }; 10];
         champions[5].seen = vec![(0, 5000)];
         champions[n..5].iter_mut().for_each(|c| c.places = Places::new(&[[9000, 9000]; 301]));
@@ -82,7 +85,7 @@ mod tests {
             &Tables { players: vec![table; 10], ..Default::default() },
             None,
             Some(&Shown { ranks, ..Default::default() }),
-            &[Segment { champions, ..Default::default() }],
+            &[Segment { champions, casts: pressed, ..Default::default() }],
         );
         let mut r = Replay::default();
         r.push(&f).unwrap();
@@ -103,6 +106,18 @@ mod tests {
         assert_eq!(all, [(0, 4000), (1, 0), (2, 0), (3, 0), (4, 294_000), (5, 0)], "nobody saw the ultimate");
         let board = r.score_for(Some(Team::Blue), 5, 10_000).ready_at;
         assert!(all.iter().all(|a| a.1 == board[usize::from(a.0)].map_or(0, |x| x - 10_000)), "as the scoreboard");
+    }
+    #[test]
+    fn what_nobody_saw_used_is_not_ready_but_unknown() {
+        let known = |h| game(5).above(0, h, 10_000, false).iter().map(|a| a.known).collect::<Vec<_>>();
+        assert_eq!(known(5), [true, false, false, false, true, false]);
+        assert_eq!(known(1), [true; 4], "of one's own side all is known");
+    }
+    #[test]
+    fn a_level_nobody_saw_tells_nothing() {
+        // level 1 at the last look, 6 since
+        let r = game_at(5, Steps::new([(0, 1), (6000, 6)]));
+        assert_eq!(r.above(0, 5, 10_000, false).iter().map(|a| a.slot).collect::<Vec<_>>(), [0, 4, 5]);
     }
     #[test]
     fn a_fight_has_room_for_few() {

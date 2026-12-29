@@ -107,6 +107,8 @@ pub struct Corner {
     pub mate: f64,
     /// A pixel of the game's own drawing, for the bar of the followed champion and for the score.
     pub one: f64,
+    /// The same for the marks on the small map, which do not get smaller in a small picture: in one 720 high they are as large as their own pixels.
+    pub pixel: f64,
 }
 /// So wide and high is the followed champion's bar in that drawing.
 pub const BAR: [f64; 2] = [888., 170.];
@@ -120,7 +122,7 @@ pub fn corner(scale: i32, [w, h]: [f64; 2]) -> Corner {
     let map = (310. * times * one).max(100.).min(0.45 * h);
     // (a smaller bar can't be read, and beside the map there has to be room for it)
     let bar = one.max(0.54).min((w - map - 16.) / BAR[0]).max(0.2);
-    Corner { map: map.round(), mate: (72. * one).max(40.).min(map / 4.).floor(), one: bar }
+    Corner { map: map.round(), mate: (72. * one).max(40.).min(map / 4.).floor(), one: bar, pixel: one.max(1.) }
 }
 
 #[cfg(test)]

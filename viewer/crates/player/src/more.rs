@@ -78,6 +78,7 @@ mod tests {
             starts: Default::default(),
             windups: vec![],
         }];
+        let casts = crate::waits::presses(7, &tables.players[7].cooldowns);
         let part = |t0: Ms| {
             let mut champions = vec![Champion::default(); 10];
             champions[6].places = Places::new(&(0..=300).map(|i| [((t0 / 100 + i) * 10) as i16, 0]).collect::<Vec<_>>());
@@ -103,7 +104,7 @@ mod tests {
             };
             let second =
                 Unit { id: 0x4000_0002, gone: Some(9000), legs: vec![Leg { t: 0, speed: 0, path: vec![[8000, 8000]], dash: false }], ..monster.clone() };
-            Segment { t0, champions, units: if t0 == 0 { vec![monster, second] } else { vec![] }, ..Default::default() }
+            Segment { t0, champions, units: if t0 == 0 { vec![monster, second] } else { vec![] }, casts: if t0 == 0 { casts.clone() } else { vec![] }, ..Default::default() }
         };
         let camp = |name: &str, at, cleared| Camp { name: name.into(), at, up: 500, cleared: Some(cleared), next: None };
         // (the small ones die after the big one; a crab does not count)

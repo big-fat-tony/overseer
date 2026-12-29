@@ -13,7 +13,7 @@ use crate::{far, Options};
 use ovr_player::dodge::{seen_from, surely_lit, Straight};
 use ovr_player::format::{Cast, Ms, Projectile, Team, Who, AROUND_MS, FLOWN_MS, PLAYERS, SEGMENT_MS, SLOT_OTHER};
 use ovr_player::Replay;
-use ovr_scene::stage::{Drawn, Shape, Stage};
+use ovr_scene::stage::{Area as Lies, Drawn, Shape, Stage};
 use ovr_scene::{ranked, Area, Course, Kind, Spell, Stops, Timing};
 use std::f32::consts::PI;
 
@@ -95,6 +95,24 @@ pub(crate) enum Ground {
     },
 }
 impl Ground {
+    /// All of it, as discs and bands.
+    fn shapes(&self) -> Vec<Shape> {
+        match *self {
+            Ground::Round { at, radius } => vec![Shape::Disc { at: flat(at), radius, inner: 0., turn: 0., angle: PI }],
+            Ground::Lane { from, to, half } => vec![Shape::Band { from: flat(from), to: flat(to), half }],
+            Ground::Slice { at, radius, turn, angle } => vec![Shape::Disc { at: flat(at), radius, inner: 0., turn, angle }],
+            Ground::Strip { ref way } => way.windows(2).map(|w| Shape::Band { from: flat(w[0].0), to: flat(w[1].0), half: (w[0].1 + w[1].1) / 2. }).collect(),
+        }
+    }
+    /// The other way round.
+    pub(crate) fn of(s: &Shape) -> Option<Ground> {
+        match *s {
+            Shape::Disc { at, radius, turn, angle, .. } if angle < PI => Some(Ground::Slice { at: at.map(f64::from), radius, turn, angle }),
+            Shape::Disc { at, radius, .. } => Some(Ground::Round { at: at.map(f64::from), radius }),
+            Shape::Band { from, to, half } => Some(Ground::Lane { from: from.map(f64::from), to: to.map(f64::from), half }),
+            _ => None,
+        }
+    }
     /// Units from its edge to `p`; 0: it lies inside.
     pub(crate) fn outside(&self, p: At) -> f64 {
         match *self {
@@ -167,6 +185,8 @@ struct Paint<'a> {
     edge: f32,
     /// Its ground is drawn by somebody else (`Options::bare`).
     bare: bool,
+    /// Whose spell: (player, slot); None: no spell's.
+    of: Option<(u8, u8)>,
     /// Its ground shows only where the watching team sees it: see [`cut`].
     lit: f32,
     /// Its ground shows faintly even where it would fill the view: it lies there for a known time, or hurt somebody in it by now.
@@ -216,7 +236,27 @@ impl Paint<'_> {
         let inner = (1. - 2. * self.edge / radius.max(1.)).max(0.5);
         self.put(Shape::Disc { at: flat(at), radius, inner, turn, angle }, alpha);
     }
+    /// Whatever was added to the picture since there were `from` shapes in it stands for this ground.
+    fn note(&mut self, g: &Ground, flies: bool, from: usize) {
+        let (Some(of), drawn) = (self.of, self.s.shapes[from.min(self.s.shapes.len())..].iter().map(|d| d.shape.clone()).collect::<Vec<_>>()) else { return };
+        if drawn.is_empty() {
+            return;
+        }
+        let whole = g.shapes();
+        match self.s.areas.iter_mut().find(|a| a.of == of && a.whole == whole) {
+            Some(a) => {
+                a.flies |= flies;
+                a.drawn.extend(drawn);
+            }
+            None => self.s.areas.push(Lies { of, whole, flies, drawn }),
+        }
+    }
     fn edge(&mut self, g: &Ground, alpha: f32) {
+        let from = self.s.shapes.len();
+        self.draw_edge(g, alpha);
+        self.note(g, false, from);
+    }
+    fn draw_edge(&mut self, g: &Ground, alpha: f32) {
         if self.bare {
             return;
         }
@@ -252,6 +292,11 @@ impl Paint<'_> {
     }
     /// The first `k` of it, 0-1, from where it begins. What would cover the whole view has only its line, and a faint ground if it stays or hurt somebody.
     fn fill(&mut self, g: &Ground, k: f32, alpha: f32) {
+        let from = self.s.shapes.len();
+        self.draw_fill(g, k, alpha);
+        self.note(g, false, from);
+    }
+    fn draw_fill(&mut self, g: &Ground, k: f32, alpha: f32) {
         let large = fills_the_view(g);
         if k <= 0.01 || self.bare || large && (!self.faint || only_sees(g)) {
             return;
@@ -291,6 +336,16 @@ impl Paint<'_> {
         self.fill(g, 1., 0.1 * k);
         self.edge(g, 0.4 * k);
     }
+    /// A ring at whoever is hit: only if those are wanted.
+    fn hit(&mut self, at: At, alpha: f32) {
+        self.ring(at, FEET, alpha);
+    }
+    fn ring(&mut self, at: At, radius: f32, alpha: f32) {
+        let n = self.s.shapes.len();
+        self.feet(at, radius, alpha);
+        let new: Vec<Shape> = self.s.shapes[n..].iter().map(|d| d.shape.clone()).collect();
+        self.s.rings.extend(new);
+    }
     fn feet(&mut self, at: At, radius: f32, alpha: f32) {
         self.add(Shape::Disc { at: flat(at), radius, inner: 0.86, turn: 0., angle: PI }, alpha, 0.);
     }
@@ -304,8 +359,10 @@ impl Paint<'_> {
         let long = far(from, to);
         let (at, back) = (ahead(from, to, long * k), ahead(from, to, (long * k - 2. * half as f64).max(0.)));
         if !self.bare && half < FILLS {
+            let before = self.s.shapes.len();
             self.band(from, back, half, 0.07);
             self.add(Shape::Band { from: flat(back), to: flat(at), half }, 0.42, hides(at));
+            self.note(&Ground::Lane { from, to, half }, true, before);
         }
         self.bolt(o, from, to, k, (half * 0.4).clamp(14., 45.), hides);
     }
@@ -1055,7 +1112,7 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
     for (i, h) in marked.iter().enumerate().filter(|h| h.1.t <= t) {
         let last = !marked[i + 1..].iter().any(|x| x.who == h.who && x.t <= t);
         if let Some(at) = f.r.place_of(h.who, t).filter(|_| last && f.sees(h.who, t)) {
-            p.feet(at, FEET, 0.75 * fades(t - h.t, FLASH));
+            p.hit(at, 0.75 * fades(t - h.t, FLASH));
         }
     }
     p.faint = a.lasts.is_some() || inside.iter().any(|h| h.t <= t);
@@ -1214,7 +1271,7 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
     } else {
         let k = fades(t - hits, FLASH);
         if told.is_none() {
-            p.feet(to, FEET, 0.75 * k);
+            p.hit(to, 0.75 * k);
         }
         if let Some(radius) = ranked(&a.radius, rank) {
             p.whole(&Ground::Round { at: to, radius }, t, start, hits, 0.);
@@ -1281,7 +1338,7 @@ fn lies(f: &Of, t: f64, o: &Options, s: &mut Stage) {
     for c in f.long_casts(t) {
         let Some((radius, there, x)) = f.lain(c, t) else { continue };
         let edge = if c.slot == 3 { 1.6 * EDGE } else { EDGE };
-        let mut p = Paint { s, colour: colour(o.colours.shown(side(f.by)), c.slot), edge, bare: o.bare.contains(&(f.by, c.slot)), lit: cut(o, f.by).into(), faint: true };
+        let mut p = Paint { s, colour: colour(o.colours.shown(side(f.by)), c.slot), edge, bare: o.bare.contains(&(f.by, c.slot)), of: Some((f.by, c.slot)), lit: cut(o, f.by).into(), faint: true };
         let g = Ground::Round { at: x.at, radius };
         let lasts = f.spell(&c.spell).and_then(|s| s.area.lasts).map(|l| l as f64 * 1000.);
         p.whole(&g, t, there, x.hits, lasts.map_or(0., |l| x.hits + l));
@@ -1312,7 +1369,7 @@ fn missiles(f: &Of, t: f64, o: &Options, known: bool, s: &mut Stage) {
         let glimpse = glimpses[i];
         let Some(seen) = (if known { f.comes_from(m, t).map(|x| x.1) } else { glimpse.map(|x| x.1) }) else { continue };
         let (of, slot) = if known { f.cast_of(m, t) } else { (None, spell.and_then(|s| s.slot).unwrap_or(m.slot)) };
-        let mut p = Paint { s, colour: colour(o.colours.shown(side(f.by)), slot), edge: EDGE, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into(), faint: false };
+        let mut p = Paint { s, colour: colour(o.colours.shown(side(f.by)), slot), edge: EDGE, bare: o.bare.contains(&(f.by, slot)), of: Some((f.by, slot)), lit: cut(o, f.by).into(), faint: false };
         let (from, to, k) = glimpse.map_or_else(|| f.way(m, t), |x| (x.1, x.2, 1.));
         let listed = p.bare;
         let hides = |at: At| if listed { 0. } else { f.hides(at, m.speed as f64 / 1000., t) };
@@ -1398,7 +1455,7 @@ fn glows(r: &Replay, t: f64, shown: &dyn Fn(u8) -> bool, s: &mut Stage) {
         let kinds = [(jump(&hp, 1.), [0.35, 1., 0.45], 1.1), (jump(&shield, 1.), [1., 1., 0.9], 1.25), (jump(&hp, -1.), [1., 0.1, 0.05], 0.95)];
         for (i, colour, size) in kinds.into_iter().filter_map(|k| Some((k.0?, k.1, k.2))) {
             let k = 1. - i as f32 / 4.;
-            Paint { s, colour, edge: EDGE, bare: false, lit: 0., faint: false }.feet(c.at, FEET * size, 0.65 * k);
+            Paint { s, colour, edge: EDGE, bare: false, of: None, lit: 0., faint: false }.ring(c.at, FEET * size, 0.65 * k);
         }
     }
 }
@@ -1631,7 +1688,7 @@ pub fn spells(r: &Replay, t: f64, o: &Options, shown: &dyn Fn(u8) -> bool, s: &m
                 t,
                 rank(&f, c, t),
                 o,
-                &mut Paint { s, colour: colour(o.colours.shown(side(f.by)), c.slot), edge, bare: o.bare.contains(&(f.by, c.slot)), lit: cut(o, f.by).into(), faint: false },
+                &mut Paint { s, colour: colour(o.colours.shown(side(f.by)), c.slot), edge, bare: o.bare.contains(&(f.by, c.slot)), of: Some((f.by, c.slot)), lit: cut(o, f.by).into(), faint: false },
             );
         }
         for (c, slot) in f.parts(t) {
@@ -1646,15 +1703,15 @@ pub fn spells(r: &Replay, t: f64, o: &Options, shown: &dyn Fn(u8) -> bool, s: &m
                 t,
                 rank(&f, &whole, t),
                 o,
-                &mut Paint { s, colour: colour(o.colours.shown(side(f.by)), slot), edge, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into(), faint: false },
+                &mut Paint { s, colour: colour(o.colours.shown(side(f.by)), slot), edge, bare: o.bare.contains(&(f.by, slot)), of: Some((f.by, slot)), lit: cut(o, f.by).into(), faint: false },
             );
         }
         if shown(f.by) {
-            body(&f, t, o, &mut Paint { s, colour: [1.; 3], edge: EDGE, bare: false, lit: 0., faint: false });
+            body(&f, t, o, &mut Paint { s, colour: [1.; 3], edge: EDGE, bare: false, of: None, lit: 0., faint: false });
         }
         for (at, radius, began, hits, slot) in f.fallen(t, |_| true).into_iter().filter(|x| x.2 <= t) {
             let edge = if slot == 3 { 1.6 * EDGE } else { EDGE };
-            let mut p = Paint { s, colour: colour(o.colours.shown(side(f.by)), slot), edge, bare: o.bare.contains(&(f.by, slot)), lit: cut(o, f.by).into(), faint: false };
+            let mut p = Paint { s, colour: colour(o.colours.shown(side(f.by)), slot), edge, bare: o.bare.contains(&(f.by, slot)), of: Some((f.by, slot)), lit: cut(o, f.by).into(), faint: false };
             p.whole(&Ground::Round { at, radius }, t, began, hits, 0.);
         }
         missiles(&f, t, o, true, s);

@@ -60,9 +60,10 @@ impl Replay {
     pub fn pings_for(&self, team: Option<Team>, t: f64, back: Ms) -> impl Iterator<Item = &Ping> {
         self.pings(t, back).filter(move |g| team.is_none_or(|x| x == team_of(g.by)))
     }
-    /// The camps that are gone, and when they come back. A team would know it only of those it saw fall, which the replay does not say: nothing.
+    /// The camps that are gone, and when they come back. What the great ones do is told to both teams. Of the others a team would
+    /// know it only of those it saw fall, which the replay does not say: nothing.
     pub fn gone_for(&self, team: Option<Team>, t: Ms) -> impl Iterator<Item = (&Camp, Ms)> {
-        self.gone(t).filter(move |_| team.is_none())
+        self.gone(t).filter(move |c| team.is_none() || crate::small::great(&c.0.name).is_some())
     }
     /// Who has a new level since less than `back` milliseconds: (player, since when, which). Only of those who are there for the team (`there`).
     pub fn levels(&self, all: &[ChampionNow], t: f64, back: Ms, there: impl Fn(Who) -> bool) -> Vec<(u8, Ms, i32)> {
@@ -153,9 +154,10 @@ mod tests {
         };
         let mut champions = vec![Champion { places: Places::new(&[[500, 500]; 301]), ..Default::default() }; 10];
         champions[5].seen = vec![(0, 5000)];
+        let casts = crate::waits::presses(5, &players[5].cooldowns);
         let meta = Meta { end: 30_000, players: vec![Player::default(); 10], ..Default::default() };
         let mut r = Replay::default();
-        let f = write(&meta, &Tables { players, ..Default::default() }, None, None, &[Segment { champions, ..Default::default() }]);
+        let f = write(&meta, &Tables { players, ..Default::default() }, None, None, &[Segment { champions, casts, ..Default::default() }]);
         r.push(&with_purses(f, &Purses { of: vec![Steps::new([(0, 500), (4000, 50)]); 10] })).unwrap();
         r
     }

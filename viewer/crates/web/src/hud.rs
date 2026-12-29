@@ -25,13 +25,6 @@ struct Bar {
     shield: HtmlElement,
     words: Words,
 }
-/// The cooldown an ability of this player is in, as far as is known: from when to when.
-fn cooling(r: &Replay, p: u8, slot: usize, t: Ms, known: Ms, s: &ovr_player::Score) -> Option<(Ms, Ms)> {
-    let all = &r.tables()?.players.get(p as usize)?.cooldowns;
-    let had = all[..all.partition_point(|c| c.0 <= t)].iter().rev();
-    let last = had.filter(|c| c.1 as usize == slot).find(|c| known == t || s.ready_at[slot.min(5)] == Some(c.2));
-    last.filter(|c| c.2 > t).map(|c| (c.0, c.2))
-}
 fn done(from: Ms, to: Ms, t: Ms) -> String {
     format!("{:.3}", (t - from) as f64 / (to - from).max(1) as f64)
 }
@@ -110,7 +103,7 @@ impl Mates {
             x.dead.set(&c.filter(|c| c.dead).map_or(String::new(), |c| c.back.map_or("-".into(), |b| b.saturating_sub(t).div_ceil(1000).to_string())));
             part(&x.hp, c.and_then(|c| c.hp).filter(|_| !dead), c.and_then(|c| c.hp_max));
             part(&x.mana, c.and_then(|c| c.mana), c.and_then(|c| c.mana_max));
-            let waits = cooling(r, p, 3, t, known, &s);
+            let waits = r.waiting(team, p, 3, t);
             let has = r.rank(p, 3, known).is_some_and(|n| n > 0);
             class(&x.ult, "ready", has && waits.is_none());
             class(&x.ult, "cooling", has && waits.is_some());
@@ -358,7 +351,7 @@ impl Hud {
             style(&k.rank, "--of", &if i < 4 { book.ranks(&who.champion, i).unwrap_or(0) } else { 0 }.to_string());
             let unlearned = i < 4 && r.rank(p, i as u8, known) == Some(0);
             class(&k.e, "unlearned", unlearned);
-            let last = cooling(r, p, i, t, known, &s);
+            let last = r.waiting(team, p, i as u8, t);
             class(&k.e, "cooling", last.is_some());
             let cost = r.rank(p, i as u8, known).filter(|_| i < 4).and_then(|n| book.cost(&who.champion, i, n));
             k.cost.set(&cost.map_or(String::new(), |c| c.round().to_string()));

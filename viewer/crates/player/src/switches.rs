@@ -11,6 +11,13 @@ impl Switches {
     pub fn words(&self) -> String {
         self.0.iter().map(|(k, v)| format!("{k}:{}", *v as u8)).collect::<Vec<_>>().join(" ")
     }
+    /// `old` is gone; whoever had turned it on has `new` on.
+    pub fn moved(mut self, old: &str, new: &str) -> Switches {
+        if self.0.remove(old) == Some(true) {
+            self.0.entry(new.into()).or_insert(true);
+        }
+        self
+    }
     /// `usual`: on until somebody says otherwise.
     pub fn on(&self, id: &str, usual: bool) -> bool {
         self.0.get(id).copied().unwrap_or(usual)
@@ -57,6 +64,12 @@ mod tests {
         s.as_usual(THESE);
         assert!(THESE.iter().all(|(id, usual)| s.on(id, *usual) == *usual));
         assert_eq!(s.words(), "camera:0");
+    }
+    #[test]
+    fn a_choice_moves_to_the_new_switch() {
+        assert_eq!(Switches::parse("above:1 reach:1").moved("above", "above-own").words(), "above-own:1 reach:1");
+        assert_eq!(Switches::parse("above:1 above-own:0").moved("above", "above-own").words(), "above-own:0");
+        assert_eq!(Switches::parse("reach:1").moved("above", "above-own").words(), "reach:1");
     }
     #[test]
     fn a_choice_outlives_a_new_start() {

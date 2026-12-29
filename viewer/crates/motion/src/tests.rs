@@ -619,6 +619,12 @@ fn a_leap_after_a_blow_flashes_as_it_hurts() {
     assert!(bright(2210.) > bright(2190.) && bright(2210.) > bright(2590.), "{} {} {}", bright(2190.), bright(2210.), bright(2590.));
     let ring = |t| stage(&r, t, &o).shapes.iter().any(|d| matches!(d.shape, Shape::Disc { at: [50., 150.], .. }));
     assert!(ring(1610.) && !ring(2210.), "a ring on whom it hurt outside of its ground");
+    let left = |t| stage_with(&r, t, &o, Areas::Never, false).shapes;
+    assert!(left(1610.).is_empty() && left(2210.).is_empty(), "and nothing of it without the areas");
+    let of = |areas, hits| stage_with(&r, 1610., &o, areas, hits);
+    let (all, usual) = (of(Areas::Always, true), of(Areas::Usual, true));
+    assert!(all.areas.is_empty() && !usual.areas.is_empty() && usual.shapes == all.shapes, "as long as no look takes its place the usual picture has every area");
+    assert!(of(Areas::Never, true).shapes.len() < all.shapes.len() && of(Areas::Always, false).shapes.len() < all.shapes.len());
 }
 #[test]
 fn a_line_that_begins_behind_him() {

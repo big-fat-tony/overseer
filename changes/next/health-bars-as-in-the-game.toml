@@ -1,0 +1,5 @@
+kind = "better"
+text = "Health bars look as in the game: the same size, frame, level box, lines and colours for champions, minions, monsters and turrets. Health that was just lost stays a moment in dark yellow and then runs out of the bar."
+where = "3D replay"
+test = "Follow yourself into a fight. Do the bars have the size you know, and is it clear how much each hit took? Then look at a turret and a big monster."
+known = "In a window smaller than 2560x1440 the bars are still too small. Inhibitors and the nexus show no bar yet, and a monster's level is not on its bar. How long the yellow part waits, and the red of minions and turrets, are set by eye."

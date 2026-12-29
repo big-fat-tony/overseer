@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Cooldowns in the replay are now right after a reset, or when part of a cooldown is given back at the press: before, the full cooldown was often shown instead. And with one team's sight you no longer see the cooldown of a spell that team did not see being used."
+where = "3D replay, the bar at the bottom, the scoreboard and the cooldowns over the health bars"
+test = "Follow somebody whose spell resets, such as Nasus with his Q, and use the bar at the bottom. Do the seconds match what you know from the game?"
+known = "How many charges a spell has is not shown, only the seconds."

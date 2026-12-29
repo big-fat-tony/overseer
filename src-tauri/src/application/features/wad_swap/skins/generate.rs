@@ -165,6 +165,32 @@ fn object_in(bins: &[Vec<u8>], path: u32) -> Option<Vec<u8>> {
     })
 }
 
+/// `bin` (`Skin<n>.bin` of `character`) holding both of its root objects. Newer champions share a
+/// list of effects between skins in a BIN the skin depends on (Mel's skin 0): left there, the
+/// skins made from it had no list under their own name, and none of her spells were seen.
+/// `others`: the BINs it depends on, read only when they are needed.
+fn with_own_resources(
+    bin: &[u8],
+    character: &str,
+    n: u32,
+    others: impl FnOnce() -> Vec<Vec<u8>>,
+) -> Result<Vec<u8>> {
+    let (root, resources) = skin_roots(character, n);
+    let mut out = PropBin::parse(bin)?;
+    let has = |b: &PropBin, path| (0..b.object_count()).find(|&i| b.object_path(i) == path);
+    if has(&out, root).is_none() || has(&out, resources).is_some() {
+        return Ok(bin.to_vec());
+    }
+    for other in others().iter().filter_map(|b| PropBin::parse(b).ok()) {
+        if let Some(i) = has(&other, resources) {
+            out.classes.push(other.classes[i]);
+            out.objects.push(other.objects[i].clone());
+            return out.to_bytes();
+        }
+    }
+    Ok(bin.to_vec())
+}
+
 /// The gears of a skin (MVP Miss Fortune: a choice of three guns), in the game's order: each
 /// gear's object (`GearData`) and its name, the folder its effects are in (`Gear/Gun2025`), or
 /// "Base" (the first) or "Gear 2" when they name none. Empty for a skin without gear.
@@ -575,10 +601,11 @@ pub fn skin_package(final_dir: &Path, champion: &str, n: u32, gear: usize) -> Re
     let wad_name = wad.file_name().unwrap().to_string_lossy().into_owned();
     let champion = wad_name.split('.').next().unwrap_or(champion).to_string();
     let read = |character: &str, n: u32| -> Result<Option<Vec<u8>>> {
-        match toc.get(&skin_bin_hash(character, n)) {
-            Some(slot) => Ok(Some(decompress(&read_slot(&wad, slot)?)?)),
-            None => Ok(None),
-        }
+        let Some(slot) = toc.get(&skin_bin_hash(character, n)) else {
+            return Ok(None);
+        };
+        let bin = decompress(&read_slot(&wad, slot)?)?;
+        with_own_resources(&bin, character, n, || skin_and_deps(&wad, &toc, &bin)).map(Some)
     };
     let skin_n =
         read(&champion, n)?.ok_or_else(|| anyhow!("the game has no skin {n} of {champion}"))?;
@@ -679,6 +706,8 @@ pub fn all_as(final_dir: &Path, champion: &str, src: u32) -> Result<(BuiltWad, u
             continue;
         };
         let skin0 = decompress(&read_slot(&wad, slot0)?)?;
+        let skin0 =
+            with_own_resources(&skin0, character, src, || skin_and_deps(&wad, &toc, &skin0))?;
         for n in 0..1000 {
             if n == src {
                 continue;
@@ -806,6 +835,32 @@ mod tests {
         // Only the objects' own paths change: the link to skin 1's resources stays
         assert_eq!(out.objects[0], object(root0, &res1.to_le_bytes()));
         assert_eq!(out.objects[1], object(res0, &[9, 9, 9, 9]));
+    }
+
+    /// Mel's skin 0 keeps its list of effects in a shared BIN: the skins made from it get it too.
+    #[test]
+    fn effects_kept_in_a_shared_bin_come_along() {
+        let ((root0, res0), (root1, res1)) = (skin_roots("Mel", 0), skin_roots("Mel", 1));
+        let bin = |path, class, extra: &[u8]| {
+            PropBin {
+                version: 3,
+                dependencies: vec![],
+                classes: vec![class],
+                objects: vec![object(path, extra)],
+            }
+            .to_bytes()
+            .unwrap()
+        };
+        let own = bin(root0, 0x9B67_E9F6, &res0.to_le_bytes());
+        let shared = bin(res0, 0xEF3A_0F33, &[9, 9, 9, 9]);
+        let whole = with_own_resources(&own, "Mel", 0, || vec![own.clone(), shared]).unwrap();
+        let out = PropBin::parse(&skin_as(&whole, "Mel", 0, 1).unwrap()).unwrap();
+        assert_eq!(out.classes, vec![0x9B67_E9F6, 0xEF3A_0F33]);
+        assert_eq!(out.objects[0], object(root1, &res0.to_le_bytes()));
+        assert_eq!(out.objects[1], object(res1, &[9, 9, 9, 9]));
+        // a skin with its own list is left alone, and nothing else is read
+        let same = with_own_resources(&whole, "Mel", 0, || unreachable!()).unwrap();
+        assert_eq!(same, whole);
     }
 
     #[test]

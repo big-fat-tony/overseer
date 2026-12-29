@@ -1,0 +1,5 @@
+kind = "better"
+text = "The flat map, shown when there is no 3D, obeys Overlays too, and the list has only the switches that do something there. \"Free hits: none for ...\" no longer stands in the picture: in the list, below the switch, you see why it has nothing for a champion."
+where = "3D replay, Overlays (H)"
+test = "Follow a jungler: is the picture free of that line, and does the list say why at Free hits? If you ever see the flat map: is All off enough to clear it?"
+known = "Attack ranges, dodging and last hits are only drawn in 3D. Camps, pings and whom a turret shoots at are parts of the map and stay."

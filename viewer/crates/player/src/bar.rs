@@ -114,10 +114,14 @@ impl Replay {
     pub fn too_little(&self, team: Option<Team>, h: u8, slot: u8, t: Ms, cost: f64) -> bool {
         let Some(c) = self.champions(t.into()).into_iter().find(|c| c.player == h && !c.dead && self.seen_by(team, c, t)) else { return false };
         let shaped = self.champion_part(h, t).is_none_or(|c| c.forms.iter().any(|f| f.0 <= t && t < f.1));
-        c.mana.is_some_and(|m| f64::from(m) + ROUNDING < cost) && !shaped && self.waits_for_nothing(h, slot, t)
+        c.mana.is_some_and(|m| f64::from(m) + ROUNDING < cost) && !shaped && self.waits_for_nothing(team, h, slot, t)
     }
     /// Neither a cooldown runs nor is there a second press: a cast that no cooldown followed yet.
-    fn waits_for_nothing(&self, h: u8, slot: u8, t: Ms) -> bool {
+    /// Of an enemy only after a use that was seen: any other mark would tell of one that was not.
+    fn waits_for_nothing(&self, team: Option<Team>, h: u8, slot: u8, t: Ms) -> bool {
+        if team.is_some_and(|x| x != team_of(h)) {
+            return self.known_wait(h, slot, t, true) && self.waiting(team, h, slot, t).is_none();
+        }
         let all = self.tables().and_then(|x| x.players.get(usize::from(h))).map_or(&[][..], |x| &x.cooldowns);
         let mut own = all[..all.partition_point(|c| c.0 <= t)].iter().filter(|c| c.1 == slot);
         let last = self.last_cast(t.into(), |c| c.by == h && c.slot == slot && !c.stopped);
@@ -249,6 +253,7 @@ mod tests {
         champions[0].shield = Steps::new([(0, 0), (13_000, 80), (16_000, 0)]);
         champions[0].forms = vec![(28_000, 29_000, "other".into())];
         champions[6].seen = vec![(10_000, 30_000)];
+        champions[6].mana = Steps::new([(0, 30)]);
         let cast = |t, slot| Cast { t, by: 0, slot, aim: None, target: None, stopped: false, spell: String::new(), windup: 0, total: 0, until: None };
         let s = Segment { champions, casts: vec![cast(10_000, 0), cast(25_000, 1)], ..Default::default() };
         let mut players = vec![PlayerTable::default(); 10];
@@ -269,6 +274,7 @@ mod tests {
         assert_eq!([24_000, 26_000].map(|t| at(1, t, 40.)), [true, false], "a second press may cost nothing");
         assert!(!at(2, 28_500, 40.), "another shape has other abilities");
         assert!(!r.too_little(Some(Team::Red), 0, 2, 23_000, 40.), "nobody of red sees them");
+        assert_eq!([Team::Red, Team::Blue].map(|x| r.too_little(Some(x), 6, 2, 23_000, 40.)), [true, false], "blue never saw it used: it may be waiting");
     }
     #[test]
     fn only_mana_and_energy_that_a_press_takes() {

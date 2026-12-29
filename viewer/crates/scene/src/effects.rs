@@ -150,6 +150,18 @@ impl Shell {
             (None, None) => self.at.as_slice().into(),
         }
     }
+    /// Square units of all its triangles, on both sides of a thing that is closed, `size` times as large. `up`: only as much ground as is under them, and
+    /// which way that is for it.
+    fn surface(&self, age: f32, size: [f32; 3], up: Option<[f32; 3]>) -> f32 {
+        let at = self.posed(age);
+        let one = |c: &[u16]| {
+            let [a, b, c] = [0, 1, 2].map(|i| at.get(c[i] as usize).copied().unwrap_or_default());
+            let (u, v): ([f32; 3], [f32; 3]) = (std::array::from_fn(|i| (b[i] - a[i]) * size[i]), std::array::from_fn(|i| (c[i] - a[i]) * size[i]));
+            let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+            up.map_or_else(|| n.iter().map(|x| x * x).sum::<f32>().sqrt(), |up| (0..3).map(|i| n[i] * up[i]).sum::<f32>().abs()) / 2.
+        };
+        self.corners.as_chunks::<3>().0.iter().map(|c| one(c)).sum()
+    }
     /// 0-1.
     pub fn solid_at(&self, place: usize) -> f32 {
         self.solid.get(place).map_or(1., |v| *v as f32 / 255.)
@@ -199,6 +211,24 @@ impl Effects {
         let from = self.uses.partition_point(|u| (u.what, u.on) < (what, on));
         let n = self.uses[from..].partition_point(|u| (u.what, u.on) == (what, on));
         &self.uses[from..from + n]
+    }
+    /// Finds out for each emitter how much of its pictures is more than nothing. `picture`: small, red green blue alpha, all of the same size.
+    pub fn measure(&mut self, picture: impl Fn(u64) -> Option<Vec<[u8; 4]>>) {
+        let all: Vec<Option<Vec<[u8; 4]>>> = self.pictures.iter().map(|id| picture(*id)).collect();
+        for e in self.effects.iter_mut().flat_map(|e| &mut e.emitters) {
+            let value = |p: &[u8; 4]| f32::from(p[3]) / 255. * if e.mix == Mix::Adds { f32::from(p[0].max(p[1]).max(p[2])) / 255. } else { 1. };
+            let of = |n: u16| all.get(n as usize)?.as_ref();
+            let Some(own) = of(e.picture) else { continue };
+            // (how the second one lies over it changes: about as much of it everywhere)
+            let second = match e.second {
+                Some((n, Second::Multiplies)) => of(n).map_or(0., |p| p.iter().map(value).sum::<f32>() / p.len().max(1) as f32),
+                _ => 1.,
+            };
+            if let Some(p) = e.second.filter(|s| s.1 == Second::Erodes).and_then(|s| of(s.0)) {
+                e.keeps = STRONG.map(|k| p.iter().filter(|p| f32::from(p[3]) / 255. >= k).count() as f32 / p.len().max(1) as f32);
+            }
+            e.shows = STRONG.map(|k| own.iter().filter(|p| value(p) * second >= k).count() as f32 / own.len().max(1) as f32);
+        }
     }
     /// Are all its pictures `there`? Files of a pack can be lost, or be of another one.
     pub fn whole(&self, there: impl Fn(u64) -> bool) -> bool {
@@ -393,6 +423,12 @@ pub struct Emitter {
     /// Shows in front of what stands up to so far before it, as a thing that is worn does before the body.
     #[serde(default)]
     pub nearer: f32,
+    /// Which share of its picture is at least so strong as each of [`STRONG`], as [`Effects::measure`] found it; 0: nobody looked. In no file.
+    #[serde(skip)]
+    pub shows: [f32; 6],
+    /// The same of the alpha of a second picture that takes pieces out of it.
+    #[serde(skip)]
+    pub keeps: [f32; 6],
 }
 
 /// An effect under way: one of a file, where, and since when.
@@ -419,6 +455,129 @@ pub struct Played {
     pub scale: f32,
     /// How much of it goes where the watching team does not see the ground, as for `stage::Drawn`.
     pub lit: f32,
+    /// Whose spell it shows the ground of, or is what flies along it: (player, slot). None: a flash on somebody, or nothing of a spell.
+    pub of: Option<(u8, u8)>,
+}
+
+/// 0-1, always the same for the same numbers.
+pub fn chance(seed: u32, n: u32) -> f32 {
+    let mut x = seed ^ n.wrapping_mul(0x9e37_79b9);
+    x = (x ^ (x >> 16)).wrapping_mul(0x85eb_ca6b);
+    x = (x ^ (x >> 13)).wrapping_mul(0xc2b2_ae35);
+    ((x ^ (x >> 16)) >> 8) as f32 / (1u32 << 24) as f32
+}
+/// The seed of one part of what has this seed.
+pub fn mixed(seed: u32, n: u32) -> u32 {
+    let x = (seed ^ n.wrapping_mul(0x9e37_79b9)).wrapping_mul(0x85eb_ca6b);
+    x ^ (x >> 15)
+}
+/// Number, birth: the sprites of an emitter that may still be there `t` seconds after the effect began. `ended`: when it was ended.
+pub fn births(e: &Emitter, seed: u32, t: f32, ended: f32) -> Vec<(u32, f32)> {
+    let usual = |x: f32| e.rate.at(x, [1.], |_| chance(seed, 1))[0];
+    let until = (e.start + e.lasts.min(1e9)).min(ended);
+    if t < e.start || e.start > ended {
+        return vec![];
+    }
+    if e.burst {
+        return (0..(usual(0.).round() as u32).clamp(1, 200)).map(|k| (k, e.start)).collect();
+    }
+    let longest = e.life.most(1, 1.);
+    // one that lives as long as the effect does is there once
+    if longest <= 0. {
+        return vec![(0, e.start)];
+    }
+    let to = t.min(until);
+    if e.rate.times.len() < 2 || e.lasts > 1e6 {
+        let every = 1. / usual(0.).max(1e-3);
+        let first = ((t - longest - e.start) / every).ceil().max(0.) as u32;
+        return (first..).map(|k| (k, e.start + k as f32 * every)).take_while(|b| b.1 <= to).take(200).collect();
+    }
+    let (mut v, mut b, mut k) = (vec![], e.start, 0);
+    while b <= to && k < 1000 {
+        let rate = usual((b - e.start) / e.lasts.max(1e-3));
+        if rate < 0.5 {
+            b += 0.05;
+            continue;
+        }
+        if b + longest >= t {
+            v.push((k, b));
+        }
+        b += 1. / rate;
+        k += 1;
+    }
+    v
+}
+/// How strong a place of a picture is: its alpha, and of one that is added its light.
+pub const STRONG: [f32; 6] = [0.12, 0.2, 0.35, 0.5, 0.7, 0.9];
+/// Fainter than this on the screen nobody notices it.
+const FAINT: f32 = 0.12;
+impl Emitter {
+    /// The share of a sprite that can be noticed if all of it is only so strong, and `gone` of it is taken out.
+    fn noticed(&self, strong: f32, gone: f32) -> f32 {
+        let above = |v: &[f32; 6], least: f32| {
+            let next = STRONG.partition_point(|k| *k < least);
+            let (a, from) = next.checked_sub(1).map_or((1., 0.), |i| (v[i], STRONG[i]));
+            let (b, to) = v.get(next).map_or((0., 1.), |b| (*b, STRONG[next]));
+            a + (b - a) * ((least - from) / (to - from).max(1e-6)).clamp(0., 1.)
+        };
+        let least = FAINT / strong.max(1e-6);
+        // (what a picture has at its faintest is no more than what there is at the first step)
+        let own = if least >= 1. { 0. } else { above(&self.shows, least.max(STRONG[0])) };
+        own * if matches!(self.second, Some((_, Second::Erodes))) && gone > 0. { above(&self.keeps, gone) } else { 1. }
+    }
+}
+impl Effect {
+    /// How far around its place something of it can clearly be seen at this moment, about; 0: nothing. `seed`, `age`, `over` and `flies` as in [`Played`].
+    /// Without chance, and of its pictures only how much there is on them ([`Effects::measure`], else nothing): enough to say whether it shows the ground
+    /// of a spell.
+    pub fn seen(&self, meshes: &[Shell], seed: u32, age: f32, over: Option<f32>, flies: bool) -> f32 {
+        let ended = over.map_or(f32::MAX, |o| age - o);
+        let long = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        // (how large what can be noticed of a sprite is, as the half of a circle, and how far from the middle it can be)
+        let one = |e: &Emitter, born: f32| -> Option<(f32, f32)> {
+            let y = ((born - e.start) / e.lasts.max(1e-3)).min(1.);
+            let (old, life) = (age - born, e.life.at(y, [1.], |_| 0.5)[0]);
+            if old < 0. || life > 0. && old >= life || age > ended && age - ended >= e.stays {
+                return None;
+            }
+            let x = if life > 0. { old / life } else { old % 1. };
+            let three = |v: &Value, usual: f32| v.at(y, [usual; 3], |_| 0.5);
+            let (size, grows) = (three(&e.size, 1.), e.grows.at(x, [1.; 3], |_| 0.5));
+            let size: [f32; 3] = std::array::from_fn(|i| if e.even { size[0] * grows[0] } else { size[i] * grows[i] }.abs());
+            let (tint, fades) = (e.tint.at(y, [1.; 4], |_| 0.5), e.fades.at(x, [1.; 4], |_| 0.5));
+            let c: [f32; 4] = std::array::from_fn(|i| (tint[i] * fades[i]).clamp(0., 1.));
+            // (black that is added is nothing)
+            let light = if e.mix == Mix::Adds { c[0].max(c[1]).max(c[2]) } else { 1. };
+            let left = if age > ended { 1. - (age - ended) / e.stays.max(1e-3) } else { 1. };
+            let there = c[3] * light * left;
+            // (which way up is for it: what stands on its edge shows no ground, but a shot is seen from the side as well)
+            let (turn, spin) = (three(&e.turn, 0.), three(&e.spin, 0.));
+            let [x_turn, _, z_turn] = std::array::from_fn(|i| (turn[i] + spin[i] * old).to_radians());
+            let up = [z_turn.sin() * x_turn.cos(), z_turn.cos() * x_turn.cos(), -x_turn.sin()];
+            // (as a circle that is as large)
+            let circle = |area: f32| (area / std::f32::consts::PI).sqrt();
+            let wide = match e.form {
+                Form::Ray => circle(2. * size[0] * size[1] * if flies { 1. } else { (1. - up[2] * up[2]).max(0.).sqrt() }),
+                Form::Mesh(i) => meshes.get(i as usize).map_or(0., |m| circle(m.surface(old, size, (!flies).then_some(up)) / 2.)),
+                Form::Face | Form::Along(_) => circle(4. * size[0] * size[1]),
+                Form::Flat => circle(4. * size[0] * size[1] * if flies { 1. } else { up[2].abs() }),
+                Form::Trail(_) | Form::Beam(_) | Form::Chain(_) => size[0],
+            } * e.noticed(there, e.gone.at(x, [0.], |_| 0.5)[0]).sqrt();
+            let spread = match e.spread {
+                Spread::Point | Spread::Turned(_) => 0.,
+                Spread::Box(half) => long(half),
+                Spread::Round(radius, _) => radius,
+            };
+            Some((wide, spread + long(three(&e.offset, 0.)) + long(three(&e.speed, 0.)) * old))
+        };
+        let of = |(i, e): (usize, &Emitter)| {
+            let all = births(e, mixed(seed, i as u32 + 1), age, ended).into_iter().filter_map(|b| one(e, b.1));
+            // many small ones cover ground together, but no more of it than they are strewn over
+            let (sum, most, far) = all.fold((0., 0f32, 0f32), |(sum, most, far), (r, d)| (sum + r * r, most.max(r), far.max(d)));
+            f32::sqrt(sum).min(most + far)
+        };
+        self.emitters.iter().enumerate().map(of).fold(0., f32::max)
+    }
 }
 
 #[cfg(test)]
@@ -496,6 +655,34 @@ mod tests {
         let e = Effects { uses: vec![one(1, On::Flies, 0), one(1, On::Casts, 1), one(1, On::Casts, 2), one(5, On::Hits, 3)], ..Default::default() };
         let n = |what, on| e.of(what, on).iter().map(|u| u.effect).collect::<Vec<_>>();
         assert_eq!((n(1, On::Casts), n(1, On::Hits), n(5, On::Hits), n(9, On::Flies)), (vec![1, 2], vec![], vec![3], vec![]));
+    }
+    #[test]
+    fn only_what_can_be_noticed_of_a_look_counts() {
+        // half of the first picture is black, of the second one half is there everywhere, and half only faintly
+        let half = |a: [u8; 4], b: [u8; 4]| Some([vec![a; 8], vec![b; 8]].concat());
+        let picture = |id: u64| if id == 1 { half([255; 4], [0, 0, 0, 255]) } else { half([255; 4], [255, 255, 255, 40]) };
+        let still = |v: &[f32]| Value::still(v);
+        let sprite = |mix, alpha: f32| Emitter { mix, burst: true, lasts: 1., life: still(&[1.]), size: still(&[100.; 3]), tint: still(&[1., 1., 1., alpha]), ..Default::default() };
+        let of = |e: Emitter, measure: bool, age: f32| {
+            let mut all = Effects { pictures: vec![1, 2], effects: vec![Effect { emitters: vec![e], ..Default::default() }], ..Default::default() };
+            if measure {
+                all.measure(picture);
+            }
+            // (as a share of all of the sprite)
+            let r = all.effects[0].seen(&[], 1, age, None, false);
+            r * r * std::f32::consts::PI / 40_000.
+        };
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} {b}");
+        near(of(sprite(Mix::Adds, 1.), true, 0.5), 0.5);
+        near(of(sprite(Mix::Covers, 1.), true, 0.5), 1.);
+        near(of(sprite(Mix::Adds, 0.05), true, 0.5), 0.);
+        // one that lies there, and one on its edge
+        let flat = |x: f32| Emitter { form: Form::Flat, turn: still(&[x, 0., 0.]), ..sprite(Mix::Covers, 1.) };
+        near(of(flat(90.), true, 0.5), 1.);
+        near(of(flat(0.), true, 0.5), 0.);
+        near(of(sprite(Mix::Adds, 1.), true, 1.5), 0.);
+        near(of(sprite(Mix::Adds, 1.), false, 0.5), 0.);
+        near(of(Emitter { second: Some((1, Second::Erodes)), gone: still(&[0.5]), ..sprite(Mix::Covers, 1.) }, true, 0.5), 0.5);
     }
     #[test]
     fn a_picture_that_is_missing_is_told() {

@@ -1,6 +1,6 @@
 //! Where helpers put what they draw. Nothing is drawn at once: when all have spoken, the rules of `ovr_player::calm` say what goes where, what gets
 //! fainter and what is left out. A helper only says how important a thing is (`Rank`).
-use crate::over::{mark, words, Float, Kind, FONT};
+use crate::over::{self, mark, words, Float, Kind, FONT};
 use ovr_player::calm::{stand, strengths, Area, Place, Rank};
 use ovr_player::places::{Note, Places};
 use ovr_player::room::Room;
@@ -94,10 +94,14 @@ impl Desk {
     }
     /// A number over a head.
     pub fn float(&self, c: &Ctx, f: Float) {
-        let Float { id, at, text, colour, size, alpha, rise } = f;
-        let wide = width(c, &text, size);
+        let Float { id, at, text, colour, size, alpha, rise, coin } = f;
+        let beside = if coin { size } else { 0. };
+        let wide = width(c, &text, size) + beside;
         self.add(Note { id: hash(&id), rank: Rank::Number, at, size: [wide + 2., size], far: 3.5 * size, rise: Some(rise), born: id.1.into() }, alpha, move |c, p| {
-            words(c, &text, p[0], p[1], size, colour)
+            if coin {
+                over::coin(c, p[0] + (wide - size) / 2., p[1], size)?;
+            }
+            words(c, &text, p[0] - beside / 2., p[1], size, colour)
         });
     }
     /// Room for a panel that stands still. None: no room is left, so draw nothing.

@@ -513,6 +513,11 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
                 .collect::<Vec<_>>()
                 .join("\n"),
         ),
+        ("cooldowns over the bars", theirs().map(|h| format!("{:?}", r.above(mine[0], h, t, false))).collect::<Vec<_>>().join("\n")),
+        (
+            "sweeps, too little mana",
+            theirs().flat_map(|h| (0..6).map(move |s| (h, s))).map(|(h, s)| format!("{:?}", (r.waiting(eyes, h, s, t), r.too_little(eyes, h, s, t, 1e6)))).collect::<Vec<_>>().join("\n"),
+        ),
         ("camps", format!("{:?}", r.camp_counts(mine[0], t))),
         ("own circles", each(&|me| format!("{:?}", (r.own_circle(&all, me, t), r.more_circles(&all, me, t), r.circles(&all, me, t, true))))),
         ("enemy circles", each(&|me| format!("{:?}", r.circles(&all, me, t, false)))),

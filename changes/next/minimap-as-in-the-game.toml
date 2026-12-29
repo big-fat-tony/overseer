@@ -1,0 +1,5 @@
+kind = "new"
+text = "The minimap looks like the game's: its ground and its marks for turrets with the number of platings left, inhibitors, nexus, minions, camps, dragons by kind, herald, Baron, wards and plants. If you choose one team's eyes, what it does not see is dark."
+where = "3D replay, minimap in the corner"
+test = "Put it beside the game: do size, colours and marks fit? Choose one team's eyes and look whether the dark parts are right."
+known = "The frame around it is ours, and the ground stays the Rift before a dragon changes it. With one team's eyes a camp stays until that team saw it gone; scuttle crabs show only while they are seen, and when a small camp comes back is not written."

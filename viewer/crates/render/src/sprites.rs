@@ -103,53 +103,6 @@ impl Paint {
     }
 }
 
-/// 0-1, always the same for the same numbers.
-fn chance(seed: u32, n: u32) -> f32 {
-    let mut x = seed ^ n.wrapping_mul(0x9e37_79b9);
-    x = (x ^ (x >> 16)).wrapping_mul(0x85eb_ca6b);
-    x = (x ^ (x >> 13)).wrapping_mul(0xc2b2_ae35);
-    ((x ^ (x >> 16)) >> 8) as f32 / (1u32 << 24) as f32
-}
-fn mixed(seed: u32, n: u32) -> u32 {
-    let x = (seed ^ n.wrapping_mul(0x9e37_79b9)).wrapping_mul(0x85eb_ca6b);
-    x ^ (x >> 15)
-}
-/// Number, birth: the sprites of an emitter that may still be there `t` seconds after the effect began. `ended`: when it was ended.
-pub fn births(e: &Emitter, seed: u32, t: f32, ended: f32) -> Vec<(u32, f32)> {
-    let usual = |x: f32| e.rate.at(x, [1.], |_| chance(seed, 1))[0];
-    let until = (e.start + e.lasts.min(1e9)).min(ended);
-    if t < e.start || e.start > ended {
-        return vec![];
-    }
-    if e.burst {
-        return (0..(usual(0.).round() as u32).clamp(1, 200)).map(|k| (k, e.start)).collect();
-    }
-    let longest = e.life.most(1, 1.);
-    // one that lives as long as the effect does is there once
-    if longest <= 0. {
-        return vec![(0, e.start)];
-    }
-    let to = t.min(until);
-    if e.rate.times.len() < 2 || e.lasts > 1e6 {
-        let every = 1. / usual(0.).max(1e-3);
-        let first = ((t - longest - e.start) / every).ceil().max(0.) as u32;
-        return (first..).map(|k| (k, e.start + k as f32 * every)).take_while(|b| b.1 <= to).take(200).collect();
-    }
-    let (mut v, mut b, mut k) = (vec![], e.start, 0);
-    while b <= to && k < 1000 {
-        let rate = usual((b - e.start) / e.lasts.max(1e-3));
-        if rate < 0.5 {
-            b += 0.05;
-            continue;
-        }
-        if b + longest >= t {
-            v.push((k, b));
-        }
-        b += 1. / rate;
-        k += 1;
-    }
-    v
-}
 /// How far something has gone that loses `drag` of its speed a second.
 fn way(speed: Vec3, gains: Vec3, drag: Vec3, t: f32) -> Vec3 {
     let one = |v: f32, a: f32, d: f32| if d > 1e-3 { (v - a / d) * (1. - (-d * t).exp()) / d + a / d * t } else { v * t + a * t * t / 2. };
@@ -499,6 +452,7 @@ mod tests {
             strength: 1.,
             scale: 1.,
             lit: 0.,
+            of: None,
         }
     }
     fn drawn(e: Emitter, p: &Played) -> Vec<Corner> {

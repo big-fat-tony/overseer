@@ -121,8 +121,6 @@ const KEYS: &[(&str, &str)] = &[
 /// From this level on everybody has their three abilities.
 const ALL_THREE: i32 = 3;
 const ULTIMATE: i32 = 6;
-/// A cast shows a moment after it begins.
-const NOTICED: Ms = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Key {
@@ -149,17 +147,7 @@ impl Replay {
     /// Milliseconds until a spell of an enemy is ready, as their opponents know it; None: they can't know that it is learned.
     pub(crate) fn key_left(&self, h: u8, slot: u8, t: Ms) -> Option<Ms> {
         let seen = self.cast_seen(h, slot, t);
-        let level = self.level_since(h, t).map_or(0, |l| l.1);
+        let level = self.last_sight(h, t).and_then(|look| self.level_since(h, look)).map_or(0, |l| l.1);
         (seen.is_some() || level >= if slot == 3 { ULTIMATE } else { ALL_THREE }).then(|| seen.map_or(0, |at| at.saturating_sub(t)))
-    }
-    /// When the spell is ready again after the last cast the other team saw.
-    pub(crate) fn cast_seen(&self, h: u8, slot: u8, t: Ms) -> Option<Ms> {
-        let v = &self.tables()?.players.get(h as usize)?.cooldowns;
-        let v = &v[..v.partition_point(|c| c.0 <= t)];
-        v.iter().rev().filter(|c| c.1 == slot).find(|c| self.in_sight(h, c.0) || self.in_sight(h, (c.0 + NOTICED).min(t))).map(|c| c.2)
-    }
-    /// Whether the other team saw what a champion cast at `t`.
-    pub(crate) fn noticed(&self, h: u8, t: Ms) -> bool {
-        self.in_sight(h, t) || self.in_sight(h, t + NOTICED)
     }
 }

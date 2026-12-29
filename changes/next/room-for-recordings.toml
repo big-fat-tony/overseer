@@ -1,0 +1,5 @@
+kind = "better"
+text = "Decoding replays and updating the decoder leave room on your drive for recordings: three times your largest recent one, and at least 10 GB. Without that room they wait, and Overseer says how much is free and how much is needed. They also wait until your last game's video is saved."
+where = "On the Review page, and when you open a game in 3D"
+test = "Play a game with the recorder on: is the video whole, and does the 3D replay come by itself afterwards?"
+known = "Overseer deletes nothing of yours to make room."

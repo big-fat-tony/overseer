@@ -326,6 +326,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
             strength: strong(x.by, x.hits),
             scale: 1.,
             lit: dark(r, o, x, t),
+            of: Some((x.by, x.slot)).filter(|s| s.0 < PLAYERS as Who && s.1 < SLOT_OTHER).map(|s| (s.0 as u8, s.1)),
         };
         for u in e.of(what, On::Flies) {
             if one.over.is_none() && !e.effects[u.effect as usize].faint {
@@ -337,7 +338,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         }
         if let (Some(over), Some(who)) = (one.over, x.hits.filter(|w| seen(r, o, *w, x.end))) {
             // (whom it hit is in sight)
-            let one = Played { lit: 0., ..one };
+            let one = Played { lit: 0., of: None, ..one };
             for u in e.of(what, On::Hits).iter().filter(|u| over < e.effects[u.effect as usize].lasts.min(1.5)) {
                 // (it goes along with whom it hit, as long as they are in sight: else it would show where they went)
                 let at = r.place_of(who, t).filter(|_| there(who)).map_or(x.at, |p| on(o, p, CHEST));
@@ -379,6 +380,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         Shape::Bolt { at, .. } => !heads.iter().any(|h| (h[0] - at[0]).hypot(h[1] - at[2]) < SAME),
         _ => true,
     });
+    crate::real::instead(l.file, s);
 }
 /// When the cast went off that a shot belongs to.
 fn of_cast(r: &Replay, o: &Options, h: u8, x: &Shot) -> Option<Ms> {
@@ -426,6 +428,7 @@ fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), a
                 strength,
                 scale: 1.,
                 lit: 0.,
+                of: None,
             });
         }
     }
@@ -451,6 +454,7 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Optio
         let Some(by) = x.by.filter(|b| *b < PLAYERS as Who) else { continue };
         let what = name_hash(x.name);
         let Some((name, e)) = files(r, by as u8).and_then(|f| f.into_iter().find_map(|f| Some((file(&f)?, f)))).map(|(e, f)| (f, e)) else { continue };
+        let slot = r.meta().and_then(|m| o.timings.of(&m.players.get(by as usize)?.champion.to_lowercase())?.spell(x.name)?.slot);
         for u in e.of(what, On::Marks) {
             let look = &e.effects[u.effect as usize];
             let age = ((t - x.since as f64) / 1000.) as f32;
@@ -473,6 +477,7 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Optio
                 strength: strength(by),
                 scale: 1.,
                 lit: 0.,
+                of: slot.map(|s| (by as u8, s)),
             });
         }
     }
@@ -573,6 +578,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                     strength,
                     scale: 1.,
                     lit: (crate::spells::cut(o, h) && (ground || left.is_some())).into(),
+                    of: ground.then_some((h, c.slot)),
                 });
             }
         }
@@ -612,6 +618,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                 strength,
                 scale: 1.,
                 lit: 0.,
+                of: None,
             });
         }
     }
@@ -661,6 +668,7 @@ fn grounds(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), (known, our
                 strength,
                 scale: 1.,
                 lit: crate::spells::cut(o, h).into(),
+                of: Some((h, c.slot)),
             });
         }
     }
@@ -694,6 +702,7 @@ fn given(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                 strength: strength(to),
                 scale: 1.,
                 lit: 0.,
+                of: None,
             });
         }
     }
@@ -727,6 +736,7 @@ fn arrives(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
                 strength,
                 scale: 1.,
                 lit: 0.,
+                of: None,
             });
         }
     }
@@ -805,6 +815,7 @@ fn struck<'a>(
                 strength: strength(to) * (1. - age / (AFTER as f32 / 1000.)).clamp(0., 0.25) * 4.,
                 scale: 1.,
                 lit: 0.,
+                of: None,
             });
         }
     }
@@ -877,6 +888,7 @@ fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), str
                 strength: strength(d.to) * (1. - age / (AFTER as f32 / 1000.)).clamp(0., 0.25) * 4.,
                 scale: 1.,
                 lit: 0.,
+                of: None,
             });
         }
     }

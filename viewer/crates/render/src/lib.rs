@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
 
 mod effects;
+pub use effects::small;
 pub mod eye;
 mod pictures;
 mod pipes;

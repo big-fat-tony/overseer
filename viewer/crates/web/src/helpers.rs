@@ -17,6 +17,7 @@ mod wave;
 use crate::dom::*;
 use crate::panel::Whose;
 pub use desk::{Desk, Ground};
+use ovr_motion::Areas;
 use ovr_player::calm::Rank;
 use ovr_player::laners::{of_another, Came};
 use ovr_player::plan::long_enough;
@@ -65,13 +66,35 @@ const EVERYBODY: &str = "numbers-all";
 pub const LEVELS: &str = "levels";
 pub const NEWS: &str = "news";
 pub const MARKS: &str = "coach-marks";
+/// The ground of every spell: off, only where the spell has no look of its own at that moment, or with `AREAS_ALWAYS` everywhere. One row of three.
+const AREAS: &str = "spell-areas";
+const AREAS_ALWAYS: &str = "spell-areas-always";
+pub const HIT_RINGS: &str = "hit-rings";
+/// (what, its word in `Ask`, its button)
+const CHOICES: [(Areas, &str, &str); 3] = [(Areas::Usual, "usual", "Usual"), (Areas::Always, "always", "Always"), (Areas::Never, "off", "Off")];
+/// "usual"
+pub fn areas_of(word: &str) -> Option<Areas> {
+    CHOICES.iter().find(|c| c.1 == word).map(|c| c.0)
+}
 const NOTES: &str = "Notes in the picture";
 pub const TIMES: &str = "great-monsters";
 const TOLD: &str = "Numbers and news";
-const NUMBERS: [Helper; 7] = [
+/// What the flat map has too, for when there is no 3D: the menu leaves out the others there.
+const FLAT: [&str; 9] = [MARKS, TIMES, NEWS, "jungler", "lost", OWN_GREEN, mouse::MOUSE, SLOW, FOR_RANK];
+const NUMBERS: [Helper; 10] = [
+    Helper {
+        id: AREAS,
+        group: "Spells and dodging",
+        name: "Areas of spells",
+        tip: "The ground a spell takes, in colour, and lines between champions. Usual: only where the game's own look of the spell is not to be seen here. Off: never, then a few spells are hardly to be seen",
+        on: true,
+    },
+    // (a button in the row before)
+    Helper { id: AREAS_ALWAYS, group: "Spells and dodging", name: "Areas of spells, always", tip: "", on: false },
+    Helper { id: HIT_RINGS, group: "Spells and dodging", name: "Rings at a hit", tip: "A ring around whoever a spell hits, and a short glow at the feet of whoever is hurt, healed or shielded", on: true },
     Helper { id: MARKS, group: NOTES, name: "What the coach marks", tip: "Rings, lines and words on the picture that belong to a note of the coach, while it lasts", on: true },
     Helper { id: TIMES, group: "Map and sight", name: "Dragon, grubs and Baron", tip: "At the top of the picture: which of the great monsters are up, and when the next ones come", on: true },
-    Helper { id: DAMAGE, group: TOLD, name: "Damage numbers", tip: "Over whom you hit, and in red what you take (D)", on: true },
+    Helper { id: DAMAGE, group: TOLD, name: "Damage numbers", tip: "Over whom you hit, and smaller over you what you take (D)", on: true },
     Helper { id: GOLD, group: TOLD, name: "Gold numbers", tip: "The gold you get, where you get it (G)", on: true },
     Helper {
         id: EVERYBODY,
@@ -153,7 +176,7 @@ impl Switches {
     }
     pub fn load() -> Switches {
         let kept = |key| Switches::storage().and_then(|s| s.get_item(key).ok()?).unwrap_or_default();
-        Switches(ovr_player::switches::Switches::parse(&kept(KEPT)), Own::kept(&kept(KEPT_RANK)), Card::default(), kept(KEPT_SIDE) != "closed")
+        Switches(ovr_player::switches::Switches::parse(&kept(KEPT)).moved("above", above::OWN), Own::kept(&kept(KEPT_RANK)), Card::default(), kept(KEPT_SIDE) != "closed")
     }
     /// Nothing is on, whatever is kept.
     pub fn none() -> Switches {
@@ -236,6 +259,17 @@ impl Switches {
             self.0.all_off(overlays())
         }
         self.keep();
+    }
+    pub fn areas(&self) -> Areas {
+        match (self.on(AREAS), self.on(AREAS_ALWAYS)) {
+            (false, _) => Areas::Never,
+            (true, false) => Areas::Usual,
+            (true, true) => Areas::Always,
+        }
+    }
+    pub fn set_areas(&mut self, a: Areas) {
+        self.set(AREAS, a != Areas::Never);
+        self.set(AREAS_ALWAYS, a == Areas::Always);
     }
     /// Whose numbers rise over the champions, `GOLD` or `DAMAGE`.
     pub fn whose(&self, id: &str) -> Whose {
@@ -453,10 +487,13 @@ pub fn map(n: &Now, ctx: &Ctx, camera: &ovr_player::Camera) -> Result<(), JsValu
 pub struct Menu {
     e: HtmlElement,
     button: HtmlElement,
-    rows: Vec<(&'static str, HtmlElement)>,
+    /// With the words that say why it has nothing for the one followed.
+    rows: Vec<(&'static str, HtmlElement, HtmlElement)>,
     groups: Vec<(&'static str, HtmlElement)>,
     /// The page's rank, then each to choose by hand.
     ranks: Vec<HtmlElement>,
+    /// What to do with the areas of spells, as in `CHOICES`.
+    areas: Vec<HtmlElement>,
     /// The mouse was saved in this game.
     pub mouse: bool,
 }
@@ -482,7 +519,7 @@ impl Menu {
             crate::panel::ask(&b, &format!("overlays {what}"));
             tip(&b, &format!("say {says}. Camera, picture and coach stay as they are"));
         }
-        let (mut rows, mut groups, mut ranks) = (vec![], vec![], vec![]);
+        let (mut rows, mut groups, mut ranks, mut areas) = (vec![], vec![], vec![], vec![]);
         let lists = [add(&e, "div", "ovr-menu-all"), add(&e, "div", "ovr-menu-all ovr-menu-others")];
         for (group, list) in OVERLAYS.iter().map(|g| (*g, &lists[0])).chain(OTHERS.iter().map(|g| (*g, &lists[1]))) {
             let part = add(list, "div", "ovr-menu-group");
@@ -492,12 +529,33 @@ impl Menu {
         for h in all() {
             // (none gets lost: one with a group that is not named above stands at the end)
             let Some((_, part)) = groups.iter().find(|g| g.0 == h.group).or(groups.last()) else { continue };
-            let b = text(part, "button", "ovr-switch", h.name);
+            if h.id == AREAS_ALWAYS {
+                continue;
+            }
+            if h.id == AREAS {
+                let row = add(part, "div", "ovr-three");
+                let name = text(&row, "span", "", h.name);
+                tip(&name, &format!("say {}", h.tip));
+                let _ = row.set_attribute("role", "group");
+                let _ = row.set_attribute("aria-label", h.name);
+                let all = add(&row, "div", "");
+                for (_, word, name) in CHOICES {
+                    let b = text(&all, "button", "", name);
+                    let _ = b.set_attribute("type", "button");
+                    crate::panel::ask(&b, &format!("areas {word}"));
+                    areas.push(b);
+                }
+                let why = add(&name, "small", "");
+                rows.push((h.id, row, why));
+                continue;
+            }
+            let b = add(part, "button", "ovr-switch");
+            let why = add(&text(&b, "span", "", h.name), "small", "");
             let _ = b.set_attribute("type", "button");
             let _ = b.set_attribute("role", "switch");
             crate::panel::ask(&b, &format!("helper {}", h.id));
             tip(&b, &format!("say {}", h.tip));
-            rows.push((h.id, b));
+            rows.push((h.id, b, why));
             if h.id == FOR_RANK {
                 let row = add(part, "div", "ovr-ranks");
                 let _ = row.set_attribute("role", "group");
@@ -511,7 +569,7 @@ impl Menu {
                 }
             }
         }
-        Menu { e, button, rows, groups, ranks, mouse: false }
+        Menu { e, button, rows, groups, ranks, areas, mouse: false }
     }
     pub fn toggle(&self) {
         self.turn(!self.is_open());
@@ -538,9 +596,10 @@ impl Menu {
         self.turn(false);
         was
     }
-    /// Switches this game has no use for are left out.
-    pub fn show(&self, s: &Switches, r: &Replay) {
+    /// Switches this game, or the flat map, has no use for are left out. `me`: whom the helpers work for.
+    pub fn show(&self, s: &Switches, r: &Replay, me: Option<u8>, flat: bool) {
         let there = |id: &str| match id {
+            _ if flat && !FLAT.contains(&id) => false,
             FOR_RANK => r.has_ranks(),
             mouse::MOUSE => self.mouse,
             MINE => self.mouse && r.orders.is_some(),
@@ -557,9 +616,19 @@ impl Menu {
             class(b, "on", on);
             let _ = b.set_attribute("aria-pressed", if on { "true" } else { "false" });
         }
-        for (id, b) in &self.rows {
+        for ((a, ..), b) in CHOICES.iter().zip(&self.areas) {
+            class(b, "on", *a == s.areas());
+            let _ = b.set_attribute("aria-pressed", if *a == s.areas() { "true" } else { "false" });
+        }
+        // (nothing while the file is still on its way)
+        let me = me.filter(|_| r.loaded() >= r.end());
+        for (id, b, why) in &self.rows {
+            let says = me.filter(|_| s.on(id)).and_then(|me| r.nothing_from(id, me));
+            why.set_text_content(says.as_deref());
             let _ = b.toggle_attribute_with_force("hidden", !there(id));
-            let _ = b.set_attribute("aria-checked", if s.on(id) { "true" } else { "false" });
+            if *id != AREAS {
+                let _ = b.set_attribute("aria-checked", if s.on(id) { "true" } else { "false" });
+            }
         }
     }
 }

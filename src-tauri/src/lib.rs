@@ -31,7 +31,7 @@ use crate::application::replay_commands::*;
 use crate::application::replay_viewer::{
     self, viewer_before, viewer_choose, viewer_decode_new, viewer_decoder_update, viewer_heads,
     viewer_link_video, viewer_mouse, viewer_prepare, viewer_sounds, viewer_state,
-    viewer_update_decoder, AppDecodeHost, ViewerFiles,
+    viewer_update_decoder, AppDecodeHost, AppUpdateHost, ViewerFiles,
 };
 use crate::application::review_commands::*;
 use crate::application::support_pillar_commands::*;
@@ -183,7 +183,10 @@ fn setup_services(
     let viewer_files =
         ViewerFiles::new(store.clone(), app.path().app_data_dir()?.join("replays-3d"));
     app.manage(viewer_files.clone());
-    let decoder_updater = DecoderUpdater::new(Box::new(viewer_files.clone()));
+    let decoder_updater = DecoderUpdater::new(Box::new(AppUpdateHost {
+        files: viewer_files.clone(),
+        recorder: recorder_status.clone(),
+    }));
     app.manage(decoder_updater.clone());
     app.manage(application::features::replays::fetched::Fetched::default());
     decoder_updater.start(false);
@@ -193,6 +196,7 @@ fn setup_services(
         files: viewer_files,
         store: match_stats.store().clone(),
         updater: decoder_updater,
+        recorder: recorder_status.clone(),
     }));
     app.manage(decoder.clone());
     app.manage(application::viewer_whatif::Newest::default());

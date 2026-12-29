@@ -1,4 +1,5 @@
 //! Last hits: what an attack takes from a lane minion, when to begin the next one, and what became of the minions that died.
+use crate::more::team_of;
 use crate::replay::{held, Replay};
 use ovr_format::*;
 
@@ -121,6 +122,18 @@ impl Replay {
     /// Every attack of a champion on lane minions of which the damage is known, by time.
     pub fn all_blows(&self, h: u8) -> Vec<Blow> {
         self.parts.keys().flat_map(|k| self.blows(h, *k)).collect()
+    }
+    /// How many lane minions `p` killed after `since`, until `t`. Of the other team nobody is told.
+    pub fn last_hits(&self, team: Option<Team>, p: u8, since: f64, t: f64) -> usize {
+        if team.is_some_and(|x| x != team_of(p)) {
+            return 0;
+        }
+        let of = |t: f64| t.max(0.) as Ms / SEGMENT_MS;
+        let mine = |u: &Unit, k: u32| {
+            u.killer == Some(p.into()) && is_lane_minion(u.kind) && u.gone.is_some_and(|g| since < f64::from(g) && f64::from(g) <= t && g / SEGMENT_MS == k)
+        };
+        // (it can be in two segments, and dies in one)
+        self.parts.range(of(since)..=of(t).max(of(since))).map(|(k, x)| x.s.units.iter().filter(|u| mine(u, *k)).count()).sum()
     }
     /// Every attack of a champion on lane minions that was not broken off, by time: (on whom, when it began, what came of it).
     pub fn tried(&self, h: u8) -> Vec<(Who, Ms, Fate)> {
@@ -335,6 +348,14 @@ mod tests {
         let mut r = Replay::default();
         r.push(&write(&Meta { end: 5000, ..Default::default() }, &Tables::default(), None, Some(&Shown { hits, ..Default::default() }), &[s])).unwrap();
         r
+    }
+    #[test]
+    fn a_last_hit_is_told_once_and_only_to_its_team() {
+        let r = game();
+        let n = |team, p, since, t| r.last_hits(team, p, since, t);
+        assert_eq!([n(None, 0, 4290., 4299.), n(None, 0, 4299., 4310.), n(None, 0, 4310., 4330.)], [0, 1, 0]);
+        assert_eq!([n(Some(Team::Blue), 0, 4299., 4310.), n(Some(Team::Red), 0, 4299., 4310.)], [1, 0]);
+        assert_eq!(n(None, 1, 4299., 4310.), 0, "somebody else's");
     }
     #[test]
     fn an_attack_takes_what_the_last_ones_took() {

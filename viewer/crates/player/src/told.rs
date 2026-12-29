@@ -50,8 +50,8 @@ impl Replay {
     pub fn no_free_hits(&self, me: u8) -> Option<String> {
         match self.free_of(me) {
             Some(o) if o.why_not.is_empty() => None,
-            Some(o) => Some(format!("Free hits: none for {}, {}", self.name(me), o.why_not)),
-            None => Some("Free hits: this file does not have them for this player".into()),
+            Some(o) => Some(format!("None for {}, {}", self.name(me), o.why_not)),
+            None => Some("This file does not have them for this player".into()),
         }
     }
     /// The same for what ultimates did. There is a rule for two champions.
@@ -59,25 +59,19 @@ impl Replay {
         let champion = &self.meta()?.players.get(usize::from(me))?.champion;
         let known = ["Ashe", "MissFortune"].iter().any(|c| c.eq_ignore_ascii_case(champion));
         match self.said() {
-            None => Some("Ultimates: this file does not have them".into()),
-            Some(_) => (!known).then(|| format!("Ultimates: only for Ashe and Miss Fortune, not {}", self.name(me))),
+            None => Some("This file does not have them".into()),
+            Some(_) => (!known).then(|| format!("Only for Ashe and Miss Fortune, not {}", self.name(me))),
         }
     }
-    /// All that the helpers which are on have nothing to say about for `me`, in one line: why, if it is one thing, else only what.
-    pub fn nothing_for(&self, me: u8, on: impl Fn(&str) -> bool) -> Option<String> {
-        let fight = || self.fight(Some(me), 0).err().map(|why| format!("If you go in, who'd win: {}{}", why[..1].to_lowercase(), &why[1..]));
-        let all = [
-            ("fight", "who'd win if you go in", fight()),
-            ("free", "free hits", self.no_free_hits(me)),
-            ("strip", "go in or back off", self.no_strip(me)),
-            ("ultimate", "what the ultimate did", self.no_ultimates(me)),
-        ];
-        let mut not: Vec<_> = all.into_iter().filter(|x| on(x.0)).filter_map(|x| Some((x.1, x.2?))).collect();
-        if not.len() < 2 {
-            return not.pop().map(|x| x.1);
+    /// Why the helper with this switch never has anything to say about `me`: it stands at the switch, not in the picture.
+    pub fn nothing_from(&self, id: &str, me: u8) -> Option<String> {
+        match id {
+            "fight" => self.fight(Some(me), 0).err(),
+            "free" => self.no_free_hits(me),
+            "strip" => self.no_strip(me),
+            "ultimate" => self.no_ultimates(me),
+            _ => None,
         }
-        let what: Vec<_> = not.iter().map(|x| x.0).collect();
-        Some(format!("Nothing for {}: {}", self.name(me), what.join(", ")))
     }
     /// The same for the strip of when to go in: it is about a lane. Worked out and never clear is an empty strip: words would tell that from the start.
     pub fn no_strip(&self, me: u8) -> Option<String> {
@@ -86,9 +80,9 @@ impl Replay {
         }
         let ours = self.helpers().and_then(|h| h.me);
         Some(match ours {
-            _ if me % 5 == 1 => format!("Go in or back off: only for those with a lane, not {}", self.name(me)),
-            Some(p) if p != me => format!("Go in or back off: only worked out for {}", self.name(p)),
-            _ => "Go in or back off: nothing worked out for this lane".into(),
+            _ if me % 5 == 1 => format!("Only for those with a lane, not {}", self.name(me)),
+            Some(p) if p != me => format!("Only worked out for {}", self.name(p)),
+            _ => "Nothing worked out for this lane".into(),
         })
     }
 }
@@ -166,12 +160,12 @@ mod tests {
     #[test]
     fn says_what_there_is_not() {
         let r = game(Some(told()), None);
-        assert_eq!((r.no_free_hits(0), r.no_free_hits(1)), (None, Some("Free hits: none for P1, a reason".into())));
-        assert_eq!((r.no_ultimates(0), r.no_ultimates(1)), (None, Some("Ultimates: only for Ashe and Miss Fortune, not P1".into())));
-        assert!(r.no_strip(1).unwrap().contains("only for those with a lane"));
-        assert_eq!(r.nothing_for(0, |id| id != "strip" && id != "fight"), None);
-        assert_eq!(r.nothing_for(1, |id| id == "free"), r.no_free_hits(1), "one thing: with its reason");
-        assert_eq!(r.nothing_for(1, |id| id != "fight").unwrap(), "Nothing for P1: free hits, go in or back off, what the ultimate did");
+        assert_eq!((r.no_free_hits(0), r.no_free_hits(1)), (None, Some("None for P1, a reason".into())));
+        assert_eq!((r.no_ultimates(0), r.no_ultimates(1)), (None, Some("Only for Ashe and Miss Fortune, not P1".into())));
+        assert!(r.no_strip(1).unwrap().contains("Only for those with a lane"));
+        assert_eq!((r.nothing_from("free", 0), r.nothing_from("free", 1)), (None, r.no_free_hits(1)));
+        assert_eq!((r.nothing_from("strip", 1), r.nothing_from("ultimate", 1)), (r.no_strip(1), r.no_ultimates(1)));
+        assert!(r.nothing_from("fight", 1).is_some() && r.nothing_from("dodge", 1).is_none(), "others always may have something");
         let old = game(None, None);
         assert!(old.no_free_hits(0).is_some() && old.no_ultimates(0).is_some() && old.duel(&old.champions(2100.), 0, 2100).is_none());
     }

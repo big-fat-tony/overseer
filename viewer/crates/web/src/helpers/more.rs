@@ -224,10 +224,12 @@ fn camps(n: &Now, p: &Paper, me: u8, k: f64) -> Result<(), JsValue> {
 /// Size of the names on the small map.
 const SMALL: f64 = 10.5;
 /// Where the small map has the times of camps.
-fn timers(n: &Now, c: &Ctx, camera: &Camera) -> Vec<Room> {
+fn timers(n: &Now, c: &Ctx, camera: &Camera, page: f64) -> Vec<Room> {
     let room = |x: &Camp, next: Ms| {
-        let ([x, y], w) = (camera.to_screen(x.at.map(f64::from)), width(c, &clock_left(next as f64 - n.t), 9.5) / 2. + 1.);
-        [x - w, y - 5., x + w, y + 5.]
+        let (says, _, size) = ovr_player::small::back(next as f64 - n.t);
+        let high = size * page;
+        let ([x, y], w) = (camera.to_screen(x.at.map(f64::from)), width(c, &says, high) / 2. + 1.);
+        [x - w, y - high / 2., x + w, y + high / 2.]
     };
     let all: Vec<Room> = n.replay.gone_for(n.replay.looking(), n.ms()).map(|(x, next)| room(x, next)).collect();
     all.iter().for_each(|r| mark(Kind::Small("time"), || *r));
@@ -239,7 +241,7 @@ pub fn map(n: &Now, c: &Ctx, camera: &Camera) -> Result<(), JsValue> {
     let jungler = n.replay.jungler(me, true);
     c.save();
     let page = c.canvas().map_or([0.; 2], |e| [e.client_width() as f64, e.client_height() as f64]);
-    let desk = Desk::new(page, &timers(n, c, camera), 0.);
+    let desk = Desk::new(page, &timers(n, c, camera, page[0]), 0.);
     for l in n.replay.all_lost(me, n.ms()) {
         let ago = l.ago(n.t);
         let hunter = Some(l.player) == jungler;

@@ -36,6 +36,8 @@ impl World {
             helpers: over.helpers,
             panels: &[],
             floor: over.floor,
+            // (the game counts nobody's mana, so none is drawn)
+            resource: &|_| Resource::default(),
         };
         let champions = r.champions(t);
         let eye = self.eye(camera);

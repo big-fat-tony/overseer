@@ -40,7 +40,7 @@ pub(crate) struct ChampionRows {
     pub walked: Vec<f64>,
     pub look: Rows,
     pub attack_speed: Rows,
-    hp: Rows,
+    pub(crate) hp: Rows,
     hp_max: Rows,
     mana: Rows,
     mana_max: Rows,
@@ -114,6 +114,8 @@ pub(crate) fn far(a: Point, b: Point) -> f64 {
 #[derive(Default)]
 pub struct Replay {
     reader: Reader,
+    /// Worked out when first asked for, anew after every part that arrives.
+    pub(crate) waits: std::sync::OnceLock<crate::waits::All>,
     meta: Option<Meta>,
     pub(crate) tables: Option<TableRows>,
     pub(crate) coach: Coach,
@@ -175,6 +177,7 @@ impl Replay {
         match s {
             Section::Meta(m) => self.meta = Some(m),
             Section::Tables(t) => {
+                self.waits.take();
                 self.tables = Some(TableRows {
                     level: t.players.iter().map(|p| p.level.rows()).collect(),
                     gold: t.players.iter().map(|p| p.gold.rows()).collect(),
@@ -228,6 +231,7 @@ impl Replay {
         }
     }
     fn put(&mut self, k: u32, p: Arc<Part>) {
+        self.waits.take();
         for u in p.s.units.iter().filter(|u| u.kind == UnitKind::Monster) {
             if let (Some(gone), Some(by), Some(at)) = (u.gone, u.killer.filter(|k| *k < PLAYERS as Who), u.legs.first().and_then(|l| l.path.first())) {
                 self.big.entry(u.id).or_insert((u.born, gone, by as u8, *at));
@@ -263,9 +267,13 @@ impl Replay {
     }
     /// What stands on a spell: "12", or "0.4" with `tenths`; "~12" or "~3m" where only the casts say it, "?" where they say nothing either.
     pub fn cooldown(&self, left: Ms, tenths: bool) -> String {
-        let unsure = self.lacks("cooldowns");
+        self.cooldown_words(left, tenths, true)
+    }
+    /// The same, where this one number may be `sure` or not.
+    pub fn cooldown_words(&self, left: Ms, tenths: bool, sure: bool) -> String {
+        let unsure = !sure || self.lacks("cooldowns");
         match left {
-            0 => if unsure { "?" } else { "" }.into(),
+            0 => if self.lacks("cooldowns") { "?" } else { "" }.into(),
             1..1000 if tenths && !unsure => format!("{:.1}", left as f64 / 1000.),
             // (three figures and the sign are wider than the picture)
             99_001.. if unsure => format!("~{}m", (left + 30_000) / 60_000),
@@ -441,6 +449,14 @@ impl Replay {
             })
         })
     }
+    /// The health of a building, the n-th of [`Replay::buildings`], at each change.
+    pub fn changes(&self, n: usize) -> &[(Ms, i32)] {
+        self.tables.as_ref().and_then(|x| x.hp.get(n)).map_or(&[], |v| v)
+    }
+    /// When the health of a building, the n-th of [`Replay::buildings`], first was `at_most` that.
+    pub fn first_down_to(&self, n: usize, at_most: f32) -> Option<Ms> {
+        self.changes(n).iter().find(|h| h.1 as f32 <= at_most).map(|h| h.0)
+    }
     pub fn score(&self, h: u8, t: Ms) -> Score {
         let Some(x) = &self.tables else { return Score::default() };
         let Some(p) = x.t.players.get(h as usize) else { return Score::default() };
@@ -464,11 +480,7 @@ impl Replay {
                 *i = *item;
             }
         }
-        for (_, slot, at) in p.cooldowns.iter().take_while(|c| c.0 <= t) {
-            if let Some(r) = s.ready_at.get_mut(*slot as usize) {
-                *r = Some(*at);
-            }
-        }
+        s.ready_at = std::array::from_fn(|slot| self.ready(h, slot as u8, t));
         s
     }
     pub fn item_name(&self, id: u32) -> Option<&str> {
@@ -501,6 +513,11 @@ impl Replay {
         let ms = t.max(0.) as Ms;
         let p = self.part(ms)?;
         held(if (who as usize) < PLAYERS { &p.champions.get(who as usize)?.hp } else { &p.units[*p.unit.get(&who)?][0] }, ms)
+    }
+    /// Every change of a building's health; None: it is no building.
+    pub(crate) fn building_healths(&self, who: Who) -> Option<&[(Ms, i32)]> {
+        let x = self.tables.as_ref()?;
+        Some(&x.hp[x.t.buildings.iter().position(|b| b.id == who)?])
     }
     /// Where somebody is, or where it died. None: not in this part of the game, or not known.
     pub fn whereabouts(&self, who: Who, t: f64) -> Option<[f64; 2]> {
@@ -795,6 +812,8 @@ mod tests {
         // the dead one's place, a champion's, nobody's
         assert_eq!((r.whereabouts(1007, 5500.), r.whereabouts(0, 150.), r.whereabouts(8, 150.)), (Some([9., 9.]), Some([15., 50.]), None));
         assert_eq!((r.health(0, 1000.), r.health(1007, 200.)), (Some(500), Some(465)));
+        // the bar of one its team sees; the other team doesn't
+        assert_eq!((r.reaches(0, 1000., None), r.reaches(0, 1000., Some(Team::Blue)), r.reaches(1007, 5., None)), (Some(500.), Some(500.), None));
         // a file without them
         let mut old = Replay::default();
         old.push(&write(&Meta::default(), &Tables::default(), None, None, &[])).unwrap();

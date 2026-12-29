@@ -15,10 +15,19 @@ impl Replay {
     /// How much of its time a ward has left, 1 to 0. None: it has no such time, or the levels are not known. Never from when it really goes: that would tell
     /// that somebody will find it.
     pub fn ward_left(&self, u: &Unit, t: f64) -> Option<f64> {
+        let (since, all) = self.ward_time(u, t)?;
+        Some((1. - since / all).clamp(0., 1.))
+    }
+    /// How many seconds a ward still has, by the same reckoning.
+    pub fn ward_ends(&self, u: &Unit, t: f64) -> Option<f64> {
+        self.ward_time(u, t).map(|(since, all)| all - since)
+    }
+    /// How long it has stood, and how long it will, in seconds.
+    fn ward_time(&self, u: &Unit, t: f64) -> Option<(f64, f64)> {
         let levels: Vec<_> = (0..PLAYERS).filter_map(|h| self.level(h, u.born)).collect();
         let level = levels.iter().sum::<i32>() as f64 / levels.len() as f64;
         let all = stands(u.kind, level).filter(|s| s.is_finite())?;
-        Some((1. - (t - f64::from(u.born)) / 1000. / all).clamp(0., 1.))
+        Some(((t - f64::from(u.born)) / 1000., all))
     }
 }
 

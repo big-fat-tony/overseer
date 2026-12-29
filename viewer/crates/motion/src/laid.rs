@@ -3,7 +3,7 @@
 use crate::effects::{on, seed, FOE};
 use crate::far;
 use crate::fog::seen;
-use crate::spells::{cut, landing, rank, Of, BACK};
+use crate::spells::{cut, rank, Of, BACK};
 use crate::Options;
 use ovr_player::format::{Cast, Ms, SLOT_OTHER};
 use ovr_scene::effects::{Effects, On, Played, Use};
@@ -70,7 +70,7 @@ impl<'a> Of<'a> {
             }
             (_, Kind::Dash, Some(lasts)) => self.rush(c).map_or(vec![], |(.., from, to)| on_way(from, to, RUSHES, lasts as f64 * 1000.)),
             (_, Kind::Circle, _) => {
-                let Some(l) = landing(self.r, o, c, t).filter(|l| l.hits <= t && seen(self.r, o, self.by.into(), l.begins)) else { return vec![] };
+                let Some(l) = self.landed(o, c, t).filter(|l| l.hits <= t) else { return vec![] };
                 let radius = *a.radius.get(rank(self, c, t) - 1).or(a.radius.last()).unwrap_or(&0.) as f64;
                 let one = |i: u32| {
                     let s = seed(self.by.into(), c.t.into(), i.wrapping_mul(0x9e37_79b1));

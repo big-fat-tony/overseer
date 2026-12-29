@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Lux's R has a part of its beam back that was left out."
+where = "3D replay, spells"
+test = "Watch a Lux R. Is the beam as good as before, or worse?"
+known = "The difference is hard to see. Judged by eye, not next to the game."

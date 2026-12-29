@@ -492,3 +492,66 @@ fn who_fell_in_sight_is_not_heard_from_the_dark() {
     assert_eq!(of(Some(Team::Red), Begins), [(2000., 0), (1703., 5), (2500., 5), (1800., 0)]);
     assert_eq!(of(None, Hit).len(), 2);
 }
+
+/// What is drawn at `now` for red of a round area of champion 0, whom they never see: cast at 2.0 s from `him` with the name `spell`, 300 wide around 0 3000,
+/// there about 1 s later if `flies`, or with a shot that ends then. Red sees the ground north of `edge`, and that from `dawn` on.
+fn lain(spell: &str, him: Point, flies: bool, shot: bool, edge: f64, dawn: f64, now: f64) -> String {
+    lain_after(None, spell, him, flies, shot, edge, dawn, now)
+}
+/// The same, and they cast it before, at this time and aim.
+#[allow(clippy::too_many_arguments)]
+fn lain_after(before: Option<(Ms, Point)>, spell: &str, him: Point, flies: bool, shot: bool, edge: f64, dawn: f64, now: f64) -> String {
+    use ovr_scene::effects::{Effect, Effects, On, Use};
+    let use_ = |on, effect| Use { what: name_hash(spell), on, effect, start: 0., goes: false, at: [0.; 3] };
+    let look = || Effect { emitters: vec![], lasts: 5., fades: 1., faint: true };
+    let looks = Effects { effects: vec![look(), look()], uses: vec![use_(On::Lands, 0), use_(On::Marks, 1)], ..Default::default() };
+    let mut champions = vec![Champion { places: Places::new(&vec![[9000, 0]; N + 1]), ..Default::default() }; 6];
+    champions[0].places = Places::new(&vec![him; N + 1]);
+    let down = Projectile { by: 0, slot: 0, t: 2000, from: him, to: [0, 3000], speed: 1000, end: Some(3000), spell: format!("{spell}missile") };
+    let cast = Cast { aim: Some([0, 3000]), ..north(spell, 0, 2000, 0) };
+    let earlier = before.map(|(t, aim)| Cast { aim: Some(aim), ..north(spell, 0, t, 0) });
+    let segment = Segment { t0: 0, champions, casts: earlier.into_iter().chain([cast]).collect(), projectiles: if shot { vec![down] } else { vec![] }, ..Default::default() };
+    let players = (0..6).map(|_| Player { champion: "a".into(), ..Default::default() }).collect();
+    let tables = Tables { players: vec![PlayerTable::default(); 6], ..Default::default() };
+    let mut r = Replay::default();
+    r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
+    let round = Area { kind: Kind::Circle, radius: vec![300.], range: vec![3000.], speed: flies.then_some(3000.), delay: Some(0.5), ..Default::default() };
+    let characters = vec![Timing { name: "a".into(), spells: vec![of_s(spell, round)], ..Default::default() }];
+    let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
+    let lit = |t: f64, at: [f64; 2]| t >= dawn && at[1] >= edge;
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: Some(Team::Red), follow: None, colours: Default::default(), bare: &[], lit: &lit };
+    let mut s = stage(&r, now, &o);
+    let files = |f: &str| (f == "a_0").then_some(&looks);
+    crate::effects::effects(&r, now, &o, &crate::effects::Looks { file: &files, me: None, others: 1. }, &mut s);
+    if s.shapes.is_empty() && s.effects.is_empty() { String::new() } else { format!("{:?} {:?}", s.shapes, s.effects) }
+}
+#[test]
+fn an_area_of_somebody_out_of_sight_shows_where_all_of_its_ground_is_seen() {
+    let at = |now| lain("SwainW", [0, 0], true, false, 2600., 0., now);
+    assert_eq!([2100., 2900., 3050.].map(at), [""; 3], "not before it surely lies there");
+    assert!(at(3150.).contains("300.0"), "{}", at(3150.));
+    assert_eq!(lain("SwainW", [0, 0], true, false, 2800., 0., 3150.), "", "a piece of it in the dark");
+    let dawn = |dawn, now| lain("SwainW", [0, 0], true, false, 2600., dawn, now);
+    assert_eq!((dawn(3200., 3150.), dawn(3200., 3300.)), (String::new(), at(3300.)), "as soon as the light comes");
+    assert_eq!(lain("SorakaW", [0, 0], true, false, 2600., 0., 3150.), "", "of others nobody knows");
+    assert_eq!(lain("SorakaQ", [0, 0], true, false, 2600., 0., 3150.), "", "hers told of where she stood");
+}
+#[test]
+fn an_area_tells_nothing_of_where_they_are() {
+    for now in [2900., 3150., 3600.] {
+        let from = |him| lain("SwainW", him, true, false, 2600., 0., now);
+        assert_eq!(from([0, 0]), from([3000, 3000]), "at {now}");
+    }
+}
+#[test]
+fn with_a_shot_an_area_lies_there_when_that_is_down() {
+    let of = |shot, now| lain("SwainW", [0, 0], true, shot, 2600., 0., now);
+    assert!(of(true, 2950.).is_empty() && !of(true, 3050.).is_empty() && of(false, 3050.).is_empty());
+}
+#[test]
+fn the_shot_of_the_next_cast_does_not_bring_an_old_area_back() {
+    // (only its ring: what is seen of where it came down lasts longer)
+    let rings = |before| lain_after(before, "SwainW", [0, 0], true, true, 2600., 0., 3050.).split("Played").next().map(|s| s.matches("radius: 300.0").count());
+    assert_eq!(rings(Some((100, [100, 3000]))), rings(None));
+    assert!(rings(None) > Some(0));
+}

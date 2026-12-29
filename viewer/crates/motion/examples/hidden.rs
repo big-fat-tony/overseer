@@ -11,6 +11,9 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
+#[path = "lying/mod.rs"]
+mod lying;
+
 /// Parts of the game before the moment that what is said may look back to.
 const BACK: Ms = 5;
 /// (first, last] of a span in a part
@@ -105,7 +108,8 @@ impl Game {
     }
 }
 /// The champions `team` does not see at `t` do something else since. Gives how many there are.
-fn champions(team: Team, t: Ms, tables: &mut Tables, parts: &mut [Cow<Segment>]) -> usize {
+/// (`areas`: of whom something lies in the light. They went on from where they cast it only after that, and the team sees it.)
+fn champions(team: Team, t: Ms, areas: &[lying::Area], tables: &mut Tables, parts: &mut [Cow<Segment>]) -> usize {
     let mut n = 0;
     for h in (0..PLAYERS).filter(|h| foe(team, *h)) {
         let since = last(parts.iter().map(|p| &p.champions[h].seen), t).unwrap_or(parts[0].t0);
@@ -142,10 +146,11 @@ fn champions(team: Team, t: Ms, tables: &mut Tables, parts: &mut [Cow<Segment>])
                 steps(x, hp, |v| v / 3);
             }
             steps(&mut c.shield, hp, |v| v + 200);
+            let cast = areas.iter().filter(|a| usize::from(a.by) == h).map(|a| a.went as Ms).max().unwrap_or(0);
             let mut v = c.places.rows();
             for (i, p) in v.iter_mut().enumerate() {
                 let at = s.t0 + i as Ms * PLACE_MS;
-                if at > since + PLACE_MS && at <= t + PLACE_MS {
+                if at > since.max(cast) + PLACE_MS && at <= t + PLACE_MS {
                     *p = p.map(|x| if x > 7400 { x - 1500 } else { x + 1500 });
                 }
             }
@@ -165,13 +170,35 @@ fn champions(team: Team, t: Ms, tables: &mut Tables, parts: &mut [Cow<Segment>])
                 c.control.push((t - 100, t + 900, "stun".into()));
             }
             // (what flies is there for whoever sees that place)
-            s.casts.retain(|k| k.by as usize != h || !new(k.t));
+            s.casts.retain(|k| k.by as usize != h || !new(k.t) || lying::is_of(areas, k));
         }
     }
     n
 }
 /// Control wards that were put elsewhere, and those that stayed.
 static CONTROLS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+/// What lies in the light of enemies out of sight.
+fn areas(r: &Replay, timings: &Timings, team: Team, t: Ms, parts: &[Cow<Segment>]) -> Vec<lying::Area> {
+    if cover().side() == 0 {
+        return vec![];
+    }
+    let eyes = ovr_motion::Eyes::default();
+    lying::shown(r, timings, parts.iter().flat_map(|s| &s.casts), team, t, &|t, at| eyes.lit(r, cover(), team, t, at))
+}
+/// What the enemies out of sight at `t` cast while they were, except what lies in the light (`areas`), was never cast. Gives how many casts these are.
+fn dark_areas(r: &Replay, team: Team, t: Ms, areas: &[lying::Area], parts: &mut [Cow<Segment>]) -> usize {
+    let away = |by: u8, from: Ms| (from..t).step_by(100).chain([t]).all(|x| !r.visible_to(Some(team), by.into(), x.into()));
+    let mut n = 0;
+    for s in parts {
+        let gone = |c: &Cast| foe(team, c.by.into()) && c.t <= t && c.t + lying::LONG > t && !lying::is_of(areas, c) && away(c.by, c.t.saturating_sub(100));
+        let some = s.casts.iter().filter(|c| gone(c)).count();
+        if some > 0 {
+            s.to_mut().casts.retain(|c| !gone(c));
+        }
+        n += some;
+    }
+    n
+}
 /// The units and monsters `team` does not see stand elsewhere with another health since.
 /// (A minion stays in its lane: everybody knows how many each lane gets, and none of 69,199 in 71 games ever changed it.)
 fn units(r: &Replay, team: Team, t: Ms, camps: bool, parts: &mut [Cow<Segment>]) -> usize {
@@ -593,7 +620,8 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
             whole.look_with(Some(team));
             let truth = said(&whole, timings, team, t);
             sum.from_unseen += from_unseen(&whole, timings, team, t);
-            for kind in ["champions", "units", "camps", "cameras", "starts", "shots in the dark", "whom shots meet", "their bar"] {
+            let areas = areas(&whole, timings, team, t, &parts);
+            for kind in ["champions", "units", "camps", "cameras", "starts", "shots in the dark", "whom shots meet", "areas in the dark", "their bar"] {
                 let camera = kind == "cameras";
                 if camera && i % 4 != 0 {
                     continue;
@@ -601,7 +629,8 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
                 let (mut tables, mut purses, mut other) = (g.tables.clone(), g.purses.clone(), if camera { until.clone() } else { parts.clone() });
                 let mut more = Cow::Borrowed(&g.more);
                 let n = match kind {
-                    "champions" | "cameras" => champions(team, t, &mut tables, &mut other),
+                    "champions" | "cameras" => champions(team, t, &areas, &mut tables, &mut other),
+                    "areas in the dark" => dark_areas(&whole, team, t, &areas, &mut other),
                     "starts" => starts(&whole, timings, team, t, &mut other),
                     "shots in the dark" | "whom shots meet" => theirs(&whole, timings, team, t, kind == "shots in the dark", &mut other),
                     "their bar" => their_bar(team, more.to_mut()),

@@ -1,0 +1,5 @@
+kind = "new"
+text = "The ground of Swain's W, Lillia's E and Miss Fortune's E also shows when your team sees the ground but not who cast it, as in the game."
+where = "3D replay, with your team's sight"
+test = "Watch one of the three come out of the dark onto ground your team sees. Is the area there, and does nobody show who was hidden in the game?"
+known = "Only these three so far. How the areas look is judged by eye, not next to the game."

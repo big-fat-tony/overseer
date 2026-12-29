@@ -4,7 +4,7 @@ use crate::clips::{elf, Clips};
 use crate::fog::{known_place, seen};
 use crate::laid::{held, laid};
 use crate::presses;
-use crate::spells::{ahead, broken, ended, landing, missile_at, outside, reaches, shown, thrown, Of, Shown, CHEST, NEAR};
+use crate::spells::{ahead, broken, ended, missile_at, outside, reaches, shown, thrown, Of, Shown, CHEST, NEAR};
 use crate::{far, unit, Options};
 use ovr_player::format::*;
 use ovr_player::{Replay, Swing};
@@ -366,8 +366,10 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
             struck(r, t, o, (h, &file, e), &|to| strong(h.into(), Some(to)), &there, s);
             one_burst(r, t, o, (h, &file, e), s);
             // (what is seen where it lands stands for what flies there)
-            let there = grounds(r, t, o, (h, &file, e), ally, strong(h.into(), None), s);
+            let there = grounds(&f, t, o, (&file, e), (true, ally == side(h)), strong(h.into(), None), s);
             heads.extend(all.iter().filter(|x| x.by == u32::from(h) && of_cast(r, o, h, x).is_some_and(|c| there.contains(&c))).map(|x| [x.at[0], x.at[2]]));
+        } else {
+            grounds(&f, t, o, (&file, e), (false, ally == side(h)), strong(h.into(), None), s);
         }
     }
     for h in 0..PLAYERS as u8 {
@@ -620,21 +622,21 @@ fn recent(r: &Replay, h: u8, t: f64) -> impl Iterator<Item = &Cast> {
     let old = (t >= BACK as f64).then(|| r.casts(t - BACK as f64, BACK));
     old.into_iter().flatten().chain(r.casts(t, BACK)).filter(move |c| c.by == h && c.slot < SLOT_OTHER && c.t as f64 <= t && !broken(c, t))
 }
-/// What is seen where a spell lands.
-fn grounds(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ally: Team, strength: f32, s: &mut Stage) -> Vec<Ms> {
-    let mut shown = vec![];
+/// What is seen where a spell lands. `known`: is their champion in the picture? If not, only on ground they see all of. `ours`: of the team that looks.
+fn grounds(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), (known, ours): (bool, bool), strength: f32, s: &mut Stage) -> Vec<Ms> {
+    let (r, h, mut shown) = (f.r, f.by, vec![]);
     for c in recent(r, h, t) {
         let what = name_hash(&c.spell);
         let uses = [On::Lands, On::Marks].map(|on| {
             // (some look otherwise to the other team)
-            let foe = if ally == side(h) { &[][..] } else { e.of(name_hash(&format!("{}{FOE}", c.spell.to_lowercase())), on) };
+            let foe = if ours { &[][..] } else { e.of(name_hash(&format!("{}{FOE}", c.spell.to_lowercase())), on) };
             Some(foe).filter(|f| !f.is_empty()).unwrap_or_else(|| e.of(presses::what(r, e, c, on), on))
         });
         if uses.iter().all(|u| u.is_empty()) {
             continue;
         }
         // (nor does it show where one was who is out of sight)
-        let Some(x) = landing(r, o, c, t).filter(|x| seen(r, o, h.into(), x.begins.min(t))) else { continue };
+        let Some(x) = (if known { f.landed(o, c, t) } else { f.lain(c, t).map(|x| x.2) }) else { continue };
         for u in uses.into_iter().flatten() {
             let look = &e.effects[u.effect as usize];
             let marks = u.on == On::Marks;

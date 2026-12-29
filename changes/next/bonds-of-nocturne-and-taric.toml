@@ -1,0 +1,5 @@
+kind = "new"
+text = "Nocturne's E shows the tether between him and his victim, and Taric's W the band between him and the ally he is linked to. Both last as long as the game says they do."
+where = "3D replay, spells"
+test = "Watch a Nocturne E and a Taric W with an ally. Does the line reach from one to the other, and is it gone when the tether breaks?"
+known = "Judged by eye, not next to the game. Taric's band is faint. In games prepared by a nightly before 98 neither shows."

@@ -388,6 +388,40 @@ impl<'a> Of<'a> {
         }
         Some((since.0, since.1, now.1))
     }
+    /// The area of a cast whose champion they do not see, as long as they see all of its ground: its radius, since when it lies there, and its landing as in
+    /// [`landing`]. Only of the spells in [`PLAIN`], and nothing before it lies there. Tells nothing of where the champion is: it points nowhere.
+    pub fn lain(&self, c: &Cast, t: f64) -> Option<(f32, f64, Landing)> {
+        let name = c.spell.to_lowercase();
+        PLAIN.iter().find(|p| **p == name)?;
+        let (a, aim) = (&self.spell(&c.spell)?.area, c.aim?.map(f64::from));
+        let (go, rank) = (self.goes(a, c), rank(self, c, t));
+        if t < go || c.stopped {
+            return None;
+        }
+        let radius = ranked(&a.radius, rank)?;
+        let (from, most) = (self.place(go)?, a.range.iter().fold(0f32, |a, b| a.max(*b)) as f64);
+        let at = if most > 0. && far(from, aim) > most { ahead(from, aim, most) } else { aim };
+        // (one that leaves later is of the next cast at the same place)
+        let its = |m: &Projectile| m.t >= c.t && f64::from(m.t) <= go + f64::from(LATER);
+        let mine = |m: &&Projectile| m.by == self.by && its(m) && m.spell.to_lowercase().starts_with(&name) && far(m.to.map(f64::from), aim) < CLOSE_BY;
+        // (those of a segment before are only there)
+        let shots: Vec<_> = [go + 1000., go + 4000., t].iter().flat_map(|x| self.r.shots_since(c.t.into(), x.min(t))).filter(mine).collect();
+        let there = match shots.iter().map(|m| m.end.map_or(f64::MAX, f64::from)).reduce(f64::max) {
+            Some(end) => go.max(end),
+            None => go + a.takes(far(from, at) as f32).map_or(0., |s| s as f64 * 1000. + RECKONED),
+        };
+        let ring = (0..8).map(|i| (i as f64 * std::f64::consts::FRAC_PI_4).sin_cos()).map(|(s, c)| [s, c].map(|v| v * AROUND.max(radius.into())));
+        if t < there || !(self.lit)(t, at) || !ring.into_iter().all(|v| (self.lit)(t, [at[0] + v[0], at[1] + v[1]])) {
+            return None;
+        }
+        let hits = there + a.delay.unwrap_or(0.) as f64 * 1000.;
+        Some((radius, there, Landing { at, way: [0., 1.], begins: c.t.into(), hits }))
+    }
+    /// Where a cast lands, for who saw it cast or sees its ground.
+    pub fn landed(&self, o: &Options, c: &Cast, t: f64) -> Option<Landing> {
+        let seen = |x: &Landing| crate::fog::seen(self.r, o, self.by.into(), x.begins.min(t));
+        landing(self.r, o, c, t).filter(seen).or_else(|| Some(self.lain(c, t)?.2))
+    }
     /// [`way`] of a missile of his. What goes through all and hits along its way (Yunara's W, Ekko's Q) stays a while where it ends: the replay's speed is
     /// that of both together. In 71 games 87 of 110 first hits were within 0.1 s of where the data's speed has it, 8 of where the replay's has it.
     pub(crate) fn way(&self, m: &Projectile, t: f64) -> (At, At, f64) {
@@ -602,6 +636,17 @@ const LATER: Ms = 400;
 fn streaks(a: &Area) -> bool {
     a.kind == Kind::Line && a.speed.is_some()
 }
+/// Spells whose ground the others see where it is lit, though they do not see who cast it: for these the recorded games say so, for others nobody knows.
+/// (Pantheon's R is seen too, but he comes down short of the aim, on the line from where he was: that would tell it.
+/// Nor Lux' E: once in 22 the game did not show it where we see the light, and nobody knows why.
+/// Nor Soraka's Q: in one look of 71 games the picture was another one when she stood elsewhere, not yet known why.)
+const PLAIN: [&str; 3] = ["swainw", "missfortunescattershot", "lilliae"];
+/// Where only the speed says when it is there, the game may show it so many milliseconds later (48 to 91 with 550 of Lux' E).
+const RECKONED: f64 = 100.;
+/// So far around its middle, in units, all of it has to be lit; further if it is larger.
+const AROUND: f64 = 250.;
+/// A shot that comes down so close to the aim, in units, is of the area there.
+const CLOSE_BY: f64 = 200.;
 /// Milliseconds from one look to the one before, along the way of a shot of somebody out of sight.
 const GLANCE: f64 = 25.;
 /// A missile that leaves this long after its cast goes off, in milliseconds, leaves with it.
@@ -1201,6 +1246,17 @@ pub fn straight(r: &Replay, timings: &ovr_scene::Timings, m: &Projectile) -> Opt
     let speed = area.speed.filter(|v| *v > 0.)?.into();
     Some(Straight { half: half as f64, speed, gains: area.gains.map(|g| (g.0 as f64, g.1 as f64)) })
 }
+/// The areas of a champion they do not see, where they see the ground.
+fn lies(f: &Of, t: f64, o: &Options, s: &mut Stage) {
+    for c in f.long_casts(t) {
+        let Some((radius, there, x)) = f.lain(c, t) else { continue };
+        let edge = if c.slot == 3 { 1.6 * EDGE } else { EDGE };
+        let mut p = Paint { s, colour: colour(o.colours.shown(side(f.by)), c.slot), edge, bare: o.bare.contains(&(f.by, c.slot)), lit: cut(o, f.by).into(), faint: true };
+        let g = Ground::Round { at: x.at, radius };
+        let lasts = f.spell(&c.spell).and_then(|s| s.area.lasts).map(|l| l as f64 * 1000.);
+        p.whole(&g, t, there, x.hits, lasts.map_or(0., |l| x.hits + l));
+    }
+}
 /// Half the width of such a missile, and what else is known of it.
 pub(crate) fn line_of<'a>(r: &Replay, timings: &'a ovr_scene::Timings, m: &Projectile) -> Option<(f32, &'a Area)> {
     let of = timings.of(&r.meta()?.players.get(m.by as usize)?.champion.to_lowercase())?;
@@ -1517,6 +1573,7 @@ pub fn spells(r: &Replay, t: f64, o: &Options, shown: &dyn Fn(u8) -> bool, s: &m
         let f = Of { r, known: o.timings.of(&who.champion.to_lowercase()), by: h as u8, view: o.view, lit: o.lit };
         if o.view.is_some_and(|v| v != side(f.by)) && !shown(f.by) {
             missiles(&f, t, o, false, s);
+            lies(&f, t, o, s);
             continue;
         }
         let mut casts = f.long_casts(t);

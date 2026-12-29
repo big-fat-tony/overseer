@@ -34,6 +34,7 @@ pub enum Ask {
     /// Only the moments of the goal, from the first that went wrong.
     Goal,
     Speed(f64),
+    Sound,
     Follow(u8),
     ShowAll,
     Sight(Sight),
@@ -140,6 +141,7 @@ impl Ask {
             "tool" => Ask::Tool(rest.into()),
             "about" => Ask::About,
             "board" => Ask::Board,
+            "sound" => Ask::Sound,
             "side" => Ask::Side,
             "gold" => Ask::Gold,
             "damage" => Ask::Damage,
@@ -252,6 +254,9 @@ pub struct Panel {
     playing: Option<bool>,
     speeds: Vec<(f64, HtmlElement)>,
     speed: Words,
+    of_sound: Words,
+    /// The button and the slider.
+    sound: (HtmlElement, web_sys::HtmlInputElement),
     sights: Vec<(Sight, HtmlElement, Words)>,
     /// The heads of the two teams in the list of players, and how the game ended for each.
     heads: Vec<(Team, &'static str, Words)>,
@@ -550,6 +555,13 @@ impl Panel {
             .collect();
         // (a speed that is on none of the buttons, set through the API)
         let speed = Words::new(add(&tools, "span", "ovr-odd"));
+        let sound = button(icons::LOUD, "Sound of attacks and abilities, on or off", "sound");
+        let loud: web_sys::HtmlInputElement = add(&tools, "input", "ovr-loud").unchecked_into();
+        for (k, v) in [("type", "range"), ("min", "0"), ("max", "100"), ("step", "1"), ("aria-label", "Volume")] {
+            let _ = loud.set_attribute(k, v);
+        }
+        let of_sound = Words::new(add(&bar, "div", "ovr-of-sound"));
+        let _ = of_sound.element().set_attribute("role", "status");
         let eyes = add(&tools, "span", "ovr-seg");
         let _ = eyes.set_attribute("aria-label", "Vision");
         let sights = [(Sight::All, "all", "All"), (Sight::Team(Team::Blue), "blue", "Blue"), (Sight::Team(Team::Red), "red", "Red")]
@@ -590,7 +602,7 @@ impl Panel {
         let all = button(icons::MAP, "Whole map (M)", "all");
         button(icons::INFO, "Keys, and what this replay does not know (I)", "about");
         Panel {
-            root: root.clone(), fold, stage, menu, mouse, parts, side, mini, hud, mates, bar, track, marks, done, head, there, time, total, kills, own, towers: vec![], play, playing: None, speeds, speed, sights, heads: vec![], colours: Colours::default(), all, camera, view: "", back,
+            root: root.clone(), fold, stage, menu, mouse, parts, side, mini, hud, mates, bar, track, marks, done, head, there, time, total, kills, own, towers: vec![], play, playing: None, speeds, speed, of_sound, sound: (sound, loud), sights, heads: vec![], colours: Colours::default(), all, camera, view: "", back,
             say, note, about, board: (board, table), feed, deals: None, deals_told, camps, numbers, rows: vec![], lanes: vec![], lanes_open: false,
             now: Words::new(document().create_element("p").expect("p").unchecked_into()),
             why: Words::new(document().create_element("p").expect("p").unchecked_into()),
@@ -1275,6 +1287,19 @@ impl Panel {
             tip(&self.play, &format!("say {words}"));
             let _ = self.play.set_attribute("aria-label", words);
         }
+    }
+    /// One line below the slider, or none.
+    pub fn say_sound(&self, words: &str) {
+        self.of_sound.set(words);
+    }
+    pub fn show_sound(&self, on: bool, loud: f64) {
+        let (b, slider) = &self.sound;
+        if let Some(old) = b.query_selector("svg").ok().flatten() {
+            old.set_outer_html(if on { icons::LOUD } else { icons::SILENT });
+        }
+        let _ = b.set_attribute("aria-pressed", if on { "true" } else { "false" });
+        class(b, "on", on);
+        slider.set_value(&format!("{:.0}", if on { loud * 100. } else { 0. }));
     }
     pub fn choices(&self, speed: f64, sight: Sight, follow: Option<u8>, hold: Hold, smart: bool, numbers: [Whose; 2]) {
         // (`smart`: what it would be without the hand)

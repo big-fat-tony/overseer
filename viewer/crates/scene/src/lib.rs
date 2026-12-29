@@ -9,7 +9,9 @@ use std::borrow::Cow;
 
 pub mod act;
 pub mod bits;
+pub mod chroma;
 pub mod effects;
+pub mod extras;
 pub mod land;
 pub mod sight;
 mod pose;

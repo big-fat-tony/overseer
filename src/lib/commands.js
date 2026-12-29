@@ -39,9 +39,24 @@ export function dodgeMouse(/** @type {boolean} */ hold) {
     return invoke("dodge_mouse", { hold });
 }
 
+/** Puts the list of chromas where the dodge trainer reads it. Quick, and fetches nothing. */
+export function dodgeChromas() {
+    return invoke("dodge_chromas");
+}
+
+/** Gets the file of one chroma for the dodge trainer ("ashe", 24), if it is not here. What it throws is a line for the player. */
+export function dodgeChroma(/** @type {string} */ champion, /** @type {number} */ skin) {
+    return invoke("dodge_chroma", { champion, skin });
+}
+
 /** Patch, length and champions of these decoded games. */
 export function viewerHeads(games) {
     return invoke("viewer_heads", { games });
+}
+
+/** Gets League's sounds for these champions (["ashe", "flash"]), if they are not here: the names in the pack of those that are here afterwards (["sound/ashe.ova"]). Can take a while, and gets nothing during a game. */
+export function viewerSounds(/** @type {string[]} */ champions) {
+    return invoke("viewer_sounds", { champions });
 }
 
 /** The coach's notes in the user's own games before this one: per game, oldest first, [name, good, bad]. */

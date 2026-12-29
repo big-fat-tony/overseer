@@ -1,0 +1,5 @@
+kind = "new"
+text = "The 3D replay has League's own sounds: every champion's attacks, abilities and Flash, quieter the further away, and from the side they come from. You only hear what your team could see. It starts as loud as your game, or at 30 % if League is muted or very quiet; silent on pauses and above 2x."
+where = "3D replay; how loud, or off: the speaker beside the speed"
+test = "Play a teamfight. Does it sound like your game, and is it as loud? Tell us which ability stays silent."
+known = "Not tried on Windows; nobody has heard them all. That you hear from the middle of the picture is a guess. Missing: abilities in flight and landing, one cast in ten, other summoner spells, minions, turrets, monsters, skins' own. A champion's first game downloads them, so they can start late."

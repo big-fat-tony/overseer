@@ -1,9 +1,11 @@
-//! What makes sounds in the page.
+//! What makes sounds in the page, for the dodge trainer and the replay alike.
 use crate::log;
 use ovr_league::ears::{Matters, Voices};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use wasm_bindgen::prelude::*;
 use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState};
+
+pub use ovr_league::ears::USUAL;
 
 /// One audio of a sound: how loud, and so many seconds later.
 pub struct Piece<'a>(pub &'a AudioBuffer, pub f64, pub f64);
@@ -11,11 +13,12 @@ pub struct Piece<'a>(pub &'a AudioBuffer, pub f64, pub f64);
 pub struct Ears {
     context: AudioContext,
     voices: RefCell<Voices<Vec<AudioBufferSourceNode>>>,
+    began: Cell<u32>,
 }
 impl Ears {
     /// `most`: so many sounds at once.
     pub fn new(most: usize) -> Option<Ears> {
-        Some(Ears { context: AudioContext::new().map_err(|e| log(&e)).ok()?, voices: RefCell::new(Voices::new(most)) })
+        Some(Ears { context: AudioContext::new().map_err(|e| log(&e)).ok()?, voices: RefCell::new(Voices::new(most)), began: Cell::default() })
     }
     pub fn context(&self) -> &AudioContext {
         &self.context
@@ -32,6 +35,15 @@ impl Ears {
     /// All goes silent at once, and goes on from there with `wake`.
     pub fn hush(&self) {
         drop(self.context.suspend());
+    }
+    /// All that sounds is over at once.
+    #[allow(deprecated)] // (`stop` is the same method, listed twice)
+    pub fn stop(&self) {
+        self.voices.borrow_mut().clear().iter().flatten().for_each(|s| drop(s.stop()));
+    }
+    /// How many began so far, for tests.
+    pub fn began(&self) -> u32 {
+        self.began.get()
     }
     /// `gain`: 1 is as loud as the audio. `side`: -1 (left) to 1.
     #[allow(deprecated)]
@@ -67,6 +79,7 @@ impl Ears {
             Ok(all) => {
                 let long = pieces.iter().map(|p| p.0.duration() + p.2).fold(0., f64::max);
                 voices.add(now + long, m, all);
+                self.began.set(self.began.get() + 1);
             }
             Err(e) => log(&e),
         }

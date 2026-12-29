@@ -101,8 +101,16 @@ impl App {
         self.wardrobe.open(me, number, &self.named);
         let had = self.wardrobe.had.borrow();
         let known = had.get(me).filter(|v| !v.is_empty()).cloned();
-        let named = |n: &u32| Some(Skin { num: *n, name: self.names.skin(me, *n)?, ..Default::default() });
-        cards(&known.unwrap_or_else(|| there.iter().filter_map(named).collect()), &there)
+        // (the list of chromas says whose they are, also where nobody knows their names)
+        let of = |n: u32| w.chroma(me, n).map(|c| c.of);
+        let named = |n: &u32| {
+            let name = self.names.skin(me, *n).or_else(|| of(*n).map(|_| format!("Chroma {n}")))?;
+            Some(Skin { num: *n, name, chroma_of: of(*n), ..Default::default() })
+        };
+        let mut known = known.unwrap_or_default();
+        let more: Vec<Skin> = there.iter().filter(|n| (known.is_empty() || of(**n).is_some()) && !known.iter().any(|k| k.num == **n)).filter_map(named).collect();
+        known.extend(more);
+        cards(&known, &there)
     }
     /// In the setup: who it is now.
     pub(super) fn show_me(&self, e: &Element) {
@@ -156,6 +164,7 @@ impl App {
                     }
                     x.image.iter().for_each(|u| picture(&art, u));
                 }
+                self.say_chroma(&row);
             }
         } else if self.world.as_ref().is_some_and(|w| w.plain()) {
             text(p, "p", "", "Skins need the League models.");

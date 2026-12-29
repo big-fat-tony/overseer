@@ -20,10 +20,13 @@ impl World {
     pub fn patch(&self) -> &str {
         &self.installed.patch
     }
-    /// The numbers of the skins there are of a champion, the usual one first.
+    /// The numbers of the skins there are of a champion with their chromas, the usual one first.
     pub fn skins(&self, champion: &str) -> Vec<u32> {
         let name = champion.to_lowercase();
-        self.index.champions.iter().filter(|c| c.0 == name).map(|c| c.1).collect()
+        let mut all: Vec<u32> = self.index.champions.iter().filter(|c| c.0 == name).map(|c| c.1).chain(self.chromas_of(&name)).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
     }
     /// How what a champion shoots changes its speed, as it is drawn.
     pub fn gains(&self, champion: &str, p: &ovr_player::format::Projectile) -> Option<(f64, f64, f64)> {
@@ -122,6 +125,7 @@ impl World {
     /// For a replay again: without the numbers that only the trainer has.
     pub fn as_before(&mut self) {
         self.timings = self.installed.clone();
+        self.without_chromas();
         self.forget();
     }
 }

@@ -6,7 +6,7 @@
     import { listen, emitTo } from "@tauri-apps/api/event"
     import { convertFileSrc } from "@tauri-apps/api/core"
     import { open } from "@tauri-apps/plugin-dialog"
-    import { viewerState, viewerBefore, viewerMouse, viewerWhatIf, viewerPrepare, viewerChoose, viewerLinkVideo, listMatchStats, listChampions, youtubeRecordings, myTier } from "$lib/commands.js"
+    import { dodgeScreen, viewerState, viewerBefore, viewerSounds, viewerMouse, viewerWhatIf, viewerPrepare, viewerChoose, viewerLinkVideo, listMatchStats, listChampions, youtubeRecordings, myTier } from "$lib/commands.js"
     import { askAgainIn, viewerOptions, wordsFor } from "$lib/review/prepare.js"
     import { lanes } from "$lib/review/library.js"
     import { recordingFor, videoTime } from "$lib/videos/match.js"
@@ -119,13 +119,13 @@
     async function show() {
         ready = true
         try {
-            const files = await viewerState()
+            const [files, game] = await Promise.all([viewerState(), dodgeScreen().catch(() => null)])
             // built by `pnpm viewer` into static/, not a module of this app
             const code = "/viewer/ovr_web.js"
             const made = await import(/* @vite-ignore */ code)
             await made.default()
             if (gone) return
-            const mine = (viewer = new made.Viewer(host, viewerOptions(files, at, rank)))
+            const mine = (viewer = new made.Viewer(host, viewerOptions(files, at, rank, game?.volume)))
             // (left, or gone to its own window meanwhile)
             const over = () => gone || viewer !== mine
             // (a fight with something changed; an older viewer never asks)
@@ -137,6 +137,7 @@
             if (state && viewer.setState) viewer.setState(state)
             else goOn({ t: state?.time ?? start, speed, play })
             whole = true
+            loadSounds(mine)
             // (what to work on comes from the games before; an older viewer doesn't know it)
             viewerBefore(gameId).then((b) => !gone && viewer?.setBefore?.(b), () => {})
             // (without the mouse the replay is as it was)
@@ -153,6 +154,15 @@
             trouble = viewer ? "This game could not be opened. Its file may be damaged." : "The 3D viewer is not part of this build."
         }
     }
+
+    /** League's sounds may have to be downloaded first; until then, and without them, the replay is silent. An older viewer has none. */
+    async function loadSounds(/** @type {any} */ to) {
+        if (!to.setSounds) return
+        const there = await viewerSounds([...to.soundsWanted()]).catch(() => [])
+        if (!gone && viewer === to) to.setSounds(there)
+    }
+    // (only one of the two is heard)
+    $: viewer?.setQuiet?.(!!playing)
 
     /** The replay goes on where a video was left. */
     async function goOn(/** @type {{ t: number, speed: number, play: boolean }} */ from) {

@@ -2,10 +2,11 @@
 //! to be taken over. See `World::tend`.
 use crate::dom::{now, window};
 use ovr_scene::bits::Unpacking;
+use ovr_scene::chroma::Chroma;
 use ovr_scene::land::{Afar, LAND, Opened, finer_file, open, open_finer};
 use ovr_scene::{Index, Model, Stored, TIMINGS, TIMINGS_BEFORE, Texture, Thing, Timings, from_bytes};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue};
@@ -64,6 +65,11 @@ impl Afar for Outside {
 }
 pub async fn fetch(url: &str) -> Result<Vec<u8>, String> {
     Ok(buffer(url).await?.to_vec())
+}
+async fn laid_over(chroma: &str, model: &str) -> Result<Came, String> {
+    let c = from_bytes::<Chroma>(&fetch(chroma).await?)?;
+    let m = from_bytes::<Model>(&fetch(model).await?)?;
+    Ok(Came::Model(Box::new(c.over(m)?)))
 }
 /// A file piece by piece as it comes; `each` says whether to go on.
 pub async fn pieces(url: &str, mut each: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
@@ -146,6 +152,8 @@ struct Inner {
     idle: bool,
     under_way: usize,
     asked: HashSet<String>,
+    /// Chromas, and the model that each is laid over.
+    over: HashMap<String, String>,
     wanted: Vec<(f32, String)>,
     /// Pictures of the map that lack their finer levels, in the order of now.
     finer: Vec<(f32, usize)>,
@@ -161,6 +169,7 @@ impl Pack {
             idle: true,
             under_way: 0,
             asked: HashSet::new(),
+            over: HashMap::new(),
             wanted: vec![],
             finer: vec![],
             came: vec![],
@@ -264,6 +273,10 @@ impl Pack {
             None => i.wanted.push((rank, model.into())),
         }
     }
+    /// This file is a chroma, for this model.
+    pub fn lay_over(&self, chroma: &str, model: &str) {
+        self.0.borrow_mut().over.insert(chroma.into(), model.into());
+    }
     /// Pictures of the map that lack their finer levels, and how far away they are. `near`: the camera is not high above the map.
     pub fn want_finer(&self, list: &[(usize, f32)], near: bool) {
         let mut i = self.0.borrow_mut();
@@ -301,13 +314,16 @@ impl Pack {
             i.asked.insert(name.clone());
             i.under_way += 1;
             let url = format!("{}/{name}.ova", i.address);
+            let under = i.over.get(&name).map(|m| format!("{}/{m}.ova", i.address));
             drop(i);
             mark("asked", &name);
             let pack = self.clone();
             spawn_local(async move {
-                let b = buffer(&url).await;
+                let mut x = match under {
+                    Some(under) => laid_over(&url, &under).await,
+                    None => buffer(&url).await.map(|b| Came::Packed(Outside(b))),
+                };
                 mark("came", &name);
-                let mut x = b.map(|b| Came::Packed(Outside(b)));
                 if pack.0.borrow().idle {
                     x = x.and_then(|x| x.unpack(&name, || true));
                 }

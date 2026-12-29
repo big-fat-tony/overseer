@@ -10,7 +10,7 @@ use ovr_player::format::*;
 use ovr_player::{Replay, Swing};
 use ovr_scene::effects::{Effect, Effects, On, Played};
 use ovr_scene::stage::{Shape, Stage};
-use ovr_scene::{name_hash, Area, Course, Kind};
+use ovr_scene::{name_hash, Area, Course, Kind, Timings};
 
 type At = [f64; 2];
 /// The file of what belongs to no champion.
@@ -79,8 +79,8 @@ fn side(h: u8) -> Team {
     }
 }
 /// The name of an attack, as the lists of the champion's file have it.
-fn attack(o: &Options, name: &str, slot: Option<u8>, hash: Option<u32>) -> Option<String> {
-    let t = o.timings.of(name)?;
+pub(crate) fn attack(timings: &Timings, name: &str, slot: Option<u8>, hash: Option<u32>) -> Option<String> {
+    let t = timings.of(name)?;
     if let Some(h) = hash {
         let own = t.attacks.iter().chain(&t.crits).map(|s| &s.spell).chain(t.spells.iter().map(|s| &s.name));
         return own.into_iter().find(|n| elf(n) == h).cloned();
@@ -172,7 +172,7 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             }
             let now = t.min(hit as f64);
             let k = (now - f as f64) / (hit - f) as f64;
-            if let (Some(from), Some(to), Some(spell)) = (r.place_of(h.into(), f as f64), known_place(r, o, u, now), attack(o, name, a.slot, a.spell)) {
+            if let (Some(from), Some(to), Some(spell)) = (r.place_of(h.into(), f as f64), known_place(r, o, u, now), attack(o.timings, name, a.slot, a.spell)) {
                 let at = std::array::from_fn(|i| from[i] + k * (to[i] - from[i]));
                 out.push(Shot {
                     by: h.into(),
@@ -202,7 +202,7 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             if end <= x.went {
                 continue;
             }
-            if let (Some(to), Some(spell)) = (known_place(r, o, x.target, now), attack(o, look, one.slot, None)) {
+            if let (Some(to), Some(spell)) = (known_place(r, o, x.target, now), attack(o.timings, look, one.slot, None)) {
                 let (a, k) = (stands(x.went), (now - x.went) / (end - x.went));
                 let at = std::array::from_fn(|i| a[i] + k * (to[i] - a[i]));
                 let (from, at) = (on(o, a, up), on(o, at, up + k * (CHEST - up)));
@@ -575,7 +575,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
         if t >= blow + AFTER as f64 || w.stopped.is_some_and(|x| x as f64 <= t.min(blow)) {
             continue;
         }
-        let Some(what) = attack(o, &name, w.slot, w.spell).map(|n| name_hash(&n)) else { continue };
+        let Some(what) = attack(o.timings, &name, w.slot, w.spell).map(|n| name_hash(&n)) else { continue };
         for u in e.of(what, On::Casts) {
             let began = if u.goes { blow - SWING } else { (w.t as f64 + u.start as f64 * 1000.).min(blow) };
             let (age, x) = (((t - began) / 1000.) as f32, &e.effects[u.effect as usize]);
@@ -739,7 +739,7 @@ fn struck<'a>(
         if a.hit.zip(a.fired).is_some_and(|(hit, fired)| hit > fired) {
             continue;
         }
-        found.extend(attack(o, &name, a.slot, a.spell).map(|n| (to, at, name_hash(&n))));
+        found.extend(attack(o.timings, &name, a.slot, a.spell).map(|n| (to, at, name_hash(&n))));
     }
     let of = o.timings.of(&name);
     let looks = |c: &Cast| {

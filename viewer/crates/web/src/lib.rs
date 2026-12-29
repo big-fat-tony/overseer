@@ -21,6 +21,7 @@ mod load;
 mod paint;
 mod over;
 mod mine;
+mod noise;
 mod panel;
 mod parts;
 mod sparks;
@@ -132,6 +133,9 @@ struct App {
     gold: Whose,
     damage: Whose,
     switches: helpers::Switches,
+    noise: noise::Noise,
+    /// Where the pack is.
+    assets: Option<String>,
     board: ovr_player::shown::Board,
     bar: ovr_player::shown::Bar,
     /// The small map: how large, and is it on the left?
@@ -167,6 +171,7 @@ impl App {
     fn seek(&mut self, t: f64) {
         let was = self.clock.t();
         self.clock.seek(t);
+        self.noise.stop();
         self.camera3.no_glide();
         // (step by step is like playing)
         if (self.clock.t() - was).abs() > STEP_MS || self.clock.t() < self.jumped {
@@ -383,6 +388,10 @@ impl App {
             Ask::Sight(s) => self.sight = s,
             Ask::Tool(t) => self.panel.set_tool(&t),
             Ask::About => self.panel.toggle_about(),
+            Ask::Sound => {
+                self.noise.turn();
+                self.panel.show_sound(self.noise.on, self.noise.loud);
+            }
             Ask::Board => {
                 self.board.toggle();
                 self.show_board();
@@ -465,9 +474,9 @@ impl App {
     }
     /// The timeline comes and goes.
     fn show_bar(&mut self, now: f64) {
-        // (the menu lies over it and would move under the pointer; whoever pulls the map does not mean it)
+        // (the menu lies over it and would move under the pointer; whoever pulls the map does not mean it; it says that the sound is asleep)
         let stays = self.panel.menu.is_open() || self.drag.is_some() || self.on_mini.is_some();
-        let wanted = if self.scrub.is_some() || self.on_bar { Some(true) } else { self.low.filter(|_| !stays) };
+        let wanted = if self.scrub.is_some() || self.on_bar || self.noise.asleep(now) { Some(true) } else { self.low.filter(|_| !stays) };
         if self.bar.look(now, wanted) {
             self.panel.show_bar(self.bar.on());
             // (something else lies under the pointer now)
@@ -487,6 +496,10 @@ impl App {
     /// True if the key was for the viewer.
     fn key(&mut self, e: &KeyboardEvent) -> bool {
         if e.ctrl_key() || e.meta_key() {
+            return false;
+        }
+        // (its own arrows move the slider)
+        if e.target().and_then(|t| t.dyn_into::<Element>().ok()).is_some_and(|t| t.tag_name() == "INPUT") && e.key().starts_with("Arrow") {
             return false;
         }
         // (the bare arrows are for the time)
@@ -599,6 +612,8 @@ impl App {
         if t != was {
             self.touch();
         }
+        self.sound(was, t, now);
+        self.panel.say_sound(self.noise.note(now));
         if let Some(way) = self.pushed(now) {
             if !self.camera3.free {
                 self.take();
@@ -668,6 +683,16 @@ impl App {
         } else if self.again > 0 {
             self.again -= 1;
             self.paint();
+        }
+    }
+    /// What began between the two moments. A pause, a gap, more than twice as fast and another team's eyes end all that sounds.
+    fn sound(&mut self, was: f64, t: f64, now: f64) {
+        if self.noise.other_eyes(self.sight.team()) || !self.clock.playing() || self.clock.speed() > noise::FASTEST || !(0. ..=noise::GAP_MS).contains(&(t - was)) {
+            return self.noise.stop();
+        }
+        if let Some(w) = self.world.as_ref().filter(|_| t > was && self.noise.audible()) {
+            let all = ovr_motion::heard::heard(&self.replay, w.timings(), self.sight.team(), was, t);
+            self.noise.play(&self.replay, &all, self.drawn.at.map(f64::from), self.last, now);
         }
     }
     /// While the 3D picture is on its way: what it waits for.
@@ -1001,6 +1026,8 @@ impl Viewer {
             gold: Whose::Own,
             damage: Whose::Own,
             switches: helpers::Switches::load(),
+            noise: noise::Noise::new(option(&options, "volume").and_then(|v| v.as_f64())),
+            assets: words("assets").map(|u| u.trim_end_matches('/').to_string()),
             board: Default::default(),
             bar: Default::default(),
             corner: helpers::Switches::minimap(None),
@@ -1009,6 +1036,7 @@ impl Viewer {
             floor: None,
         };
         app.panel.show_side(app.switches.side());
+        app.panel.show_sound(app.noise.on, app.noise.loud);
         app.switches.know_rank(words("rank").and_then(|r| ovr_player::rank_of(&r)));
         let mut v = Viewer { app: Rc::new(RefCell::new(app)), tell: Tell::default(), listeners: Listeners::default(), frame: Frame::default(), handle: Rc::default() };
         v.listen(words("keys").as_deref() == Some("page"));
@@ -1099,6 +1127,31 @@ impl Viewer {
     pub fn set_mouse(&self, file: &[u8]) {
         let saved = ovr_mouse::Saved::read(file);
         self.with(|a| a.set_mouse(saved));
+    }
+    /// Whose sounds this game wants, for `setSounds`: names of champions, lower case, and "flash". After `load` is done.
+    #[wasm_bindgen(js_name = soundsWanted)]
+    pub fn sounds_wanted(&self) -> js_sys::Array {
+        self.with(|a| noise::Noise::wanted(&a.replay)).into_iter().flatten().map(JsValue::from).collect()
+    }
+    /// Which files of sounds are in the pack now ("sound/ashe.ova"): those of the game that is loaded are heard from then on. Without a call it is silent.
+    /// The option `volume` is how loud the user's game is, 0 to 1: it starts like that until they choose something here, or at 30 % if the game is muted, very quiet or not known.
+    #[wasm_bindgen(js_name = setSounds)]
+    pub fn set_sounds(&self, files: js_sys::Array) {
+        let there: Vec<String> = files.iter().filter_map(|f| f.as_string()).collect();
+        self.with(|a| {
+            if let Some(from) = &a.assets {
+                a.noise.get(from, &noise::Noise::wanted(&a.replay), &there);
+            }
+        });
+    }
+    /// Something else is heard now, as the game's video: silent until it is taken back. What the user chose stays.
+    #[wasm_bindgen(js_name = setQuiet)]
+    pub fn set_quiet(&self, quiet: bool) {
+        self.with(|a| a.noise.set_quiet(quiet));
+    }
+    /// For tests: [champions with sounds, pieces of audio, of them not readable here, sounds begun so far].
+    pub fn sounds(&self) -> js_sys::Array {
+        self.with(|a| a.noise.stats()).into_iter().flatten().map(JsValue::from).collect()
     }
     /// The answer to the question `id`: what `ovr whatif GAME --at AT --click CLICK ...` prints, or null and why there is none. Too late, it changes nothing.
     #[wasm_bindgen(js_name = setAnswer)]
@@ -1376,6 +1429,7 @@ impl Viewer {
         if let Ok(mut a) = self.app.try_borrow_mut() {
             a.load += 1;
             a.closed = true;
+            a.noise.forget();
             a.panel.root().remove();
             a.world.take().into_iter().for_each(world::park);
         }
@@ -1385,6 +1439,7 @@ impl Viewer {
         let n = self.with(|a| {
             a.replay = Replay::default();
             a.clock = Clock::default();
+            a.noise.forget();
             a.camera.show_all();
             a.camera3.whole_map();
             (a.way, a.last) = (None, None);
@@ -1522,6 +1577,16 @@ impl Viewer {
         };
 
         let f = act.clone();
+        l.on(&root, "input", move |e: web_sys::Event| {
+            let slider = e.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()).filter(|i| i.class_name() == "ovr-loud");
+            if let Some(v) = slider.map(|i| i.value_as_number() / 100.).filter(|v| v.is_finite()) {
+                f(&mut |app| {
+                    app.noise.set_loud(v);
+                    app.panel.show_sound(app.noise.on, app.noise.loud);
+                });
+            }
+        });
+        let f = act.clone();
         l.on(&root, "click", move |e: MouseEvent| {
             // (marks on the timeline are taken when the pointer goes down)
             let on_track = e.target().and_then(|t| t.dyn_into::<Element>().ok()).is_some_and(|t| t.closest(".ovr-track").ok().flatten().is_some());
@@ -1529,6 +1594,11 @@ impl Viewer {
                 f(&mut |app| app.do_it(a.clone()));
             }
         });
+        // (wherever in the page: the first one lets the browser sound)
+        for name in ["pointerdown", "click", "keydown"] {
+            let f = act.clone();
+            l.on(&window(), name, move |e: web_sys::Event| f(&mut |app| app.noise.touched(e.is_trusted())));
+        }
         // (it lets go of the keys at once, so that N and P go on from there)
         let f = act.clone();
         l.on(&root, "change", move |e: web_sys::Event| {

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Jhin W shows one beam, to the farthest unit it hits. Until now there was one beam for each unit, on top of each other, and they made the lane solid purple."
+where = "3D replay, spells"
+test = "Watch a Jhin W through a minion wave. Is it one beam, and can you see the minions in it?"
+known = "A Jhin W that hits nobody shows no beam."

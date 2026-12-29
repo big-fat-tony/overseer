@@ -459,3 +459,36 @@ fn a_hit_nobody_saw_hides_no_look_and_moves_no_blow() {
     assert!(!blow(1900, &[]).is_empty() && blow(1900, &[2360]) == blow(1900, &[]), "it tells nothing of one out of sight");
     assert_ne!(blow(30_000, &[2360]), blow(30_000, &[]), "in sight it does");
 }
+/// Champion 0 of blue shoots champion 5 of red, who goes out of sight before the shot lands; red never sees champion 0.
+#[test]
+fn nothing_is_heard_out_of_the_dark() {
+    let r = played(NORTH, 5);
+    let shoots = Strike { spell: "aattack".into(), clip: "Attack1".into(), cast: 0.25, total: 1.25, missile: Some(1000.) };
+    let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), attacks: vec![shoots], ..Default::default() }] };
+    let of = |view| crate::heard::heard(&r, &timings, view, 1000., 3900.).into_iter().map(|h| (h.t, h.spell)).collect::<Vec<_>>();
+    let is = |t: f64, name: &str| (t, name.to_string());
+    assert_eq!(of(None), [is(2000., "aattack"), is(2400., "aattack"), is(3400., "aattack"), is(2000., "s")]);
+    assert_eq!(of(BLUE), [is(2000., "aattack"), is(2400., "aattack"), is(2000., "s")], "it would tell where the shot lands");
+    assert_eq!(of(Some(Team::Red)), []);
+}
+/// Champion 0 dies in the eyes of red and goes on doing something out of sight: that is not heard, but the blow that killed them is.
+#[test]
+fn who_fell_in_sight_is_not_heard_from_the_dark() {
+    let stands = |z: i16, seen| Champion { places: Places::new(&vec![[0, z]; N + 1]), look: Steps::new([(0, 0)]), seen, ..Default::default() };
+    let mut champions: Vec<Champion> = (0..6).map(|h| stands(h * 100, vec![(0, if h == 0 { 1900 } else { 30_000 })])).collect();
+    let hit = |t| Attack { t: t - 300, target: Some(0), fired: None, hit: Some(t), stopped: None, slot: None, spell: None };
+    champions[5].attacks = vec![hit(2003), hit(2800)];
+    let segment = Segment { champions, casts: vec![Cast { t: 1800, ..north("S", 0, 1800, 250) }, Cast { t: 2400, ..north("S", 0, 2400, 250) }], ..Default::default() };
+    let mut players = vec![PlayerTable::default(); 6];
+    players[0].dead = vec![(2000, Some(9000))];
+    let meta = Meta { end: 30_000, players: (0..6).map(|_| Player { champion: "a".into(), ..Default::default() }).collect(), ..Default::default() };
+    let mut r = Replay::default();
+    r.push(&write(&meta, &Tables { players, ..Default::default() }, None, None, &[segment])).unwrap();
+    let shoots = Strike { spell: "aattack".into(), clip: "Attack1".into(), cast: 0.25, total: 1.25, missile: None };
+    let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), attacks: vec![shoots], ..Default::default() }] };
+    let of = |view, kind| crate::heard::heard(&r, &timings, view, 1000., 3000.).into_iter().filter(|h| h.kind == kind).map(|h| (h.t, h.by)).collect::<Vec<_>>();
+    use ovr_league::sounds::Kind::{Cast as Begins, Hit};
+    assert_eq!(of(Some(Team::Red), Hit), [(2003., 5)]);
+    assert_eq!(of(Some(Team::Red), Begins), [(1703., 5), (2500., 5), (1800., 0)]);
+    assert_eq!(of(None, Hit).len(), 2);
+}

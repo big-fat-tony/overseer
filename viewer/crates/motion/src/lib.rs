@@ -8,6 +8,7 @@ pub mod clips;
 mod course;
 mod crowd;
 pub mod effects;
+pub mod heard;
 pub mod eye;
 mod eyes;
 mod fog;
@@ -23,7 +24,7 @@ mod unit;
 pub mod wards;
 
 pub use spells::{ended, missile_at, outside, shown, straight, Flight, Shown};
-pub use eyes::Eyes;
+pub use eyes::{watchers, Eyes};
 pub use step::{step, way, Step};
 
 use ovr_player::format::{Team, Unit, What};

@@ -787,6 +787,7 @@ name = "ovr-motion"
 version = "0.1.0"
 dependencies = [
  "ovr-format",
+ "ovr-league",
  "ovr-map",
  "ovr-player",
  "ovr-scene",

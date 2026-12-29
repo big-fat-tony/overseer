@@ -270,6 +270,9 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 .ovr-at { margin: 0 12px 0 8px; font: 700 17px/1 var(--o-display); } .ovr-at span { font-weight: 600; }
 .ovr-seg { display: flex; border: 1px solid var(--o-line-2); border-radius: 4px; margin-right: 8px; } .ovr .ovr-seg button { height: 26px; padding: 0 8px; font-size: 12px; font-weight: 600; color: var(--o-muted); border-radius: 0; display: flex; align-items: center; gap: 5px; }
 .ovr .ovr-seg button:hover { color: var(--o-text); } .ovr .ovr-seg button.on { background: var(--o-3); color: var(--o-text); }
+.ovr .ovr-loud { width: 64px; margin: 0 8px 0 0; accent-color: var(--o-gold); cursor: pointer; }
+.ovr-of-sound { padding-top: 4px; font-size: 13px; line-height: 18px; color: var(--o-muted); } .ovr-of-sound:empty { display: none; }
+@container ovr-stage (max-width: 1000px) { .ovr .ovr-loud { width: 40px; margin-right: 2px; } }
 .ovr-odd { color: var(--o-muted); }
 /* a narrow window: the picture first, below it what to do now, and the moments; the buttons in one line that can be pushed along */
 @media (max-width: 900px) {
@@ -359,6 +362,7 @@ button.ovr-parts-line:hover, .ovr-parts-idle > button:hover { filter: brightness
 .ovr-look-champions, .ovr-look-chromas { display: flex; flex-wrap: wrap; gap: 8px; }
 .ovr-look-skins { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); grid-auto-flow: row dense; gap: 12px 10px; }
 .ovr-look-chromas { grid-column: 1 / -1; padding: 10px; border: 1px solid var(--o-line-2); border-radius: 6px; background: var(--o-2); }
+.ovr-look-chromas p { flex-basis: 100%; margin: 0; }
 .ovr .ovr-train-btn.look { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; min-height: 0; padding: 0; border: 0; background: none; font-weight: 400; color: var(--o-muted); }
 .ovr .ovr-train-btn.look.small { width: 64px; } .ovr .ovr-look-champions .ovr-train-btn.look.small { width: 52px; }
 .look .art { position: relative; display: block; overflow: hidden; border: 1px solid var(--o-line-2); border-radius: 6px; background: linear-gradient(135deg, var(--a, var(--o-3)) 50%, var(--b, var(--o-3)) 50%); }

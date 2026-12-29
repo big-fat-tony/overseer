@@ -34,6 +34,10 @@ describe("viewerOptions", () => {
     it("says the user's rank", () => {
         expect(viewerOptions({ modelsReady: false, mapReady: false }, at, "GOLD").rank).toBe("GOLD")
     })
+    it("says how loud the game is, if that is known", () => {
+        const loud = (/** @type {number | null} */ v) => viewerOptions({ modelsReady: false, mapReady: false }, at, "", v).volume
+        expect([loud(0.2), loud(0), loud(null)]).toEqual([0.2, 0, undefined])
+    })
 })
 
 describe("wordsFor", () => {

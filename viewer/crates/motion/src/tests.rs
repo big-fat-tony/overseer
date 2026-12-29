@@ -6,6 +6,7 @@ use ovr_scene::{name_hash, Area, Course, Kind, Spell, Stops, Strike, Timing};
 mod borne;
 mod course;
 mod ground;
+mod heard;
 mod laid;
 mod sight;
 mod effects;

@@ -5,10 +5,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::application::features::cursor::settings;
+use crate::application::features::replays::fetched::{chroma_list, Fetched};
 use crate::application::features::wad_swap::service::{game_root, WadSwapService};
+use crate::application::replay_viewer::ViewerFiles;
 
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +49,26 @@ pub async fn dodge_screen(
     tauri::async_runtime::spawn_blocking(move || screen(&game_root(&install).join("Config")))
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Puts the list of chromas where the trainer reads it, before that opens.
+#[tauri::command]
+pub async fn dodge_chromas(app: AppHandle) -> Result<(), String> {
+    let me = app.clone();
+    let tool = tauri::async_runtime::spawn_blocking(move || me.state::<ViewerFiles>().tool());
+    let tool = tool.await.map_err(|e| e.to_string())?;
+    chroma_list(tool.as_deref()).await;
+    Ok(())
+}
+
+/// Gets the file of one chroma, if it is not here. An error is a line for the player.
+#[tauri::command]
+pub async fn dodge_chroma(app: AppHandle, champion: String, skin: u32) -> Result<(), String> {
+    let me = app.clone();
+    let tool = tauri::async_runtime::spawn_blocking(move || me.state::<ViewerFiles>().tool());
+    let tool = tool.await.map_err(|e| e.to_string())?;
+    let fetched = app.state::<Fetched>();
+    fetched.chroma(tool.as_deref(), &champion, skin).await
 }
 
 #[cfg(test)]

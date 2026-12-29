@@ -3,7 +3,8 @@
 //! ```js
 //! // as for Viewer; `volume` and `cursor`: how loud the game is (0 to 1) and its `CursorScale`
 //! // `skins(number of a champion)`: a promise of its skins, as the app's skins page has them
-//! const t = new Trainer(element, { assets, pack, map, volume, cursor, skins })
+//! // `chroma("ashe", 24)`: a promise that the pack has the file of this chroma, or why not, as words
+//! const t = new Trainer(element, { assets, pack, map, volume, cursor, skins, chroma })
 //! t.destroy()
 //! ```
 use crate::book::Book;
@@ -30,6 +31,7 @@ use sound::Sound;
 use wasm_bindgen::{closure::Closure, prelude::*, JsCast};
 use web_sys::{Element, HtmlElement, HtmlSelectElement, KeyboardEvent, MouseEvent, PointerEvent, WheelEvent};
 
+mod chroma;
 mod look;
 mod own;
 mod cursor;
@@ -81,6 +83,9 @@ struct App {
     names: Book,
     named: Rc<Cell<bool>>,
     wardrobe: look::Wardrobe,
+    chroma: chroma::Fetching,
+    /// A chroma came or did not, or the list of them: the champion may look different now.
+    dress: Rc<Cell<bool>>,
     /// Why there is no picture.
     trouble: Option<String>,
     phase: Phase,
@@ -188,7 +193,9 @@ impl App {
         if self.own.on {
             return self.lay_out_own(None);
         }
+        let skin = self.dressed();
         let (Some(w), Some(floor)) = (&mut self.world, &self.floor) else { return };
+        w.open_chromas(&self.dress);
         self.book = w.book();
         let settings = self.setup.settings(&self.book, self.seed);
         let floor = floor.clone();
@@ -196,7 +203,7 @@ impl App {
         self.film = Film::default();
         self.film.go_on(&mut g, 0.);
         self.replay = Replay::default();
-        let mut m = film::meta(self.setup.played(), self.setup.skin(), &g);
+        let mut m = film::meta(self.setup.played(), skin, &g);
         m.patch = w.patch().into();
         self.replay.take(Section::Meta(m));
         self.replay.take(Section::Tables(film::tables()));
@@ -279,7 +286,11 @@ impl App {
             "lane" => self.set(|s| s.go_to(LANES.get(of.parse().unwrap_or(0)).map_or(s.lane, |l| l.0))),
             "speed" => self.set(|s| s.speed = of.parse().unwrap_or(s.speed)),
             "me" => self.set(|s| s.me = of.into()),
-            "skin" => self.set(|s| s.wear(of.parse().unwrap_or(0))),
+            "skin" => {
+                self.setup.wear(of.parse().unwrap_or(0));
+                self.try_again();
+                self.set(|_| {})
+            }
             "sound" => {
                 self.set(|s| s.sound = of.parse().unwrap_or(s.sound));
                 self.sound.sample(LOUD[self.setup.sound].0);
@@ -402,6 +413,10 @@ impl App {
     fn frame(&mut self, at: f64) {
         let ms = (at - self.frame).clamp(0., 50.);
         self.frame = at;
+        // (not while a round goes on: the next one has it)
+        if matches!(self.phase, Phase::Setup | Phase::Look) && !self.own.on && (self.dress.take() || self.chroma_failed()) {
+            return self.set(|_| {});
+        }
         let Some(w) = &mut self.world else { return };
         let k = window().device_pixel_ratio();
         let size = [self.stage.client_width(), self.stage.client_height()].map(|v| (f64::from(v) * k).round().max(1.) as u32);
@@ -805,6 +820,8 @@ impl Trainer {
             names: Book::default(),
             named,
             wardrobe: look::Wardrobe::new(&options),
+            chroma: chroma::Fetching::new(&options),
+            dress: Rc::default(),
             trouble: None,
             phase: Phase::Setup,
             setup: Setup::parse(&kept(KEPT)),

@@ -4,11 +4,12 @@
 //! TERRAIN=terrain.ova: also shots of champions in sight that begin at something else in the dark, as a shadow or a ball; CONTROL=1 with it: as if all ground were seen, so these have to differ)
 use ovr_player::format::*;
 use ovr_player::{Replay, UnitNow};
-use ovr_scene::sight::Cover;
+use ovr_scene::sight::{Cover, Watcher};
 use ovr_scene::{Index, Terrain, Timings};
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// Parts of the game before the moment that what is said may look back to.
 const BACK: Ms = 5;
@@ -169,6 +170,8 @@ fn champions(team: Team, t: Ms, tables: &mut Tables, parts: &mut [Cow<Segment>])
     }
     n
 }
+/// Control wards that were put elsewhere, and those that stayed.
+static CONTROLS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
 /// The units and monsters `team` does not see stand elsewhere with another health since.
 /// (A minion stays in its lane: everybody knows how many each lane gets, and none of 69,199 in 71 games ever changed it.)
 fn units(r: &Replay, team: Team, t: Ms, camps: bool, parts: &mut [Cow<Segment>]) -> usize {
@@ -178,6 +181,14 @@ fn units(r: &Replay, team: Team, t: Ms, camps: bool, parts: &mut [Cow<Segment>])
         let x = seen.entry(u.id).or_insert(u.born);
         *x = (*x).max(last([&u.seen[side(team)]].into_iter(), t).unwrap_or(0));
     }
+    // (the team sees its own wards go out: a control ward that puts one out stays where it is, and any other goes where it puts none out. Not so in the control)
+    let stealth = |u: &&Unit| u.team == team && matches!(u.kind, UnitKind::WardTrinket | UnitKind::WardStealth);
+    let own: Vec<(Point, Ms, Option<Ms>)> = parts.iter().flat_map(|p| &p.units).filter(stealth).filter_map(|u| Some((*u.legs.last()?.path.last()?, u.born, u.gone))).collect();
+    let blinds = |u: &Unit, at: Point| {
+        let eye = Watcher { at: at.map(f32::from), range: 900., over_walls: false };
+        let then = |w: &(Point, Ms, Option<Ms>)| u.gone.is_none_or(|g| w.1 < g + 1500) && w.2.is_none_or(|g| u.born < g);
+        u.kind == UnitKind::WardControl && !control() && own.iter().any(|w| then(w) && (cover().side() == 0 || cover().sees(&eye, w.0.map(f32::from))))
+    };
     let mut n = 0;
     for s in parts {
         let end = s.t0 + SEGMENT_MS;
@@ -206,7 +217,14 @@ fn units(r: &Replay, team: Team, t: Ms, camps: bool, parts: &mut [Cow<Segment>])
             let by = |x: i16, d: i16| if x > 7400 { x - d } else { x + d };
             let lane = |p: Point| ways.as_ref().filter(|_| ovr_player::farm::is_lane_minion(u.kind)).map(|w| w.nearest(p.map(f64::from)));
             let far = [[1500, 1500], [1500, 0], [0, 1500], [-1500, 0], [0, -1500]].map(|d| [by(at[0], d[0]), by(at[1], d[1])]);
-            let to = far.into_iter().find(|p| lane(*p) == lane(at)).unwrap_or(far[0]);
+            let to = if u.kind == UnitKind::WardControl {
+                let to = far.into_iter().find(|p| !blinds(u, *p)).filter(|_| !blinds(u, at));
+                CONTROLS[usize::from(to.is_none())].fetch_add(usize::from(end > t), Relaxed);
+                to
+            } else {
+                Some(far.into_iter().find(|p| lane(*p) == lane(at)).unwrap_or(far[0]))
+            };
+            let Some(to) = to else { continue };
             u.legs.retain(|l| l.t <= since);
             u.legs.push(Leg { t: since + 1, speed: 0, path: vec![to], dash: false });
             let (from, slots, windups) = (u.starts.rows(), std::mem::take(&mut u.slots), std::mem::take(&mut u.windups));
@@ -443,7 +461,7 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
         ("small map, bars", format!("{:?}", all.iter().filter(|c| r.seen_by(eyes, c, t)).map(|c| (c.at, c.hp, c.mana, c.dead, c.recall)).collect::<Vec<_>>())),
         ("bodies nobody saw fall (before)", format!("{:?}", all.iter().filter(|c| c.dead && !r.seen_by(eyes, c, t)).map(|c| c.at).collect::<Vec<_>>())),
         ("units", format!("{units:?}")),
-        ("darkness", format!("{:?}", r.eyes(at, team))),
+        ("darkness", format!("{:?}", ovr_motion::watchers(r, cover(), team, at))),
         ("side panel", theirs().map(|h| format!("{:?}", r.score_for(eyes, h, t))).collect::<Vec<_>>().join("\n")),
         ("side panel (before)", theirs().map(|h| format!("{:?}", r.score(h, t))).collect::<Vec<_>>().join("\n")),
         (
@@ -635,6 +653,14 @@ fn main() {
     sums.collect::<Vec<_>>().into_iter().for_each(|s| all.add(s));
     let (words, good) = all.tell();
     print!("{words}");
+    let [moved, stay] = [0, 1].map(|i| CONTROLS[i].load(Relaxed));
+    println!("control wards out of sight: {moved} put elsewhere, {stay} left where they put a ward out");
+    // (as many games have some; in the control they go where they put wards out, and the ground has to tell of it)
+    let told = all.count.get("darkness").and_then(|k| k.get("units")).map_or(0, |c| c[0]);
+    if files.len() >= 20 && cover().side() > 0 && (moved == 0 || control() && told == 0) {
+        eprintln!("no control ward out of sight was moved, or the control does not find it in the ground");
+        std::process::exit(1);
+    }
     // (in so many games somebody out of sight shoots into sight)
     if files.len() >= 20 && cover().side() > 0 && all.from_unseen == 0 {
         eprintln!("no shot of anybody out of sight was in the picture: nothing was looked at");

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The third Q of Yasuo and Yone, the whirlwind, shows its own hit. Until now Yasuo's showed none, and Yone's showed the hit of his first Q."
+where = "3D replay, spells"
+test = "Watch a Yasuo whirlwind and a Yone whirlwind that hit somebody. Does the hit look like the one in the game?"
+known = "Judged by eye, not next to the game."

@@ -1,0 +1,5 @@
+kind = "new"
+text = "Ashe's chromas: choose one below its skin. Overseer fetches it the first time and keeps it."
+where = "Dodge trainer, choice of champion and skin"
+test = "Choose Ashe, a skin and one of its chromas. Does she change color after a moment, and stay so in the round?"
+known = "Only Ashe for now. Her spells keep the main skin's colors."

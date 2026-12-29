@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "A stealth ward that an enemy control ward sees gives your team no light any more, as in the game: the ground around it is dark now, and shots from there don't show."
+where = "Replay, 3D view, with one team's eyes"
+test = "Find a moment where an enemy control ward stands near one of your team's wards: is the ground dark as it was in your game?"
+known = "Sweepers put wards out too; the replay view doesn't know that yet. After a control ward dies the light comes back after a second and a half, which is counted from few moments."

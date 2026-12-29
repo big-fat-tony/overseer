@@ -14,7 +14,7 @@ use ovr_player::format::*;
 use ovr_motion::thing_look;
 use ovr_player::{ChampionNow, Colours, Replay};
 use ovr_render::{Options, Renderer, Target};
-use ovr_scene::sight::{Cover, Watcher};
+use ovr_scene::sight::Cover;
 use ovr_scene::stage::{Drawn, Eye, Shape as Solid, Stage};
 use ovr_own::figures::{self, Building as Own};
 use ovr_scene::land::{Afar, Land, THINGS};
@@ -26,6 +26,7 @@ use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlCanvasElement;
 
+mod chromas;
 pub mod live;
 
 /// So long a number stays over a head.
@@ -111,6 +112,7 @@ pub struct World {
     own: HashMap<String, Option<String>>,
     pub sparks: crate::sparks::Sparks,
     failed: HashSet<String>,
+    chromas: chromas::List,
     /// Files that could not be had, for the user.
     pub lost: Vec<String>,
     pub stage: Stage,
@@ -163,7 +165,7 @@ impl World {
         timings.characters.sort_by(|a, b| a.name.cmp(&b.name));
         let renderer = card.await?;
         let index = there.as_ref().map_or_else(Rc::default, Pack::index);
-        let mut w = World { sparks: crate::sparks::Sparks::new(there.as_ref().map(Pack::address)), canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), eyes: Default::default(), dark: None, things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, version, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
+        let mut w = World { sparks: crate::sparks::Sparks::new(there.as_ref().map(Pack::address)), canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), eyes: Default::default(), dark: None, things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, version, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), chromas: Rc::default(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default() };
         let (land, file) = match land {
             Some((x, file)) => (x.land, Some((file, [x.vertices, x.indices]))),
             None => (Land { terrain: ovr_own::rift::terrain(), finer: vec![] }, None),
@@ -217,7 +219,7 @@ impl World {
             let before = std::mem::replace(&mut self.games[0], mine);
             self.games[1] = before;
             let games = &self.games;
-            let keep = |n: &str| !n.starts_with("champion/") || games.iter().flatten().any(|m| m == n);
+            let keep = |n: &str| !chromas::worn(n) || games.iter().flatten().any(|m| m == n);
             self.renderer.keep_models(keep);
             p.keep(keep);
         }
@@ -291,6 +293,9 @@ impl World {
         p.want_finer(&lacking, !camera.far_away());
         p.send();
         waiting || p.busy() || self.patch.is_some()
+    }
+    pub fn timings(&self) -> &Timings {
+        &self.timings
     }
     pub fn eye(&self, c: &Camera3) -> Eye {
         // the ground around the middle, so that a step in it doesn't jerk the picture
@@ -555,7 +560,7 @@ impl World {
         }
         self.dark = now;
         let Some((_, team, ..)) = now else { return self.renderer.set_vision(None, None) };
-        let watchers: Vec<_> = r.eyes(t, team).iter().map(|e| Watcher { at: e.0.map(|v| v as f32), range: e.1 as f32, over_walls: e.2 }).collect();
+        let watchers = ovr_motion::watchers(r, &self.cover, team, t);
         let seen = chosen.map(|_| self.cover.soft(&self.cover.seen(&watchers)));
         self.renderer.set_vision(seen.as_deref(), Some(&self.cover.soft(&self.cover.opened(&watchers))));
     }

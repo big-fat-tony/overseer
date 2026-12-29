@@ -3,7 +3,7 @@
     // web/src/train.rs, WebAssembly), which loads only when this page or a replay opens.
     import { onMount, onDestroy } from "svelte"
     import { convertFileSrc } from "@tauri-apps/api/core"
-    import { dodgeMouse, dodgeScreen, viewerHeads, viewerState, wadSwapSkins } from "$lib/commands.js"
+    import { dodgeChroma, dodgeChromas, dodgeMouse, dodgeScreen, viewerHeads, viewerState, wadSwapSkins } from "$lib/commands.js"
     import { viewerOptions } from "$lib/review/prepare.js"
     import { ownGames } from "$lib/review/library.js"
     import { mouseKeeper } from "$lib/dodge/mouse.js"
@@ -35,6 +35,8 @@
             return
         }
         try {
+            // (first, as the trainer reads it: which chromas there are)
+            await dodgeChromas().catch(() => {})
             const [files, game] = await Promise.all([viewerState(), dodgeScreen().catch(() => null)])
             // the shots that hit the player in their last games can be played again
             const games = ownGames(files.games ?? [], [])
@@ -42,7 +44,7 @@
             const list = ownGames(games, heads).map((g) => ({ url: at(`games/${g.gameId}`), title: g.title }))
             if (gone) return
             mouse = mouseKeeper(dodgeMouse)
-            trainer = new made.Trainer(host, { ...viewerOptions(files, at), volume: game?.volume, cursor: game?.cursor, skins: wadSwapSkins, games: list, runs: mouse.runs })
+            trainer = new made.Trainer(host, { ...viewerOptions(files, at), volume: game?.volume, cursor: game?.cursor, skins: wadSwapSkins, chroma: dodgeChroma, games: list, runs: mouse.runs })
         } catch (e) {
             trouble = `The trainer could not start: ${e}`
         }

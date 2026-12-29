@@ -30,6 +30,7 @@ use crate::application::features::replays::decode::{opens, Decode, DecodeHost, D
 use crate::application::features::replays::decoder_update::{
     DecoderUpdate, DecoderUpdater, Tried, UpdateHost,
 };
+use crate::application::features::replays::fetched::Fetched;
 use crate::application::features::replays::service::{
     complete_replay_version, Fetch, ReplayService,
 };
@@ -499,6 +500,17 @@ pub async fn viewer_heads(app: AppHandle, games: Vec<u64>) -> Result<Vec<Head>, 
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Gets League's sounds for these champions ("ashe", also "flash"), if they are not here. Gives the
+/// names in the pack of those that are here afterwards: "sound/ashe.ova".
+#[tauri::command]
+pub async fn viewer_sounds(app: AppHandle, champions: Vec<String>) -> Result<Vec<String>, String> {
+    let me = app.clone();
+    let tool = tauri::async_runtime::spawn_blocking(move || me.state::<ViewerFiles>().tool());
+    let tool = tool.await.map_err(|e| e.to_string())?;
+    let fetched = app.state::<Fetched>();
+    Ok(fetched.sounds(tool.as_deref(), &champions).await)
 }
 
 /// Chooses the folder of the decoded games (`games`) or of the models (`models`), or the program

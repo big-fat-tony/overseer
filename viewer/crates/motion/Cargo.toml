@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 ovr-player = { workspace = true }
 ovr-scene = { workspace = true }
+ovr-league = { workspace = true }
 
 [dev-dependencies]
 rayon = "1"

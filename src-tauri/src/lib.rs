@@ -30,8 +30,8 @@ use crate::application::recorder_commands::*;
 use crate::application::replay_commands::*;
 use crate::application::replay_viewer::{
     self, viewer_before, viewer_choose, viewer_decode_new, viewer_decoder_update, viewer_heads,
-    viewer_link_video, viewer_mouse, viewer_prepare, viewer_state, viewer_update_decoder,
-    AppDecodeHost, ViewerFiles,
+    viewer_link_video, viewer_mouse, viewer_prepare, viewer_sounds, viewer_state,
+    viewer_update_decoder, AppDecodeHost, ViewerFiles,
 };
 use crate::application::review_commands::*;
 use crate::application::support_pillar_commands::*;
@@ -185,6 +185,7 @@ fn setup_services(
     app.manage(viewer_files.clone());
     let decoder_updater = DecoderUpdater::new(Box::new(viewer_files.clone()));
     app.manage(decoder_updater.clone());
+    app.manage(application::features::replays::fetched::Fetched::default());
     decoder_updater.start(false);
     tauri::async_runtime::spawn(decoder_updater.clone().keep_asking());
     app.manage(match_stats.store().clone());
@@ -380,10 +381,13 @@ pub fn run(context: tauri::Context, version: Version) {
             replay_retry,
             application::dodge_trainer::dodge_screen,
             application::dodge_mouse::dodge_mouse,
+            application::dodge_trainer::dodge_chroma,
+            application::dodge_trainer::dodge_chromas,
             viewer_state,
             viewer_heads,
             viewer_before,
             viewer_mouse,
+            viewer_sounds,
             application::viewer_whatif::viewer_what_if,
             viewer_choose,
             viewer_decode_new,

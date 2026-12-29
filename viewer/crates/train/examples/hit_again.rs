@@ -59,7 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("{} shots: {} dodged, {} hit with a way out, {} from another spot, {} without; {} to train with", all.len(), of(Way::Dodged), of(Way::Walk), of(Way::Spot), of(Way::No), v.len());
     for m in &v {
         let by = m.by.and_then(|(p, s)| Some(format!("{} {}", r.meta()?.players.get(p as usize)?.champion, ["Q", "W", "E", "R"].get(s as usize)?))).unwrap_or("?".into());
-        println!("{:>6.1} s  {by:<16} {:>5.0} ms to see it, {:>3.0} a second, {}", m.hit / 1000., m.hit - m.seen, m.speed, if m.lanes.iter().any(|l| l.flies.is_some()) { "flies" } else { "lands" });
+        println!("{:>6.1} s  {by:<16} {:>5.0} ms to see it, {:>3.0} a second{}{}, {}", m.hit / 1000., m.hit - m.seen, m.speed, m.slowed.map_or(String::new(), |s| if s.1 > m.hit { format!(", slowed to {:.0}", s.0) } else { format!(", slowed to {:.0} for {:.0} ms", s.0, s.1 - m.seen) }), if m.held > m.seen { format!(", held for {:.0} ms", m.held - m.seen) } else { String::new() }, if m.lanes.iter().any(|l| l.flies.is_some()) { "flies" } else { "lands" });
     }
     Ok(())
 }

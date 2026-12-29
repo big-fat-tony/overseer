@@ -2,7 +2,7 @@
 //! seen the player walks. Who does nothing goes on as they did then, and is hit again.
 use crate::game::{Walker, STEP};
 use crate::{ahead, far, At, BODY};
-use ovr_player::format::{Dodge, Ms, Point, Way};
+use ovr_player::format::{holds, Dodge, Ms, Point, Way};
 use ovr_player::{dodge, Replay, StepIn};
 
 /// So long before the shot can be seen it begins, in milliseconds.
@@ -11,6 +11,8 @@ pub const BEFORE: f64 = 3000.;
 pub const AFTER: f64 = 900.;
 /// Less time than this is nobody's fault.
 const TOO_SHORT: Ms = 200;
+/// So long after the hit of then nobody waits for the rest of a slow one any more.
+const LONGEST: f64 = 3000.;
 /// Units a second, when the replay does not say how fast they are.
 const USUAL: f64 = 340.;
 
@@ -54,11 +56,21 @@ pub struct Moment {
     pub lanes: Vec<Lane>,
     /// How fast they were, units a second.
     pub speed: f64,
+    /// The same while something slowed them, and until when it did.
+    pub slowed: Option<(f64, f64)>,
+    /// Until then something held them, and they cannot walk; before `seen`: nothing did.
+    pub held: f64,
 }
 impl Moment {
+    fn speed_at(&self, t: f64) -> f64 {
+        if t < self.held {
+            return 0.;
+        }
+        self.slowed.filter(|s| t < s.1).map_or(self.speed, |s| s.0)
+    }
     /// When all of it is over.
     fn ends(&self) -> f64 {
-        self.lanes.iter().map(|l| l.ends(self.hit)).fold(self.hit, f64::max)
+        self.lanes.iter().map(|l| l.ends(self.hit)).fold(self.hit, f64::max).min(self.hit + LONGEST)
     }
     /// The least it is off by between two moments, below 0: it hits.
     fn gap(&self, was: f64, now: f64, p: At) -> Option<f64> {
@@ -77,19 +89,41 @@ impl Moment {
         }
         let stood = r.whereabouts(me.into(), d.t1.into())?;
         let lane = |s: &(Point, Point, u16)| Lane { from: s.0.map(f64::from), to: s.1.map(f64::from), half: s.2.into(), flies: dodge::flight(r, d, *s, stood) };
-        let m = Moment { seen: d.t.into(), hit: d.t1.into(), by: dodge::whose(r, d), lanes: d.shapes.iter().map(lane).collect(), speed: speed(r, me, d.t.into()) };
+        let held = until(r, me, d.t.into(), d.t1.into(), holds);
+        if held + f64::from(TOO_SHORT) > d.t1.into() {
+            return None;
+        }
+        let (speed, slowed) = speed(r, me, d.t.into(), d.t1.into());
+        let m = Moment { seen: d.t.into(), hit: d.t1.into(), by: dodge::whose(r, d), lanes: d.shapes.iter().map(lane).collect(), speed, slowed, held };
         // (what does not hit them on the way they took has not been understood)
         m.hits(|t| r.whereabouts(me.into(), t).unwrap_or(stood)).is_some().then_some(m)
     }
 }
-/// How fast they walked when it came: the last time before `t` that three steps in a row were as long. One in which they stopped or turned is shorter
-/// than they were fast.
-fn speed(r: &Replay, me: u8, t: f64) -> f64 {
+fn has(r: &Replay, me: u8, t: f64, what: fn(&str) -> bool) -> bool {
+    r.champions(t.max(0.)).iter().any(|c| c.player == me && c.control.iter().any(|x| what(x)))
+}
+/// Until when crowd control of this kind that was on them at `t` lasted, no later than `t1`; `t`: there was none.
+fn until(r: &Replay, me: u8, t: f64, t1: f64, what: fn(&str) -> bool) -> f64 {
+    (0..).map(|i| t + 25. * f64::from(i)).find(|x| *x >= t1 || !has(r, me, *x, what)).unwrap_or(t1).min(t1)
+}
+/// How fast they walked when it came, and how fast while something slowed them then, with its end (at `t1` the shot itself may slow them). Only what was
+/// three steps in a row as long counts: one in which they stopped or turned is shorter than they were fast.
+fn speed(r: &Replay, me: u8, t: f64, t1: f64) -> (f64, Option<(f64, f64)>) {
     const LOOK: f64 = 100.;
     let at = |i: i32| r.whereabouts(me.into(), (t - f64::from(i) * LOOK).max(0.));
-    let steps: Vec<f64> = (0..80).map(|i| at(i).zip(at(i + 1)).map_or(0., |(a, b)| far(a, b) * 1000. / LOOK)).collect();
-    let even = |v: &&[f64]| v.iter().all(|x| (200. ..600.).contains(x) && (x - v[0]).abs() < 25.);
-    steps.windows(3).find(even).map_or(USUAL, |v| v.iter().sum::<f64>() / 3.)
+    let is_slow: fn(&str) -> bool = |x| x == "slow";
+    let slow = |t: f64| has(r, me, t, is_slow);
+    // (each step: units a second, and slowed at both of its ends)
+    let steps: Vec<(f64, [bool; 2])> = (0..60).map(|i| (at(i).zip(at(i + 1)).map_or(0., |(a, b)| far(a, b) * 1000. / LOOK), [i, i + 1].map(|i| slow(t - f64::from(i) * LOOK)))).collect();
+    let of = |slowed: bool, most: usize| {
+        let even = |v: &&[(f64, [bool; 2])]| v.iter().all(|x| x.1 == [slowed; 2] && (100. ..600.).contains(&x.0) && (x.0 - v[0].0).abs() < 25.);
+        let mut v: Vec<f64> = steps.windows(3).filter(even).take(most).map(|v| v.iter().map(|x| x.0).sum::<f64>() / 3.).collect();
+        v.sort_by(f64::total_cmp);
+        v.get(v.len() * 3 / 4).copied()
+    };
+    let free = of(false, 30).unwrap_or(USUAL);
+    let end = Some(until(r, me, t, t1, is_slow)).filter(|u| *u > t);
+    (free, end.map(|u| (of(true, 5).unwrap_or(free * 0.7).min(free), if u >= t1 { f64::MAX } else { u })))
 }
 /// Every shot of the game that hit them though a walk would have been out of it, by time.
 pub fn moments(r: &Replay, me: u8) -> Vec<Moment> {
@@ -193,7 +227,7 @@ impl Drill {
             self.film.take_over(self.now as Ms);
         }
         self.first = self.first.or(Some(self.now - self.this().seen));
-        self.walk = Some(Walker { at, to, speed: self.this().speed });
+        self.walk = Some(Walker { at, to, speed: self.this().speed_at(self.now) });
         true
     }
     pub fn stop(&mut self) {
@@ -221,7 +255,9 @@ impl Drill {
     fn step(&mut self, open: &dyn Fn(At, At) -> bool) -> Option<Came> {
         let was = self.now;
         self.now += f64::from(STEP);
+        let speed = self.this().speed_at(was);
         if let Some(w) = &mut self.walk {
+            w.speed = speed;
             w.step(f64::from(STEP), open);
             self.film.walk(self.now, w.at, |ms| w.after(ms));
         }
@@ -323,7 +359,7 @@ mod tests {
         let mut r = Replay::default();
         r.take(Section::Meta(Meta { end: SEGMENT_MS, players: vec![Player::default(); 10], ..Default::default() }));
         r.take(Section::Segment(Segment { champions: vec![Champion { places: Places::new(&places), ..Default::default() }; 10], ..Default::default() }));
-        assert_eq!([9000., 11_500., 15_000., 29_000.].map(|t| speed(&r, 0, t).round()), [250., 400., 400., USUAL]);
+        assert_eq!([9000., 11_500., 15_000., 29_000.].map(|t| speed(&r, 0, t, t + 500.).0.round()), [250., 400., 400., USUAL]);
     }
     #[test]
     fn who_stops_and_turns_is_not_slower() {
@@ -337,7 +373,46 @@ mod tests {
         let mut r = Replay::default();
         r.take(Section::Meta(Meta { end: SEGMENT_MS, players: vec![Player::default(); 10], ..Default::default() }));
         r.take(Section::Segment(Segment { champions: vec![Champion { places: Places::new(&places), ..Default::default() }; 10], ..Default::default() }));
-        assert_eq!(speed(&r, 0, 15_000.).round(), 350.);
+        assert_eq!(speed(&r, 0, 15_000., 15_500.), (350., None));
+    }
+    #[test]
+    fn a_slow_ends_when_it_did() {
+        // 340 a second, and 200 from 12 to 14 s
+        let mut x = 0;
+        let mut step = |s: Ms| {
+            let p = [x, 0];
+            x += if (120..140).contains(&s) { 20 } else { 34 };
+            p
+        };
+        let places: Vec<Point> = (0..=SEGMENT_MS / PLACE_MS).map(&mut step).collect();
+        let mut r = Replay::default();
+        r.take(Section::Meta(Meta { end: SEGMENT_MS, players: vec![Player::default(); 10], ..Default::default() }));
+        let c = Champion { places: Places::new(&places), control: vec![(12_000, 14_000, "slow".into())], ..Default::default() };
+        r.take(Section::Segment(Segment { champions: vec![c; 10], ..Default::default() }));
+        let near = |a: (f64, Option<(f64, f64)>), b: (f64, Option<(f64, f64)>)| assert_eq!((a.0.round(), a.1.map(|x| (x.0.round(), x.1))), b);
+        near(speed(&r, 0, 13_800., 14_600.), (340., Some((200., 14_000.))));
+        near(speed(&r, 0, 13_000., 13_900.), (340., Some((200., f64::MAX))));
+        near(speed(&r, 0, 11_500., 12_500.), (340., None));
+        let m = super::Moment { seen: 13_800., hit: 14_600., by: None, lanes: vec![], speed: 340., slowed: Some((200., 14_000.)), held: 13_850. };
+        assert_eq!([13_800., 13_900., 14_000.].map(|t| m.speed_at(t)), [0., 200., 340.]);
+    }
+    #[test]
+    fn a_stun_holds_until_it_is_over() {
+        let stunned = |to: Ms| {
+            let mut r = Replay::default();
+            r.take(Section::Meta(Meta { end: SEGMENT_MS, players: vec![Player::default(); 10], ..Default::default() }));
+            let c = Champion { places: Places::new(&vec![[0, 0]; (SEGMENT_MS / PLACE_MS + 1) as usize]), control: vec![(9000, to, "stun".into())], ..Default::default() };
+            r.take(Section::Segment(Segment { champions: vec![c; 10], ..Default::default() }));
+            let d = Dodge { t: 10_000, t1: 11_000, by: None, slot: None, way: Way::Walk, from: [0, 0], to: None, shapes: vec![([0, 0], [0, 0], 100)], detail: String::new() };
+            super::Moment::of(&r, 0, &d).map(|m| m.held)
+        };
+        assert_eq!([9500, 10_400, 10_900].map(stunned), [Some(10_000.), Some(10_400.), None]);
+    }
+    #[test]
+    fn nobody_waits_for_a_very_slow_one() {
+        let creeps = super::Lane { from: [0., 0.], to: [2000., 0.], half: 50., flies: Some((0., 80.)) };
+        let m = super::Moment { seen: 0., hit: 1000., by: None, lanes: vec![creeps], speed: 340., slowed: None, held: 0. };
+        assert_eq!(m.ends(), 1000. + LONGEST);
     }
     #[test]
     fn who_does_nothing_is_hit_as_they_were() {

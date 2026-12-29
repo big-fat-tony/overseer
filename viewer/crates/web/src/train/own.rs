@@ -24,12 +24,15 @@ pub struct Game {
     pub replay: Replay,
     me: u8,
     pub list: Vec<Moment>,
+    /// Somebody looked for them in this game.
+    looked: bool,
 }
 impl Game {
     fn new(replay: Replay) -> Option<Game> {
         let me = replay.helpers().and_then(|h| h.me).or(replay.meta()?.pov).filter(|m| usize::from(*m) < PLAYERS)?;
         let list = moments(&replay, me);
-        Some(Game { replay, me, list })
+        let looked = replay.made(me).is_some();
+        Some(Game { replay, me, list, looked })
     }
     /// "Lux Q"
     fn title(&self, m: &Moment) -> String {
@@ -40,6 +43,13 @@ impl Game {
 impl Own {
     pub fn new(options: &JsValue) -> Own {
         Own { games: games(options), ..Default::default() }
+    }
+    /// This kind is chosen again: with the game of before, which may still be on its way.
+    pub fn back(&mut self) {
+        self.on = true;
+        if self.asked == 0 || self.trouble.is_some() {
+            self.want = Some(self.chosen);
+        }
     }
 }
 fn games(options: &JsValue) -> Vec<(String, String)> {
@@ -134,6 +144,7 @@ impl App {
         }
         match &self.own.came {
             None => drop(text(row, "span", "", "Loading the game")),
+            Some(g) if !g.looked => drop(text(row, "span", "", "This game was read without looking for the shots that hit you. Take another one.")),
             Some(g) if g.list.is_empty() => drop(text(row, "span", "", "No shot hit you in this game that you could have walked out of. Take another one.")),
             Some(g) => {
                 if self.own.drill.is_some() {

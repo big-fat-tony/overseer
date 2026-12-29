@@ -204,10 +204,7 @@ impl App {
                 self.to(Phase::Setup)
             }
             "moments" => {
-                self.own.on = true;
-                if self.own.came.is_none() {
-                    self.own.want = Some(0);
-                }
+                self.own.back();
                 self.lay_out();
                 self.show_panel();
             }

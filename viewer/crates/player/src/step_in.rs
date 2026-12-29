@@ -36,6 +36,9 @@ impl StepIn {
     /// From now on they do nothing of what they did: no blink, no spell, no blow, and nothing done to them.
     fn free(&mut self) {
         let since = self.since;
+        if let Some(p) = self.replay.tables.as_mut().and_then(|t| t.t.players.get_mut(self.who as usize)) {
+            p.dead.retain(|d| d.0 < since);
+        }
         let before = |v: &mut Vec<(Ms, Ms)>| {
             v.retain(|x| x.0 < since);
             v.iter_mut().for_each(|x| x.1 = x.1.min(since));
@@ -161,6 +164,18 @@ mod tests {
             let p = at(&s.replay, 0, t);
             assert!((p[0] - 100.).abs() < 2. && (p[1] - 100. - (t - t0)).abs() < 2., "{p:?} at {t}");
         }
+    }
+    #[test]
+    fn who_is_out_of_the_way_does_not_die_of_it() {
+        let mut r = game();
+        let dead = PlayerTable { dead: vec![(1000, Some(2000)), (4000, None)], ..Default::default() };
+        r.take(Section::Tables(Tables { players: vec![dead; 10], ..Default::default() }));
+        let mut s = StepIn::new(&r, 2, 3500, 6000, |_| false);
+        assert!(s.replay.champions(4500.)[2].dead, "who does nothing dies again");
+        s.take_over(3500);
+        let now = s.replay.champions(4500.);
+        assert!(!now[2].dead && now[3].dead);
+        assert!(s.replay.champions(1500.)[2].dead, "what was before stays");
     }
     #[test]
     fn a_shot_flies_on() {

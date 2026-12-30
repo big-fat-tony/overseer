@@ -52,14 +52,14 @@ pub struct MinionStats {
 pub fn grown(wave: u32) -> u32 {
     wave / GROWS_EVERY
 }
-/// A lane minion after it has grown so many times.
+/// A lane minion after it has grown so many times. (Its windup and how fast its missile flies are made up here: they count only without a pack.)
 pub fn minion(kind: UnitKind, grown: u32, t: &Timings) -> MinionStats {
     let n = f64::from(grown);
     let arm = |name: &str, windup: f64, period: f64, missile: Option<f64>, range, ad| arm_of(name, Arm { windup, period, missile, range, ad }, t);
     let speed = |name: &str| t.of(name).map(|x| f64::from(x.speed)).filter(|v| *v > 0.).unwrap_or(350.);
     match kind {
         UnitKind::Caster => MinionStats {
-            arm: arm("sru_orderminionranged", 470., 1500., Some(650.), 550., 21. + 1.5 * n),
+            arm: arm("sru_orderminionranged", 500., 1500., Some(700.), 550., 21. + 1.5 * n),
             hp: 284. + 9. * n,
             share: 0.035,
             gold: 14.,
@@ -68,7 +68,7 @@ pub fn minion(kind: UnitKind, grown: u32, t: &Timings) -> MinionStats {
             sight: 900.,
         },
         UnitKind::Siege => MinionStats {
-            arm: arm("sru_orderminionsiege", 300., 1000., Some(1200.), 300., 37.5 + 1.5 * n),
+            arm: arm("sru_orderminionsiege", 350., 1000., Some(1000.), 300., 37.5 + 1.5 * n),
             hp: 835. + 85. * n,
             share: 0.05,
             gold: 50. + n,
@@ -78,7 +78,7 @@ pub fn minion(kind: UnitKind, grown: u32, t: &Timings) -> MinionStats {
             sight: 900.,
         },
         _ => MinionStats {
-            arm: arm("sru_orderminionmelee", 393., 800., None, 110., 11.),
+            arm: arm("sru_orderminionmelee", 350., 800., None, 110., 11.),
             hp: 465. + 35. * n,
             share: 0.02,
             gold: 20.,

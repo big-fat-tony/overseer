@@ -1,0 +1,5 @@
+kind = "better"
+text = "While Thresh holds somebody with his Q, the game's own chain is between the two, instead of a plain blue line."
+where = "3D replay"
+test = "Jump to a Thresh Q that hits: is there a chain until he lets go or leaps?"
+known = "An earlier entry said that the chain can be missing while he holds them. It was a plain line on purpose, and without the League looks it still is."

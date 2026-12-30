@@ -1,0 +1,5 @@
+kind = "better"
+text = "Jinx's R now goes off with its explosion where it hits a champion, and Briar's R ends at the champion it marks. Before, both flew on past whoever they hit."
+where = "3D replay"
+test = "Jump to a Jinx R that hits and look at the explosion: is it too much, or right for her ultimate? Then a Briar R: does her gem stop at the champion?"
+known = "The explosion covers whoever is hit for up to half a second, as it is large in the game too. Briar's end needs a newer recording. If your team did not see who was hit, her shot flies on, because its end would give them away."

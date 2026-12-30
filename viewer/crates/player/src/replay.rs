@@ -418,9 +418,9 @@ impl Replay {
         let old = ms.saturating_sub(back);
         let mut v: Vec<&Projectile> = vec![];
         for p in [old, ms].into_iter().take(if old / SEGMENT_MS == ms / SEGMENT_MS { 1 } else { 2 }).filter_map(|t| self.part(t)) {
-            // (one over the border of two segments is in both)
+            // (one over the border of two segments is in both; two that fly to the same place at once come from two)
             for s in p.s.projectiles.iter().filter(|s| s.t <= ms && s.end.is_none_or(|e| e > old) && (s.end.is_some() || fly(s, old.max(s.t) as f64).is_some())) {
-                if !v.iter().any(|x| x.t == s.t && x.by == s.by && x.to == s.to && x.spell == s.spell) {
+                if !v.iter().any(|x| x.t == s.t && x.by == s.by && x.from == s.from && x.to == s.to && x.spell == s.spell) {
                     v.push(s);
                 }
             }
@@ -648,6 +648,16 @@ mod tests {
         assert_eq!(all(of(Some("cooldowns: left"))), ["?", "~1", "~1", "~12"]);
         assert_eq!([99_000, 99_001, 183_000].map(|left| of(Some("cooldowns: left")).cooldown(left, true)), ["~99", "~2m", "~3m"]);
         assert_eq!(all(of(Some("cooldowns: count"))), ["", "0.4", "1", "12"]);
+    }
+
+    #[test]
+    fn two_shots_that_come_together_at_one_place_are_two() {
+        let shot = |from| Projectile { by: 1, slot: 0, t: 29_900, from, to: [500, 500], speed: 700, end: Some(30_900), spell: "soul".into() };
+        let part = |t0| Segment { t0, projectiles: vec![shot([0, 0]), shot([900, 0])], ..Default::default() };
+        let mut r = Replay::default();
+        let meta = Meta { end: 2 * SEGMENT_MS, players: vec![Player::default(); 10], ..Default::default() };
+        r.push(&write(&meta, &Tables::default(), None, None, &[part(0), part(SEGMENT_MS)])).unwrap();
+        assert_eq!([29_950., 30_500.].map(|t| r.recent_shots(t, 1000).len()), [2; 2], "each once, also over the border");
     }
 
     fn unit(id: Who, born: Ms, gone: Option<Ms>, legs: Vec<Leg>) -> Unit {

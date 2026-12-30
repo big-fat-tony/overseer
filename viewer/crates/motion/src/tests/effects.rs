@@ -757,6 +757,44 @@ fn a_shield_is_worn_as_long_as_it_lasts_and_only_where_it_is_seen() {
     // (blue saw who gave it, but not where they are now)
     assert_eq!([4500., 5500.].map(|t| at(t, Some(Team::Blue))), [vec![(there, 600., false)], vec![]]);
 }
+/// Briar's R from 0, 0 north at 1.2 s, 1000 a second, marks champion 5, who stands 500 north, at 1.7 s; blue sees them until `seen`.
+#[test]
+fn a_shot_that_marks_ends_at_whom_it_marked_if_they_are_seen() {
+    let there = |seen, t| {
+        let mut on = vec![vec![]; 10];
+        on[5] = vec![ovr_player::format::Effect { t: 1700, t1: 2000, name: 0, by: Some(0) }];
+        let champion = |i: usize| Champion { places: Places::new(&vec![if i == 5 { [0, 500] } else { [0, 0] }; N + 1]), seen: vec![(0, seen)], ..Default::default() };
+        let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
+        let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+        let cast = Cast { by: 0, slot: 3, t: 1000, aim: Some([0, 1000]), target: None, stopped: false, spell: "BriarR".into(), windup: 200, total: 400, until: None };
+        let file = write(&meta, &tables, None, None, &[Segment { champions: (0..10).map(champion).collect(), casts: vec![cast], ..Default::default() }]);
+        let mut r = Replay::default();
+        r.push(&with_lasting(file, &Lasting { names: vec!["briarrvictim".into()], on })).unwrap();
+        r.finish().unwrap();
+        let mut k = timings();
+        let area = Area { kind: Kind::Line, half: vec![70.], range: vec![3000.], speed: Some(1000.), flies: true, stops: ovr_scene::Stops::AtChampion, ..Default::default() };
+        k.characters[1].spells.push(Spell { name: "briarr".into(), root: "briarr".into(), slot: Some(3), area, ..Default::default() });
+        let mut e = on_spell(On::Flies);
+        e.uses = vec![Use { what: name_hash("briarr"), on: On::Flies, effect: 0, start: 0., goes: false, at: [0.; 3] }];
+        ages(&r, &k, &e, Some(Team::Blue), t).len()
+    };
+    assert_eq!([1600., 2600.].map(|t| there(29_000, t)), [1, 0]);
+    // (seen again later, they do not take it out of the air)
+    assert_eq!(there(1500, 2600.), 1, "its end would tell of them");
+}
+/// His blow lands on champion 5 at 5.3 s, as the second of two hits of a spell with the same look does.
+#[test]
+fn a_blow_that_is_a_hit_of_a_spell_shows_no_second_look() {
+    let there = |hits: &[Ms]| {
+        let hurt = hits.iter().map(|t| Dealt { t: *t, to: 5, spell: Some("S".into()) }).collect();
+        let (r, k) = changed(Area::default(), None, None, hurt, |s| {
+            s.casts[0].t = 5000;
+            s.champions[0].attacks[0].target = Some(5);
+        });
+        ages(&r, &k, &on_spell(On::Hits), None, 5400.).iter().map(|x| x.1).collect::<Vec<_>>()
+    };
+    assert_eq!([there(&[5200, 5300]), there(&[]), there(&[5200])], [vec![0.2], vec![0.1], vec![0.2, 0.1]]);
+}
 #[test]
 fn a_shot_that_bursts_shows_one_burst_where_it_ended() {
     // champion 5 stands at 9000, 9000 and champion 6 at 0, 0; both are hurt as the shot ends beside one of them
@@ -876,10 +914,10 @@ fn a_chain_holds_whom_the_hook_hurt() {
     assert_eq!([1400., 2000., 2900., 3700.].map(|t| there(5, t)), [vec![], vec![[9000., 9000.]], vec![[9000., 9000.]], vec![]]);
     assert!(there(0x4000_1000, 2000.).is_empty());
 }
-/// Its look is hardly to be seen: a plain line as well, to nobody the team does not see and to nobody who fell.
+/// Without its look a plain line stands for it, to nobody the team does not see and to nobody who fell.
 #[test]
 fn a_chain_is_a_line_between_the_two() {
-    let lines = |view, seen: bool, dead: Option<Ms>, t: f64| {
+    let lines = |look: bool, view, seen: bool, dead: Option<Ms>, t: f64| {
         let hurt = vec![Dealt { t: 1500, to: 5, spell: Some("S".into()) }];
         let change = |s: &mut Segment| {
             s.champions[5].seen = if seen { vec![(0, 30_000)] } else { vec![] };
@@ -890,10 +928,15 @@ fn a_chain_is_a_line_between_the_two() {
         k.characters[0].spells.push(Spell { name: "threshqpullmissile".into(), root: "s".into(), slot: Some(0), area, ..Default::default() });
         let index = Index::default();
         let o = Options { timings: &k, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
-        stage(&r, t, &o).shapes.iter().filter(|d| matches!(d.shape, Shape::Band { to, .. } if to == [9000., 9000.])).count()
+        let (mut s, mut e) = (stage(&r, t, &o), on_spell(On::Flies));
+        e.uses = vec![Use { what: name_hash("threshqpullmissile"), on: On::Flies, effect: 0, start: 0., goes: false, at: [0.; 3] }];
+        effects(&r, t, &o, &Looks { file: &|n| (look && n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
+        s.shapes.iter().filter(|d| matches!(d.shape, Shape::Band { to, .. } if to == [9000., 9000.])).count()
     };
     let blue = Some(Team::Blue);
-    assert_eq!([lines(blue, true, None, 2000.), lines(blue, false, None, 2000.), lines(blue, true, Some(1800), 2000.), lines(blue, true, None, 3100.)], [1, 0, 0, 0]);
+    let plain = |seen, dead, t| lines(false, blue, seen, dead, t);
+    assert_eq!([plain(true, None, 2000.), plain(false, None, 2000.), plain(true, Some(1800), 2000.), plain(true, None, 3100.)], [1, 0, 0, 0]);
+    assert_eq!(lines(true, blue, true, None, 2000.), 0, "the chain itself");
 }
 /// A part that hurts and has no look, nor has the whole ability: that of what was pressed, as Jhin's R.
 #[test]

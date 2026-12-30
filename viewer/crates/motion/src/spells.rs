@@ -1010,8 +1010,18 @@ fn flight<'a>(f: &Of, a: &'a Area, c: &Cast, rank: usize) -> Option<Flight<'a>> 
     let bursts = !a.radius.is_empty() && matches!(a.stops, Stops::Unknown | Stops::Never);
     Some(Flight { set_off: if bursts { f.sets_off(c, go, x.ends()) } else { None }, ..x })
 }
+/// What a shot does to the one it stops at instead of hurting them: (its spell, what is on them from then on).
+const MARKS: [(&str, &str); 1] = [("briarr", "briarrvictim")];
 /// The hit that ended a shot, if it was before `t`: when, and how far along its way.
 fn stopped(f: &Of, x: &Flight, of: &Spell, t: f64) -> Option<(f64, f64)> {
+    if let Some((_, mark)) = MARKS.iter().find(|m| of.name.eq_ignore_ascii_case(m.0)) {
+        // (only if the team saw whom it met, or that it is gone would tell of them)
+        let began = |h: u8| f.r.lasted(None, h, t.max(0.) as Ms, FLOWN_MS).into_iter().find(|l| l.0.name == *mark && l.0.by == Some(f.by.into())).map(|l| (h, f64::from(l.0.since)));
+        let met = (0..PLAYERS as u8).filter_map(began).find(|(h, at)| (x.go..=t).contains(at) && f.sees((*h).into(), *at));
+        if let Some((_, at)) = met {
+            return Some((at, x.area.flown(((at - x.go) / 1000.) as f32)? as f64));
+        }
+    }
     let units = match x.area.stops {
         Stops::AtFirst => true,
         Stops::AtChampion => false,
@@ -1388,8 +1398,9 @@ pub fn missile_at(r: &Replay, o: &Options, m: &Projectile, t: f64) -> Option<At>
 
 /// Whether it is no shot but what then ties two together: its record goes from body to body, and the replay lets it fly on past whom it holds.
 pub(crate) fn chain(m: &Projectile) -> bool {
-    m.spell.eq_ignore_ascii_case("threshqpullmissile")
+    m.spell.eq_ignore_ascii_case(CHAIN)
 }
+pub(crate) const CHAIN: &str = "threshqpullmissile";
 /// A missile that flies straight on and hits what is in its way; None for all others. The spell it belongs to has to be a line too: others
 /// leave a smoke, a blade or a splash behind that only looks like one.
 pub fn straight(r: &Replay, timings: &ovr_scene::Timings, m: &Projectile) -> Option<Straight> {
@@ -1433,7 +1444,7 @@ fn missiles(f: &Of, t: f64, o: &Options, known: bool, s: &mut Stage) {
             continue;
         }
         if chain(m) {
-            // (its look is hardly to be seen: so a plain line, as long as both are in sight)
+            // (a plain line where its own look is not there, as long as both are in sight; see `effects`)
             let held = f.holds_on(m, t).filter(|w| known && seen(f.r, o, *w, t));
             if let Some((from, to)) = held.and_then(|w| Some((f.place(t)?, f.r.place_of(w, t)?))) {
                 let mut p = Paint { s, colour: colour(o.colours.shown(side(f.by)), m.slot), edge: EDGE, bare: o.bare.contains(&(f.by, m.slot)), of: Some((f.by, m.slot)), lit: cut(o, f.by).into(), faint: false };

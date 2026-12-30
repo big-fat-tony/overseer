@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "An ability's tooltip in the 3D replay names only what takes away from its damage: armor for physical damage, magic resist for magic damage, and nothing for true damage or a heal."
+where = "Replay, 3D view, the pointer over an ability"
+test = "Point at Vayne's W, or another ability with true damage: does it no longer say \"Before armor, magic resist\"?"
+known = "A few shields and boosts still have the line, like Yuumi's E and Vayne's R."

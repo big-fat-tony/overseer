@@ -22,6 +22,9 @@ const BODIES: [(&str, &str, &str); 3] =
 /// Orianna's ball is a part of her body on all her skins: its bones, the unit it is while it lies somewhere, and the spells it flies with.
 const BALL: [&str; 3] = ["balldown", "ballupper", "ball_main"];
 const BALL_LIES: &str = "oriannaball";
+/// What lasts on whoever has it: on her, and on a friend.
+const BALL_HERS: &str = "orianaghostself";
+const BALL_FRIENDS: &str = "orianaghost";
 const BALL_FLIES: [&str; 2] = ["orianaizuna", "orianaredact"];
 
 /// What a champion does. The same thing at two moments is equal.
@@ -201,6 +204,15 @@ pub(crate) fn has_ball(r: &Replay, view: Option<Team>, h: u8, to: Who, since: Ms
     let near = |t: f64| !known(t) || r.place_of(to, t).zip(r.place_of(h.into(), t)).is_none_or(|(a, b)| crate::far(a, b) <= LEASH);
     to < PLAYERS as Who && to != Who::from(h) && !fell(h) && !fell(to as u8) && (since / APART + 1..=t as Ms / APART).all(|k| near(f64::from(k * APART)))
 }
+/// Who has the ball of champion `h` at `t`, by what lasts on them: she herself or a friend; None in it: it flies or lies. None: the replay does not say.
+pub(crate) fn ball_with(r: &Replay, h: u8, t: f64) -> Option<Option<Who>> {
+    let ms = t.max(0.) as Ms;
+    r.lasted(None, h, ms, ms + 1).iter().any(|x| x.0.name == BALL_HERS).then(|| {
+        let name = |w: u8| if w == h { BALL_HERS } else { BALL_FRIENDS };
+        let has = |w: u8| r.lasting(None, w, ms).iter().any(|x| x.name == name(w) && x.by == Some(h.into()));
+        (0..PLAYERS as u8).find(|w| has(*w)).map(Who::from)
+    })
+}
 /// Does a friend have the ball of champion `h`? The last of her Q and E that `view` saw sent it there.
 fn friend_has_ball(r: &Replay, view: Option<Team>, h: u8, t: f64) -> bool {
     let sends = |c: &Cast| {
@@ -210,6 +222,11 @@ fn friend_has_ball(r: &Replay, view: Option<Team>, h: u8, t: f64) -> bool {
 }
 /// Is the ball of champion `h` out on the map, or with a friend?
 pub(crate) fn ball_is_out(r: &Replay, view: Option<Team>, h: u8, t: f64) -> bool {
+    // (asked only while she is seen, and then so is whether she has it; how she falls has it in its clip)
+    let falls = || r.champion_body(h, t).is_some_and(|b| b.fell(t.max(0.) as Ms).is_some());
+    if let Some(with) = ball_with(r, h, t).filter(|_| !falls()) {
+        return with != Some(h.into());
+    }
     let flies = |s: &str| BALL_FLIES.iter().any(|x| s.eq_ignore_ascii_case(x));
     let lies = |n: &Option<String>| n.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(BALL_LIES));
     r.units(t).any(|u| u.unit.owner == Some(h) && lies(&u.unit.name))

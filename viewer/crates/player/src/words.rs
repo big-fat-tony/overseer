@@ -45,6 +45,16 @@ fn lines(s: &str, holes: bool) -> Vec<String> {
     out.into_iter().map(whole).filter(|l| !l.is_empty() && !blank(l) && !l.contains("{{")).collect()
 }
 
+/// What the numbers in an ability's words are before, by the kinds of damage in them. None: only true damage, or none at all.
+pub fn less_by(words: &str) -> Option<&'static str> {
+    match (words.contains("<physicalDamage>"), words.contains("<magicDamage>")) {
+        (true, true) => Some("Before armor, magic resist and what runes add"),
+        (true, false) => Some("Before armor and what runes add"),
+        (false, true) => Some("Before magic resist and what runes add"),
+        (false, false) => None,
+    }
+}
+
 /// Right below the pointer; where there is no room, on its other side, and never over the edge.
 pub fn place(p: [f64; 2], size: [f64; 2], room: [f64; 2]) -> [f64; 2] {
     let one = |k: usize, gap: f64| {
@@ -109,6 +119,14 @@ mod tests {
             let p = place([x as f64 * 3., x as f64 * 2.], [340., 180.], [640., 400.]);
             assert!(p[0] >= 6. && p[1] >= 6. && p[0] + 340. <= 634. && p[1] + 180. <= 394.);
         }
+    }
+    #[test]
+    fn only_what_takes_from_this_kind_of_damage() {
+        let of = |k: &[&str]| less_by(&k.iter().map(|k| format!("<{k}>7</{k}>")).collect::<String>());
+        assert_eq!(of(&["physicalDamage"]), Some("Before armor and what runes add"));
+        assert_eq!(of(&["magicDamage", "trueDamage"]), Some("Before magic resist and what runes add"));
+        assert_eq!(of(&["magicDamage", "physicalDamage"]), Some("Before armor, magic resist and what runes add"));
+        assert_eq!((of(&["trueDamage"]), of(&["healing"])), (None, None));
     }
     #[test]
     fn numbers() {

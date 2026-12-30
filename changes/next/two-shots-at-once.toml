@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "When two shots of the same spell come from two places and fly to the same spot at once, both are drawn. Before, one of them was missing."
+where = "3D replay, shots"
+test = "Watch Kayn right after he damages several enemies before he has a form. Does an orb fly to him from each of them?"
+known = "Found with Kayn's orbs and Evelynn's Q, other spells can have had it too. With one team's eyes you see only the shots over ground they see."

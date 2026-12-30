@@ -5,7 +5,7 @@ use crate::paint::{nice, player_team, SLOTS};
 use crate::panel::{event_words, tool_name};
 use ovr_player::stats::Known;
 use ovr_player::format::*;
-use ovr_player::words::{place, plain, seconds, short, thousands, whole, with_key};
+use ovr_player::words::{less_by, place, plain, seconds, short, thousands, whole, with_key};
 use ovr_player::{Colours, Replay};
 use ovr_scene::numbers::{Share, Stat};
 use web_sys::{Element, HtmlElement};
@@ -313,14 +313,13 @@ fn spell(p: u8, k: usize, r: &Replay, t: Ms, team: Option<Team>, book: &Book) ->
         let own = r.has_stats() && team.is_none_or(|x| x == player_team(p));
         let pool = r.champions(t.into()).iter().find(|c| own && c.player == p).map_or([None; 2], |c| [c.hp_max, c.mana_max]);
         let text = words(&d, &["tooltip"])?;
-        let said = book.counted(patch, &who.champion, |a| a.say(k, &text, n.into(), l.max(1) as usize, |s, of| stat(&stats, pool, s, of)))?;
-        Some((said, text.contains("Damage>")))
+        book.counted(patch, &who.champion, |a| a.say(k, &text, n.into(), l.max(1) as usize, |s, of| stat(&stats, pool, s, of)))
     });
     match counted {
-        Some((said, hurts)) => {
+        Some(said) => {
             whole(&said).into_iter().for_each(|l| x.say(l));
-            if hurts {
-                x.muted("Before armor, magic resist and what runes add");
+            if let Some(l) = less_by(&said) {
+                x.muted(l);
             }
         }
         None => plain(&words(&d, &["description"]).unwrap_or_default()).into_iter().for_each(|l| x.say(l)),

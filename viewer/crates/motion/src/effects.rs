@@ -4,7 +4,7 @@ use crate::clips::{elf, Clips};
 use crate::fog::{known_place, seen};
 use crate::laid::{held, laid, left};
 use crate::presses;
-use crate::spells::{ahead, broken, chain, ended, far_flying, missile_at, outside, reaches, shown, thrown, Of, Shown, CHEST, NEAR};
+use crate::spells::{ahead, broken, chain, ended, far_flying, missile_at, outside, reaches, shown, thrown, Of, Shown, CHAIN, CHEST, NEAR};
 use crate::{far, unit, Options};
 use ovr_player::format::*;
 use ovr_player::{Replay, Swing};
@@ -323,6 +323,8 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         _ => 0.8 * l.others,
     };
     let mut heads: Vec<[f32; 2]> = vec![];
+    // (the plain line that stands for a chain between two)
+    let mut tied: Vec<([f32; 2], [f32; 2])> = vec![];
     let all = shots(r, t, o, &there);
     for x in &all {
         let what = name_hash(&x.spell);
@@ -351,6 +353,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         for u in e.of(what, On::Flies) {
             if one.over.is_none() && !e.effects[u.effect as usize].faint {
                 heads.push([x.at[0], x.at[2]]);
+                tied.extend(x.spell.eq_ignore_ascii_case(CHAIN).then_some(([x.from[0], x.from[2]], [x.at[0], x.at[2]])));
             }
             if one.over.is_none_or(|over| over < e.effects[u.effect as usize].fades) {
                 s.effects.push(Played { effect: u.effect, ..one.clone() });
@@ -408,6 +411,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         worn(r, t, o, h, l.file, &|by| strong(by, Some(h.into())), s);
     }
     s.shapes.retain(|d| match d.shape {
+        Shape::Band { from, to, .. } => !tied.contains(&(from, to)),
         Shape::Bolt { at, .. } => !heads.iter().any(|h| (h[0] - at[0]).hypot(h[1] - at[2]) < SAME),
         _ => true,
     });
@@ -795,6 +799,14 @@ fn struck<'a>(
     let mut found: Vec<(Who, f64, u32)> = vec![];
     let fresh = |at: f64| at <= t && t < at + AFTER as f64;
     let attacks = r.champion_body(h, t).map_or(&[][..], |b| &b.c.attacks);
+    let of = o.timings.of(&name);
+    // Is it a spell that hurt them then, one with the same look? (Zeri's attack may begin while her Q is out: its blow is then one of the Q's, which
+    // `hits` shows once)
+    let told = |&(to, at, what): &(Who, f64, u32)| {
+        let look = |n: u32| e.of(n, On::Hits).iter().any(|u| e.of(what, On::Hits).iter().any(|w| w.effect == u.effect));
+        let root = |n: &str| of.and_then(|x| x.spell(n)).map(|s| name_hash(&s.root));
+        r.dealt(h, at - 1., at + 1.).filter(|d| d.to == to).filter_map(|d| d.spell.as_deref()).any(|n| look(name_hash(n)) || root(n).is_some_and(look))
+    };
     // (without a hit it is still in the air, or never arrived)
     let blow = |a: &Attack| a.hit.map(f64::from);
     for a in attacks {
@@ -802,9 +814,8 @@ fn struck<'a>(
         if a.hit.zip(a.fired).is_some_and(|(hit, fired)| hit > fired) {
             continue;
         }
-        found.extend(attack(o.timings, &name, a.slot, a.spell).map(|n| (to, at, name_hash(&n))));
+        found.extend(attack(o.timings, &name, a.slot, a.spell).map(|n| (to, at, name_hash(&n))).filter(|x| !told(x)));
     }
-    let of = o.timings.of(&name);
     let looks = |c: &Cast| {
         let root = of.and_then(|x| x.spell(&c.spell)).map(|s| s.root.as_str()).filter(|r| !r.is_empty());
         [Some(presses::what(r, e, c, On::Hits)), root.map(name_hash)].into_iter().flatten().find(|w| !e.of(*w, On::Hits).is_empty())

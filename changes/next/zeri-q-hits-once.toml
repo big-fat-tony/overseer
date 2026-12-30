@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The hit of Zeri's Q could show twice on the same champion within a fraction of a second. Now it should show once."
+where = "3D replay"
+test = "Jump to a Zeri Q that hits a champion: is there one flash on them and not two?"
+known = "Counted in the games, not proven in pictures: it is a small flash and hard to see among her shots."

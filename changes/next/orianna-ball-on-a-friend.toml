@@ -1,0 +1,5 @@
+kind = "better"
+text = "With her E, Orianna's ball now can be seen flying to a friend and circling them, as in the game. The replay also says more exactly who has the ball."
+where = "3D replay"
+test = "Jump to an Orianna E on a friend: does the ball fly there and then stay with them until she sends it on?"
+known = "Only in newer recordings, which say who has the ball, and only while your team sees that friend."

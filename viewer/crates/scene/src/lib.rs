@@ -68,15 +68,30 @@ impl Stored for String {}
 impl Stored for Timings {
     const VERSION: u32 = 9;
     fn behind(&self) -> Vec<u8> {
-        let all: Vec<&Vec<(u32, f32)>> = self.characters.iter().map(|c| &c.pulls).collect();
-        if all.iter().all(|p| p.is_empty()) {
-            return vec![];
+        let of = |f: fn(&Timing) -> &Vec<(u32, f32)>| self.characters.iter().map(f).collect::<Vec<_>>();
+        let (pulls, heights) = (of(|c| &c.pulls), of(|c| &c.heights));
+        let starts: Vec<_> = self.characters.iter().map(|c| &c.starts).collect();
+        // (each after those that are older, so that a viewer that knows only those reads them as before)
+        let last = [pulls.iter().any(|p| !p.is_empty()), heights.iter().any(|p| !p.is_empty()), starts.iter().any(|p| !p.is_empty())].iter().rposition(|x| *x);
+        let mut b = vec![];
+        if last >= Some(0) {
+            b.extend(postcard::to_allocvec(&pulls).expect("plain data"));
         }
-        postcard::to_allocvec(&all).expect("plain data")
+        if last >= Some(1) {
+            b.extend(postcard::to_allocvec(&heights).expect("plain data"));
+        }
+        if last >= Some(2) {
+            b.extend(postcard::to_allocvec(&starts).expect("plain data"));
+        }
+        b
     }
     fn with_behind(mut self, behind: &[u8]) -> Self {
-        let all: Vec<Vec<(u32, f32)>> = postcard::from_bytes(behind).unwrap_or_default();
-        self.characters.iter_mut().zip(all).for_each(|(c, p)| c.pulls = p);
+        let (pulls, rest): (Vec<Vec<(u32, f32)>>, _) = postcard::take_from_bytes(behind).unwrap_or_default();
+        let (heights, rest): (Vec<Vec<(u32, f32)>>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
+        let starts: Vec<Vec<(u32, u32)>> = postcard::from_bytes(rest).unwrap_or_default();
+        self.characters.iter_mut().zip(pulls).for_each(|(c, p)| c.pulls = p);
+        self.characters.iter_mut().zip(heights).for_each(|(c, p)| c.heights = p);
+        self.characters.iter_mut().zip(starts).for_each(|(c, p)| c.starts = p);
         self
     }
 }
@@ -91,7 +106,15 @@ const MAGIC: [u8; 4] = *b"OVA1";
 
 /// The game's hash of a class, field, bone, submesh or clip name: FNV-1a of the lower case.
 pub fn name_hash(name: &str) -> u32 {
-    name.bytes().fold(0x811c_9dc5, |h, b| (h ^ b.to_ascii_lowercase() as u32).wrapping_mul(0x0100_0193))
+    name_and(0x811c_9dc5, name)
+}
+/// The hash of a name with `more` behind it, from that of the name.
+pub fn name_and(name: u32, more: &str) -> u32 {
+    more.bytes().fold(name, |h, b| (h ^ b.to_ascii_lowercase() as u32).wrapping_mul(0x0100_0193))
+}
+#[test]
+fn a_longer_name_is_hashed_from_the_shorter_one() {
+    assert_eq!(name_and(name_hash("SpellQ"), "#Leap"), name_hash("spellq#leap"));
 }
 
 pub fn to_bytes<T: Serialize + Stored>(x: &T) -> Vec<u8> {

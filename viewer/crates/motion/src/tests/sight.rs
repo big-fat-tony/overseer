@@ -244,8 +244,12 @@ fn star(t: Ms, from: Point, view: Option<Team>, now: f64) -> (String, usize, boo
 }
 /// The same, with champion 5 so far north.
 fn star_at(north_of: i16, t: Ms, from: Point, view: Option<Team>, now: f64) -> (String, usize, bool) {
+    called("smissile", north_of, t, from, view, now)
+}
+/// The same, with another name for the star.
+fn called(spell: &str, north_of: i16, t: Ms, from: Point, view: Option<Team>, now: f64) -> (String, usize, bool) {
     let stands = |at| Champion { places: Places::new(&vec![at; N + 1]), seen: vec![(0, 30_000)], ..Default::default() };
-    let shot = Projectile { by: 0, slot: 0, t, from, to: [from[0], 4000], speed: 1000, end: None, spell: "smissile".into() };
+    let shot = Projectile { by: 0, slot: 0, t, from, to: [from[0], 4000], speed: 1000, end: None, spell: spell.into() };
     let cast = Cast { windup: 250, total: 250, ..north("S", 0, 1750, 0) };
     let mut champions = vec![stands([0, 0]); 6];
     champions[5] = stands([from[0], north_of]);
@@ -255,7 +259,7 @@ fn star_at(north_of: i16, t: Ms, from: Point, view: Option<Team>, now: f64) -> (
     let mut r = Replay::default();
     r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
     let line = Area { kind: Kind::Line, half: vec![50.], range: vec![4000.], speed: Some(1000.), flies: true, ..Default::default() };
-    let mut missile = of_s("smissile", line.clone());
+    let mut missile = of_s(spell, line.clone());
     missile.root = "s".into();
     let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", line), missile], ..Default::default() }];
     let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
@@ -266,6 +270,13 @@ fn star_at(north_of: i16, t: Ms, from: Point, view: Option<Team>, now: f64) -> (
     let shapes: Vec<_> = shapes.iter().filter(|d| matches!(d.shape, Shape::Band { .. } | Shape::Bolt { .. })).collect();
     let step = crate::step(&r, &timings, 5, now, &|_, _| true, &lit).is_some();
     (format!("{shapes:?} {:?}", looks.iter().map(|x| (x.start, x.from, x.at)).collect::<Vec<_>>()), looks.len(), step)
+}
+#[test]
+fn what_runs_around_a_wall_does_not_show_where_it_set_out() {
+    let drawn = |spell| called(spell, 3500, 2000, [100, 0], None, 3400.);
+    let (star, wall) = (drawn("smissile"), drawn("SWallFollowMis"));
+    assert_eq!((star.1, wall.1), (1, 0), "its look");
+    assert!(star.0.contains("Bolt") && !wall.0.contains("Bolt"), "its light: {}", wall.0);
 }
 #[test]
 fn a_shot_from_something_unseen_shows_from_where_it_comes_into_sight() {

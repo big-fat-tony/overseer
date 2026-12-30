@@ -24,6 +24,127 @@ fn a_hit_does_not_follow_into_the_fog() {
     let was = r.place_of(0, 30_000.).unwrap()[0] as f32;
     assert!(hit(true)[0] > was + 50. && (hit(false)[0] - was).abs() < 1., "{:?} {:?} {was}", hit(true), hit(false));
 }
+/// Champion 1 heals champion 0 of their side: the cast at 2.0 s, the shot from 2.25 to 2.5 s.
+#[test]
+fn a_heal_shows_on_whom_it_was_for_once_the_shot_is_there() {
+    let whole = |hp: &[(Ms, i32)], target: Option<Who>, [seen, giver]: [(Ms, Ms); 2], from: Point, view, t: f64| {
+        let mut champions: Vec<Champion> = (0..6).map(|h| Champion { places: Places::new(&vec![[0, h * 300]; N + 1]), ..Default::default() }).collect();
+        champions[0].hp = Steps::new(hp.to_vec());
+        (champions[0].seen, champions[1].seen) = (vec![seen], vec![giver]);
+        let shot = Projectile { by: 1, slot: 1, t: 2250, from, to: [0, 0], speed: 1200, end: Some(2500), spell: "Mend".into() };
+        let segment = Segment { champions, projectiles: vec![shot], casts: vec![Cast { by: 1, target, ..north("W", 1, 2000, 250) }], ..Default::default() };
+        let players = vec![Player { champion: "a".into(), ..Default::default() }; 6];
+        let mut r = Replay::default();
+        r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &Tables { players: vec![PlayerTable::default(); 6], ..Default::default() }, None, None, &[segment])).unwrap();
+        let (timings, index) = (Timings::default(), Index::default());
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        let mut e = looks();
+        e.uses = vec![Use { what: name_hash("mend/heals"), on: On::Hits, effect: 1, start: 0., goes: false, at: [0.; 3] }];
+        let mut s = stage(&r, t, &o);
+        effects(&r, t, &o, &Looks { file: &|n| (n == "a_0").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects
+    };
+    let (up, all, on) = ([(0, 500), (2010, 620)], (0, 30_000), Some(0));
+    let look = |hp: &[(Ms, i32)], target, seen, view, t| {
+        whole(hp, target, [seen, all], [0, 300], view, t).iter().map(|p| (p.worn, (p.age * 1000.).round())).collect::<Vec<_>>()
+    };
+    assert_eq!(look(&up, on, all, None, 2600.), [(on, 100.)]);
+    // not before it arrives, not for what they get back by themselves or lose, not for an enemy or nobody
+    assert!(look(&up, on, all, None, 2450.).is_empty());
+    assert!(look(&[(0, 500), (2010, 505)], on, all, None, 2600.).is_empty() && look(&[(0, 500), (2010, 400)], on, all, None, 2600.).is_empty());
+    assert!(look(&up, Some(5), all, None, 2600.).is_empty() && look(&up, None, all, None, 2600.).is_empty());
+    // the other team sees it only on whom it sees
+    let red = Some(Team::Red);
+    assert_eq!((look(&up, on, all, red, 2600.).len(), look(&up, on, (0, 2400), red, 2600.).len()), (1, 0));
+    // and only while it sees who gives it, never from where
+    let given = |giver, from| whole(&up, on, [all, giver], from, red, 2600.);
+    assert!(given((2100, 30_000), [0, 300]).is_empty() && given((0, 2400), [0, 300]).is_empty());
+    assert!(!given(all, [0, 300]).is_empty() && given(all, [0, 300]) == given(all, [700, 0]));
+}
+/// (the turret hits champion 0 at 30.0 s)
+#[test]
+fn a_hit_sits_as_high_as_the_body_has_the_bone() {
+    let (r, index) = (game(), Index::default());
+    let hit = |heights: &[(u32, f32)], bone: u32| {
+        let mut timings = timings();
+        timings.characters.iter_mut().for_each(|c| c.heights = heights.to_vec());
+        let mut e = looks();
+        e.bones = e.uses.iter().map(|u| if u.on == On::Hits { bone } else { 0 }).collect();
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 7., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        let mut s = stage(&r, 30_300., &o);
+        effects(&r, 30_300., &o, &Looks { file: &|n| (n == "turret").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().find(|p| !p.flies).expect("the hit").at[1] - 7.
+    };
+    let body = [(0, 40.), (9, 3.)];
+    assert_eq!([hit(&body, 0), hit(&body, 9), hit(&body[..1], 9), hit(&[], 9)], [40., 3., 40., 100.]);
+}
+#[test]
+fn whoever_is_hit_is_known_by_the_name_of_their_body() {
+    let (r, timings, index) = (game(), timings(), Index::default());
+    let b = &r.tables().unwrap().buildings[0];
+    let thing = |model: &str, off: f32| Thing { model: model.into(), name: "T".into(), at: [b.at[0] as f32 + off, 7., b.at[1] as f32], turn: 0., scale: 1. };
+    let things = [thing("unit/far", 300.), thing("unit/turret_3", 10.)];
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &things, ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+    let name = |who| crate::unit::of_whom(&r, 1000., &o, who);
+    assert_eq!([0, 0x4000_1000, b.id, 77].map(name), [Some("test".into()), Some("sru_chaosminionranged".into()), Some("turret".into()), None]);
+}
+/// (champion 0 lets go at 1.4 s, and it is there, 800 units on, at 1.9 s)
+#[test]
+fn the_look_of_a_shot_comes_out_of_the_hand() {
+    use ovr_scene::effects::{Emitter, Form, Value};
+    let (r, timings, index, mut e) = (game(), timings(), Index::default(), looks());
+    let one = |v: &[f32]| Value { numbers: v.to_vec(), ..Default::default() };
+    let long = Emitter { bound: one(&[1.]), size: one(&[60.; 3]), place: one(&[0., 0., -100.]), ..Default::default() };
+    // (what it leaves behind begins where it does)
+    let trail = Emitter { form: Form::Trail(0.), size: one(&[900.; 3]), ..long.clone() };
+    e.effects[0].emitters = vec![long, trail];
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+    let much = |t: f64| {
+        let mut s = stage(&r, t, &o);
+        effects(&r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
+        (s.effects.iter().find(|p| p.flies).expect("the shot").scale * 100.).round()
+    };
+    // it reaches 160 units: half of it is out after 80
+    assert_eq!([1400., 1450., 1500., 1800.].map(much), [10., 50., 100., 100.]);
+}
+/// (champion 0 lets go at 1.4 s, and it is there at 1.9 s)
+#[test]
+fn the_shot_of_an_attack_leaves_from_the_bone_and_ends_in_the_middle() {
+    let (r, index) = (game(), Index::default());
+    let bone = |name: &str, at| ovr_scene::Bone { name: name.into(), parent: None, rest: ovr_scene::Place { at, ..Default::default() }, inverse: [0.; 12] };
+    let placed = |second: &str, at: [f32; 3]| {
+        let unused = bone("Buffbone_Glb_Weapon_1", [0.; 3]);
+        let skeleton = ovr_scene::Skeleton { bones: [bone("Root", [0.; 3]), bone(second, at)].into_iter().chain((second == "R_Hand").then_some(unused)).collect() };
+        Model { skeleton, ..Default::default() }
+    };
+    let body = |second: &str| placed(second, [0., 170., 75.]);
+    let at = |t: f64, bone: Option<&str>, m: &Model, view| {
+        let mut timings = timings();
+        timings.characters.iter_mut().for_each(|c| c.starts = bone.iter().map(|b| (name_hash("a"), name_hash(b))).collect());
+        let model = |_: &str| Some(m);
+        let o = Options { timings: &timings, index: &index, model: &model, things: &[], ground: &|_, _| 7., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+        let all = crate::effects::shots(&r, t, &o, &|_| true);
+        let shot = all.iter().find(|s| s.start == 1400.).expect("the shot");
+        // (the streak, where nobody has its look)
+        let s = stage(&r, t, &o);
+        let streak = s.shapes.iter().find_map(|d| if let Shape::Bolt { at, .. } = d.shape { Some(at) } else { None });
+        (shot.from, shot.at, streak)
+    };
+    let from = |bone, m: &Model| at(1650., bone, m, None).0;
+    // (they stand at 0, 0 and shoot north)
+    let out = |p: [f32; 3]| (p[2].round(), p[1].round());
+    let bow = body("Bow");
+    assert_eq!(out(from(Some("bow"), &bow)), (75., 177.));
+    // no such bone: the weapon's, if that is used, else the hand, else the chest; the chest for a bone behind them; the chest too where the pack does not say
+    assert_eq!(["BUFFBONE_GLB_WEAPON_1", "R_Hand"].map(|b| out(from(Some("bow"), &body(b)))), [(75., 177.); 2]);
+    assert_eq!([from(Some("bow"), &body("Tail")), from(None, &bow), from(Some("bow"), &placed("Bow", [0., 170., -40.]))].map(out), [(0., 107.); 3]);
+    // it started where it did however long it flies, and gets to the middle
+    assert_eq!(at(1410., Some("bow"), &bow, None).0, at(1890., Some("bow"), &bow, None).0);
+    let end = at(1900., Some("bow"), &bow, None).1;
+    assert!((end[1] - 107.).abs() < 0.01 && (end[2] - 800.).abs() < 2., "{end:?}");
+    let (_, half, streak) = at(1650., Some("bow"), &bow, None);
+    assert!((half[1] - 142.).abs() < 1. && streak.is_some_and(|s| (s[1] - 142.).abs() < 1.), "{half:?} {streak:?}");
+}
 #[test]
 fn a_shot_gets_its_own_look() {
     let (r, timings, index, e) = (game(), timings(), Index::default(), looks());
@@ -899,6 +1020,36 @@ fn marks_pile_up_with_every_blow_and_burst_only_with_one() {
     assert!(shown(&[], None, 4500.).is_empty(), "nobody knows how many there are");
     assert_eq!([5400., 6500., 7100.].map(|t| shown(&all, Some(Team::Blue), t)), [vec![1], vec![], vec![]], "blue does not see them after 5.5 s");
 }
+#[test]
+fn what_a_state_gives_is_used_up_blow_by_blow() {
+    let shown = |view, t| {
+        let mut on = vec![vec![]; 10];
+        on[1] = vec![ovr_player::format::Effect { t: 4000, t1: 9000, name: 0, by: Some(0) }];
+        // (two hurt at once are one blow, and what the giver does to who wears it is none)
+        let hurt = [(5000, 6), (5010, 7), (5500, 1), (6000, 6), (7000, 6)];
+        let champion = |i: usize| Champion {
+            dealt: if i == 0 { hurt.iter().map(|(t, to)| Dealt { t: *t, to: *to, spell: Some("TestW".into()) }).collect() } else { vec![] },
+            places: Places::new(&vec![[i as i16 * 100, 0]; N + 1]),
+            // (6 is out of sight from 6.5 s on)
+            seen: vec![(0, if i == 6 { 6500 } else { 29_000 })],
+            ..Default::default()
+        };
+        let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
+        let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+        let file = write(&meta, &tables, None, None, &[Segment { champions: (0..10).map(champion).collect(), ..Default::default() }]);
+        let mut r = Replay::default();
+        r.push(&with_lasting(file, &Lasting { names: vec!["testw".into()], on })).unwrap();
+        r.finish().unwrap();
+        let (timings, mut e) = (timings(), looks());
+        e.effects = vec![ovr_scene::effects::Effect { lasts: 100., ..Default::default() }; 3];
+        let names = ["testw", "testw#used1", "testw#used2"];
+        e.uses = (0..3).map(|i| Use { what: name_hash(names[i]), on: On::Marks, effect: i as u32, start: 0., goes: false, at: [0.; 3] }).collect();
+        e.uses.sort_by_key(|u| (u.what, u.on));
+        which(&r, &timings, &e, view, t)
+    };
+    assert_eq!([4500., 5400., 5700., 6500., 7500.].map(|t| shown(None, t)), [vec![0], vec![1], vec![1], vec![2], vec![]]);
+    assert_eq!([6500., 7500.].map(|t| shown(Some(Team::Blue), t)), [vec![2], vec![2]], "a blow in the dark takes none");
+}
 /// Which effects there are.
 fn which(r: &Replay, k: &Timings, e: &Effects, view: Option<Team>, t: f64) -> Vec<u32> {
     let index = Index::default();
@@ -907,18 +1058,24 @@ fn which(r: &Replay, k: &Timings, e: &Effects, view: Option<Team>, t: f64) -> Ve
     effects(r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(e), me: None, others: 1. }, &mut s);
     s.effects.iter().map(|p| p.effect).collect()
 }
-/// Champion 5 has something from champion 0 from 4 to 6 s, champion 6 from 5 s, champion 7 from 4.1 s, all in sight.
+/// Champion 5 has something from champion 0 from 4 to 5 s. It grows for 2 s to all within 650, and whoever is over 600 off after 1.75 s gets away. Of those
+/// near, 6 stays and 8 walks away, 7 was too far off as it began, and 9 had it before. 6 gets it at 6 s or not (`gets`).
 #[test]
-fn what_spreads_does_not_tell_whom_it_will_reach() {
-    let there = |view, t| {
-        let gets = |t, by| vec![ovr_player::format::Effect { t, t1: t + 2000, name: 0, by: Some(by) }];
+fn what_spreads_grows_to_all_near_and_does_not_tell_whom_it_will_reach() {
+    let there = |gets, view, t: f64| {
+        let has = |t, t1| vec![ovr_player::format::Effect { t, t1, name: 0, by: Some(0) }];
         let mut on = vec![vec![]; 10];
-        (on[5], on[6], on[7]) = (gets(4000, 0), gets(5000, 0), gets(4100, 0));
-        let champion = |i: usize| Champion {
-            places: Places::new(&vec![[i as i16 * 100, 0]; N + 1]),
-            seen: vec![(0, 29_000)],
-            ..Default::default()
+        (on[5], on[9]) = (has(4000, 5000), has(1500, 3500));
+        on[6] = if gets { has(6000, 8000) } else { vec![] };
+        let place = |i: usize, k: usize| match i {
+            6 => 400,
+            7 => -900,
+            8 if k as Ms * PLACE_MS >= 5000 => 1200,
+            8 => 500,
+            9 => 100,
+            _ => 0,
         };
+        let champion = |i: usize| Champion { places: Places::new(&(0..=N).map(|k| [place(i, k), 0]).collect::<Vec<_>>()), seen: vec![(0, 29_000)], ..Default::default() };
         let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
         let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
         let file = write(&meta, &tables, None, None, &[Segment { champions: (0..10).map(champion).collect(), ..Default::default() }]);
@@ -926,18 +1083,23 @@ fn what_spreads_does_not_tell_whom_it_will_reach() {
         r.push(&with_lasting(file, &Lasting { names: vec!["testrroot".into()], on })).unwrap();
         r.finish().unwrap();
         let (k, index, mut e) = (timings(), Index::default(), looks());
-        e.effects = vec![ovr_scene::effects::Effect { lasts: 3., ..Default::default() }; 2];
-        let of = |name: &str, effect| Use { what: name_hash(name), on: On::Marks, effect, start: 0., goes: false, at: [0.; 3] };
-        e.uses = vec![of("testrroot", 0), of("testrroot/next", 1)];
-        e.uses.sort_by_key(|u| (u.what, u.on));
+        e.effects = vec![ovr_scene::effects::Effect { lasts: 3., fades: 0.1, ..Default::default() }];
+        e.uses = vec![Use { what: name_hash("testrroot/next"), on: On::Marks, effect: 0, start: 2., goes: false, at: [650., 600., 1.75] }];
         let o = Options { timings: &k, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
         let mut s = stage(&r, t, &o);
         effects(&r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
-        (0..2).map(|e| s.effects.iter().filter(|p| p.effect == e).count()).collect::<Vec<_>>()
+        assert!(s.effects.iter().all(|p| p.at[0] == 0.), "it grows from whoever has it");
+        s.effects.iter().map(|p| (p.tied[0].round(), p.over.is_some())).collect::<Vec<_>>()
     };
-    // (how many have it, and how much grows from them)
-    for view in [None, Some(Team::Blue), Some(Team::Red)] {
-        assert_eq!([4550., 5100.].map(|t| there(view, t)), [vec![2, 0], vec![3, 0]]);
+    for gets in [true, false] {
+        for view in [None, Some(Team::Blue), Some(Team::Red)] {
+            let at = |t| there(gets, view, t);
+            assert_eq!(at(4500.), [(400., false), (500., false)], "the whole way: its pictures grow along it");
+            assert_eq!(at(5700.), [(400., false), (1200., false)], "it follows them, and the first is free already");
+            assert_eq!(at(5800.), [(400., false), (1200., true)], "who got away: it ends short of them");
+            assert_eq!(at(6050.), [(400., true)], "it is there, whether it held them or not");
+            assert!(at(6200.).is_empty());
+        }
     }
 }
 /// Champion 0 holds something from 4 to 6 s and has something else on them from 4.5 to 5 s.

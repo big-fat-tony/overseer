@@ -2,7 +2,7 @@
     // The user's own server for the viewer's files. Nothing at all while the decoder can use none.
     import { onDestroy, onMount } from "svelte"
     import { viewerFileServer, viewerSetFileServer } from "$lib/commands.js"
-    import { addressFits, canSave, missingLine, serverLine, toSave } from "$lib/review/fileServer.js"
+    import { addressFits, canSave, missingLine, passwordHint, serverLine, toSave } from "$lib/review/fileServer.js"
     import { Save } from "@lucide/svelte"
 
     /** @type {import("$lib/review/fileServer.js").FileServer} */
@@ -48,7 +48,6 @@
         busy = false
     }
     $: line = server && serverLine(server.state)
-    $: same = address.trim() === server?.address
     $: fits = addressFits(address)
 </script>
 
@@ -57,7 +56,7 @@
         <h3>File server</h3>
         <div class="cluster">
             <input class="input" type="text" placeholder="https://" aria-label="Address of the file server" spellcheck="false" autocomplete="off" bind:value={address} />
-            <input class="input" type="password" placeholder={same && server.hasPassword ? "Password is saved" : "Password"} aria-label="Password of the file server" autocomplete="off" bind:value={password} />
+            <input class="input" type="password" placeholder={passwordHint(address, server)} aria-label="Password of the file server" autocomplete="off" bind:value={password} />
             <button class="btn btn-sm" type="submit" disabled={busy || !canSave(address, password, server)}><Save size={14} aria-hidden="true" />Save</button>
         </div>
         <p class="muted small" role="status">{busy ? "Checking the password." : trouble || (fits ? line.text : "The address has to begin with https://")}</p>

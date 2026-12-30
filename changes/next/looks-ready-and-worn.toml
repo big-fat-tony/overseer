@@ -1,0 +1,5 @@
+kind = "new"
+text = "You see when a spell is ready or running: the wind of Yasuo and Yone for their third Q, Nami's water balls from E, one less after each attack, and the blue ring around Ahri during R."
+where = "3D replay, spells"
+test = "Watch Nami's E on a friend who attacks. Is there one water ball less after each hit?"
+known = "Yasuo, Yone, Nami and Ahri were held beside pictures of the game. The bright blade Yasuo has in the game is still missing. With one team's eyes, a water ball stays if that team did not see the hit that used it up."

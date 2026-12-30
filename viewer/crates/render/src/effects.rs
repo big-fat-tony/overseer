@@ -30,12 +30,21 @@ pub struct Worn {
     /// The parts of the body it lies on; none: on all that show.
     pub parts: Vec<u32>,
 }
+/// The layers of one body, by turns in a row with those that lie on this part of it: each row goes up in one draw, which mixes them in their order.
+pub fn rows(layers: &[Worn], part: u32) -> impl Iterator<Item = Range<usize>> + '_ {
+    let on = move |w: &Worn| w.parts.is_empty() || w.parts.contains(&part);
+    let mut at = 0;
+    layers.chunk_by(move |a, b| on(a) == on(b)).filter_map(move |c| {
+        at += c.len();
+        on(&c[0]).then(|| at - c.len()..at)
+    })
+}
 pub struct Sparks {
     pipe: wgpu::RenderPipeline,
     /// Layers on bodies, of one side and of both.
     coat: [wgpu::RenderPipeline; 2],
     skins: wgpu::Buffer,
-    /// In the order of `skins`.
+    /// In the order of `skins`, those of one body next to each other.
     pub worn: Vec<Worn>,
     layout: wgpu::BindGroupLayout,
     group: Option<wgpu::BindGroup>,
@@ -248,8 +257,7 @@ impl Sparks {
         let (layers, at, now, waiting, pictures) = (&mut self.layers, &mut self.at, self.frame, &mut self.waiting, &self.pictures);
         let mut left = UP;
         let mut out = <[Heap; 2]>::default();
-        let mut skins: Vec<Skin> = vec![];
-        let worn = &mut self.worn;
+        let mut dressed: Vec<(Worn, Skin)> = vec![];
         // (there is an end to how many there can be: the own ones first)
         let own = stage.effects.iter().filter(|p| p.strength >= 1.);
         for p in own.chain(stage.effects.iter().filter(|p| p.strength < 1.)) {
@@ -281,11 +289,13 @@ impl Sparks {
                 let mut new = vec![];
                 sprites::coats(p, f, (who.bone, who.alpha), &mut layer, (view, ground), &mut new);
                 for (i, skin) in new {
-                    skins.push(skin);
-                    worn.push(Worn { who: *who, parts: f.coats[i].parts.clone() });
+                    dressed.push((Worn { who: *who, parts: f.coats[i].parts.clone() }, skin));
                 }
             }
         }
+        dressed.sort_by_key(|d| d.0.who.bone);
+        let (worn, skins): (Vec<_>, Vec<_>) = dressed.into_iter().unzip();
+        self.worn = worn;
         let [mut all, above] = out;
         let low = all.order.len() as u32;
         self.above = (all.corners.len() * size_of::<Corner>()) as u64;
@@ -296,10 +306,10 @@ impl Sparks {
         fill(device, queue, &mut self.order, &all.order);
         fill(device, queue, &mut self.skins, &skins);
     }
-    /// What all layers on bodies are drawn with, but for the way of drawing.
-    pub fn dress(&self, pass: &mut wgpu::RenderPass, n: usize) {
+    /// What these layers on a body are drawn with, but for the way of drawing.
+    pub fn dress(&self, pass: &mut wgpu::RenderPass, r: Range<usize>) {
         let each = size_of::<Skin>() as u64;
-        pass.set_vertex_buffer(1, self.skins.slice(n as u64 * each..(n as u64 + 1) * each));
+        pass.set_vertex_buffer(1, self.skins.slice(r.start as u64 * each..r.end as u64 * each));
         if let Some(group) = &self.group {
             pass.set_bind_group(2, group, &[]);
         }
@@ -347,5 +357,21 @@ fn up(queue: &wgpu::Queue, to: &wgpu::Texture, layer: u32, t: &Texture) {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
             wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn layer(parts: &[u32]) -> Worn {
+        Worn { who: Wearer { body: 0, shown: 1, bone: 0, alpha: 1. }, parts: parts.to_vec() }
+    }
+    #[test]
+    fn layers_on_the_same_part_go_up_together() {
+        let all = [layer(&[]), layer(&[7]), layer(&[7, 8])];
+        let of = |from: usize, part| rows(&all[from..], part).map(|r| (r.start, r.end)).collect::<Vec<_>>();
+        assert_eq!(of(0, 7), [(0, 3)]);
+        assert_eq!(of(0, 8), [(0, 1), (2, 3)]);
+        assert_eq!(of(1, 9), []);
     }
 }

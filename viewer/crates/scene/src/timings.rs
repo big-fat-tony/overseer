@@ -20,6 +20,10 @@ impl Timings {
         })
     }
 }
+/// What an attack is called in [`Timing::starts`] where one skin has another bone for it.
+pub fn of_skin(attack: &str, skin: u16) -> String {
+    format!("{attack}@{skin}")
+}
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Timing {
     /// Lower case: "jinx", "sru_blue".
@@ -42,6 +46,24 @@ pub struct Timing {
     /// the rest of the file, see [`crate::Stored::behind`].
     #[serde(skip)]
     pub pulls: Vec<(u32, f32)>,
+    /// ([`crate::name_hash`] of a bone, how high it stands over the ground), for the bones a hit may sit on; by hash. 0: where it sits if nothing
+    /// says on which. They lie behind the pulls.
+    #[serde(skip)]
+    pub heights: Vec<(u32, f32)>,
+    /// ([`crate::name_hash`] of an attack, or of a spell that throws something, that of the bone its shot leaves from); by hash. They lie behind the heights.
+    #[serde(skip)]
+    pub starts: Vec<(u32, u32)>,
+}
+impl Timing {
+    /// The bone the shot of this attack leaves from, in this skin. None: not known.
+    pub fn start(&self, attack: &str, skin: u16) -> Option<u32> {
+        let of = |n: &str| self.starts.binary_search_by_key(&crate::name_hash(n), |s| s.0).ok().map(|i| self.starts[i].1);
+        of(&of_skin(attack, skin)).or_else(|| of(attack))
+    }
+    /// How high over the ground a hit on this bone sits (0: on none that is said); on one it does not have, as on none. None: not known.
+    pub fn height(&self, bone: u32) -> Option<f32> {
+        [bone, 0].iter().find_map(|b| self.heights.iter().find(|h| h.0 == *b)).map(|h| h.1)
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Strike {
@@ -236,6 +258,13 @@ impl Timings {
         t.characters.iter_mut().flat_map(|c| &mut c.spells).for_each(|s| s.area = Area::default());
         t.without_platings()
     }
+    /// How tall everybody is, and which bones they have, goes by the models, and those are the installed ones whatever patch the numbers are of.
+    pub fn as_tall_as(mut self, installed: &Timings) -> Timings {
+        for c in &mut self.characters {
+            (c.heights, c.starts) = installed.of(&c.name).map_or_else(Default::default, |i| (i.heights.clone(), i.starts.clone()));
+        }
+        self
+    }
     /// They too are of one patch only.
     pub fn without_platings(mut self) -> Timings {
         self.characters.retain(|c| !c.name.starts_with(PLATINGS));
@@ -378,4 +407,34 @@ fn what_pulls_a_shot_down_is_kept() {
     // a file without them reads as before
     let flat = Timings { characters: vec![Timing { name: "x".into(), ..Default::default() }], ..t };
     assert_eq!(Timings::read(&crate::to_bytes(&flat)).unwrap(), flat);
+}
+#[test]
+fn where_a_shot_leaves_from_is_kept_behind_the_heights() {
+    let mut starts = vec![(crate::name_hash("xattack"), 7), (crate::name_hash("xattack2"), 8), (crate::name_hash("xattack@31"), 9)];
+    starts.sort_unstable();
+    let all = Timings { patch: "1.2".into(), characters: vec![Timing { name: "x".into(), heights: vec![(0, 34.)], starts, ..Default::default() }] };
+    let b = crate::to_bytes(&all);
+    let back = Timings::read(&b).unwrap();
+    assert_eq!(back, all);
+    assert_eq!([("XAttack2", 31), ("xattack", 0), ("xattack", 31), ("xcrit", 0)].map(|a| back.characters[0].start(a.0, a.1)), [Some(8), Some(7), Some(9), None]);
+    // a viewer from before reads the heights as ever and no further
+    let (_, behind) = postcard::take_from_bytes::<Timings>(&b[8..]).unwrap();
+    let (_, rest) = postcard::take_from_bytes::<Vec<Vec<(u32, f32)>>>(behind).unwrap();
+    assert_eq!(postcard::from_bytes::<Vec<Vec<(u32, f32)>>>(rest).unwrap(), [vec![(0, 34.)]]);
+}
+#[test]
+fn how_high_the_bones_stand_is_kept_and_goes_by_the_installed_models() {
+    let of = |pulls: &[(u32, f32)], heights: &[(u32, f32)]| {
+        Timings { patch: "1.2".into(), characters: vec![Timing { name: "x".into(), pulls: pulls.to_vec(), heights: heights.to_vec(), ..Default::default() }] }
+    };
+    let all = of(&[], &[(0, 34.), (9, 2.)]);
+    let b = crate::to_bytes(&all);
+    assert_eq!(Timings::read(&b).unwrap(), all);
+    let x = &all.characters[0];
+    assert_eq!([x.height(9), x.height(8), x.height(0), Timing::default().height(9)], [Some(2.), Some(34.), Some(34.), None]);
+    // a viewer from before finds no pulls and reads no further
+    let (_, behind) = postcard::take_from_bytes::<Timings>(&b[8..]).unwrap();
+    assert_eq!(postcard::from_bytes::<Vec<Vec<(u32, f32)>>>(behind).unwrap(), [vec![]]);
+    // the numbers of an older patch
+    assert_eq!(of(&[(1, 5.)], &[]).as_tall_as(&all), of(&[(1, 5.)], &[(0, 34.), (9, 2.)]));
 }

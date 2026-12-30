@@ -1,5 +1,6 @@
 //! What lies between the bodies: the spells, and the shots of attacks, minions and turrets.
 use crate::clips::Clips;
+use crate::effects::{attack, start};
 use crate::spells::{colour as tone, hidden, spells, CHEST};
 use crate::{far, unit, Areas, Options};
 use ovr_player::format::{BuildingKind, Ms, Team, UnitKind};
@@ -69,7 +70,10 @@ pub fn shapes(r: &Replay, t: f64, o: &Options, (areas, hits): (Areas, bool), s: 
                 if let (Some(from), Some(to)) = (r.place_of(h as u32, f as f64), r.place_for(o.view, u, t)) {
                     let k = (t - f as f64) / (hit - f) as f64;
                     let lit = dark(r, o, side(h), from, to, k, (hit - f) as f64, t);
-                    bolt(o, Flight { from, to, up: (CHEST, CHEST), k, radius: 12., colour: colour(o.colours.shown(side(h))), lit }, s);
+                    let name = r.meta().map_or("", |m| &m.players[h as usize].champion).to_lowercase();
+                    let attack = attack(o.timings, &name, a.slot, a.spell).unwrap_or_default();
+                    let (from, up) = start(r, o, h, &attack, (f as f64, u), from);
+                    bolt(o, Flight { from, to, up: (up, CHEST), k, radius: 12., colour: colour(o.colours.shown(side(h))), lit }, s);
                 }
             }
         }

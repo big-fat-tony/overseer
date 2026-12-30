@@ -1,0 +1,5 @@
+kind = "new"
+text = "The root of Varus's ultimate grows towards everybody near enough, and ends short of whoever gets away in time. It doesn't show ahead of time whom it will catch."
+where = "3D replay, spells"
+test = "Jump to a Varus ultimate that hits somebody with others beside them. Do the tendrils grow to all who are close?"
+known = "Not compared with the game yet. Somebody already caught by the same ultimate is left out; whoever can't be caught, by a spell shield say, still sees the tendril reach them. A game converted by an older version may show no tendrils until it is converted again."

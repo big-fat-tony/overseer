@@ -759,6 +759,20 @@ fn lands_at(area: Area, notes: &[(Ms, Ms, i16)], view: Option<Team>, change: imp
     let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     crate::spells::landing(&r, &o, &cast(1000), t).map(|x| x.hits)
 }
+/// Orianna's ball: it is thrown in sight of the others, but flies from somewhere in the dark.
+#[test]
+fn when_an_area_lands_does_not_tell_from_how_far_away_its_shot_came() {
+    let lands = |view, far: i16, end| {
+        let area = Area { kind: Kind::Circle, range: vec![900.], radius: vec![250.], speed: Some(1000.), ..Default::default() };
+        lands_with(area, &[(1000, end, 800)], Some(view), |s| {
+            s.champions[0].seen = vec![(0, SEGMENT_MS)];
+            s.projectiles[0].from = [far, 800];
+        })
+        .round()
+    };
+    assert_eq!([lands(Team::Red, 900, 1700), lands(Team::Red, 500, 1300)], [1800.; 2], "as if she threw it herself");
+    assert_eq!([lands(Team::Blue, 900, 1700), lands(Team::Blue, 500, 1300)], [1700., 1300.]);
+}
 #[test]
 fn an_area_waits_for_the_missile_that_leaves_later() {
     let area = || Area { kind: Kind::Circle, range: vec![900.], radius: vec![350.], ..Default::default() };

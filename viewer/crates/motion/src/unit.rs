@@ -40,6 +40,21 @@ pub fn looks_like(u: &Unit, colours: Colours) -> Cow<'static, str> {
     }
 }
 
+/// The name of whoever this is, a champion, a unit or a building, as [`ovr_scene::Timings::of`] knows it.
+pub(crate) fn of_whom(r: &Replay, t: f64, o: &Options, who: Who) -> Option<String> {
+    if who < PLAYERS as Who {
+        return Some(r.meta()?.players.get(who as usize)?.champion.to_lowercase());
+    }
+    if let Some(b) = r.unit_body(who, t) {
+        return Some(name(b.u).into_owned());
+    }
+    let at = r.tables()?.buildings.iter().find(|b| b.id == who)?.at.map(f64::from);
+    let away = |x: &ovr_scene::Thing| far(at, [x.at[0], x.at[2]].map(f64::from));
+    let thing = o.things.iter().filter(|x| away(x) < SAME).min_by(|a, b| away(a).total_cmp(&away(b)))?;
+    let file = thing.model.rsplit('/').next()?;
+    Some(file.strip_suffix(CHAOS).unwrap_or(file).to_lowercase())
+}
+
 /// The game's skin of the red side's buildings.
 const CHAOS: &str = "_3";
 /// The model of a building, with the look of the other side where the two have changed colours: "unit/turret" for "unit/turret_3". What has one look

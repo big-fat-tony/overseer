@@ -299,7 +299,11 @@ pub fn placed(m: &Model, who: &Actor, ground: f32) -> Matrix {
 }
 /// Where a bone is on the map; None: the model has no bone of this name (any case).
 pub fn bone_at(m: &Model, who: &Actor, ground: f32, bone: &str) -> Option<[f32; 3]> {
-    let i = m.skeleton.bones.iter().position(|b| b.name.eq_ignore_ascii_case(bone))?;
+    bone_of(m, who, ground, crate::name_hash(bone))
+}
+/// The same by [`crate::name_hash`] of its name.
+pub fn bone_of(m: &Model, who: &Actor, ground: f32, bone: u32) -> Option<[f32; 3]> {
+    let i = m.skeleton.bones.iter().position(|b| crate::name_hash(&b.name) == bone)?;
     let stand = m.skeleton.stand(&m.pose(who).pose);
     Some(apply(&placed(m, who, ground), [stand[i][3], stand[i][7], stand[i][11]]))
 }

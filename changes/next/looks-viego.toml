@@ -1,0 +1,5 @@
+kind = "new"
+text = "Viego looks like in the game: the thrust of Q goes to where he strikes, W shows while it charges and as it hits, and R shows where he lands and on whom."
+where = "3D replay, spells"
+test = "Jump to a fight with Viego. Does the thrust of Q come as he strikes, and in the right direction?"
+known = "The mist of E that runs around a wall shows nothing until we know its way. The same goes for Qiyana's R."

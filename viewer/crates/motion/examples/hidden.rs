@@ -1069,6 +1069,8 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
     all.into_iter().enumerate().collect::<Vec<_>>().into_par_iter().map(moment).collect::<Vec<_>>().into_iter().for_each(|s| sum.add(s));
     sum
 }
+/// Games that are through.
+static DONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 #[allow(dead_code)] // (this file is also a module of others)
 fn main() {
     let moments = number("MOMENTS", 40);
@@ -1078,7 +1080,12 @@ fn main() {
     let sums = files.par_iter().map(|path| {
         let (file, mut r) = (std::fs::read(path).unwrap(), Replay::default());
         r.push(&file).unwrap();
-        one(path.rsplit('/').next().unwrap_or(""), &file, &r, &timings, moments)
+        let sum = one(path.rsplit('/').next().unwrap_or(""), &file, &r, &timings, moments);
+        // (it runs for long: what is through, and what was found there, so that one that is broken off tells as much as it did)
+        let (words, good) = sum.tell();
+        let found = if good { "" } else { words.split("\nbodies nobody saw fall").next().unwrap_or("") };
+        eprintln!("game {} of {}: {}{found}", DONE.fetch_add(1, Relaxed) + 1, files.len(), if good { "nothing" } else { "FOUND\n" });
+        sum
     });
     let mut all = Sum::default();
     sums.collect::<Vec<_>>().into_iter().for_each(|s| all.add(s));

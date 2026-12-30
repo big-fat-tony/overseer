@@ -109,8 +109,9 @@ pub fn fit(r: &Replay, team: Team, t: Ms, was: &[Cow<Segment>], new: &mut [Cow<S
     }) {
         for d in list.iter_mut().filter(|d| d.t <= t && f64::from(t) < f64::from(d.t1) + dodge::AFTER) {
             let Some((by, slot)) = dodge::whose(r, d) else { continue };
-            let shapes = d.shapes.clone();
-            let its = |p: &Projectile, s: &(Point, Point, u16)| p.by == by && far(p.to, s.1) <= 5. && on(p, s.0);
+            let (shapes, until) = (d.shapes.clone(), d.t1);
+            // (two in a row can go almost the same way: not the one that leaves later)
+            let its = |p: &Projectile, s: &(Point, Point, u16)| p.by == by && p.t <= until + 50 && far(p.to, s.1) <= 5. && on(p, s.0);
             for (a, b) in was.iter().zip(new.iter_mut()) {
                 let casts = |s: &Segment| s.casts.iter().filter(|c| (c.by, c.slot) == (by, slot)).cloned().collect::<Vec<_>>();
                 if casts(a) != casts(b) {

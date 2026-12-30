@@ -36,6 +36,9 @@ pub struct Effects {
     /// Layers on the body itself. They lie behind everything else in the file.
     #[serde(skip)]
     pub coats: Vec<Coat>,
+    /// For each of `uses` [`crate::name_hash`] of the bone it sits on, 0: the game says none. Empty: none says one. They lie behind all of it.
+    #[serde(skip)]
+    pub bones: Vec<u32>,
 }
 /// A layer of an effect that lies on the body of who wears it, wherever that body bends: a fire all over it, say.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -64,19 +67,24 @@ impl Stored for Effects {
         let all = self.effects.iter().enumerate().flat_map(|(n, e)| e.emitters.iter().enumerate().map(move |(k, m)| (n as u32, k as u32, &m.picks)));
         let picks: Vec<_> = all.filter(|p| !p.2.is_empty()).collect();
         let mut b = vec![];
-        if !self.coats.is_empty() || !picks.is_empty() {
+        let bones = !self.bones.is_empty();
+        if !self.coats.is_empty() || !picks.is_empty() || bones {
             b.extend(postcard::to_allocvec(&self.coats).expect("plain data"));
         }
         // (last, so that a viewer that knows only the layers reads those as before)
-        if !picks.is_empty() {
+        if !picks.is_empty() || bones {
             b.extend(postcard::to_allocvec(&picks).expect("plain data"));
+        }
+        if bones {
+            b.extend(postcard::to_allocvec(&self.bones).expect("plain data"));
         }
         b
     }
     fn with_behind(mut self, behind: &[u8]) -> Self {
         let (coats, rest) = postcard::take_from_bytes(behind).unwrap_or_default();
         self.coats = coats;
-        let picks: Vec<(u32, u32, Vec<Value>)> = postcard::from_bytes(rest).unwrap_or_default();
+        let (picks, rest): (Vec<(u32, u32, Vec<Value>)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
+        self.bones = postcard::from_bytes(rest).unwrap_or_default();
         for (effect, emitter, picks) in picks {
             if let Some(m) = self.effects.get_mut(effect as usize).and_then(|e| e.emitters.get_mut(emitter as usize)) {
                 m.picks = picks;
@@ -137,7 +145,7 @@ mod three {
             let meshes = self.meshes.into_iter().map(|m| super::Shell { at: m.at, uv: m.uv, corners: m.corners, ..Default::default() }).collect();
             let effect = |e: Effect| super::Effect { emitters: e.emitters.into_iter().map(|e| e.0).collect(), lasts: e.lasts, fades: e.fades, faint: e.faint };
             let effects = self.effects.into_iter().map(effect).collect();
-            super::Effects { patch: self.patch, pictures: self.pictures, sheets: self.sheets, meshes, effects, uses: self.uses, coats: vec![] }
+            super::Effects { patch: self.patch, pictures: self.pictures, sheets: self.sheets, meshes, effects, uses: self.uses, coats: vec![], bones: vec![] }
         }
     }
 }
@@ -262,6 +270,10 @@ impl Use {
     }
 }
 impl Effects {
+    /// The bone a use of these sits on, for [`crate::Timing::height`]; 0: the game does not say.
+    pub fn bone(&self, u: &Use) -> u32 {
+        self.uses.iter().zip(&self.bones).find(|x| x.0 == u).map_or(0, |x| *x.1)
+    }
     pub fn of(&self, what: u32, on: On) -> &[Use] {
         let from = self.uses.partition_point(|u| (u.what, u.on) < (what, on));
         let n = self.uses[from..].partition_point(|u| (u.what, u.on) == (what, on));
@@ -702,6 +714,23 @@ mod tests {
         assert_eq!(*Emitter::default().fading(0.7), Value::default());
     }
     #[test]
+    fn where_a_hit_sits_lies_behind_the_colours_by_chance() {
+        // (the same effect on both feet)
+        let foot = |x| Use { what: 5, on: On::Marks, effect: 2, start: 0., at: [x, 0., 0.], goes: false };
+        let uses = vec![foot(1.), foot(-1.)];
+        for coats in [vec![], coated().coats] {
+            let all = Effects { bones: vec![77, 78], uses: uses.clone(), coats: coats.clone(), ..coated() };
+            let b = crate::to_bytes(&all);
+            let read = crate::from_bytes::<Effects>(&b).unwrap();
+            assert_eq!([foot(-1.), foot(1.), foot(0.)].map(|u| read.bone(&u)), [78, 77, 0]);
+            assert_eq!(read, all);
+            // a viewer from before finds no colours and reads no further
+            let (_, behind) = postcard::take_from_bytes::<Effects>(&b[8..]).unwrap();
+            let (layers, rest) = postcard::take_from_bytes::<Vec<Coat>>(behind).unwrap();
+            assert_eq!((layers, postcard::from_bytes::<Vec<(u32, u32, Vec<Value>)>>(rest).unwrap()), (coats, vec![]));
+        }
+    }
+    #[test]
     fn a_file_without_layers_on_the_body_is_the_same_as_before() {
         let plain = Effects { coats: vec![], ..coated() };
         assert_eq!(to_bytes(&plain)[8..], postcard::to_allocvec(&plain).unwrap());
@@ -756,6 +785,7 @@ mod tests {
             effects: vec![Effect { emitters: vec![sprite], lasts: 3., fades: 0.5, faint: true }],
             uses: vec![Use { what: 5, on: On::Hits, effect: 0, start: 0.25, goes: true, at: [1., 2., 3.] }],
             coats: vec![],
+            bones: vec![],
         };
         assert_eq!(e, wanted);
         // its parts stand still and are all there, and what is written now is read as before

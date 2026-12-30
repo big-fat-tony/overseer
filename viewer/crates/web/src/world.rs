@@ -256,7 +256,7 @@ impl World {
         if let Some((patch, t)) = self.numbers.take().filter(|x| self.patch.as_ref() == Some(&x.0)) {
             self.patch = None;
             match t {
-                Ok(t) => self.timings = t,
+                Ok(t) => self.timings = t.as_tall_as(&self.installed),
                 Err(e) => self.lost.push(format!("{}: {e}", ovr_scene::timings_of(&patch))),
             }
         }

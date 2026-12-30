@@ -12,7 +12,7 @@ use ovr_scene::{Area, Course, Kind, Stops, Timings};
 use std::cell::Cell;
 
 /// Half as wide as a champion: a shot hits when it touches that. (The size of a round area is meant for their middle.)
-const BODY: f64 = 65.;
+pub(crate) const BODY: f64 = 65.;
 /// Milliseconds between two looks at a shot, and until the first step.
 const LOOK: f64 = 20.;
 const START: f64 = 50.;
@@ -172,7 +172,9 @@ fn of_cast(f: &Of, c: &Cast, t: f64) -> Vec<What> {
         return vec![];
     }
     let rank = rank(f, c, t);
-    let all = grounds(f, a, c, rank, t, go);
+    // (from where they were seen last, not from where they went since)
+    let there = if f.sees(f.by.into(), t) { t } else { f64::from(f.r.known_at(f.view, f.by, t as Ms).saturating_sub(1)) };
+    let all = grounds(f, a, c, rank, there, go);
     // (the size of a dash that goes anywhere is no ground: everybody would stand in it)
     let all = all.into_iter().filter(|g| !anywhere(g)).take(if a.bend.is_some() { 1 } else { usize::MAX });
     let goes = go + a.delay.unwrap_or(0.) as f64 * 1000.;
@@ -191,7 +193,7 @@ fn of_cast(f: &Of, c: &Cast, t: f64) -> Vec<What> {
         return all.filter_map(one).collect();
     }
     let one = |ground: Ground| {
-        let way = match (&ground, f.place(t.min(go))) {
+        let way = match (&ground, f.place(there.min(go))) {
             (Ground::Round { at, .. }, Some(from)) if a.kind == Kind::Circle => far(from, *at),
             _ => 0.,
         };
@@ -348,6 +350,22 @@ mod tests {
     fn clock(gains: Option<(f32, f32)>, change: impl Fn(&mut Segment)) -> Option<f64> {
         let (r, timings) = game([0, 0], 300, false, gains, change);
         dodge::loose(r, None, 0, 1049., &|p| crate::straight(r, timings, p), AROUND).map(|x| x.1.round())
+    }
+    /// Player 5 winds up a line until 1100 ms, is out of sight from 900 ms on, and is somewhere else from 1000 ms on or not.
+    #[test]
+    fn a_warning_tells_nothing_of_where_they_went() {
+        let told = |went: Point| {
+            let (r, timings) = game([0, 0], 300, false, None, |s| {
+                let cast = Cast { by: 5, slot: 0, t: 800, aim: Some([0, 1000]), target: None, stopped: false, spell: "line".into(), windup: 300, total: 300, until: None };
+                s.casts.push(cast);
+                s.champions[5].seen = vec![(0, 900)];
+                s.champions[5].places = Places::new(&(0..=300).map(|i| if i < 10 { [0, -1000] } else { went }).collect::<Vec<_>>());
+                s.projectiles.clear();
+            });
+            step(r, timings, 0, 1049., &|_, _| true, DARK)
+        };
+        assert!(told([0, -1000]).is_some(), "the wind-up was seen");
+        assert_eq!(told([700, -1000]), told([0, -1000]));
     }
     /// Player 5 winds up a line at 800 ms that leaves at 1000 ms and is seen until `until`: does the step at 1000 ms and a bit know of it, if the shot is there and if not?
     #[test]

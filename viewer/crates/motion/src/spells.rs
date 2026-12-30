@@ -1115,7 +1115,9 @@ fn lands(f: &Of, a: &Area, c: &Cast, g: &Ground, shots: &[(&Projectile, f32)], g
     }
     let (mut hits, mut flies) = (go, false);
     if let (Ground::Round { at, .. }, Kind::Circle, Some(from)) = (g, a.kind, f.place(go)) {
-        let lands = shots.iter().filter(|s| far(s.0.to.map(f64::from), *at) < 200.).filter_map(|s| s.0.end).max();
+        // (when one arrives that sets out where they see nothing, like Orianna's ball, would tell from how far away)
+        let known = |m: &Projectile| f.comes_from(m, m.t.into()).is_some();
+        let lands = shots.iter().filter(|s| far(s.0.to.map(f64::from), *at) < 200. && known(s.0)).filter_map(|s| s.0.end).max();
         hits = match (lands, a.speed, a.flight) {
             (Some(e), ..) => go.max(e as f64),
             (_, Some(_), _) => go + a.takes(far(from, *at) as f32).unwrap_or(0.) as f64 * 1000.,
@@ -1468,10 +1470,14 @@ pub(crate) fn line_of<'a>(r: &Replay, timings: &'a ovr_scene::Timings, m: &Proje
     Some((s.area.half.first().copied().filter(|h| *h > 2.)?, &s.area))
 }
 
+/// Whether it runs around a wall: the replay has only where it set out, so it would stand there, or go straight on.
+pub(crate) fn around_a_wall(spell: &str) -> bool {
+    spell.to_lowercase().contains("wallfollow")
+}
 /// Missiles in the air: half their width is on the ground under them, the way they have come behind them, and the rest of it as an edge before them.
 /// `known`: is their champion in the picture? If not, only what is over ground they see, and nothing before it.
 fn missiles(f: &Of, t: f64, o: &Options, known: bool, s: &mut Stage) {
-    let all: Vec<_> = f.r.shots(t).filter(|x| x.shot.by == f.by).collect();
+    let all: Vec<_> = f.r.shots(t).filter(|x| x.shot.by == f.by && !around_a_wall(&x.shot.spell)).collect();
     let glimpses: Vec<_> = all.iter().map(|x| if known { None } else { f.glimpsed(x.shot, t) }).collect();
     for (i, x) in all.iter().enumerate() {
         let m = x.shot;

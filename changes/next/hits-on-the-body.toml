@@ -1,0 +1,5 @@
+kind = "better"
+text = "What is seen where an attack or a spell hits sits on the body of whom it hits: low on a minion, high on a turret. Before it was the same height on everyone, so it floated over the small minions."
+where = "3D replay"
+test = "Watch a champion attack minions in the lane. Is the flash on the minion and not above it?"
+known = "The shot itself still flies in at the old height for its last moment."

@@ -926,23 +926,28 @@ impl Renderer {
     }
     /// The layers of effects on bodies, over what the bodies are drawn with.
     fn draw_worn(&self, pass: &mut wgpu::RenderPass, stats: &mut Stats) {
-        for (n, w) in self.sparks.worn.iter().enumerate() {
-            let body = &self.bodies[w.who.body];
+        let mut from = 0;
+        for layers in self.sparks.worn.chunk_by(|a, b| a.who.bone == b.who.bone) {
+            let who = &layers[0].who;
+            let body = &self.bodies[who.body];
             pass.set_vertex_buffer(0, body.mesh.vertices.slice(..));
             pass.set_index_buffer(body.mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
-            for &i in body.order.iter().filter(|&&i| i >= 128 || w.who.shown >> i & 1 == 1) {
+            for &i in body.order.iter().filter(|&&i| i >= 128 || who.shown >> i & 1 == 1) {
                 let part = &body.model.parts[i];
                 let u = &body.mesh.paint.all[part.material as usize];
-                if u.kind.blended() || !(w.parts.is_empty() || w.parts.contains(&ovr_scene::name_hash(&part.name))) {
+                if u.kind.blended() {
                     continue;
                 }
-                pass.set_pipeline(self.sparks.coat(u.kind.two_sided()));
-                self.sparks.dress(pass, n);
-                pass.set_bind_group(1, &u.group, &[]);
-                stats.draws += 1;
-                stats.triangles += (part.count / 3) as u64;
-                pass.draw_indexed(part.first..part.first + part.count, 0, 0..1);
+                for r in effects::rows(layers, ovr_scene::name_hash(&part.name)) {
+                    pass.set_pipeline(self.sparks.coat(u.kind.two_sided()));
+                    self.sparks.dress(pass, from + r.start..from + r.end);
+                    pass.set_bind_group(1, &u.group, &[]);
+                    stats.draws += 1;
+                    stats.triangles += (part.count / 3) as u64 * r.len() as u64;
+                    pass.draw_indexed(part.first..part.first + part.count, 0, 0..r.len() as u32);
+                }
             }
+            from += layers.len();
         }
     }
     fn draw_batch(&self, pass: &mut wgpu::RenderPass, b: &Batch, paint: bool, stats: &mut Stats) {

@@ -3,7 +3,7 @@
 use ovr_player::format::*;
 use ovr_player::Replay;
 use ovr_scene::effects::{Effects, On};
-use ovr_scene::name_hash;
+use ovr_scene::{name_and, name_hash};
 
 /// A cooldown so close to a press, in milliseconds, was sent with it.
 const WITH: Ms = 12;
@@ -52,17 +52,18 @@ fn cooldowns(r: &Replay, c: &Cast) -> Vec<(Ms, Ms)> {
 }
 /// Under which name the look of a cast is found: that of its own kind ("spell#2", "spell#leap", "spell#spin", "spell#tap"), where the file has one, else the spell's.
 pub fn what(r: &Replay, e: &Effects, c: &Cast, on: On) -> u32 {
-    let own = |what: &str| Some(name_hash(&format!("{}#{what}", c.spell))).filter(|w| !e.of(*w, on).is_empty());
+    let spell = name_hash(&c.spell);
+    let own = |what: &str| Some(name_and(name_and(spell, "#"), what)).filter(|w| !e.of(*w, on).is_empty());
     let leaps = || r.champion_body(c.by, (c.t + SOON / 2).into()).is_some_and(|b| b.c.dashes.iter().any(|d| d.0 + SOON / 12 >= c.t && d.0 <= c.t + SOON));
     let later = || own("3").or(own("2")).and_then(|_| own(&number(&presses(r, c, c.t), &cooldowns(r, c)).to_string()));
     let tap = || own("tap").filter(|_| tapped(&cooldowns(r, c), c.t));
     // (pressed while a dash runs already)
     let spins = || own("spin").filter(|_| crate::spells::in_dash(r, c).is_some());
-    later().or_else(spins).or_else(|| own("leap").filter(|_| leaps())).or_else(tap).unwrap_or_else(|| name_hash(&c.spell))
+    later().or_else(spins).or_else(|| own("leap").filter(|_| leaps())).or_else(tap).unwrap_or(spell)
 }
 /// When the next press of the same spell ended what this one shows; only where that one has a look of its own.
 pub fn next(r: &Replay, e: &Effects, c: &Cast, t: f64) -> Option<f64> {
-    if e.of(name_hash(&format!("{}#2", c.spell)), On::Casts).is_empty() {
+    if e.of(name_and(name_hash(&c.spell), "#2"), On::Casts).is_empty() {
         return None;
     }
     let all = presses(r, c, t.max(0.) as Ms);

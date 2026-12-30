@@ -248,6 +248,8 @@ pub fn timing(name: &str) -> Timing {
         clips: hash(&f, false),
         paces: hash(&f, true),
         pulls: vec![],
+        heights: vec![],
+        starts: vec![],
     }
 }
 /// The numbers of all of these, as [`Timings::of`] wants them.

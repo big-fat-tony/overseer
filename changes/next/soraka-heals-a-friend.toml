@@ -1,0 +1,5 @@
+kind = "new"
+text = "When Soraka's W heals somebody, they light up in green for a moment, as in the game."
+where = "3D replay, spells"
+test = "Watch a Soraka W: does the one she heals turn green when her star arrives?"
+known = "The green on the body is stronger than in the game. With one team's eyes it shows only while that team sees her."

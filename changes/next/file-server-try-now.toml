@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "When the file server was away and is back, Save tries again at once. Before, the button was grey and the next try could take half an hour. After a wrong password the field no longer says that the password is saved."
+where = "Review, under Review in 3D, File server"
+test = "Type a wrong password and press Save. Does the empty field say only Password? Then save the right one: does the fetching start?"
+known = "Not tried on Windows yet. Without Save the next try still comes only after up to half an hour."

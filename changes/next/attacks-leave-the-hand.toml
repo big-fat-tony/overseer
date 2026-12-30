@@ -1,0 +1,5 @@
+kind = "better"
+text = "The shots of basic attacks leave from the hand, gun or bow instead of the middle of the body, and no longer show up behind the champion first. In replays and in the last-hit game."
+where = "3D replay, basic attacks"
+test = "Watch Miss Fortune or Ashe attack up close. Does each shot leave from the weapon?"
+known = "Not compared with pictures of the game. From the chest as before: Ziggs, Morgana, Nidalee, Sivir and mostly Zilean, and those of minions and turrets. Graves was not checked."

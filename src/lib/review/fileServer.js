@@ -6,6 +6,7 @@
  * @typedef {{ address: string, known: string | null, hasPassword: boolean, state: string, missing: string[] } | null} FileServer */
 
 const GAME = "A game is running, so the files are fetched later"
+const WRONG = "The file server did not accept the password"
 
 const NAMES = { looks: "spell looks", sounds: "sounds", chromas: "chromas" }
 
@@ -29,14 +30,14 @@ export function serverLine(state) {
         case "making":
             return { text: "Overseer is getting ready to use the file server. This takes a minute or two.", busy: true }
         case "reachable":
-            return { text: "The password is right. Fetching starts in a moment.", busy: true }
+            return { text: "The password is right. Fetching starts by itself. Press Save to start it now.", busy: true }
         case "fetching":
             return { text: "The password is right. Fetching sounds and spell looks. You can go on using Overseer.", busy: true }
         case "here":
             return { text: "The password is right, and all sounds and spell looks are here.", busy: false }
         case "The file server needs a password":
             return { text: "Type the password and press Save.", busy: false }
-        case "The file server did not accept the password":
+        case WRONG:
             return { text: "Wrong password.", busy: false }
     }
     return { text: `${state}.`, busy: state === GAME }
@@ -47,12 +48,22 @@ export function addressFits(/** @type {string} */ address) {
     return !address.trim() || /^https:\/\/[a-z0-9.-]+(:\d+)?(\/[\w./-]*)?$/i.test(address.trim())
 }
 
-/** Whether there is something to save. A first address needs its password.
+/** Whether trying again now is of use: overseer does it by itself only every half hour. Not while it works, when all is here, or with a wrong password.
+ * @param {FileServer} server */
+const canTry = server => !!server?.hasPassword && !["off", "making", "fetching", "here", GAME, WRONG].includes(server.state)
+
+/** What the empty password field says. @param {string} address @param {FileServer} server */
+export function passwordHint(address, server) {
+    const kept = server?.hasPassword && server.state !== WRONG && address.trim() === server.address
+    return kept ? "Password is saved" : "Password"
+}
+
+/** Whether there is something to save, or to try again now. A first address needs its password.
  * @param {string} address @param {string} password @param {FileServer} server */
 export function canSave(address, password, server) {
     if (!server || !addressFits(address)) return false
     if (address.trim() && password) return true
-    return !!server.address && address.trim() !== server.address
+    return !!server.address && (address.trim() !== server.address || canTry(server))
 }
 
 /** What is saved. An empty password field changes nothing: what is kept is never shown. */

@@ -419,65 +419,88 @@ fn turn(b: &ChampionBody, t: f64) -> f64 {
 
 /// `acts`: also what they do, not only where they are.
 pub fn champions(r: &Replay, t: f64, o: &Options, acts: bool, s: &mut Stage) {
-    let Some(meta) = r.meta() else { return };
-    for (h, p) in meta.players.iter().enumerate().take(PLAYERS) {
-        let Some(b) = r.champion_body(h as u8, t) else { continue };
-        let mine = if h < 5 { Team::Blue } else { Team::Red };
-        let ms = t.max(0.) as Ms;
-        let dead = b.dead.iter().any(|d| d.0 <= ms && d.1.is_none_or(|x| ms < x));
-        // (a body lies there only for those who saw the fall)
-        if o.view.is_some_and(|v| v != mine) && !(dead && r.fell_seen(h as u8, ms)) && !b.c.seen.iter().any(|x| x.0 <= ms && ms < x.1) {
-            continue;
-        }
-        let name = p.champion.to_lowercase();
-        // frozen: the clip and the turn of that moment stay
-        let frozen = b.c.frozen.iter().find(|f| f.0 <= ms && ms < f.1);
-        let tc = frozen.map_or(t, |f| f.0 as f64);
-        let (name, file) = match body(&b, &name, tc) {
-            Some(other) => (other.to_string(), crate::unit::model(o, other)),
-            None => (name.clone(), model(o, &name, p.skin.unwrap_or(0))),
-        };
-        if !acts {
-            // (a body stays where it fell, see below)
-            let fell = b.fell(tc.max(0.) as Ms).and_then(|d| r.champion_body(h as u8, d as f64)?.at(d as f64));
-            let at = fell.or_else(|| b.at(t)).map(|at| at.map(|x| x as f32));
-            s.actors.extend(at.map(|at| Actor { id: h as u32, model: file, at, scale: 1., ..Default::default() }));
-            continue;
-        }
-        let k = clips(o, &name, &file, &b, tc);
-        let gaits = Gaits::default();
-        let walk = Walk::new(r, h as u8, &k, &gaits, tc);
-        let Some(now) = state(r, h as u8, &k, &gaits, &walk, tc) else { continue };
-        let long = |was: &State, s: &State| match (was.doing, s.doing) {
-            // (it is somewhere else now, not the body that lay there)
-            (Doing::Dead(_), _) | (_, Doing::Arrive(_)) => 1.,
-            (_, Doing::Attack(_) | Doing::Cast(_)) => BLEND_QUICK,
-            _ => BLEND,
-        };
-        let before = |t: f64| state(r, h as u8, &k, &gaits, &walk, t);
-        // (a body stays where it fell; the replay's walking orders may go on)
-        let place = match now.doing {
-            Doing::Dead(d) => r.champion_body(h as u8, d as f64).and_then(|b| b.at(d as f64)),
-            _ => None,
-        };
-        let Some(at) = place.or_else(|| b.at(t)) else { continue };
-        let stealth = b.c.stealth.iter().any(|x| x.0 <= ms && ms < x.1);
-        s.actors.push(Actor {
-            id: h as u32,
-            model: file,
-            at: at.map(|x| x as f32),
-            height: None,
-            turn: (turn(&b, tc) as f32).to_radians(),
-            scale: 1.,
-            before: blended(tc, &now, long, before, |s| act(&b, &k, s, &walk, tc)),
-            now: act(&b, &k, &now, &walk, tc),
-            alpha: if stealth { 0.45 } else { 1. },
-            tint: if frozen.is_some() { [1., 0.85, 0.4] } else { [1.; 3] },
-            outline: (o.follow == Some(h as u8)).then_some([1., 0.85, 0.4]),
-            parts: if name == "orianna" && ball_is_out(r, o.view, h as u8, t) { BALL.map(|b| (name_hash(b), false)).to_vec() } else { vec![] },
-            speed: Some(b.walked(t).1 as f32),
-            // (a body lies in the light of its place)
-            seen: !matches!(now.doing, Doing::Dead(_)),
-        });
+    s.actors.extend((0..PLAYERS as u8).filter_map(|h| champion(r, t, o, acts, h)));
+}
+/// One of them. None: not there, or the team that looks does not see them.
+fn champion(r: &Replay, t: f64, o: &Options, acts: bool, h: u8) -> Option<Actor> {
+    let p = r.meta()?.players.get(h as usize)?;
+    let h = h as usize;
+    let b = r.champion_body(h as u8, t)?;
+    let mine = if h < 5 { Team::Blue } else { Team::Red };
+    let ms = t.max(0.) as Ms;
+    let dead = b.dead.iter().any(|d| d.0 <= ms && d.1.is_none_or(|x| ms < x));
+    // (a body lies there only for those who saw the fall)
+    if o.view.is_some_and(|v| v != mine) && !(dead && r.fell_seen(h as u8, ms)) && !b.c.seen.iter().any(|x| x.0 <= ms && ms < x.1) {
+        return None;
     }
+    let name = p.champion.to_lowercase();
+    // frozen: the clip and the turn of that moment stay
+    let frozen = b.c.frozen.iter().find(|f| f.0 <= ms && ms < f.1);
+    let tc = frozen.map_or(t, |f| f.0 as f64);
+    let (name, file) = match body(&b, &name, tc) {
+        Some(other) => (other.to_string(), crate::unit::model(o, other)),
+        None => (name.clone(), model(o, &name, p.skin.unwrap_or(0))),
+    };
+    if !acts {
+        // (a body stays where it fell, see below)
+        let fell = b.fell(tc.max(0.) as Ms).and_then(|d| r.champion_body(h as u8, d as f64)?.at(d as f64));
+        let at = fell.or_else(|| b.at(t)).map(|at| at.map(|x| x as f32));
+        return at.map(|at| Actor { id: h as u32, model: file, at, scale: 1., ..Default::default() });
+    }
+    let k = clips(o, &name, &file, &b, tc);
+    let gaits = Gaits::default();
+    let walk = Walk::new(r, h as u8, &k, &gaits, tc);
+    let now = state(r, h as u8, &k, &gaits, &walk, tc)?;
+    let long = |was: &State, s: &State| match (was.doing, s.doing) {
+        // (it is somewhere else now, not the body that lay there)
+        (Doing::Dead(_), _) | (_, Doing::Arrive(_)) => 1.,
+        (_, Doing::Attack(_) | Doing::Cast(_)) => BLEND_QUICK,
+        _ => BLEND,
+    };
+    let before = |t: f64| state(r, h as u8, &k, &gaits, &walk, t);
+    // (a body stays where it fell; the replay's walking orders may go on)
+    let place = match now.doing {
+        Doing::Dead(d) => r.champion_body(h as u8, d as f64).and_then(|b| b.at(d as f64)),
+        _ => None,
+    };
+    let at = place.or_else(|| b.at(t))?;
+    let stealth = b.c.stealth.iter().any(|x| x.0 <= ms && ms < x.1);
+    Some(Actor {
+        id: h as u32,
+        model: file,
+        at: at.map(|x| x as f32),
+        height: None,
+        turn: (turn(&b, tc) as f32).to_radians(),
+        scale: 1.,
+        before: blended(tc, &now, long, before, |s| act(&b, &k, s, &walk, tc)),
+        now: act(&b, &k, &now, &walk, tc),
+        alpha: if stealth { 0.45 } else { 1. },
+        tint: if frozen.is_some() { [1., 0.85, 0.4] } else { [1.; 3] },
+        outline: (o.follow == Some(h as u8)).then_some([1., 0.85, 0.4]),
+        parts: if name == "orianna" && ball_is_out(r, o.view, h as u8, t) { BALL.map(|b| (name_hash(b), false)).to_vec() } else { vec![] },
+        speed: Some(b.walked(t).1 as f32),
+        // (a body lies in the light of its place)
+        seen: !matches!(now.doing, Doing::Dead(_)),
+    })
+}
+/// What a skeleton without the bone that a record names has instead, the first there is.
+const ARMED: [&str; 2] = ["Buffbone_Glb_Weapon_1", "R_Hand"];
+/// Where the shot of this attack at `to` left their body, `fired` milliseconds into the game: at the bone the record says, else at the weapon, else at
+/// the hand, the first that is not behind the body then (a hand that draws a string is). None: none is, the pack or the model does not know, or the
+/// team that looks did not see them then.
+pub(crate) fn leaves(r: &Replay, o: &Options, h: u8, attack: &str, fired: f64, to: Option<[f64; 2]>) -> Option<[f32; 3]> {
+    let p = r.meta()?.players.get(h as usize)?;
+    let bone = o.timings.of(&p.champion.to_lowercase())?.start(attack, p.skin.unwrap_or(0))?;
+    let mut who = champion(r, fired, o, true, h)?;
+    // (whoever turns only as they strike may not have come all the way round yet: what they shoot leaves towards the aim all the same)
+    if let Some(to) = to.map(|p| p.map(|x| x as f32)).filter(|p| (p[0] - who.at[0]).hypot(p[1] - who.at[1]) > 1.) {
+        who.turn = (to[0] - who.at[0]).atan2(to[1] - who.at[1]);
+    }
+    let (m, ground) = ((o.model)(&who.model)?, (o.ground)(who.at[0], who.at[1]));
+    let rest = m.skeleton.stand(&m.skeleton.rest());
+    // (a bone that rests where the body stands on the ground is there for the name only, and moves with nothing)
+    let used = |b: &u32| m.skeleton.bones.iter().zip(&rest).any(|(x, p)| name_hash(&x.name) == *b && [p[3], p[7], p[11]].iter().any(|v| v.abs() > 1.));
+    let before = |p: &[f32; 3]| (p[0] - who.at[0]) * who.turn.sin() + (p[2] - who.at[1]) * who.turn.cos() > -1.;
+    let bones = [bone].into_iter().chain(ARMED.map(name_hash).into_iter().filter(used));
+    bones.filter_map(|b| ovr_scene::act::bone_of(m, &who, ground, b)).find(before)
 }

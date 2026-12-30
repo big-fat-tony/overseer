@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "In the 3D replay, a champion who breaks off an attack and stands still no longer goes back into the end of the swing before."
+where = "3D replay, champions"
+test = "Watch somebody in lane who starts an attack and stops it. Does the arm just sink, without a second swing?"

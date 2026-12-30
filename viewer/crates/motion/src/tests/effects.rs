@@ -380,6 +380,18 @@ fn a_swing_shows_until_it_is_broken_off() {
     assert_eq!([at(Some(7250), 7200.), at(Some(7250), 7260.), at(None, 7200.), at(None, 7260.)], [1, 0, 1, 1]);
 }
 #[test]
+fn who_breaks_off_an_attack_does_not_go_on_with_the_one_before() {
+    let attack = |t, fired, stopped| Attack { t, target: Some(5), fired, hit: fired, stopped, slot: None, spell: None };
+    let since = |stopped, t: f64| {
+        let (r, k) = changed(Area::default(), None, None, vec![], |s| s.champions[0].attacks = vec![attack(7000, Some(7300), None), attack(7600, None, stopped)]);
+        match crate::champion::doing(&r.champion_body(0, t).unwrap(), &crate::clips::Clips { t: k.of("test"), model: None, shape: "" }, t) {
+            crate::champion::Doing::Attack(a) => Some(a.t),
+            _ => None,
+        }
+    };
+    assert_eq!([since(Some(7650), 7500.), since(Some(7650), 7640.), since(Some(7650), 7700.), since(None, 7700.)], [Some(7000), Some(7600), None, Some(7600)]);
+}
+#[test]
 fn a_swing_does_not_tell_when_its_blow_comes() {
     // the one before took 300 ms; this one is struck by hand, sooner or later
     let at = |hit, t| {

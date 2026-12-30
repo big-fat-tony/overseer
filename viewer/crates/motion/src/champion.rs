@@ -263,11 +263,11 @@ pub fn doing<'a>(b: &ChampionBody<'a>, k: &Clips, t: f64) -> Doing<'a> {
             best = Some((binds, since, d));
         }
     };
-    for a in b.c.attacks.iter().filter(|a| a.t <= ms && ms < a.t + OVER) {
+    let broken = |a: &Attack| went(a).is_none() && a.stopped.is_some_and(|s| s <= ms);
+    // (who breaks off an attack lets the arm sink, and does not go on with the one before)
+    let since = b.c.attacks.iter().filter(|a| a.t <= ms && broken(a)).map(|a| a.t).max();
+    for a in b.c.attacks.iter().filter(|a| a.t <= ms && ms < a.t + OVER && since.is_none_or(|s| a.t > s)) {
         let (at, w) = (t - a.t as f64, went(a));
-        if w.is_none() && a.stopped.is_some_and(|s| s <= ms) {
-            continue;
-        }
         let rate = attack_rate(b, k, a);
         let windup = w.unwrap_or_else(|| k.strike(false, 0).map_or(300., |s| s.cast as f64 * 1000. / rate));
         // (its clip is looked for only where it matters: most attacks are long over)

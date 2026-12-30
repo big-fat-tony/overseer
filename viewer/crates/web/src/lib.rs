@@ -760,7 +760,7 @@ impl App {
         let (view, glides) = self.camera3.shown(now());
         let real = self.on_mine.filter(|_| self.hold() == Hold::Mine).and(self.mine.mine()).map(|m| m.mouse_time(t));
         let at = self.panel.mouse.place(real, [f64::from(self.painter.canvas.client_width()), f64::from(self.painter.canvas.client_height())]);
-        let enemy = at.filter(|_| self.cursor.is_some()).and_then(|p| self.in_picture(p)).is_some_and(|o| self.is_enemy(&o));
+        let enemy = at.filter(|_| self.cursor.is_some()).and_then(|p| self.in_picture(p.at)).is_some_and(|o| self.is_enemy(&o));
         self.panel.mouse.over(at, self.cursor.as_ref().map(|c| (&c.0, enemy)), f64::from(self.painter.canvas.client_height()));
         self.drawn = view;
         if glides {

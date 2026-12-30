@@ -1,0 +1,5 @@
+kind = "better"
+text = "Your team's stealth wards in a bush are much fainter, as in the game: see-through as soon as they are put down, and fainter still a few seconds later. Their bar and the rings around them stay as they were."
+where = "3D replay, wards in bushes"
+test = "Look at one of your wards in a bush, just after it was put down and ten seconds later. Is it as faint as in the game, and do you still find it?"
+known = "Measured on four trinket wards in one game on low graphics; that a stealth ward from the shop looks the same is assumed. There were no pictures of control or farsight wards, of wards outside a bush or of enemy wards to compare with: those have not changed."

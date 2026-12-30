@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "In the 3D replay, My view shows your mouse from the game again. Since the replay got League's own cursor, yours was drawn far too small to see. If League's cursor can't be loaded, you see a plain white pointer there instead."
+where = "3D replay, with My view on, in a game where your mouse was saved"
+test = "Switch My view on and let it play. Does League's cursor move where your mouse was?"
+known = "While Overseer does not know where your camera was, another camera takes over and your mouse is not shown. The camera's button says \"unknown here\" then."

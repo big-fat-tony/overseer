@@ -1,0 +1,5 @@
+kind = "new"
+text = "More spells look like in the game while they fly: Azir R, Rek'Sai Q, Riven R, Hecarim R, Renata R, Qiyana W and R, Lillia R, Kalista R, Aurelion Sol R, Kindred E, Ivern W, Zac Q, Graves W, Ziggs R and the shield of Poppy's passive. Vladimir E and Xayah Q are plain streaks again, easier to see."
+where = "3D replay, spells"
+test = "Watch a game with Riven, Hecarim or Qiyana in the usual skin and jump to an R: does a green blade, a swirl of green ghosts or a wave fly instead of plain streaks?"
+known = "Judged by eye, a few moments each. Ivern W is small, and of Qiyana W only the sign of the element shows clearly. Of Ziggs R and Graves W only the bomb in the air shows, not the blast. Only in games prepared by nightly 98 or later."

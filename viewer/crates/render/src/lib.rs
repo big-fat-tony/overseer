@@ -746,8 +746,9 @@ impl Renderer {
         let (batches, edges, wearers) = self.stand(stage, &v, &mut stats);
         let mut corners = vec![];
         if self.land.is_some() {
-            shapes::floor(&self.ground, &mut corners);
+            shapes::floor(&self.ground, v.from.y, &mut corners);
         }
+        let floor = corners.len() as u32;
         stage.shapes.iter().filter(|d| shapes::on_ground(&d.shape)).for_each(|d| shapes::add(d, &self.ground, &v, &mut corners));
         let low = corners.len() as u32;
         stage.shapes.iter().filter(|d| !shapes::on_ground(&d.shape)).for_each(|d| shapes::add(d, &self.ground, &v, &mut corners));
@@ -805,7 +806,6 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.frame_groups.0, &[]);
-            let (high, open) = self.draw_land(&mut pass, stage.layer, &v, &mut stats);
             let draw_corners = |pass: &mut wgpu::RenderPass, r: Range<u32>, stats: &mut Stats| {
                 if !r.is_empty() {
                     pass.set_pipeline(&self.pipes.shape);
@@ -815,8 +815,11 @@ impl Renderer {
                     pass.draw(r, 0..1);
                 }
             };
+            // (before the map: the edges of its leaves are mixed with what is there already)
+            draw_corners(&mut pass, 0..floor, &mut stats);
+            let (high, open) = self.draw_land(&mut pass, stage.layer, &v, &mut stats);
             self.sparks.draw(&mut pass, false, &mut stats);
-            draw_corners(&mut pass, 0..low, &mut stats);
+            draw_corners(&mut pass, floor..low, &mut stats);
             batches.iter().filter(|b| !b.ghost).for_each(|b| self.draw_batch(&mut pass, b, true, &mut stats));
             // first only how far away they are, so that the inside of a ghost doesn't show through
             for b in batches.iter().filter(|b| b.ghost) {

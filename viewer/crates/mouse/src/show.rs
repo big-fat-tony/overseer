@@ -72,12 +72,25 @@ mod tests {
     use crate::format::{block, head, Gap, Record, Sample, Setting, Tick, Window};
 
     const WINDOW: Window = Window { x: 0, y: 0, w: 1000, h: 500, dpi: 96 };
+    /// All that a real recording has, as the recorder writes them: in ten-thousandths.
+    const SETTINGS: [(Setting, i32); 10] = [
+        (Setting::MinimapScale, 30_000),
+        (Setting::MinimapFlipped, 0),
+        (Setting::HudScale, 3_300),
+        (Setting::Width, 25_600_000),
+        (Setting::Height, 14_400_000),
+        (Setting::WindowMode, 20_000),
+        (Setting::CameraLockMode, 0),
+        (Setting::CameraMode, 10_000),
+        (Setting::DynamicCameraLockMode, 20_000),
+        (Setting::ScrollSpeed, 5_000),
+    ];
     /// The game begins 5 s after the recording. The mouse goes a pixel to the right every 100 ms, and is away from 20 s to 21 s of the game.
     fn track() -> Track {
         let game = |t: u32| t.saturating_sub(5000);
         let ticks = (1..60).map(|s| Record::Tick(Tick { t: s * 1000, game_ms: game(s * 1000), took: 4 }));
         let moves = |from: u32, to: u32| Record::Moves((from..to).step_by(20).map(|t| Sample { t, x: (t / 100) as i32, y: 250 }).collect());
-        let mut all = vec![Record::Run(1), Record::Window(0, WINDOW)];
+        let mut all = vec![Record::Run(1), Record::Settings(SETTINGS.to_vec()), Record::Window(0, WINDOW)];
         all.extend(ticks);
         all.extend([moves(6000, 25_000), moves(26_000, 59_000), Record::Gap(Gap { from: 25_000, to: 26_000, why: Why::OtherWindow })]);
         Track::read(&[head(), block(&all)].concat()).unwrap()
@@ -89,6 +102,13 @@ mod tests {
         let t = Track::read(&[head(), block(&all)].concat()).unwrap();
         let has = [Setting::MinimapScale, Setting::MinimapFlipped, Setting::HudScale].map(|s| t.setting(s));
         assert_eq!(has, [Some(30_000), Some(0), None]);
+    }
+    #[test]
+    fn the_height_of_the_screen_is_in_pixels() {
+        // (while the mouse is away only the settings say it)
+        assert_eq!([10_000, 20_500].map(|t| track().screen_height(t)), [500., 1440.]);
+        let of = |h: i32| Track::read(&[head(), block(&[Record::Run(1), Record::Settings(vec![(Setting::Height, h)])])].concat()).unwrap().screen_height(0);
+        assert_eq!([21_600_000, 14_400_000, 0, 1440, -1, i32::MAX].map(of), [2160., 1440., 1080., 1080., 1080., 1080.]);
     }
     #[test]
     fn the_place_comes_with_the_way_to_it() {

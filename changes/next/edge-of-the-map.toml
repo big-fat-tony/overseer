@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "No light blue area any more beyond the bottom edge of the map, and no thin light lines around the trees there."
+where = "3D replay, the edges of the map"
+test = "Click on the bottom edge of the small map, in the middle and at the right corner. Is it dark there, without light blue?"
+known = "What the game itself shows there was not compared. At the top edge thin light lines around some trees remain, and far beyond the map the sky stays light."

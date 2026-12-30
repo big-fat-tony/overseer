@@ -1,4 +1,4 @@
-//! Champions and minions in the brush can be seen through, as in the game.
+//! Champions, minions and own hidden wards in the brush can be seen through, as in the game.
 use ovr_player::format::{Team, UnitKind, Who, PLAYERS};
 use ovr_player::Replay;
 use ovr_scene::sight::{Cover, Watcher};
@@ -6,6 +6,9 @@ use ovr_scene::stage::Actor;
 
 /// So much of somebody in the brush is left. Measured in the game's pictures; more of it is easier to find.
 pub const IN_BRUSH: f32 = 0.3;
+/// So much of a hidden ward there, and between which seconds after it was put down it gets so faint. Measured on four trinkets of the player's own team.
+const WARD: f32 = 0.2;
+const FAINTER: [f64; 2] = [3000., 5000.];
 
 /// The team of a champion or a minion. Monsters, wards and everything else stay as they are: no picture of the game shows them seen through.
 pub fn team(r: &Replay, id: Who, t: f64) -> Option<Team> {
@@ -14,6 +17,19 @@ pub fn team(r: &Replay, id: Who, t: f64) -> Option<Team> {
     }
     use UnitKind::*;
     r.unit_body(id, t).map(|b| b.u).filter(|u| matches!(u.kind, Melee | Caster | Siege | Super)).map(|u| u.team)
+}
+
+/// Whose somebody is who can be seen through in the brush for `ours`, and how much of them is left there. Of wards only the own ones of a hidden kind: no picture
+/// of the game shows a control ward, or one of the others, in the brush.
+pub fn left(r: &Replay, ours: Team, id: Who, t: f64) -> Option<(Team, f32)> {
+    if let Some(whose) = team(r, id, t) {
+        return Some((whose, IN_BRUSH));
+    }
+    let u = r.unit_body(id, t)?.u;
+    let old = ((t - f64::from(u.born) - FAINTER[0]) / (FAINTER[1] - FAINTER[0])).clamp(0., 1.) as f32;
+    // (a destroyed one hides no longer)
+    let hides = if u.gone.is_some_and(|g| f64::from(g) <= t) { 0. } else { old };
+    (u.team == ours && crate::wards::hidden(u.kind)).then_some((ours, IN_BRUSH + (WARD - IN_BRUSH) * hides))
 }
 
 /// Enemy champions and minions in the brush that `ours` sees at `t`: the game opens the blades around them too. Nobody unseen is among them, whatever is shown:
@@ -34,9 +50,9 @@ pub fn opens(r: &Replay, cover: &Cover, ours: Team, t: f64, mut eyes: Vec<Watche
     eyes
 }
 
-/// Lets those of `actors` be seen through who stand in brush and have a `team`. `ours`: whose eyes these are. Of the others only who stands where the brush
+/// Lets those of `actors` be seen through who stand in brush and of whom `left` says something. `ours`: whose eyes these are. Of the others only who stands where the brush
 /// is open, for behind solid blades nobody would find them. `opens`: around whom it is; asked only if one of the others is in the brush.
-pub fn see_through(actors: &mut [Actor], cover: &Cover, ours: Team, team: impl Fn(Who) -> Option<Team>, opens: impl Fn() -> Vec<Watcher>) {
+pub fn see_through(actors: &mut [Actor], cover: &Cover, ours: Team, left: impl Fn(Who) -> Option<(Team, f32)>, opens: impl Fn() -> Vec<Watcher>) {
     let mut near = None;
     for a in actors {
         // (the place first: nearly nobody is in the brush)
@@ -44,12 +60,12 @@ pub fn see_through(actors: &mut [Actor], cover: &Cover, ours: Team, team: impl F
         if deep <= 0. {
             continue;
         }
-        let Some(whose) = team(a.id) else { continue };
+        let Some((whose, left)) = left(a.id) else { continue };
         if whose != ours {
             deep = cover.deep(a.at, Some(near.get_or_insert_with(&opens)));
         }
         // (who hides anyway is not more solid for it)
-        a.alpha = a.alpha.min(1. - deep * (1. - IN_BRUSH));
+        a.alpha = a.alpha.min(1. - deep * (1. - left));
     }
 }
 
@@ -69,7 +85,7 @@ mod tests {
         let look = |who: Vec<Actor>, eyes: &[[f32; 2]]| {
             let mut who = who;
             asked.set(0);
-            see_through(&mut who, &c, Team::Blue, |id| [Team::Blue, Team::Red].get(id as usize / 5).copied(), || {
+            see_through(&mut who, &c, Team::Blue, |id| [Team::Blue, Team::Red].get(id as usize / 5).map(|x| (*x, IN_BRUSH)), || {
                 asked.set(asked.get() + 1);
                 eyes.iter().map(|at| Watcher { at: *at, range: 900., over_walls: false }).collect()
             });
@@ -83,6 +99,24 @@ mod tests {
         assert_eq!(look(vec![one(7, deep, 1.), one(8, [225., 825.], 1.)], &[[225., 325.]]), [IN_BRUSH, 1.], "one is near, one far");
         let edge = look(vec![one(0, [500., 225.], 1.)], &[])[0];
         assert!(edge > IN_BRUSH + 0.1 && edge < 0.9, "{edge}");
+    }
+    #[test]
+    fn own_hidden_wards_get_fainter_and_no_others() {
+        use ovr_player::format::*;
+        use {Team::*, UnitKind::*};
+        let kinds = [(WardTrinket, Blue), (WardStealth, Blue), (WardControl, Blue), (WardFarsight, Blue), (WardTrinket, Red), (Caster, Red)];
+        let unit = |(i, k): (usize, &(UnitKind, Team))| Unit {
+            id: 0x4000_0001 + i as Who, kind: k.0, team: k.1, name: None, owner: None, born: 1000, gone: (i == 1).then_some(9000), killer: None,
+            legs: vec![Leg { t: 0, speed: 0, path: vec![[1000, 1000]], dash: false }], hp: Steps::default(), hp_max: Steps::default(), strikes: Marks::default(),
+            starts: Marks::default(), slots: vec![], windups: vec![], walked: 0, seen: Default::default(),
+        };
+        let mut r = Replay::default();
+        let units = kinds.iter().enumerate().map(unit).collect();
+        r.push(&write(&Meta { end: SEGMENT_MS, ..Default::default() }, &Tables::default(), None, None, &[Segment { units, ..Default::default() }])).unwrap();
+        let of = |n: Who, t| left(&r, Blue, 0x4000_0000 + n, t).map(|x| (x.0, (x.1 * 100.).round()));
+        assert_eq!([1500., 4000., 5000., 8000.].map(|t| of(1, t)), [30., 30., 25., 20.].map(|x| Some((Blue, x))));
+        assert_eq!([2, 3, 4, 5, 6].map(|n| of(n, 8000.)), [Some((Blue, 20.)), None, None, None, Some((Red, 30.))]);
+        assert_eq!(left(&r, Red, 0x4000_0005, 8000.), Some((Red, WARD)), "it goes by whose eyes these are");
     }
     #[test]
     fn it_opens_around_enemies_only_while_they_are_seen() {

@@ -269,7 +269,9 @@ fn save(path: &str, m: &Made, keys: bool) {
     use ovr_mouse::format::*;
     let w = Window { x: 0, y: 0, w: SCREEN[0] as u32, h: SCREEN[1] as u32, dpi: 96 };
     let ms = |t: f64| (t * 1000.).max(0.) as u32;
-    let mut all = vec![Record::Run(1), Record::Settings(vec![(Setting::ScrollSpeed, 5000)]), Record::Window(0, w)];
+    // all that a real recording has, in ten-thousandths
+    let settings = [30_000, 0, 3_300, w.w as i32 * 10_000, w.h as i32 * 10_000, 20_000, 0, 10_000, 20_000, 5_000];
+    let mut all = vec![Record::Run(1), Record::Settings(SETTINGS.into_iter().zip(settings).collect()), Record::Window(0, w)];
     all.extend((0..m.mouse.len() as u32 / 100).map(|s| Record::Tick(Tick { t: s * 1000, game_ms: s * 1000, took: 3 })));
     let sample = |(i, p): (usize, &Option<[f32; 2]>)| p.map(|p| Sample { t: i as u32 * 10, x: p[0] as i32, y: p[1] as i32 });
     all.push(Record::Moves(m.mouse.iter().enumerate().filter_map(sample).collect()));

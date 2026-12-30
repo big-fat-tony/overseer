@@ -32,15 +32,21 @@ pub fn on_ground(s: &Shape) -> bool {
 }
 /// Under everything the map has, in the bed of the river too.
 const DEEP: f32 = -300.;
-/// So far from the edge of the map that nobody looks out under it.
+/// So far beyond the edge of the map, west to east and to the south, where a camera over the edge still looks down. Not to the north: there it looks out.
+const BEYOND: f32 = 1200.;
+/// And so far inside it, for an eye so high that it sees the edge from outside: then the sky is around the map.
 const INSIDE: f32 = 1500.;
+/// Up to this height the first, from this height the second.
+const HIGH: [f32; 2] = [4000., 7000.];
 /// As dark as earth in the shade.
 const EARTH: [f32; 4] = [0.06, 0.07, 0.12, 1.];
 /// The ground of the map has holes under what stands on it, and the feet of some turrets do not cover them all: there the sky shone through. Now this is
-/// under it.
-pub fn floor(g: &Ground, out: &mut Vec<Corner>) {
-    let [a, b] = [0, 1].map(|i| (g.low[i] + INSIDE, g.low[i] + [g.width, g.height][i] as f32 * g.cell - INSIDE));
-    if a.0 < a.1 && b.0 < b.1 {
+/// under it. `high`: where the eye is.
+pub fn floor(g: &Ground, high: f32, out: &mut Vec<Corner>) {
+    let near = ((HIGH[1] - high) / (HIGH[1] - HIGH[0])).clamp(0., 1.);
+    let beyond = (BEYOND + INSIDE) * near - INSIDE;
+    let [a, b] = [0, 1].map(|i| (g.low[i] - beyond, g.low[i] + [g.width, g.height][i] as f32 * g.cell + [beyond, beyond.min(0.)][i]));
+    if g.width > 1 && g.height > 1 && a.0 < a.1 && b.0 < b.1 {
         grid(1, 1, |x, z| Corner { at: [a.0 + (a.1 - a.0) * x, DEEP, b.0 + (b.1 - b.0) * z], edge: [0.; 2], colour: EARTH, kind: [0.; 4] }, out);
     }
 }
@@ -154,15 +160,16 @@ mod tests {
         out
     }
     #[test]
-    fn the_floor_is_under_the_map_and_not_beyond_it() {
-        let floor = |width: u32| {
+    fn the_floor_is_under_the_map_and_a_little_beyond_its_near_edges() {
+        let floor = |width: u32, high: f32| {
             let mut v = vec![];
-            super::floor(&Ground { low: [0.; 2], cell: 100., width, height: width, heights: vec![-250.; (width * width) as usize], cells: vec![] }, &mut v);
-            v
+            super::floor(&Ground { low: [0.; 2], cell: 100., width, height: width, heights: vec![-250.; (width * width) as usize], cells: vec![] }, high, &mut v);
+            assert!(v.iter().all(|c| c.at[1] < -250.));
+            [0, 2].map(|i| (v.iter().map(|c| c.at[i]).fold(f32::MAX, f32::min), v.iter().map(|c| c.at[i]).fold(f32::MIN, f32::max)))
         };
-        let v = floor(100);
-        assert!(v.len() == 6 && v.iter().all(|c| c.at[1] < -250. && [c.at[0], c.at[2]].iter().all(|p| (1000. ..=9000.).contains(p))));
-        assert!(floor(3).is_empty(), "a small ground has none");
+        assert_eq!(floor(100, 1800.), [(-1200., 11_200.), (-1200., 10_000.)]);
+        assert_eq!(floor(100, 16_000.), [(1500., 8500.); 2], "nothing dark around the map as a whole");
+        assert_eq!(floor(0, 1800.)[0].0, f32::MAX, "no ground, no floor");
     }
     #[test]
     fn a_disc_lies_on_the_slope() {

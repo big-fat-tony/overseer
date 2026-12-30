@@ -66,7 +66,14 @@ impl Track {
         (w.w > 0 && w.h > 0).then(|| f64::from(w.w) / f64::from(w.h))
     }
 
-    /// The game's own, as they were when the last run began.
+    /// So high the game's picture was at that time, in pixels of the screen: what Windows said, else the game's settings, else as most screens are.
+    pub fn screen_height(&self, game_ms: u32) -> f64 {
+        let fits = |h: &f64| (400. ..=8000.).contains(h);
+        let window = self.at(game_ms).ok().map(|s| f64::from(s.window.h)).filter(fits);
+        // (settings are in ten-thousandths)
+        window.or_else(|| self.setting(Setting::Height).map(|h| f64::from(h) / 10_000.).filter(fits)).unwrap_or(1080.)
+    }
+    /// The game's own, in ten-thousandths, as they were when the last run began.
     pub fn setting(&self, s: Setting) -> Option<i32> {
         self.runs.iter().rev().find_map(|r| r.settings.iter().find(|x| x.0 == s)).map(|x| x.1)
     }

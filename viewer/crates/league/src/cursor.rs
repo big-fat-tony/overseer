@@ -14,6 +14,30 @@ pub fn side(scale: f64) -> usize {
     (32. + 48. * scale.clamp(0., 2.)).round() as usize
 }
 
+/// So wide it is drawn into a picture `tall` pixels high: as large beside the champions as it was on the player's screen, which was `screen` high.
+/// Never too small to be seen.
+pub fn drawn(wide: f64, screen: f64, tall: f64) -> f64 {
+    const LEAST: f64 = 12.;
+    // (`max` also takes what is no number)
+    (wide * tall / screen).min(wide * 4.).max(LEAST)
+}
+/// What stands where the player's mouse was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pointer {
+    Nothing,
+    /// Ours, which is always there.
+    Plain,
+    Game,
+}
+/// `known`: where the mouse was; `loaded`: the page has the picture of the game's cursor, and it is one.
+pub fn pointer(known: bool, loaded: bool) -> Pointer {
+    match (known, loaded) {
+        (false, _) => Pointer::Nothing,
+        (true, false) => Pointer::Plain,
+        (true, true) => Pointer::Game,
+    }
+}
+
 impl Picture {
     /// A TGA with 32 bits a pixel, plain or packed. None: it is something else.
     pub fn of_tga(b: &[u8]) -> Option<Picture> {
@@ -133,6 +157,24 @@ pub(crate) mod tests {
         assert_eq!(p.sized(2), Picture { wide: 2, high: 2, rgba: [[200, 100, 0, 255], [0, 0, 0, 0], [200, 100, 0, 255], [0, 0, 0, 0]].concat() });
         let even = Picture { wide: 128, high: 128, rgba: [10, 20, 30, 255].repeat(128 * 128) };
         assert_eq!(even.sized(56), Picture { wide: 56, high: 56, rgba: [10, 20, 30, 255].repeat(56 * 56) });
+    }
+    #[test]
+    fn drawn_it_is_as_large_as_it_was_on_the_screen() {
+        assert_eq!([1440., 720., 2160.].map(|tall| drawn(56., 1440., tall)), [56., 28., 84.]);
+    }
+    #[test]
+    fn it_is_never_too_small_to_be_seen() {
+        for screen in [0., 1., 1080., 14_400_000., f64::NAN, f64::INFINITY] {
+            for tall in [0., 300., 1440.] {
+                let wide = drawn(side(0.) as f64, screen, tall);
+                assert!((12. ..=128.).contains(&wide), "{wide} at {screen}, {tall}");
+            }
+        }
+    }
+    #[test]
+    fn there_is_a_pointer_wherever_the_mouse_is_known() {
+        assert_eq!([true, false].map(|loaded| pointer(true, loaded)), [Pointer::Game, Pointer::Plain]);
+        assert_eq!([true, false].map(|loaded| pointer(false, loaded)), [Pointer::Nothing; 2]);
     }
     #[test]
     fn it_points_with_its_tip() {

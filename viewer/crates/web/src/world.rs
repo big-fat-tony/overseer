@@ -390,7 +390,7 @@ impl World {
         }
         self.stand_in(numbers.colours, r, t, &mut stage);
         if let Some(ours) = ours {
-            ovr_motion::brush::see_through(&mut stage.actors, &self.cover, ours, |id| ovr_motion::brush::team(r, id, t), || {
+            ovr_motion::brush::see_through(&mut stage.actors, &self.cover, ours, |id| ovr_motion::brush::left(r, ours, id, t), || {
                 ovr_motion::brush::opens(r, &self.cover, ours, t, ovr_motion::watchers(r, &self.cover, ours, t))
             });
         }
@@ -589,6 +589,8 @@ impl World {
             self.small = None;
             return self.renderer.set_vision(None, None, None);
         };
+        // (as it is when that tenth begins: a jump into the middle of it has to show the same as playing up to there)
+        let t = (t / 100.).floor() * 100.;
         let watchers = ovr_motion::watchers(r, &self.cover, team, t);
         let sharp = chosen.map(|_| self.cover.seen(&watchers));
         let seen = sharp.as_ref().map(|s| self.cover.soft(s));

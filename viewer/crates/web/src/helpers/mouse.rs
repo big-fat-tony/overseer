@@ -3,9 +3,11 @@
 use super::Helper;
 use crate::cursor::Cursor;
 use crate::dom::*;
-use ovr_mouse::{format::Setting, Saved, Shown, Track};
+use ovr_league::cursor::{drawn, pointer, Pointer};
+use ovr_mouse::{Saved, Shown, Track};
 use std::rc::Rc;
-use web_sys::{Element, HtmlElement};
+use wasm_bindgen::JsCast;
+use web_sys::{Element, HtmlElement, HtmlImageElement};
 
 /// (Not the name it had: it was shown to look for faults, so whoever had it on begins with it off.)
 pub const MOUSE: &str = "mouse-screen";
@@ -20,6 +22,14 @@ pub const LIST: &[Helper] = &[Helper {
 /// So wide is the drawing, whatever its size on the page.
 const WIDE: f64 = 240.;
 
+/// Where the mouse was over the picture.
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub at: [f64; 2],
+    /// So high the player's screen was then, in its pixels.
+    screen: f64,
+}
+
 pub struct Frame {
     e: HtmlElement,
     screen: HtmlElement,
@@ -31,8 +41,8 @@ pub struct Frame {
     fits: Words,
     /// Over the picture, at its real place.
     real: Element,
-    /// The same as the game draws it, if that is known.
-    game: HtmlElement,
+    /// The same as the game draws it, usual and over an enemy, if that is known.
+    game: [HtmlImageElement; 2],
     saved: Option<Saved>,
     tall: f64,
 }
@@ -57,9 +67,12 @@ impl Frame {
         let fits = Words::new(add(&e, "div", "ovr-mouse-fits"));
         let real = draw(stage, "svg", &[("class", "ovr-mouse-real"), ("aria-hidden", "true"), ("hidden", "")]);
         draw(&real, "path", &[("d", "M1 1V19.7L6 15.2L9.4 22.5L12.8 21L9.4 13.8H15.9Z")]);
-        let game = add(stage, "img", "ovr-mouse-real");
-        let _ = game.toggle_attribute_with_force("hidden", true);
-        let _ = game.set_attribute("alt", "");
+        let game = [(); 2].map(|_| {
+            let e: HtmlImageElement = add(stage, "img", "ovr-mouse-real").unchecked_into();
+            let _ = e.toggle_attribute_with_force("hidden", true);
+            e.set_alt("");
+            e
+        });
         Frame { e, screen, svg, way, pointer, not, fits, real, game, saved: None, tall: 0. }
     }
     /// Of the game that is loaded; None: nothing was saved, or another game comes.
@@ -79,28 +92,36 @@ impl Frame {
     }
     /// Where the mouse was over the picture, `size` large, at that time. The picture shows as much from top to bottom as the game does, so it is the
     /// height that counts, from the middle. None: "My view" does not have the camera.
-    pub fn place(&self, t: Option<f64>, size: [f64; 2]) -> Option<[f64; 2]> {
+    pub fn place(&self, t: Option<f64>, size: [f64; 2]) -> Option<Place> {
+        let (track, t) = (self.track()?, t.filter(|t| *t >= 0.)? as u32);
         let saved = self.saved.as_ref()?;
-        let Shown::At(way) = saved.at(t.filter(|t| *t >= 0.)? as u32) else { return None };
-        way.first().map(|[x, y]| [size[0] / 2. + (x - 0.5) * saved.shape() * size[1], y * size[1]])
+        let Shown::At(way) = saved.at(t) else { return None };
+        way.first().map(|[x, y]| Place { at: [size[0] / 2. + (x - 0.5) * saved.shape() * size[1], y * size[1]], screen: track.screen_height(t) })
     }
     /// Draws it there. `cursor`: the game's, and whether it is over an enemy. `tall`: the picture.
-    pub fn over(&self, at: Option<[f64; 2]>, cursor: Option<(&Cursor, bool)>, tall: f64) {
-        let _ = self.real.toggle_attribute_with_force("hidden", at.is_none() || cursor.is_some());
-        let _ = self.game.toggle_attribute_with_force("hidden", at.is_none() || cursor.is_none());
-        let Some([x, y]) = at else { return };
-        let Some((c, enemy)) = cursor else {
-            let _ = self.real.set_attribute("style", &format!("transform:translate({x:.1}px,{y:.1}px)"));
-            return;
-        };
-        // (as large beside the champions as it was)
-        let screen = self.track().and_then(|t| t.setting(Setting::Height)).filter(|h| *h > 0).map_or(1080., f64::from);
-        let (d, wide) = (c.drawn(enemy), c.wide * tall / screen);
-        let k = wide / d.wide;
-        if self.game.get_attribute("src").as_deref() != Some(&d.url) {
-            let _ = self.game.set_attribute("src", &d.url);
+    pub fn over(&self, place: Option<Place>, cursor: Option<(&Cursor, bool)>, tall: f64) {
+        if let Some((c, _)) = cursor {
+            // (both from the start, so that there is no gap when it changes)
+            for (e, enemy) in self.game.iter().zip([false, true]) {
+                let url = &c.drawn(enemy).url;
+                if e.get_attribute("src").as_ref() != Some(url) {
+                    e.set_src(url);
+                }
+            }
         }
-        let _ = self.game.set_attribute("style", &format!("width:{wide:.1}px;height:auto;transform:translate({:.1}px,{:.1}px)", x - d.tip[0] * k, y - d.tip[1] * k));
+        let which = usize::from(cursor.is_some_and(|c| c.1));
+        // (no width: it is still on its way, or could not be read)
+        let shows = pointer(place.is_some(), cursor.is_some() && self.game[which].complete() && self.game[which].natural_width() > 0);
+        let _ = self.real.toggle_attribute_with_force("hidden", shows != Pointer::Plain);
+        for (i, e) in self.game.iter().enumerate() {
+            let _ = e.toggle_attribute_with_force("hidden", shows != Pointer::Game || i != which);
+        }
+        let Some(Place { at: [x, y], screen }) = place else { return };
+        let _ = self.real.set_attribute("style", &format!("transform:translate({x:.1}px,{y:.1}px)"));
+        let Some((c, enemy)) = cursor else { return };
+        let (d, wide) = (c.drawn(enemy), drawn(c.wide, screen, tall));
+        let k = wide / d.wide;
+        let _ = self.game[which].set_attribute("style", &format!("width:{wide:.1}px;height:auto;transform:translate({:.1}px,{:.1}px)", x - d.tip[0] * k, y - d.tip[1] * k));
     }
     pub fn there(&self) -> bool {
         self.saved.is_some()

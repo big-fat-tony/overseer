@@ -146,13 +146,8 @@ jobs:
           node-version: 20
           cache: pnpm
 
-      # The machine's own stable Rust; this fetches only what it lacks of rust-toolchain.toml (rust-cache would do it without a word).
-      # Not `rustup toolchain install`: that also brings a newer stable, and the cache is only for the version caches.yml was made with.
-      - name: The viewer's Rust
-        working-directory: viewer
-        run: rustc -vV
-
-      # (saved by caches.yml)
+      # (saved by caches.yml) It has to come before anything that calls cargo, rustc or rustup in viewer/: there they bring the newest stable first,
+      # and the version is in the cache's name, so it would not be found.
       - uses: Swatinem/rust-cache@v2
         id: cache
         with:
@@ -161,7 +156,7 @@ jobs:
           save-if: false
 
       - if: steps.cache.outputs.cache-hit != 'true'
-        run: echo "::warning::No cache for the 3D viewer, so all of it is compiled, about a minute and a half more. Run caches.yml if it stays so."
+        run: echo "::warning::No cache for the 3D viewer, so all of it is compiled, up to a minute and a half more. After a changed dependency caches.yml makes a new one by itself; with a new Rust on the machine it has to be run by hand. If neither is new, a step before this called Rust in viewer/."
 
       # Models made from League's files, and replays, stay on the computers they were made on.
       - name: No private files in the repository

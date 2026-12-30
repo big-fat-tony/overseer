@@ -81,6 +81,13 @@ mod tests {
         assert_eq!(r.units_for(None, 20_000.).count(), 0, "not on the flat maps");
     }
     #[test]
+    fn they_are_as_dark_as_their_turret() {
+        let (r, timings, index) = (game(), Timings::default(), Index::default());
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        let s = crate::stage(&r, 20_000., &o);
+        assert!(s.actors.iter().any(|a| a.model.contains("overgrowth")) && s.actors.iter().all(|a| !a.seen));
+    }
+    #[test]
     fn they_grow_for_as_long_as_the_clip_lasts() {
         let clips = ["Phase1", "Phase2", "Phase3"].map(|n| (name_hash(n), 240.));
         let known = ovr_scene::Timing { clips: clips.to_vec(), ..Default::default() };

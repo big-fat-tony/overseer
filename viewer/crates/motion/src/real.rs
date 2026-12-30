@@ -96,7 +96,7 @@ mod tests {
     }
     fn played() -> Played {
         let at = [0., 0., 0.];
-        Played { file: "x".into(), effect: 0, seed: 1, age: 0.2, over: None, from: at, at, ahead: [0., 1.], flies: false, tied: at, strength: 1., scale: 1., lit: 0., of: Some((0, 0)) }
+        Played { file: "x".into(), effect: 0, seed: 1, age: 0.2, over: None, from: at, at, ahead: [0., 1.], flies: false, tied: at, strength: 1., scale: 1., lit: 0., of: Some((0, 0)), worn: None }
     }
     fn round(radius: f32) -> Shape {
         Shape::Disc { at: [0.; 2], radius, inner: 0., turn: 0., angle: std::f32::consts::PI }

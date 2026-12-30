@@ -5,6 +5,7 @@ use wgpu::{BindingType, ShaderStages};
 pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 pub const SHADOW: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const COPY_STRIDE: usize = 36;
+pub const BODY: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Float16x2, 3 => Uint8x4, 4 => Unorm8x4];
 
 /// In the order in which they are drawn: solid, with holes, with soft edges, blended; and each of them from one side or both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -22,6 +23,9 @@ impl Kind {
     }
     pub fn blended(self) -> bool {
         self.0 >= 6
+    }
+    pub fn two_sided(self) -> bool {
+        self.0 % 2 == 1
     }
 }
 
@@ -94,10 +98,9 @@ impl Pipes {
 
         let ground = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Unorm8x4, 3 => Float32x2];
         let ground = [Some(wgpu::VertexBufferLayout { array_stride: TERRAIN_STRIDE as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &ground })];
-        let body = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Float16x2, 3 => Uint8x4, 4 => Unorm8x4];
         let copy = wgpu::vertex_attr_array![5 => Uint32, 6 => Float32x4, 7 => Float32x4];
         let body = [
-            Some(wgpu::VertexBufferLayout { array_stride: MODEL_STRIDE as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &body }),
+            Some(wgpu::VertexBufferLayout { array_stride: MODEL_STRIDE as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &BODY }),
             Some(wgpu::VertexBufferLayout { array_stride: COPY_STRIDE as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: &copy }),
         ];
         let corner = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4];
@@ -191,7 +194,10 @@ impl Pipes {
             land: kinds("ground_v", ["ground_f", "ground_cut_f"], &ground, false),
             model: kinds("model_v", models, &body, false),
             ghost: kinds("model_v", models, &body, true),
-            open: make(How { vertex: "ground_v", fragment: Some("ground_open_f"), buffers: &ground, material: true, write_depth: false, ..Default::default() }, false),
+            open: make(
+                How { vertex: "ground_v", fragment: Some("ground_open_f"), buffers: &ground, material: true, write_depth: false, ..Default::default() },
+                false,
+            ),
             shadow: make(How { bias: 2, ..plain("shadow_v") }, true),
             depth: make(plain("depth_v"), false),
             mark: make(How { write_depth: false, compare: always, stencil: Some((always, wgpu::StencilOperation::Replace)), ..plain("depth_v") }, false),
@@ -214,6 +220,9 @@ impl Pipes {
     }
     pub fn frame_layout(&self) -> &wgpu::BindGroupLayout {
         &self.frame
+    }
+    pub fn material_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.material
     }
     pub fn land(&self, k: Kind) -> &wgpu::RenderPipeline {
         &self.land[k.0 as usize]

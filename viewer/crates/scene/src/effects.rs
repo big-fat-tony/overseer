@@ -33,6 +33,21 @@ pub struct Effects {
     pub effects: Vec<Effect>,
     /// By `what` and `on`.
     pub uses: Vec<Use>,
+    /// Layers on the body itself. They lie behind everything else in the file.
+    #[serde(skip)]
+    pub coats: Vec<Coat>,
+}
+/// A layer of an effect that lies on the body of who wears it, wherever that body bends: a fire all over it, say.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Coat {
+    /// Which effect it belongs to.
+    pub effect: u32,
+    /// How it looks and how long; its place, form and size say nothing.
+    pub emitter: Emitter,
+    /// Light at the edge of the body, as seen from here: a number of the files whose meaning is not known, its colour.
+    pub rim: Option<(f32, [f32; 3])>,
+    /// By [`crate::name_hash`] of their names: the parts of the body it lies on. None: on all that show.
+    pub parts: Vec<u32>,
 }
 impl Stored for EffectList {
     const VERSION: u32 = 4;
@@ -44,6 +59,16 @@ impl Stored for Effects {
     const VERSION: u32 = 4;
     fn earlier(version: u32, content: &[u8]) -> Option<Self> {
         (version == 3).then(|| postcard::from_bytes(content).ok().map(three::Effects::now))?
+    }
+    fn behind(&self) -> Vec<u8> {
+        if self.coats.is_empty() {
+            vec![]
+        } else {
+            postcard::to_allocvec(&self.coats).expect("plain data")
+        }
+    }
+    fn with_behind(self, behind: &[u8]) -> Self {
+        Effects { coats: postcard::from_bytes(behind).unwrap_or_default(), ..self }
     }
 }
 /// How version 3 was laid out, where that was different: meshes were all there and stood still, and nothing was nearer than it is.
@@ -98,7 +123,7 @@ mod three {
             let meshes = self.meshes.into_iter().map(|m| super::Shell { at: m.at, uv: m.uv, corners: m.corners, ..Default::default() }).collect();
             let effect = |e: Effect| super::Effect { emitters: e.emitters.into_iter().map(|e| e.0).collect(), lasts: e.lasts, fades: e.fades, faint: e.faint };
             let effects = self.effects.into_iter().map(effect).collect();
-            super::Effects { patch: self.patch, pictures: self.pictures, sheets: self.sheets, meshes, effects, uses: self.uses }
+            super::Effects { patch: self.patch, pictures: self.pictures, sheets: self.sheets, meshes, effects, uses: self.uses, coats: vec![] }
         }
     }
 }
@@ -457,6 +482,8 @@ pub struct Played {
     pub lit: f32,
     /// Whose spell it shows the ground of, or is what flies along it: (player, slot). None: a flash on somebody, or nothing of a spell.
     pub of: Option<(u8, u8)>,
+    /// On whose body its layers lie, by the id of the actor: they are only drawn where that one is.
+    pub worn: Option<u32>,
 }
 
 /// 0-1, always the same for the same numbers.
@@ -583,9 +610,32 @@ impl Effect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{from_bytes, to_bytes};
+    fn coated() -> Effects {
+        let coat = Coat { effect: 3, emitter: Emitter { rate: Value::still(&[7.]), ..Default::default() }, rim: Some((0.1, [1., 0.5, 0.])), parts: vec![5] };
+        Effects { patch: "16.24".into(), pictures: vec![9], coats: vec![coat], ..Default::default() }
+    }
+    #[test]
+    fn layers_on_the_body_come_with_their_file() {
+        assert_eq!(from_bytes::<Effects>(&to_bytes(&coated())).unwrap(), coated());
+    }
+    #[test]
+    fn a_viewer_from_before_reads_a_file_with_layers_on_the_body_and_misses_only_those() {
+        // (so it read: the content, and no word of what lies behind it)
+        let before: Effects = postcard::from_bytes(&to_bytes(&coated())[8..]).unwrap();
+        assert_eq!(before, Effects { coats: vec![], ..coated() });
+    }
+    #[test]
+    fn a_file_without_layers_on_the_body_is_the_same_as_before() {
+        let plain = Effects { coats: vec![], ..coated() };
+        assert_eq!(to_bytes(&plain)[8..], postcard::to_allocvec(&plain).unwrap());
+        assert_eq!(from_bytes::<Effects>(&to_bytes(&plain)).unwrap(), plain);
+    }
     #[test]
     fn a_part_moves_straight_from_pose_to_pose() {
-        let high = |again: f32, age: f32| Shell { at: vec![[9.; 3]], poses: vec![(0., vec![[0.; 3]]), (1., vec![[0., 10., 0.]])], again, ..Default::default() }.posed(age)[0][1];
+        let high = |again: f32, age: f32| {
+            Shell { at: vec![[9.; 3]], poses: vec![(0., vec![[0.; 3]]), (1., vec![[0., 10., 0.]])], again, ..Default::default() }.posed(age)[0][1]
+        };
         assert_eq!([high(0., 0.), high(0., 0.25), high(0., 5.), high(1., 1.5)], [0., 2.5, 10., 5.]);
         assert_eq!(Shell { at: vec![[9.; 3]], ..Default::default() }.posed(1.)[0], [9.; 3]);
     }
@@ -608,9 +658,20 @@ mod tests {
     fn a_file_of_the_version_before_is_read() {
         let e: Effects = crate::from_bytes(THREE).unwrap();
         let v = |x: f32| Value::still(&[x]);
-        let mesh = Shell { at: vec![[0.; 3], [1., 0., 0.], [0., 2., 0.]], uv: vec![[0., 0.], [1., 0.], [0., 1.]], corners: vec![0, 1, 2], ..Default::default() };
+        let mesh =
+            Shell { at: vec![[0.; 3], [1., 0., 0.], [0., 2., 0.]], uv: vec![[0., 0.], [1., 0.], [0., 1.]], corners: vec![0, 1, 2], ..Default::default() };
         let frames = Some(Frames { across: 2, down: 1, first: 0, count: 2, any: false, rate: 4. });
-        let sprite = Emitter { frames, uv_from: v(0.5), second: Some((0, Second::Erodes)), lasts: 3., rate: v(2.), size: v(30.), pull: [0., -1., 0.], fades: v(0.25), ..Default::default() };
+        let sprite = Emitter {
+            frames,
+            uv_from: v(0.5),
+            second: Some((0, Second::Erodes)),
+            lasts: 3.,
+            rate: v(2.),
+            size: v(30.),
+            pull: [0., -1., 0.],
+            fades: v(0.25),
+            ..Default::default()
+        };
         let wanted = Effects {
             patch: "1.2".into(),
             pictures: vec![7],
@@ -618,6 +679,7 @@ mod tests {
             meshes: vec![mesh],
             effects: vec![Effect { emitters: vec![sprite], lasts: 3., fades: 0.5, faint: true }],
             uses: vec![Use { what: 5, on: On::Hits, effect: 0, start: 0.25, goes: true, at: [1., 2., 3.] }],
+            coats: vec![],
         };
         assert_eq!(e, wanted);
         // its parts stand still and are all there, and what is written now is read as before
@@ -662,7 +724,15 @@ mod tests {
         let half = |a: [u8; 4], b: [u8; 4]| Some([vec![a; 8], vec![b; 8]].concat());
         let picture = |id: u64| if id == 1 { half([255; 4], [0, 0, 0, 255]) } else { half([255; 4], [255, 255, 255, 40]) };
         let still = |v: &[f32]| Value::still(v);
-        let sprite = |mix, alpha: f32| Emitter { mix, burst: true, lasts: 1., life: still(&[1.]), size: still(&[100.; 3]), tint: still(&[1., 1., 1., alpha]), ..Default::default() };
+        let sprite = |mix, alpha: f32| Emitter {
+            mix,
+            burst: true,
+            lasts: 1.,
+            life: still(&[1.]),
+            size: still(&[100.; 3]),
+            tint: still(&[1., 1., 1., alpha]),
+            ..Default::default()
+        };
         let of = |e: Emitter, measure: bool, age: f32| {
             let mut all = Effects { pictures: vec![1, 2], effects: vec![Effect { emitters: vec![e], ..Default::default() }], ..Default::default() };
             if measure {

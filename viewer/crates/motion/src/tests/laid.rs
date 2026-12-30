@@ -70,6 +70,39 @@ fn what_falls_into_a_circle_goes_on_as_long_as_its_record_says() {
 }
 #[test]
 fn what_is_held_goes_with_its_caster_until_it_is_over() {
+    // (what lies on the body of who holds it needs to know whose that is)
+    assert_eq!(seen_by(None, Area::default(), "s/held", vec![], 1500.).iter().map(|p| p.worn).collect::<Vec<_>>(), [Some(0)]);
     let at = |t| seen_by(None, Area::default(), "s/held", vec![], t).iter().map(|p| (p.at[2].round(), p.over.is_some())).collect::<Vec<_>>();
     assert_eq!([900., 1500., 2900., 3200., 3600.].map(at), [vec![], vec![(450., false)], vec![(870., false)], vec![(960., true)], vec![]]);
+}
+/// Champion 0 of blue throws two mines, 600 apart; they lie from 1.3 s on, for 2 s. Champion 5 of red stands on the first and is hurt at 2.0 s.
+#[test]
+fn a_mine_lies_where_it_arrived_until_it_hurts_somebody_they_see() {
+    let there = |view: Option<Team>, hidden: bool, lit: bool, t: f64| {
+        let still = |at: [i16; 2]| Champion { places: Places::new(&vec![at; N + 1]), seen: if hidden { vec![] } else { vec![(0, 30_000)] }, ..Default::default() };
+        let mut champions: Vec<_> = (0..10).map(|i| still(if i == 5 { [1000, 1000] } else { [0, 0] })).collect();
+        champions[0].dealt = vec![Dealt { t: 2000, to: 5, spell: Some("S".into()) }];
+        let mine = |x| Projectile { by: 0, slot: 2, t: 1000, from: [1300, 1000], to: [x, 1000], speed: 1000, end: Some(1300), spell: "S3".into() };
+        let segment = Segment { t0: 0, champions, projectiles: vec![mine(1000), mine(1600)], ..Default::default() };
+        let players = (0..10).map(|_| Player { champion: "A".into(), ..Default::default() }).collect();
+        let mut r = Replay::default();
+        let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+        r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
+        let part = Spell { name: "s3".into(), root: "s".into(), ..of_s("s3", Area { flies: true, ..Default::default() }) };
+        let whole = Spell { root: "s".into(), ..of_s("s", Area::default()) };
+        let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![whole, part], ..Default::default() }] };
+        let index = Index::default();
+        let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| lit };
+        let uses = vec![Use { what: name_hash("s3/left"), on: On::Marks, effect: 0, start: 2., goes: false, at: [0.; 3] }];
+        let e = Effects { effects: vec![Effect { emitters: vec![], lasts: f32::MAX, fades: 0.5, faint: false }], uses, ..Default::default() };
+        let mut s = stage(&r, t, &o);
+        effects(&r, t, &o, &Looks { file: &|n| (n == "a_0").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| p.at[0].round()).collect::<Vec<_>>()
+    };
+    let (both, one) = (vec![1000., 1600.], vec![1600.]);
+    assert_eq!([1200., 1900., 2100., 3800.].map(|t| there(None, false, true, t)), [vec![], both.clone(), one.clone(), vec![]]);
+    // whom blue does not see sets none off for them, and nothing does on ground they do not see
+    assert_eq!([(true, true), (false, false), (false, true)].map(|x| there(Some(Team::Blue), x.0, x.1, 2100.)), [both.clone(), both, one.clone()]);
+    // red sees them only on ground it sees
+    assert_eq!([false, true].map(|lit| there(Some(Team::Red), false, lit, 2100.)), [vec![], one]);
 }

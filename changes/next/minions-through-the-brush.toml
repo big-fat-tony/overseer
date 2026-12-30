@@ -1,0 +1,5 @@
+kind = "better"
+text = "Minions in a bush can be seen through like the champions, as in the game. Their health bars stay solid. Enemy minions are only see-through where your team has opened the bush."
+where = "3D replay, bushes"
+test = "Follow yourself into a bush while minions run after you. Do the minions close to you get as faint as you are, and solid again outside?"
+known = "The game's pictures show it for one enemy minion. That it is the same for your own minions is assumed. Enemies further from your champions stay more solid than in the game. Monsters and wards have not changed."

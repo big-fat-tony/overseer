@@ -8,10 +8,10 @@
 //! without one goes from the caster through the aim as far as its range (or to the hit that ended it, if its kind ends there); a recall that was broken off would have taken 8 seconds.
 use crate::borne::HANGS;
 use crate::course::{bow, on_bow};
-use crate::fog::known_place;
+use crate::fog::{known_place, seen};
 use crate::{far, Options};
 use ovr_player::dodge::{seen_from, surely_lit, Straight};
-use ovr_player::format::{Cast, Ms, Projectile, Team, Who, AROUND_MS, FLOWN_MS, PLAYERS, SEGMENT_MS, SLOT_OTHER};
+use ovr_player::format::{Cast, Dealt, Ms, Projectile, Team, Who, AROUND_MS, FLOWN_MS, PLAYERS, SEGMENT_MS, SLOT_OTHER};
 use ovr_player::Replay;
 use ovr_scene::stage::{Area as Lies, Drawn, Shape, Stage};
 use ovr_scene::{ranked, Area, Course, Kind, Spell, Stops, Timing};
@@ -489,6 +489,15 @@ impl<'a> Of<'a> {
         let there = |v: f32| (f64::from(v) * (t - f64::from(m.t)) / 1000. / far(from, to).max(1.)).clamp(0., 1.);
         (from, to, fast.map_or(k, there))
     }
+    /// Whom a chain holds at `t` that the replay has as a missile flying on: whoever the hook hurt as it began, until one of the two falls. None: nobody,
+    /// or no champion.
+    pub fn holds_on(&self, m: &Projectile, t: f64) -> Option<Who> {
+        let root = |n: &str| self.spell(n).map(|s| s.root.as_str()).filter(|r| !r.is_empty());
+        let of = root(&m.spell)?;
+        let stands = |h: u8| self.r.champion_body(h, t).is_none_or(|b| !b.dead.iter().any(|d| d.0 >= m.t && f64::from(d.0) <= t));
+        let hook = |d: &&Dealt| d.to < PLAYERS as Who && d.spell.as_deref().and_then(root) == Some(of);
+        self.r.dealt(self.by, f64::from(m.t) - f64::from(IN_TIME), f64::from(m.t) + f64::from(IN_TIME)).find(hook).map(|d| d.to).filter(|w| stands(self.by) && stands(*w as u8))
+    }
     /// When a missile of which the replay has no end hit somebody who stops it, until `t`: the first damage of its spell on one it touches then. One hit
     /// ends one of them, the nearest, and only if the team saw whom it hit. (`stopped` ends the shot of a cast also at somebody unseen: the game takes it
     /// away there, but the replay does not say whether the player sees that. So this one, which is newer, is the strict one.)
@@ -903,6 +912,21 @@ pub struct Flight<'a> {
     /// When he set it off on its way, by using the spell again.
     pub set_off: Option<f64>,
 }
+/// Where one that goes from `from` through `to` leaves the map.
+fn to_the_edge(from: At, to: At) -> At {
+    let way = |i: usize| {
+        let d = to[i] - from[i];
+        // (one that begins outside has left it at once)
+        (d != 0.).then(|| ((if d > 0. { ovr_player::MAP_MAX } else { ovr_player::MAP_MIN } - from[i]) / d).max(0.))
+    };
+    let k = [way(0), way(1)].into_iter().flatten().reduce(f64::min).unwrap_or(0.);
+    [0, 1].map(|i| from[i] + k * (to[i] - from[i]))
+}
+/// Whether a cast flies across the map: an R of which the data says that it flies and hits, and no range. (Of others that only means that the range is
+/// not known: Pyke's stab, Briar's E.)
+pub(crate) fn far_flying(a: &Area, slot: u8) -> bool {
+    slot == 3 && a.flies && a.kind == Kind::Line && a.speed.is_some() && a.range.is_empty() && !a.half.is_empty() && !a.charged
+}
 /// `to` turned around `from`, by radians to the right.
 fn aside(from: At, to: At, by: f64) -> At {
     let ((s, c), d) = (by.sin_cos(), [to[0] - from[0], to[1] - from[1]]);
@@ -945,8 +969,15 @@ fn flight<'a>(f: &Of, a: &'a Area, c: &Cast, rank: usize) -> Option<Flight<'a>> 
     let speed = a.speed.filter(|_| a.kind == Kind::Line)?;
     let go = f.goes(a, c) + a.delay.unwrap_or(0.) as f64 * 1000.;
     let Ground::Lane { from, to, half } = ground(f, a, c, rank, go, go)? else { return None };
-    // no range: it flies on
-    let to = if a.range.is_empty() { ahead(from, to, a.gains.map_or(speed, |g| g.1.max(speed)) as f64 * FLOWN_MS as f64 / 1000.) } else { to };
+    // no range: it flies on, an R to the edge of the map
+    let on = || ahead(from, to, a.gains.map_or(speed, |g| g.1.max(speed)) as f64 * FLOWN_MS as f64 / 1000.);
+    let to = match (far_flying(a, c.slot), a.range.is_empty()) {
+        // (Briar's goes 12000 and no further, which is what these seconds are at its speed)
+        (true, _) if c.spell.eq_ignore_ascii_case("briarr") => [on(), to_the_edge(from, to)].into_iter().min_by(|a, b| far(from, *a).total_cmp(&far(from, *b)))?,
+        (true, _) => to_the_edge(from, to),
+        (_, true) => on(),
+        _ => to,
+    };
     let x = Flight { go, from, to, half, area: a, set_off: None };
     let bursts = !a.radius.is_empty() && matches!(a.stops, Stops::Unknown | Stops::Never);
     Some(Flight { set_off: if bursts { f.sets_off(c, go, x.ends()) } else { None }, ..x })
@@ -1324,6 +1355,10 @@ pub fn missile_at(r: &Replay, o: &Options, m: &Projectile, t: f64) -> Option<At>
     Some(a.and_then(|a| a.bend.as_ref()).map_or_else(|| ahead(from, to, far(from, to) * k), |b| on_bow(from, to, b, k)))
 }
 
+/// Whether it is no shot but what then ties two together: its record goes from body to body, and the replay lets it fly on past whom it holds.
+pub(crate) fn chain(m: &Projectile) -> bool {
+    m.spell.eq_ignore_ascii_case("threshqpullmissile")
+}
 /// A missile that flies straight on and hits what is in its way; None for all others. The spell it belongs to has to be a line too: others
 /// leave a smoke, a blade or a splash behind that only looks like one.
 pub fn straight(r: &Replay, timings: &ovr_scene::Timings, m: &Projectile) -> Option<Straight> {
@@ -1364,6 +1399,15 @@ fn missiles(f: &Of, t: f64, o: &Options, known: bool, s: &mut Stage) {
         let half = spell.and_then(|s| s.area.half.first().copied());
         // (the shots of attacks are drawn from the attacks; some missiles are only a sound)
         if spell.is_some_and(|s| !s.area.flies) || (half.is_none() && m.spell.to_lowercase().contains("attack")) || known && f.met(m, t).is_some() {
+            continue;
+        }
+        if chain(m) {
+            // (its look is hardly to be seen: so a plain line, as long as both are in sight)
+            let held = f.holds_on(m, t).filter(|w| known && seen(f.r, o, *w, t));
+            if let Some((from, to)) = held.and_then(|w| Some((f.place(t)?, f.r.place_of(w, t)?))) {
+                let mut p = Paint { s, colour: colour(o.colours.shown(side(f.by)), m.slot), edge: EDGE, bare: o.bare.contains(&(f.by, m.slot)), of: Some((f.by, m.slot)), lit: cut(o, f.by).into(), faint: false };
+                p.line(from, to, 12., 0.5);
+            }
             continue;
         }
         // (of one out of sight the piece that is seen is all of its way)

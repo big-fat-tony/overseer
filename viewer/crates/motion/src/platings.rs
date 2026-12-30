@@ -96,6 +96,18 @@ impl Counter {
         let announced = Some(first).filter(|i| back == 0 || changes[*i].0 <= back + LOOKS);
         (first..=last).rev().find(|i| self.met(r, cover, view, n, *i, ms)).or(announced).map(|i| changes[i].1)
     }
+    /// When the `n`-th of [`Replay::structures`] broke further in the last `within` milliseconds, before the eyes of `view`: (as which of its ways to stand it
+    /// stands since, when). What it lost out of their sight breaks nothing, also not once they see it.
+    pub fn broke(&self, r: &Replay, cover: &Cover, view: Option<Team>, n: usize, t: f64, within: Ms) -> Vec<(&'static str, Ms)> {
+        let ms = t.max(0.) as Ms;
+        let Some(now) = r.structures(ms).nth(n).filter(|b| b.standing) else { return vec![] };
+        let Some(full) = now.building.hp_max.filter(|h| *h > 0) else { return vec![] };
+        let changes = r.changes(n);
+        let step = |hp: i32| BROKEN.iter().position(|b| f64::from(hp) <= b.1 * f64::from(full)).unwrap_or(BROKEN.len());
+        let from = changes.partition_point(|c| c.0 + within < ms).max(1);
+        let new = (from..changes.partition_point(|c| c.0 <= ms)).filter(|i| step(changes[*i].1) < step(changes[i - 1].1));
+        new.filter(|i| self.met(r, cover, view, n, *i, changes[*i].0)).map(|i| (BROKEN[step(changes[i].1)].0, changes[i].0)).collect()
+    }
     /// Did `view` see the building while it had the health of its `i`-th change, up to `now`?
     fn met(&self, r: &Replay, cover: &Cover, view: Option<Team>, n: usize, i: usize, now: Ms) -> bool {
         let Some(b) = r.structures(now).nth(n).map(|b| b.building) else { return false };
@@ -238,6 +250,18 @@ mod tests {
         assert_eq!([19_999, 20_000, 22_000].map(|t| r.is_open(9, t)), [false, true, false]);
         assert!(!game().is_open(9, 21_000), "a file without it");
         assert_eq!((game().structures(0).count(), r.structures(0).count(), r.buildings(0).count()), (2, 3, 2));
+    }
+    #[test]
+    fn it_is_seen_to_break_only_by_who_was_there() {
+        let (r, gone, c, k) = (game(), goes(), open(), Counter::default());
+        let of = |r, view, t| k.broke(r, &c, view, RED, t, 3000);
+        let blue = Some(Team::Blue);
+        assert_eq!([5999., 6500., 9100.].map(|t| of(&r, None, t)), [vec![], vec![("State2", 6000)], vec![]]);
+        assert_eq!([6500., 20_500., 25_000., 6500.].map(|t| of(&r, blue, t)), [vec![], vec![], vec![("State3", 25_000)], vec![]]);
+        assert_eq!(of(&r, None, 28_000.), [], "it has fallen");
+        let k = Counter::default();
+        assert_eq!([6500., 25_500.].map(|t| k.broke(&gone, &c, blue, RED, t, 3000)), [[]; 2], "just missed");
+        assert_eq!(k.broke(&r, &Cover::default(), blue, RED, 25_500., 3000), [], "without the map: not known");
     }
     #[test]
     fn a_turret_breaks_with_the_health_one_knows() {

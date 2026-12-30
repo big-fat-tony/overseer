@@ -1,9 +1,10 @@
 //! The effects of a pack: fetched for the skins of this game once the models are there, and handed to the renderer. A pack made before there were any
 //! has no list of them; then, and until a file has come, shots stay plain streaks.
 use crate::load::fetch;
+use ovr_motion::breaks::breaks;
 use ovr_motion::effects::{effects, files, Looks, SHARED};
 use ovr_player::calm::Rank;
-use ovr_player::format::PLAYERS;
+use ovr_player::format::{Ms, PLAYERS};
 use ovr_player::Replay;
 use ovr_render::Renderer;
 use ovr_scene::effects::{sheets, EffectList, Effects, Sheets, EARLIER, EFFECTS};
@@ -19,7 +20,17 @@ const AT_ONCE: usize = 12;
 /// Files that stay when the next game opens: two games and a bit.
 const KEPT: usize = 30;
 /// What the units of every game need.
-const UNITS: [&str; 7] = [SHARED, "sru_orderminionranged", "sru_chaosminionranged", "turret", "turret_3", "sru_orderminionsiege", "sru_chaosminionsiege"];
+const UNITS: [&str; 9] = [
+    SHARED,
+    "sru_orderminionranged",
+    "sru_chaosminionranged",
+    "turret",
+    "turret_3",
+    "sru_orderminionsiege",
+    "sru_chaosminionsiege",
+    "turretovergrowth",
+    "turretovergrowth_2",
+];
 
 #[derive(Default)]
 struct Post {
@@ -150,11 +161,13 @@ impl Sparks {
         }
         post.under_way > 0 || !self.parts.is_empty()
     }
-    /// `busy`: see `calm::busy`.
+    /// `busy`: see `calm::busy`. `broke`: see `ovr_motion::breaks`.
     #[allow(clippy::too_many_arguments)]
-    pub fn add<'a>(&self, renderer: &Renderer, r: &'a Replay, t: f64, how: &ovr_motion::Options<'a>, me: Option<u8>, busy: f64, stage: &mut Stage) {
+    pub fn add<'a>(&self, renderer: &Renderer, r: &'a Replay, t: f64, how: &ovr_motion::Options<'a>, me: Option<u8>, busy: f64, broke: &dyn Fn(usize) -> Vec<(&'static str, Ms)>, stage: &mut Stage) {
         if self.on {
-            effects(r, t, how, &Looks { file: &|n| renderer.effects(n), me, others: Rank::Fight.left(busy) as f32 }, stage);
+            let looks = Looks { file: &|n| renderer.effects(n), me, others: Rank::Fight.left(busy) as f32 };
+            effects(r, t, how, &looks, stage);
+            breaks(r, t, how, &looks, broke, stage);
         }
     }
 }

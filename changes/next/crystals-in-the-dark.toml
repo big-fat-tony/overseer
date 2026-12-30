@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "At the edge of your team's sight, the crystals around a turret get as dark as the turret itself, as in the game. They kept glowing."
+where = "3D replay, turrets"
+test = "With your team's sight, walk towards an enemy outer turret after a few minutes and look at it while only a part of it is light. Do turret and crystals get dark together?"
+known = "Compared with one turret in one game. The crystals of an enemy turret that your team doesn't see at all are still not shown."

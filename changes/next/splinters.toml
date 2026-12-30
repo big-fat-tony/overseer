@@ -1,0 +1,5 @@
+kind = "new"
+text = "When a turret breaks or falls its stones fly off, and the crystals around it burst into splinters, as in the game. An enemy turret breaks only before the eyes of your team; its fall everybody sees."
+where = "3D replay"
+test = "Go to a moment where a turret falls: does it glow, burst and leave its stones on the ground? And do crystals scatter as an enemy hits the turret?"
+known = "It needs the new looks, which come with the update. The crystals come with games decoded again. How far a turret has to be hurt to break is read off the game's pictures."

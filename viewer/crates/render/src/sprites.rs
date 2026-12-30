@@ -34,6 +34,23 @@ pub struct Corner {
     /// Of 255: how much is gone, how soft its edge is; how much nearer to the eye it counts, in units and in steps of [`COARSE`].
     pub more: [u8; 4],
 }
+/// A layer on a body, as the graphics card reads it: the whole body with other pictures.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Skin {
+    /// The first bone of the body, with the highest bit where it is seen: as the body itself has it.
+    pub bone: u32,
+    /// Places in both pictures: at the corner of the body's own picture, and how far they go along it and down.
+    pub corner: [f32; 4],
+    pub along: [f32; 4],
+    pub down: [f32; 4],
+    /// As in [`Corner`].
+    pub colour: [u8; 4],
+    pub what: [u8; 4],
+    pub more: [u8; 4],
+    /// Light at its edge, and the number the files give with it; 0: none.
+    pub rim: [f32; 4],
+}
 /// Triangles that share their corners.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Heap {
@@ -384,10 +401,64 @@ impl With<'_> {
         }
         // nothing here is told how far away it is: the farthest first
         let far: Vec<f32> = all.iter().map(|c| Vec3::from(c.at).dot(self.view.ahead)).collect();
-        let mut faces: Vec<(f32, &[u16; 3])> = faces.map(|f| (f.iter().map(|i| far[*i as usize]).sum(), f)).collect();
-        faces.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-        out.order.extend(faces.iter().flat_map(|f| order(f.1)));
+        let faces: Vec<&[u16; 3]> = faces.collect();
+        let mut keys: Vec<u64> = faces.iter().enumerate().map(|(n, f)| u64::from(nearness(f.iter().map(|i| far[*i as usize]).sum())) << 32 | n as u64).collect();
+        keys.sort_unstable();
+        out.order.extend(keys.iter().flat_map(|k| order(faces[*k as u32 as usize])));
     }
+}
+fn bits(e: &Emitter, second: Option<Second>) -> u8 {
+    let all = [
+        (1, e.mix == Mix::Adds),
+        (2, e.mix == Mix::Solid),
+        (4, second == Some(Second::Erodes)),
+        (8, second.is_none()),
+        (16, e.clamp),
+        (32, e.second_clamp),
+    ];
+    all.iter().filter(|b| b.1).map(|b| b.0).sum()
+}
+/// Layers of one kind on a body at once, at most.
+const COATS: usize = 3;
+/// The layers of an effect that lie on the body of who wears it, each with the number of its [`Coat`]. `bone`: see [`Skin`]; `alpha`: how solid the
+/// body is, and no layer is more so.
+pub fn coats(
+    p: &Played,
+    file: &Effects,
+    (bone, alpha): (u32, f32),
+    layer: &mut dyn FnMut(u16) -> Option<u8>,
+    (view, ground): (&View, &Ground),
+    out: &mut Vec<(usize, Skin)>,
+) {
+    let ended = p.over.map_or(f32::MAX, |o| p.age - o);
+    for (i, coat) in file.coats.iter().enumerate().filter(|c| c.1.effect == p.effect) {
+        let e = &coat.emitter;
+        let seed = mixed(p.seed, i as u32 + 1);
+        let births = births(e, seed, p.age, ended);
+        if births.is_empty() {
+            continue;
+        }
+        let Some(own) = layer(e.picture) else { continue };
+        let second = e.second.and_then(|(n, how)| Some((layer(n)?, how)));
+        let w = With { e, p, view, ground, what: [own, second.map_or(0, |s| s.0), bits(e, second.map(|s| s.1)), 0], axes: axes(p) };
+        for mut s in births.iter().rev().filter_map(|(k, b)| w.sprite(*k, *b, ended, seed)).take(COATS) {
+            s.colour[3] *= alpha;
+            let paint = w.paint(&s);
+            let at = |x: f32, y: f32| {
+                let c = paint.corner(Vec3::ZERO, Vec2::new(x, y));
+                [c.uv[0], c.uv[1], c.second[0], c.second[1]]
+            };
+            let corner = at(0., 0.);
+            let to = |b: [f32; 4]| std::array::from_fn(|i| b[i] - corner[i]);
+            let rim = coat.rim.map_or([0.; 4], |(narrow, [r, g, b])| [r, g, b, narrow]);
+            out.push((i, Skin { bone, corner, along: to(at(1., 0.)), down: to(at(0., 1.)), colour: paint.colour, what: paint.what, more: paint.more, rim }));
+        }
+    }
+}
+/// Smaller the farther away: whole numbers are sorted much faster than the distances, and with a face's number behind them.
+fn nearness(far: f32) -> u32 {
+    let bits = far.to_bits();
+    if bits >> 31 == 0 { !(bits | 1 << 31) } else { bits }
 }
 /// `layer`: where a picture of the file is; None: nowhere, then what needs it is left out.
 pub fn add(p: &Played, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>, view: &View, ground: &Ground, out: &mut [Heap; 2]) {
@@ -404,17 +475,7 @@ pub fn add(p: &Played, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>,
         }
         let Some(own) = layer(e.picture) else { continue };
         let second = e.second.and_then(|(n, how)| Some((layer(n)?, how)));
-        let mut bits = 0;
-        for (bit, on) in [
-            (1, e.mix == Mix::Adds),
-            (2, e.mix == Mix::Solid),
-            (4, second.is_some_and(|s| s.1 == Second::Erodes)),
-            (8, second.is_none()),
-            (16, e.clamp),
-            (32, e.second_clamp),
-        ] {
-            bits |= if on { bit } else { 0 };
-        }
+        let bits = bits(e, second.map(|s| s.1));
         let turned = if e.upright { Mat3::IDENTITY } else { axes(p) };
         let w = With { e, p, view, ground, what: [own, second.map_or(0, |s| s.0), bits | if p.lit > 0. { LIT } else { 0 } | if p.flies { FLIES } else { 0 }, (p.lit * 255.) as u8], axes: turned };
         let to = &mut out[usize::from(!e.lies)];
@@ -460,6 +521,7 @@ mod tests {
             scale: 1.,
             lit: 0.,
             of: None,
+            worn: None,
         }
     }
     fn drawn(e: Emitter, p: &Played) -> Vec<Corner> {
@@ -487,6 +549,23 @@ mod tests {
         assert_eq!(of(&[255, 0, 128]), [whole[0], 0, (whole[0] as f32 * 128. / 255.) as u8]);
     }
     #[test]
+    fn a_layer_on_a_body_is_there_as_long_as_the_effect_and_no_more_solid_than_the_body() {
+        let e = Emitter { form: Form::Face, burst: true, rate: Value::still(&[1.]), life: Value::still(&[-1.]), ..Default::default() };
+        let coat = Coat { effect: 0, emitter: Emitter { uv_goes: Value::still(&[0.5, 0.]), ..e }, rim: None, parts: vec![] };
+        let file = Effects { effects: vec![Effect::default()], coats: vec![coat], ..Default::default() };
+        let on = |age, over, alpha| {
+            let mut out = vec![];
+            let (view, ground) = (View::new(&crate::eye::usual([0.; 3]), (100, 100)), Ground::default());
+            coats(&played(age, over), &file, (7, alpha), &mut |n| Some(n as u8), (&view, &ground), &mut out);
+            out
+        };
+        let one = on(1., None, 1.);
+        assert_eq!((one.len(), one[0].1.bone, one[0].1.colour[3]), (1, 7, 255));
+        assert_eq!((one[0].1.corner[0], one[0].1.along[0], one[0].1.down[1]), (0.5, 1., 1.), "its picture has gone on by half");
+        assert_eq!(on(1., None, 0.3)[0].1.colour[3], 76);
+        assert!(on(9., Some(1.), 1.).is_empty());
+    }
+    #[test]
     fn what_is_not_bound_stays_behind() {
         let v = drawn(dots(), &played(1., None));
         // born at 0.7 (or just before), 0.8, 0.9 and 1.0 of the way
@@ -503,6 +582,12 @@ mod tests {
         assert!(drawn(dots(), &p).is_empty());
         let v = drawn(Emitter { stays: 9., ..dots() }, &p);
         assert!(v.len() == 2 * 6 && v[0].colour[3] < 255);
+    }
+    #[test]
+    fn the_farthest_comes_first() {
+        let mut far = [3., -2., 0., 900.5, -0.5, 900.];
+        far.sort_by_key(|f| nearness(*f));
+        assert_eq!(far, [900.5, 900., 3., 0., -0.5, -2.]);
     }
     #[test]
     fn what_reaches_under_the_ground_is_not_cut_off() {

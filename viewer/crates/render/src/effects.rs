@@ -1,11 +1,11 @@
 //! Draws the effects of a [`Stage`]: all sprites in one buffer and two draws, what lies on the ground before the plain shapes and what flies after
 //! everybody. Their pictures are layers of one texture; one that is needed takes the place of the one that was not for longest.
 use crate::eye::View;
-use crate::sprites::{self, Corner, Heap};
+use crate::sprites::{self, Corner, Heap, Skin};
 use crate::{fill, pictures, pipes, Stats};
 use ovr_scene::effects::{Effects, Sheets, SIDE};
 use ovr_scene::stage::Stage;
-use ovr_scene::{Ground, Pixels, Texture};
+use ovr_scene::{Ground, Pixels, Texture, MODEL_STRIDE};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -15,8 +15,28 @@ const UP: usize = 24;
 /// Farther away than this from what is seen nothing of an effect is.
 const REACH: f32 = 700.;
 
+/// Somebody in the picture whom an effect can lie on.
+#[derive(Clone, Copy)]
+pub struct Wearer {
+    pub body: usize,
+    pub shown: u128,
+    /// As in [`Skin`].
+    pub bone: u32,
+    pub alpha: f32,
+}
+/// One layer on a body.
+pub struct Worn {
+    pub who: Wearer,
+    /// The parts of the body it lies on; none: on all that show.
+    pub parts: Vec<u32>,
+}
 pub struct Sparks {
     pipe: wgpu::RenderPipeline,
+    /// Layers on bodies, of one side and of both.
+    coat: [wgpu::RenderPipeline; 2],
+    skins: wgpu::Buffer,
+    /// In the order of `skins`.
+    pub worn: Vec<Worn>,
     layout: wgpu::BindGroupLayout,
     group: Option<wgpu::BindGroup>,
     texture: Option<wgpu::Texture>,
@@ -52,8 +72,11 @@ pub fn small(t: &Texture) -> Option<Vec<[u8; 4]>> {
     Some(out)
 }
 impl Sparks {
-    pub fn new(device: &wgpu::Device, frame: &wgpu::BindGroupLayout, format: wgpu::TextureFormat, samples: u32) -> Sparks {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("effects.wgsl"));
+    pub fn new(device: &wgpu::Device, pipes: &pipes::Pipes, samples: u32) -> Sparks {
+        let (frame, format) = (pipes.frame_layout(), pipes.format);
+        let module =
+            |label, text: &str| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(text.into()) });
+        let shader = module("effects", concat!(include_str!("mixed.wgsl"), include_str!("effects.wgsl")));
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
         let picture = wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -93,10 +116,51 @@ impl Sparks {
             multiview_mask: None,
             cache: None,
         });
+        let on_body = module("coats", concat!(include_str!("shader.wgsl"), include_str!("mixed.wgsl"), include_str!("coat.wgsl")));
+        let whole = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(frame), Some(pipes.material_layout()), Some(&layout)],
+            immediate_size: 0,
+        });
+        let skin = wgpu::vertex_attr_array![5 => Uint32, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Unorm8x4, 10 => Uint8x4, 11 => Unorm8x4,
+            12 => Float32x4];
+        let buffers = [
+            Some(wgpu::VertexBufferLayout { array_stride: MODEL_STRIDE as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &pipes::BODY }),
+            Some(wgpu::VertexBufferLayout { array_stride: size_of::<Skin>() as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: &skin }),
+        ];
+        let coat = [Some(wgpu::Face::Back), None].map(|cull_mode| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("coats"),
+                layout: Some(&whole),
+                vertex: wgpu::VertexState { module: &on_body, entry_point: Some("coat_v"), compilation_options: Default::default(), buffers: &buffers },
+                primitive: wgpu::PrimitiveState { front_face: wgpu::FrontFace::Cw, cull_mode, ..Default::default() },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: pipes::DEPTH,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    // (the same places as the body's, worked out by another shader)
+                    bias: wgpu::DepthBiasState { constant: -2, slope_scale: 0., clamp: 0. },
+                }),
+                multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
+                fragment: Some(wgpu::FragmentState {
+                    module: &on_body,
+                    entry_point: Some("coat_f"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
+        let skins = crate::buffer(device, size_of::<Skin>() * 16, wgpu::BufferUsages::VERTEX);
         let corners = crate::buffer(device, size_of::<Corner>() * 1024, wgpu::BufferUsages::VERTEX);
         let order = crate::buffer(device, 4096, wgpu::BufferUsages::INDEX);
         Sparks {
             pipe,
+            coat,
+            skins,
+            worn: vec![],
             layout,
             group: None,
             texture: None,
@@ -168,9 +232,10 @@ impl Sparks {
         let each = self.texture.as_ref().map_or(0, |t| if t.format() == wgpu::TextureFormat::Rgba8Unorm { 4 } else { 1 });
         LAYERS * (SIDE * SIDE) as usize * each * 4 / 3
     }
-    /// Works out all sprites and puts them up.
-    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, stage: &Stage, view: &View, ground: &Ground) {
+    /// Works out all sprites and layers on bodies and puts them up. `who`: everybody in the picture who wears something.
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, stage: &Stage, view: &View, ground: &Ground, who: &HashMap<u32, Wearer>) {
         self.ranges = [0..0, 0..0];
+        self.worn.clear();
         self.waiting = 0;
         self.frame += 1;
         if stage.effects.is_empty() {
@@ -183,6 +248,8 @@ impl Sparks {
         let (layers, at, now, waiting, pictures) = (&mut self.layers, &mut self.at, self.frame, &mut self.waiting, &self.pictures);
         let mut left = UP;
         let mut out = <[Heap; 2]>::default();
+        let mut skins: Vec<Skin> = vec![];
+        let worn = &mut self.worn;
         // (there is an end to how many there can be: the own ones first)
         let own = stage.effects.iter().filter(|p| p.strength >= 1.);
         for p in own.chain(stage.effects.iter().filter(|p| p.strength < 1.)) {
@@ -210,6 +277,14 @@ impl Sparks {
                 Some(i as u8)
             };
             sprites::add(p, f, &mut layer, view, ground, &mut out);
+            if let Some(who) = p.worn.filter(|_| !f.coats.is_empty()).and_then(|w| who.get(&w)) {
+                let mut new = vec![];
+                sprites::coats(p, f, (who.bone, who.alpha), &mut layer, (view, ground), &mut new);
+                for (i, skin) in new {
+                    skins.push(skin);
+                    worn.push(Worn { who: *who, parts: f.coats[i].parts.clone() });
+                }
+            }
         }
         let [mut all, above] = out;
         let low = all.order.len() as u32;
@@ -219,6 +294,18 @@ impl Sparks {
         self.ranges = [0..low, low..all.order.len() as u32];
         fill(device, queue, &mut self.corners, &all.corners);
         fill(device, queue, &mut self.order, &all.order);
+        fill(device, queue, &mut self.skins, &skins);
+    }
+    /// What all layers on bodies are drawn with, but for the way of drawing.
+    pub fn dress(&self, pass: &mut wgpu::RenderPass, n: usize) {
+        let each = size_of::<Skin>() as u64;
+        pass.set_vertex_buffer(1, self.skins.slice(n as u64 * each..(n as u64 + 1) * each));
+        if let Some(group) = &self.group {
+            pass.set_bind_group(2, group, &[]);
+        }
+    }
+    pub fn coat(&self, two_sided: bool) -> &wgpu::RenderPipeline {
+        &self.coat[usize::from(two_sided)]
     }
     pub fn draw(&self, pass: &mut wgpu::RenderPass, flies: bool, stats: &mut Stats) {
         let r = self.ranges[usize::from(flies)].clone();

@@ -435,7 +435,26 @@ fn what_is_sent_to_look_flies_to_its_end() {
     };
     assert_eq!([1100., 2200., 6200.].map(|t| there(vec![], Some(Team::Blue), t)), [vec![], vec![(1000., 10.)], vec![(5000., 50.)]]);
     assert_eq!([there(vec![], None, 6200.).len(), there(vec![], Some(Team::Red), 6200.).len(), there(vec![], None, 9900.).len()], [1, 0, 0]);
-    assert!(there(vec![60.], None, 9900.).is_empty());
+}
+/// The same with a width, as Ashe's arrow: it flies on to the edge of the map at 14 870, whoever looks. The other team does not see who shot it, but sees
+/// the ground from 8000 on: there it comes into sight.
+#[test]
+fn what_has_no_range_flies_to_the_edge_of_the_map() {
+    let of = |slot, view, t| {
+        let area = Area { kind: Kind::Line, speed: Some(1000.), flies: true, half: vec![60.], ..Default::default() };
+        let (r, k) = changed(area, Some([0, 6000]), None, vec![], |s| (s.casts[0].slot, s.champions[0].seen) = (slot, vec![]));
+        let (index, e) = (Index::default(), on_spell(On::Flies));
+        let o = Options { timings: &k, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, p| p[1] > 8000. };
+        let mut s = stage(&r, t, &o);
+        effects(&r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().filter(|x| x.over.is_none()).map(|x| (x.from[2].round(), x.at[2].round())).collect::<Vec<_>>()
+    };
+    let there = |view, t| of(3, view, t);
+    assert_eq!([2200., 9900., 15_900.].map(|t| there(None, t)), [vec![(0., 1000.)], vec![(0., 8700.)], vec![(0., 14_700.)]]);
+    // (of no R that only means that nobody knows its range: gone as before)
+    assert!(there(None, 16_300.).is_empty() && of(0, None, 9900.).is_empty());
+    // (of one whom they do not see nothing is told)
+    assert!([8200., 10_200.].iter().all(|t| there(Some(Team::Red), *t).is_empty()));
 }
 /// Held from 1.0 s on and thrown at 2.0 s, 1000 a second, as a part with a name of its own: that is what flies, and no part of what is not held.
 #[test]
@@ -813,4 +832,55 @@ fn one_hit_ends_one_shot() {
 fn a_shot_flies_on_behind_one_who_is_not_seen() {
     let there = |seen| in_the_air(ovr_scene::Stops::AtChampion, &[(1200, [0, 1000])], (5, Some("S")), [0, 500], (Some(Team::Blue), seen), 2100.);
     assert_eq!([there(29_000), there(1500)], [0, 1]);
+}
+/// Thresh's chain: the replay has it as a missile that flies on for 1.5 s; it is between him and whom the hook hurt, and gone where that was no champion.
+#[test]
+fn a_chain_holds_whom_the_hook_hurt() {
+    let there = |to: Who, t| {
+        let hurt = vec![Dealt { t: 1500, to, spell: Some("S".into()) }];
+        let (r, mut k) = changed(Area::default(), None, None, hurt, |s| {
+            s.projectiles.push(Projectile { by: 0, slot: 0, t: 1500, from: [0, 0], to: [0, 2000], speed: 1000, end: Some(3000), spell: "ThreshQPullMissile".into() });
+        });
+        let area = Area { kind: Kind::Line, speed: Some(1000.), half: vec![60.], flies: true, ..Default::default() };
+        k.characters[0].spells.push(Spell { name: "threshqpullmissile".into(), root: "s".into(), slot: Some(0), area, ..Default::default() });
+        let mut e = on_spell(On::Flies);
+        e.uses = vec![Use { what: name_hash("threshqpullmissile"), on: On::Flies, effect: 0, start: 0., goes: false, at: [0.; 3] }];
+        ages(&r, &k, &e, None, t).iter().map(|x| [x.0[0], x.0[2]]).collect::<Vec<_>>()
+    };
+    assert_eq!([1400., 2000., 2900., 3700.].map(|t| there(5, t)), [vec![], vec![[9000., 9000.]], vec![[9000., 9000.]], vec![]]);
+    assert!(there(0x4000_1000, 2000.).is_empty());
+}
+/// Its look is hardly to be seen: a plain line as well, to nobody the team does not see and to nobody who fell.
+#[test]
+fn a_chain_is_a_line_between_the_two() {
+    let lines = |view, seen: bool, dead: Option<Ms>, t: f64| {
+        let hurt = vec![Dealt { t: 1500, to: 5, spell: Some("S".into()) }];
+        let change = |s: &mut Segment| {
+            s.champions[5].seen = if seen { vec![(0, 30_000)] } else { vec![] };
+            s.projectiles.push(Projectile { by: 0, slot: 0, t: 1500, from: [0, 0], to: [0, 2000], speed: 1000, end: Some(3000), spell: "ThreshQPullMissile".into() });
+        };
+        let (r, mut k) = fallen(Area::default(), None, None, hurt, change, dead);
+        let area = Area { kind: Kind::Line, speed: Some(1000.), half: vec![60.], flies: true, ..Default::default() };
+        k.characters[0].spells.push(Spell { name: "threshqpullmissile".into(), root: "s".into(), slot: Some(0), area, ..Default::default() });
+        let index = Index::default();
+        let o = Options { timings: &k, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+        stage(&r, t, &o).shapes.iter().filter(|d| matches!(d.shape, Shape::Band { to, .. } if to == [9000., 9000.])).count()
+    };
+    let blue = Some(Team::Blue);
+    assert_eq!([lines(blue, true, None, 2000.), lines(blue, false, None, 2000.), lines(blue, true, Some(1800), 2000.), lines(blue, true, None, 3100.)], [1, 0, 0, 0]);
+}
+/// A part that hurts and has no look, nor has the whole ability: that of what was pressed, as Jhin's R.
+#[test]
+fn a_hit_has_the_look_of_what_was_pressed() {
+    let there = |pressed: &str| {
+        let hurt = vec![Dealt { t: 1300, to: 5, spell: Some("SMis".into()) }];
+        let (r, mut k) = changed(Area::default(), None, None, hurt, |_| {});
+        k.characters[0].spells.iter_mut().filter(|s| s.name == "s").for_each(|s| s.root = "whole".into());
+        k.characters[0].spells.push(Spell { name: "smis".into(), root: pressed.into(), slot: Some(0), ..Default::default() });
+        let mut e = on_spell(On::Hits);
+        e.uses = vec![Use { what: name_hash("s"), goes: false, ..e.uses[0].clone() }];
+        ages(&r, &k, &e, None, 1400.).len()
+    };
+    // (of another ability it is not)
+    assert_eq!(["whole", "other"].map(there), [1, 0]);
 }

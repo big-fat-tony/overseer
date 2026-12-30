@@ -7,7 +7,7 @@ use ovr_scene::act::{self, Matrix};
 use ovr_scene::land::Land;
 use ovr_scene::stage::{Act, Actor, Eye, Stage};
 use ovr_scene::{name_hash, Blend, Ground, Light, Model, Terrain, Texture, MODEL_STRIDE, TERRAIN_STRIDE};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,6 +21,7 @@ mod pipes;
 mod shapes;
 #[doc(hidden)]
 pub mod sprites;
+use effects::Wearer;
 use eye::View;
 use pictures::{Job, Picture};
 use pipes::{Kind, Pipes};
@@ -376,7 +377,7 @@ impl Renderer {
             bodies: vec![],
             names: HashMap::new(),
             jobs: Default::default(),
-            sparks: effects::Sparks::new(&device, pipes.frame_layout(), format, samples),
+            sparks: effects::Sparks::new(&device, &pipes, samples),
             stood: vec![],
             stats: Stats::default(),
             made: 0,
@@ -742,13 +743,13 @@ impl Renderer {
         let v = self.view(eye);
         let mut stats = Stats { waiting, memory: self.made + self.pictures() + self.sparks.memory(), ..Default::default() };
 
-        let (batches, edges) = self.stand(stage, &v, &mut stats);
+        let (batches, edges, wearers) = self.stand(stage, &v, &mut stats);
         let mut corners = vec![];
         stage.shapes.iter().filter(|d| shapes::on_ground(&d.shape)).for_each(|d| shapes::add(d, &self.ground, &v, &mut corners));
         let low = corners.len() as u32;
         stage.shapes.iter().filter(|d| !shapes::on_ground(&d.shape)).for_each(|d| shapes::add(d, &self.ground, &v, &mut corners));
         fill(&self.device, &self.queue, &mut self.corners, &corners);
-        self.sparks.prepare(&self.device, &self.queue, stage, &v, &self.ground);
+        self.sparks.prepare(&self.device, &self.queue, stage, &v, &self.ground, &wearers);
         stats.waiting += self.sparks.waiting;
         self.tell(stage, eye, &v);
 
@@ -820,6 +821,7 @@ impl Renderer {
                 self.draw_batch(&mut pass, b, false, &mut stats);
                 self.draw_batch(&mut pass, b, true, &mut stats);
             }
+            self.draw_worn(&mut pass, &mut stats);
             for b in &edges {
                 pass.set_stencil_reference(1);
                 pass.set_pipeline(&self.pipes.mark);
@@ -851,7 +853,7 @@ impl Renderer {
         own + (self.options.shadow as usize).pow(2) * 4
     }
     /// Poses everybody who is in the picture, and sorts them into batches.
-    fn stand(&mut self, stage: &Stage, v: &View, stats: &mut Stats) -> (Vec<Batch>, Vec<Batch>) {
+    fn stand(&mut self, stage: &Stage, v: &View, stats: &mut Stats) -> (Vec<Batch>, Vec<Batch>, HashMap<u32, Wearer>) {
         let mut who: Vec<(bool, usize, u128, u32, &Actor)> = vec![];
         let mut bones: Vec<Matrix> = vec![];
         self.stood.clear();
@@ -883,11 +885,17 @@ impl Renderer {
         let mut copies: Vec<Copy1> = vec![];
         let mut batches: Vec<Batch> = vec![];
         let mut edges = vec![];
+        let dressed: HashSet<u32> = stage.effects.iter().filter_map(|p| p.worn).collect();
+        let mut wearers = HashMap::new();
         for (ghost, body, shown, bone, a) in who {
             let n = copies.len() as u32;
             let [r, g, b] = a.tint;
             let edge = a.outline.map_or([0.; 4], |[r, g, b]| [r, g, b, (self.size.1 as f32 / 360.).max(1.5)]);
-            copies.push(Copy1 { bone: bone | u32::from(a.seen) << 31, colour: [r, g, b, a.alpha.min(1.)], edge });
+            let (bone, alpha) = (bone | u32::from(a.seen) << 31, a.alpha.min(1.));
+            copies.push(Copy1 { bone, colour: [r, g, b, alpha], edge });
+            if dressed.contains(&a.id) {
+                wearers.insert(a.id, Wearer { body, shown, bone, alpha });
+            }
             if a.outline.is_some() {
                 edges.push(Batch { body, shown, copies: n..n + 1, ghost, edge: true });
             }
@@ -908,7 +916,28 @@ impl Renderer {
             let size = wgpu::Extent3d { width: ROW as u32 * 3, height: rows as u32, depth_or_array_layers: 1 };
             self.queue.write_texture(self.bones.as_image_copy(), bytemuck::cast_slice(&bones), row(ROW as u32 * 48), size);
         }
-        (batches, edges)
+        (batches, edges, wearers)
+    }
+    /// The layers of effects on bodies, over what the bodies are drawn with.
+    fn draw_worn(&self, pass: &mut wgpu::RenderPass, stats: &mut Stats) {
+        for (n, w) in self.sparks.worn.iter().enumerate() {
+            let body = &self.bodies[w.who.body];
+            pass.set_vertex_buffer(0, body.mesh.vertices.slice(..));
+            pass.set_index_buffer(body.mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
+            for &i in body.order.iter().filter(|&&i| i >= 128 || w.who.shown >> i & 1 == 1) {
+                let part = &body.model.parts[i];
+                let u = &body.mesh.paint.all[part.material as usize];
+                if u.kind.blended() || !(w.parts.is_empty() || w.parts.contains(&ovr_scene::name_hash(&part.name))) {
+                    continue;
+                }
+                pass.set_pipeline(self.sparks.coat(u.kind.two_sided()));
+                self.sparks.dress(pass, n);
+                pass.set_bind_group(1, &u.group, &[]);
+                stats.draws += 1;
+                stats.triangles += (part.count / 3) as u64;
+                pass.draw_indexed(part.first..part.first + part.count, 0, 0..1);
+            }
+        }
     }
     fn draw_batch(&self, pass: &mut wgpu::RenderPass, b: &Batch, paint: bool, stats: &mut Stats) {
         let body = &self.bodies[b.body];

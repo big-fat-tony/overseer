@@ -1,0 +1,5 @@
+kind = "better"
+text = "Ziggs' mines lie where he threw them, Jhin's R shows on whom it hits, and Galio's Q is one whirlwind, not two."
+where = "3D replay, spells"
+test = "Watch a Ziggs E. Do the mines lie there for ten seconds, and does one go when a champion steps on it?"
+known = "A mine that a minion or an unseen enemy sets off can stay too long. Thresh's hook no longer flies on past the champion he hooked, but while he holds them the chain can be missing."

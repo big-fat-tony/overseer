@@ -13,9 +13,9 @@ pub mod chroma;
 pub mod effects;
 pub mod extras;
 pub mod land;
+mod pose;
 pub mod sight;
 pub mod small;
-mod pose;
 pub mod stage;
 mod timings;
 pub use pose::*;
@@ -50,6 +50,13 @@ pub trait Stored: Sized {
     fn earlier(_version: u32, _content: &[u8]) -> Option<Self> {
         None
     }
+    /// What came to it later: it lies behind the content, where a viewer from before that does not look. So neither needs another version.
+    fn behind(&self) -> Vec<u8> {
+        vec![]
+    }
+    fn with_behind(self, _behind: &[u8]) -> Self {
+        self
+    }
 }
 impl Stored for Model {}
 impl Stored for Terrain {}
@@ -70,12 +77,14 @@ pub fn to_bytes<T: Serialize + Stored>(x: &T) -> Vec<u8> {
     let mut b = MAGIC.to_vec();
     b.extend(T::VERSION.to_le_bytes());
     b.extend(postcard::to_allocvec(x).expect("plain data"));
+    b.extend(x.behind());
     b
 }
 pub fn from_bytes<T: DeserializeOwned + Stored>(b: &[u8]) -> Result<T, String> {
     let (version, content) = parts(b)?;
     if version == T::VERSION {
-        return postcard::from_bytes(content).map_err(|e| e.to_string());
+        let (x, behind) = postcard::take_from_bytes::<T>(content).map_err(|e| e.to_string())?;
+        return Ok(x.with_behind(behind));
     }
     T::earlier(version, content).ok_or_else(|| other(version, T::VERSION))
 }
@@ -151,7 +160,18 @@ pub struct Material {
 }
 impl Default for Material {
     fn default() -> Self {
-        Material { texture: None, glow: None, blend: Blend::Solid, cutoff: 0., tint: [1.; 4], two_sided: false, unlit: false, clamp: [false; 2], scroll: [0.; 2], sway: 0. }
+        Material {
+            texture: None,
+            glow: None,
+            blend: Blend::Solid,
+            cutoff: 0.,
+            tint: [1.; 4],
+            two_sided: false,
+            unlit: false,
+            clamp: [false; 2],
+            scroll: [0.; 2],
+            sway: 0.,
+        }
     }
 }
 
@@ -403,7 +423,11 @@ mod tests {
     #[test]
     fn models_by_name() {
         let two = |a: &str, b: &str| (a.to_string(), b.to_string());
-        let i = Index { patch: String::new(), units: vec![two("a", "unit/a"), two("sru_blue", "unit/b")], champions: vec![("test".into(), 0, "champion/test_0".into())] };
+        let i = Index {
+            patch: String::new(),
+            units: vec![two("a", "unit/a"), two("sru_blue", "unit/b")],
+            champions: vec![("test".into(), 0, "champion/test_0".into())],
+        };
         assert_eq!((i.unit("SRU_Blue"), i.unit("x"), i.champion("Test", 7), i.champion("Other", 0)), (Some("unit/b"), None, Some("champion/test_0"), None));
     }
     #[test]

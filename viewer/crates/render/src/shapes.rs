@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn no_pixel_asks_for_an_exact_mixed_number() {
         // what goes from the corners to the pixels is mixed, and comes out a little off on many graphics cards: rings had holes there
-        for (name, text) in [("shader", include_str!("shader.wgsl")), ("effects", include_str!("effects.wgsl"))] {
+        for (name, text) in [("shader", include_str!("shader.wgsl")), ("effects", include_str!("effects.wgsl")), ("coat", include_str!("coat.wgsl"))] {
             let code = || text.lines().map(|l| l.split("//").next().unwrap());
             assert!(code().any(|l| l.contains("@fragment")), "{name}");
             let exact = |l: &&str| {

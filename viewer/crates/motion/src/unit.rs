@@ -405,8 +405,8 @@ pub fn units(r: &Replay, t: f64, o: &Options, only: Option<&dyn Fn([f64; 2]) -> 
             outline: None,
             parts: vec![],
             speed: Some(b.walked(t).1 as f32),
-            // (here only who is seen; what dies is gone soon)
-            seen: true,
+            // (here only who is seen; what dies is gone soon. Crystals that are drawn at the edge of the light are as dark as their turret)
+            seen: !u.crystals(),
         });
     }
 }

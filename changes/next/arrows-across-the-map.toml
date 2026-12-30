@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The ultimates of Ashe, Ezreal and Briar stay in the picture until they hit or their way is over, and Jinx' rocket flies on. Before, they vanished three seconds after the cast."
+where = "3D replay, spells"
+test = "Watch an Ashe or Ezreal ultimate shot across the map from the caster's side. Is it still there when it hits?"
+known = "Jinx' rocket flies too slowly on long ways, so it can still be on its way when the damage falls. An ultimate from an enemy your team does not see is not drawn yet."

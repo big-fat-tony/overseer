@@ -2,9 +2,9 @@
 //! of its own loses its streak; whatever has none keeps it. The ground of the spells stays as `spells` draws it.
 use crate::clips::{elf, Clips};
 use crate::fog::{known_place, seen};
-use crate::laid::{held, laid};
+use crate::laid::{held, laid, left};
 use crate::presses;
-use crate::spells::{ahead, broken, ended, missile_at, outside, reaches, shown, thrown, Of, Shown, CHEST, NEAR};
+use crate::spells::{ahead, broken, chain, ended, far_flying, missile_at, outside, reaches, shown, thrown, Of, Shown, CHEST, NEAR};
 use crate::{far, unit, Options};
 use ovr_player::format::*;
 use ovr_player::{Replay, Swing};
@@ -120,6 +120,14 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             let f = Of { r, known: of, by: h, view: o.view, lit: o.lit };
             let end = m.end.map(f64::from).or_else(|| f.met(m, t).filter(|_| known)).unwrap_or(whole);
             let flies = || Some((f.comes_from(m, t)?, missile_at(r, o, m, t.min(end))?));
+            if chain(m) {
+                // (from the one who threw it to whom it holds, as long as both are in sight)
+                let place = |w: Who| r.place_of(w, t.min(end)).filter(|_| there(w));
+                let ends = f.holds_on(m, t.min(end)).and_then(|w| Some((place(h.into())?, place(w)?)));
+                let one = |(a, b)| Shot { by: h.into(), slot: m.slot, spell, files: files.clone(), start: m.t.into(), end, from: on(o, a, CHEST), at: on(o, b, CHEST), hits: None };
+                out.extend(ends.map(one));
+                continue;
+            }
             if let Some(((start, from), at)) = if known { flies() } else { f.glimpsed(m, t).map(|x| ((x.0, x.1), x.2)) } {
                 // (gone before it was there: something was in its way)
                 out.push(Shot {
@@ -135,11 +143,11 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
                 });
             }
         }
+        let f = Of { r, known: of, by: h, view: o.view, lit: o.lit };
         if !known {
             continue;
         }
-        let f = Of { r, known: of, by: h, view: o.view, lit: o.lit };
-        for c in cast.iter().copied().filter(|c| c.by == h && c.slot < SLOT_OTHER).chain(f.let_loose(t)) {
+        for c in cast.iter().copied().filter(|c| c.by == h && c.slot < SLOT_OTHER).chain(f.let_loose(t)).chain(long_ago(&f, t)) {
             let Some(Shown::Flies(x)) = shown(r, o, c).filter(|_| c.t as f64 <= t) else { continue };
             if t < x.go {
                 continue;
@@ -221,6 +229,12 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
         swings("turret", "turret", file.into(), b.id, r.building_swings(i), &|_| b.at.map(f64::from), TOP);
     }
     out
+}
+/// The casts of what flies across the map, from [`BACK`] before `t` on: they are looked for as long as the slowest takes from corner to corner.
+fn long_ago<'a>(f: &Of<'a>, t: f64) -> impl Iterator<Item = &'a Cast> {
+    let (r, by, known) = (f.r, f.by, f.known);
+    let flies = move |c: &&Cast| c.by == by && c.slot < SLOT_OTHER && known.and_then(|k| k.spell(&c.spell)).is_some_and(|s| far_flying(&s.area, c.slot));
+    (1..SCOUTS).map(move |n| t - f64::from(n * BACK)).filter(|t| *t >= 0.).flat_map(move |x| r.casts(x, BACK)).filter(flies)
 }
 /// What flies to where it was sent and hits nobody, as Ashe's hawk: its record says how fast, but no width and no range, and the replay has no shot of
 /// it. Only for its own team: to the other one its way would tell more than they saw.
@@ -322,11 +336,15 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
             at: x.at,
             ahead: way,
             flies: true,
-            tied: r.place_of(x.by, t).filter(|_| r.visible_to(o.view, x.by, t)).map_or(x.from, |p| on(o, p, (x.from[1] - (o.ground)(x.from[0], x.from[2])) as f64)),
+            tied: r
+                .place_of(x.by, t)
+                .filter(|_| r.visible_to(o.view, x.by, t))
+                .map_or(x.from, |p| on(o, p, (x.from[1] - (o.ground)(x.from[0], x.from[2])) as f64)),
             strength: strong(x.by, x.hits),
             scale: 1.,
             lit: dark(r, o, x, t),
             of: Some((x.by, x.slot)).filter(|s| s.0 < PLAYERS as Who && s.1 < SLOT_OTHER).map(|s| (s.0 as u8, s.1)),
+            worn: None,
         };
         for u in e.of(what, On::Flies) {
             if one.over.is_none() && !e.effects[u.effect as usize].faint {
@@ -342,7 +360,17 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
             for u in e.of(what, On::Hits).iter().filter(|u| over < e.effects[u.effect as usize].lasts.min(1.5)) {
                 // (it goes along with whom it hit, as long as they are in sight: else it would show where they went)
                 let at = r.place_of(who, t).filter(|_| there(who)).map_or(x.at, |p| on(o, p, CHEST));
-                s.effects.push(Played { effect: u.effect, seed: one.seed ^ 1, age: over, over: None, from: x.at, at, flies: false, ..one.clone() });
+                s.effects.push(Played {
+                    effect: u.effect,
+                    seed: one.seed ^ 1,
+                    age: over,
+                    over: None,
+                    from: x.at,
+                    at,
+                    flies: false,
+                    worn: Some(who),
+                    ..one.clone()
+                });
             }
         }
     }
@@ -360,6 +388,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         let marks = bodies(r, t, o, (h, &file, e), ally, strong(h.into(), None), s);
         let f = Of { r, known: r.meta().and_then(|m| o.timings.of(&m.players[h as usize].champion.to_lowercase())), by: h, view: o.view, lit: o.lit };
         laid(&f, t, o, (&file, e), ally == side(h), strong(h.into(), None), s);
+        left(&f, t, o, (&file, e), ally == side(h), strong(h.into(), None), s);
         held(&f, t, o, (&file, e), ally == side(h), strong(h.into(), None), s);
         s.shapes.retain(|d| !matches!(d.shape, Shape::Disc { at, radius, .. } if marks.contains(&(at, radius))));
         if o.view.is_none_or(|v| v == side(h)) || there(h.into()) {
@@ -429,6 +458,7 @@ fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), a
                 scale: 1.,
                 lit: 0.,
                 of: None,
+                worn: Some(a.id),
             });
         }
     }
@@ -478,6 +508,7 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Optio
                 scale: 1.,
                 lit: 0.,
                 of: slot.map(|s| (by as u8, s)),
+                worn: Some(a.id),
             });
         }
     }
@@ -518,7 +549,8 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
     // (some are held for longer than the replay can be asked for at once)
     let held = (0..4).rev().map(|k| t - (k * BACK) as f64).filter(|t| *t >= 0.).flat_map(|t| r.casts(t, BACK));
     // (a part that he casts by itself, as the beam after he charged it, has a look only under a name of its own)
-    let parts = r.cast_parts(t, BACK).map(|c| (c, Some(name_hash(&format!("{}{PART}", c.spell))))).filter(|(_, n)| n.is_some_and(|n| !e.of(n, On::Casts).is_empty()));
+    let parts =
+        r.cast_parts(t, BACK).map(|c| (c, Some(name_hash(&format!("{}{PART}", c.spell))))).filter(|(_, n)| n.is_some_and(|n| !e.of(n, On::Casts).is_empty()));
     for (c, part) in held.filter(|c| c.slot < SLOT_OTHER).map(|c| (c, None)).chain(parts).filter(|c| c.0.by == h) {
         let what = name_hash(&c.spell);
         let looks = part.unwrap_or_else(|| presses::what(r, e, c, On::Casts));
@@ -579,6 +611,8 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                     scale: 1.,
                     lit: (crate::spells::cut(o, h) && (ground || left.is_some())).into(),
                     of: ground.then_some((h, c.slot)),
+                    // (what stayed where it was lies on nobody any more)
+                    worn: left.is_none().then_some(a.id),
                 });
             }
         }
@@ -619,6 +653,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                 scale: 1.,
                 lit: 0.,
                 of: None,
+                worn: Some(a.id),
             });
         }
     }
@@ -669,6 +704,7 @@ fn grounds(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), (known, our
                 scale: 1.,
                 lit: crate::spells::cut(o, h).into(),
                 of: Some((h, c.slot)),
+                worn: None,
             });
         }
     }
@@ -703,6 +739,7 @@ fn given(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                 scale: 1.,
                 lit: 0.,
                 of: None,
+                worn: Some(to),
             });
         }
     }
@@ -737,6 +774,7 @@ fn arrives(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
                 scale: 1.,
                 lit: 0.,
                 of: None,
+                worn: Some(who),
             });
         }
     }
@@ -816,6 +854,7 @@ fn struck<'a>(
                 scale: 1.,
                 lit: 0.,
                 of: None,
+                worn: Some(to),
             });
         }
     }
@@ -857,15 +896,19 @@ fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), str
     let all: Vec<_> = r.dealt(h, t - (AFTER + AGAIN) as f64, t).collect();
     for (i, d) in all.iter().enumerate().filter(|(_, d)| t - (d.t as f64) < AFTER as f64 && there(d.to) && seen(r, o, d.to, d.t.into())) {
         let Some(name) = &d.spell else { continue };
+        let root_of = |n: &str| of.and_then(|x| x.spell(n)).map(|s| s.root.as_str()).filter(|r| !r.is_empty());
+        let root = root_of(name);
+        // the last cast of the whole ability, whichever part of it that was
+        let last = r.casts(d.t.into(), BACK).filter(|c| c.by == h && root.is_some() && root_of(&c.spell) == root).max_by_key(|c| c.t);
         // (once for hits that follow each other; one that the team did not see showed nothing)
         if all[..i].iter().any(|b| b.to == d.to && b.spell == d.spell && d.t - b.t < AGAIN && seen(r, o, b.to, b.t.into())) {
             continue;
         }
-        let root = of.and_then(|x| x.spell(name)).map(|s| s.root.as_str()).filter(|r| !r.is_empty());
         let by = r.casts(d.t.into(), BACK).filter(|c| c.by == h && [Some(name.as_str()), root].iter().flatten().any(|n| n.eq_ignore_ascii_case(&c.spell)));
         let cast = by.max_by_key(|c| c.t);
         let kind = cast.map(|c| presses::what(r, e, c, On::Hits));
-        let names = [kind, Some(name_hash(name)), root.map(name_hash)];
+        // (last by what was pressed: Jhin's R has its look there, and neither at the shot nor at the whole ability)
+        let names = [kind, Some(name_hash(name)), root.map(name_hash), last.map(|c| name_hash(&c.spell))];
         let uses = names.into_iter().flatten().map(|n| e.of(n, On::Hits)).find(|u| !u.is_empty());
         let age = ((t - d.t as f64) / 1000.) as f32;
         // (also when the team did not see the first one: rather nothing than a hit that was none)
@@ -889,6 +932,7 @@ fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), str
                 scale: 1.,
                 lit: 0.,
                 of: None,
+                worn: Some(d.to),
             });
         }
     }

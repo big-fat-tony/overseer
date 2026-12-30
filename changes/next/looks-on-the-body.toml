@@ -1,0 +1,5 @@
+kind = "new"
+text = "Spells now also colour the champion they are on, as in the game: Olaf burns all over during R, Tryndamere glows during R, and whoever Lucian hits with W turns blue. More than 30 champions have it."
+where = "3D replay"
+test = "Watch a game with Olaf or Tryndamere in their usual skin and jump to a cast of R: their whole body glows."
+known = "Evelynn R, Sylas W and Senna W don't have it yet: they came out too black. How bright the edge of a body is was compared with the game by eye, on Olaf only. Olaf's glow ends after 3 seconds, though his hits can make R last longer. Only in games prepared by nightly 98 or later."

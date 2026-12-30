@@ -368,7 +368,8 @@ impl World {
         let champions = r.champions(t);
         let busy = numbers.me.map_or(0., |me| busy(&champions, me));
         if eye.distance < 7000. {
-            self.sparks.add(&self.renderer, r, t, &how, numbers.me, busy, &mut stage);
+            let broke = |n: usize| self.platings.broke(r, cover, view, n, t, ovr_motion::breaks::LONG);
+            self.sparks.add(&self.renderer, r, t, &how, numbers.me, busy, &broke, &mut stage);
         }
         let mut ground = Ground::default();
         let draws = numbers.me.filter(|_| numbers.helpers.on(helpers::MARKS)).into_iter().flat_map(|me| r.draws(Some(me), t as Ms));
@@ -386,7 +387,7 @@ impl World {
         }
         self.stand_in(numbers.colours, r, t, &mut stage);
         if let Some(ours) = ours {
-            ovr_motion::brush::see_through(&mut stage.actors, &self.cover, ours, || ovr_motion::watchers(r, &self.cover, ours, t));
+            ovr_motion::brush::see_through(&mut stage.actors, &self.cover, ours, |id| ovr_motion::brush::team(r, id, t), || ovr_motion::watchers(r, &self.cover, ours, t));
         }
         let decided = now();
         self.renderer.draw(&stage, &eye);

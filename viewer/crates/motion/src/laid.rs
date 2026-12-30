@@ -3,9 +3,9 @@
 use crate::effects::{on, seed, FOE};
 use crate::far;
 use crate::fog::seen;
-use crate::spells::{cut, rank, Of, BACK};
+use crate::spells::{cut, rank, side, Of, BACK};
 use crate::Options;
-use ovr_player::format::{Cast, Ms, SLOT_OTHER};
+use ovr_player::format::{Cast, Ms, Projectile, SLOT_OTHER};
 use ovr_scene::effects::{Effects, On, Played, Use};
 use ovr_scene::stage::Stage;
 use ovr_scene::{name_hash, Course, Kind};
@@ -14,6 +14,10 @@ use ovr_scene::{name_hash, Course, Kind};
 pub const LAID: &str = "/laid";
 /// After the name of a spell: what its caster wears for [`Use::start`] seconds.
 pub const HELD: &str = "/held";
+/// After the name of a missile: what stays where it arrived, for [`Use::start`] seconds or until it hurts somebody.
+pub const LEFT: &str = "/left";
+/// So far from who is hurt, in units, what hurt them lay at most.
+const BESIDE: f64 = 250.;
 /// Nothing is held longer, in milliseconds.
 const LONGEST: f64 = 30_000.;
 /// So many milliseconds between two pieces: of who walks, of who rushes, and of what falls into a circle.
@@ -115,8 +119,60 @@ pub(crate) fn laid(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
                     scale: 1.,
                     lit: cut(o, f.by).into(),
                     of: Some((f.by, c.slot)),
+                    worn: None,
                 });
             }
+        }
+    }
+}
+/// What lies where a missile arrived, as Ziggs' mines: only places that the replay has. One of them is gone with each damage of its spell that the team saw
+/// beside it, on ground they see: the nearest. That somebody they do not see has set one off, the picture does not tell. Those of the others are there
+/// only over ground the team sees.
+pub(crate) fn left(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), ours: bool, strength: f32, s: &mut Stage) {
+    let look = |m: &Projectile| of(e, &format!("{}{LEFT}", m.spell.to_lowercase()), ours);
+    let lit = |x: f64, at: At| o.view.is_none() || (o.lit)(x, at);
+    let lie: Vec<_> = f.r.recent_shots(t, LONGEST as Ms / 2).into_iter().filter(|m| m.by == f.by && !look(m).is_empty()).filter_map(|m| Some((m, f64::from(m.end?)))).collect();
+    let Some(first) = lie.iter().map(|x| x.1).reduce(f64::min) else { return };
+    let root = |n: &str| f.spell(n).map(|s| s.root.as_str()).filter(|r| !r.is_empty());
+    let stays = |m: &Projectile| look(m).iter().map(|u| f64::from(u.start) * 1000.).fold(0., f64::max);
+    let mut gone = vec![false; lie.len()];
+    // (the replay is asked in pieces: it has the damage of a few seconds at a time)
+    let pieces = (0..=((t - first).max(0.) / f64::from(BACK)) as u32).rev().map(|k| t - f64::from(k * BACK));
+    for (d, name) in pieces.flat_map(|x| f.r.dealt(f.by, x - f64::from(BACK) + 1., x)).filter_map(|d| Some((d, d.spell.as_deref()?))) {
+        let x = f64::from(d.t);
+        let Some(at) = Some(d.to).filter(|w| seen(f.r, o, *w, x)).and_then(|w| f.r.place_of(w, x)) else { continue };
+        let there = |i: &usize| !gone[*i] && lie[*i].1 <= x && x < lie[*i].1 + stays(lie[*i].0) && root(&lie[*i].0.spell) == root(name) && root(name).is_some();
+        let near = |i: &usize| far(lie[*i].0.to.map(f64::from), at);
+        let nearest = (0..lie.len()).filter(there).filter(|i| near(i) <= BESIDE).min_by(|a, b| near(a).total_cmp(&near(b)));
+        if let Some(i) = nearest.filter(|i| lit(x, lie[*i].0.to.map(f64::from))) {
+            gone[i] = true;
+        }
+    }
+    for ((m, since), _) in lie.iter().zip(&gone).filter(|((m, since), gone)| !**gone && *since <= t && (o.view == Some(side(f.by)) || lit(t, m.to.map(f64::from)))) {
+        for u in look(m) {
+            let (x, age) = (&e.effects[u.effect as usize], ((t - since) / 1000.) as f32);
+            let left = 1. - ((t - since - f64::from(u.start) * 1000.) / GOES).max(0.) as f32;
+            if age >= x.lasts || left <= 0. {
+                continue;
+            }
+            let at = on(o, m.to.map(f64::from), u.at[1] as f64);
+            s.effects.push(Played {
+                file: file.into(),
+                effect: u.effect,
+                seed: seed(f.by.into(), m.t.into(), u.effect ^ (m.to[0] as u32).wrapping_mul(0x9e37_79b1) ^ m.to[1] as u32),
+                age,
+                over: None,
+                from: at,
+                at,
+                ahead: [0., 1.],
+                flies: false,
+                tied: at,
+                strength: strength * left,
+                scale: 1.,
+                lit: cut(o, f.by).into(),
+                of: Some((f.by, m.slot)),
+                worn: None,
+            });
         }
     }
 }
@@ -165,6 +221,7 @@ pub(crate) fn held(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
                 scale: 1.,
                 lit: 0.,
                 of: Some((f.by, c.slot)),
+                worn: Some(a.id),
             });
         }
     }

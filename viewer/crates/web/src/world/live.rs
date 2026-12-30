@@ -70,7 +70,7 @@ impl World {
             lit: &|_, _| true,
         };
         let mut stage = ovr_motion::stage(r, t, &how);
-        self.sparks.add(&self.renderer, r, t, &how, None, 0., &mut stage);
+        self.sparks.add(&self.renderer, r, t, &how, None, 0., &|_| vec![], &mut stage);
         self.show(r, stage, live.shapes, colours, camera, t);
         more || self.renderer.stats().waiting > 0
     }
@@ -95,7 +95,7 @@ impl World {
             lit: &|t, at| eyes.lit(r, cover, team, t, at),
         };
         let mut stage = ovr_motion::stage(r, t, &how);
-        self.sparks.add(&self.renderer, r, t, &how, Some(me), 0., &mut stage);
+        self.sparks.add(&self.renderer, r, t, &how, Some(me), 0., &|_| vec![], &mut stage);
         self.show(r, stage, shapes, colours, camera, t);
         more || self.renderer.stats().waiting > 0
     }

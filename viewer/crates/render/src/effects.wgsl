@@ -1,4 +1,4 @@
-// Sprites of effects. Colours are mixed as they lie in the files, as in shader.wgsl.
+// Sprites of effects. Colours are mixed as they lie in the files, as in shader.wgsl. Goes behind mixed.wgsl.
 struct Globals {
     view: mat4x4f,
     shadow: mat4x4f,
@@ -46,18 +46,11 @@ struct Out {
 }
 @fragment fn effect_f(i: Out) -> @location(0) vec4f {
     let bits = i.what.z;
-    var uv = i.uv;
-    if (bits & 16u) != 0u { uv = clamp(uv, vec2f(0.004), vec2f(0.996)); }
-    var second = i.second;
-    if (bits & 32u) != 0u { second = clamp(second, vec2f(0.004), vec2f(0.996)); }
+    let uv = inside(i.uv, (bits & 16u) != 0u);
+    let second = inside(i.second, (bits & 32u) != 0u);
     let t = textureSample(pictures, smooth_repeat, uv, i32(i.what.x));
     let s = textureSample(pictures, smooth_repeat, second, i32(i.what.y));
-    var c = t * i.colour;
-    if (bits & 4u) != 0u {
-        c.a *= clamp((s.a - i.more.x * (1.0 + i.more.y)) / max(i.more.y, 0.001) + 1.0, 0.0, 1.0);
-    } else if (bits & 8u) == 0u {
-        c *= s;
-    }
+    var c = mixed(t, s, i.colour, bits, i.more);
     if (bits & 64u) != 0u && g.vision.w > 0.0 {
         // an area of the other team, only where the ground is seen (`light` in shader.wgsl)
         var v = textureSampleLevel(seen, smooth_clamp, (i.at - g.vision.xy) * g.vision.z, 0.0).r;

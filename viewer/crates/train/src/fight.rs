@@ -6,7 +6,7 @@
 use crate::game::{STEP, Walker};
 use crate::stats::{self, APART_MS, Arm, Body, MinionStats, ON_CHAMPIONS, SIEGE_EVERY, STANDS, minion, through};
 use crate::spells::Kind;
-use crate::xp;
+use crate::{strokes, xp};
 use crate::turret::{self, Near, Turret};
 use crate::{At, BODY, ahead, far};
 use ovr_format::{PLAYERS, UnitKind, Who};
@@ -94,11 +94,13 @@ pub struct Swing {
     /// It arrives, as far as is known now; None: it never does.
     pub lands: Option<f64>,
     pub landed: bool,
+    /// Which of its attacks; see [`strokes`].
+    pub which: u8,
 }
 impl Swing {
     pub(crate) fn new(on: Who, now: f64, arm: &Arm, away: f64) -> Swing {
         let fires = now + arm.windup;
-        Swing { on, begins: now, fires, fired: false, stopped: None, lands: Some(fires + arm.missile.map_or(0., |v| away / v * 1000.)), landed: false }
+        Swing { on, begins: now, fires, fired: false, stopped: None, lands: Some(fires + arm.missile.map_or(0., |v| away / v * 1000.)), landed: false, which: 0 }
     }
     pub fn winds(&self, now: f64) -> bool {
         !self.fired && self.stopped.is_none() && self.begins <= now
@@ -185,6 +187,8 @@ pub struct Laner {
     pub hps: Vec<(u32, i32)>,
     pub order: Order,
     pub swings: Vec<Swing>,
+    /// How many attacks it has begun so far.
+    begun: usize,
     ready: f64,
     /// Casts, and does nothing else until then.
     pub busy: f64,
@@ -211,6 +215,7 @@ impl Laner {
             hps: vec![(0, body.hp as i32)],
             order: Order::Stand,
             swings: vec![],
+            begun: 0,
             ready: 0.,
             busy: 0.,
             dead: None,
@@ -630,7 +635,9 @@ impl Fight {
                 if away <= l.reach(wide) {
                     l.walk.to = at;
                     if now >= l.ready {
-                        l.swings.push(Swing::new(w, now, &l.body.arm, away));
+                        let which = strokes::of_champion(l.champion, id, l.begun, now as u32);
+                        l.swings.push(Swing { which, ..Swing::new(w, now, &l.body.arm, away) });
+                        l.begun += 1;
                         l.ready = now + l.body.arm.period;
                     }
                     return;
@@ -732,7 +739,8 @@ impl Fight {
                 m.wakes = ms + THINK;
                 if now >= m.ready {
                     let arm = m.stats.arm;
-                    m.swings.push(Swing::new(w, now, &arm, d));
+                    let which = strokes::of_minion(m.kind, m.id, ms);
+                    m.swings.push(Swing { which, ..Swing::new(w, now, &arm, d) });
                     m.ready = now + arm.period;
                 }
                 self.minions[i].angry = angry.and(self.minions[i].angry);

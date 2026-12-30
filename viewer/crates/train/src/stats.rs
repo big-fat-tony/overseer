@@ -172,8 +172,9 @@ pub fn champion(id: &str, level: u32, t: &Timings) -> Body {
     // (without a pack: a usual one of a marksman, made up)
     let usual = Arm { windup: 300., period: 1540., missile: (b.range > MELEE).then_some(2000.), range: b.range, ad: at(b.ad) + BLADE[0] };
     let arm = arm_of(&id.to_lowercase(), usual, t);
-    // (a share of the speed it begins with; the windup gets as much shorter. Wiki, "Attack speed")
-    let faster = 1. + at([0., b.faster]) / 100.;
+    // (a share of the speed it begins with, or of another one that a few champions have for it; the windup gets as much shorter. Wiki, "Attack speed")
+    let of = t.of(&id.to_lowercase()).filter(|x| x.attack_ratio > 0. && x.attack_speed > 0.).map_or(1., |x| f64::from(x.attack_ratio / x.attack_speed));
+    let faster = 1. + of * at([0., b.faster]) / 100.;
     let arm = Arm { windup: arm.windup / faster, period: arm.period / faster, ..arm };
     Body { arm, resist: at(b.resist), hp: at(b.hp) + BLADE[1], armour: at(b.armour) }
 }
@@ -204,6 +205,15 @@ mod tests {
             (a.arm.ad + a.share * b.hp) as u32
         };
         assert_eq!([blow(Melee, Melee), blow(Melee, Caster), blow(Caster, Caster), blow(Siege, Melee)], [20, 16, 30, 60]);
+    }
+    #[test]
+    fn some_get_faster_by_a_share_of_another_speed() {
+        let of = |attack_ratio| Timings {
+            characters: vec![Timing { name: "ashe".into(), attack_speed: 1., attack_ratio, attacks: vec![Strike { cast: 0.2, total: 1., ..Default::default() }], ..Default::default() }],
+            ..Default::default()
+        };
+        let faster = |r| 1000. / champion("Ashe", 9, &of(r)).arm.period - 1.;
+        assert!((faster(0.5) * 2. - faster(1.)).abs() < 1e-6 && (faster(0.) - faster(1.)).abs() < 1e-9 && faster(1.) > 0.1);
     }
     #[test]
     fn everybody_one_can_play_is_known() {

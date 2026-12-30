@@ -562,6 +562,45 @@ fn an_area_of_somebody_out_of_sight_shows_where_all_of_its_ground_is_seen() {
     assert_eq!((dawn(3200., 3150.), dawn(3200., 3300.)), (String::new(), at(3300.)), "as soon as the light comes");
     assert_eq!(lain("SorakaW", [0, 0], true, false, 2600., 0., 3150.), "", "of others nobody knows");
 }
+/// Whether red is shown at `now` Miss Fortune's E in the dark around 0 3000: it lies there from 2.06 s on, hits at 2.56 s and goes on until 4.56 s. Champion 5
+/// of red is at `stands` from `since` on and before that far away, is hurt by `hurt` and falls at `falls`.
+fn rained(stands: Point, since: Ms, hurt: Option<(Ms, &str)>, falls: Option<Ms>, now: f64) -> bool {
+    let mut champions = vec![Champion { places: Places::new(&vec![[9000, 0]; N + 1]), ..Default::default() }; 6];
+    champions[0].places = Places::new(&vec![[0, 0]; N + 1]);
+    champions[0].dealt = hurt.into_iter().map(|(t, spell)| Dealt { t, to: 5, spell: Some(spell.into()) }).collect();
+    champions[5].places = Places::new(&(0..=N).map(|i| if (i as Ms) * PLACE_MS < since { [9000, 0] } else { stands }).collect::<Vec<_>>());
+    let name = "MissFortuneScatterShot";
+    let segment = Segment { champions, casts: vec![Cast { aim: Some([0, 3000]), ..north(name, 0, 2000, 0) }], ..Default::default() };
+    let players = (0..6).map(|_| Player { champion: "a".into(), ..Default::default() }).collect();
+    let mut tables = Tables { players: vec![PlayerTable::default(); 6], ..Default::default() };
+    tables.players[5].dead = falls.map(|t| (t, None)).into_iter().collect();
+    let mut r = Replay::default();
+    r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
+    let round = Area { kind: Kind::Circle, radius: vec![200.], range: vec![3000.], delay: Some(0.5), lasts: Some(2.), ..Default::default() };
+    let spells = vec![Spell { root: name.to_lowercase(), ..of_s(name, round) }];
+    let (timings, index) = (Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells, ..Default::default() }] }, Index::default());
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: Some(Team::Red), follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+    !stage(&r, now, &o).shapes.is_empty()
+}
+#[test]
+fn an_area_in_the_dark_shows_from_when_it_has_met_one_of_them() {
+    let (far, e) = ([9000, 0], "missfortunescattershot");
+    assert!(!rained(far, 0, None, None, 3100.), "nobody is in it");
+    let comes = |now| rained([0, 3150], 3000, None, None, now);
+    assert_eq!([2850., 3050., 4000.].map(comes), [false, true, true], "from when somebody stands in it");
+    assert!(!rained([0, 3250], 0, None, None, 3100.), "beside it");
+    let hurt = |now| rained(far, 0, Some((3000, e)), None, now);
+    assert_eq!([2950., 3050., 4000.].map(hurt), [false, true, true], "from when it hurts somebody");
+    assert!(!rained(far, 0, Some((3000, "missfortunericochetshot")), None, 3100.), "by another spell");
+    assert!(!rained([0, 3000], 0, None, Some(1000), 3100.), "who has fallen there says nothing");
+    assert!(!rained([0, 3000], 4800, None, None, 4850.), "nor who comes when it is over");
+}
+#[test]
+fn who_stands_where_an_area_from_the_dark_is_about_to_hit_is_not_warned() {
+    // (cast at 2.0 s, there from 2.06 s on, hits at 2.56 s)
+    let stands = |now| rained([0, 3000], 0, None, None, now);
+    assert_eq!([2050., 2200., 2550., 2570.].map(stands), [false, false, false, true]);
+}
 #[test]
 fn an_area_tells_nothing_of_where_they_are() {
     for now in [2900., 3150., 3600.] {

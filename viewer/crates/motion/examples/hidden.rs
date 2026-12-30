@@ -113,7 +113,7 @@ impl Game {
 }
 /// The champions `team` does not see at `t` do something else since. Gives how many there are.
 /// (`areas`: of whom something lies in the light. They went on from where they cast it only after that, and the team sees it.)
-fn champions(r: &Replay, team: Team, t: Ms, areas: &[lying::Area], tables: &mut Tables, parts: &mut [Cow<Segment>]) -> usize {
+fn champions(r: &Replay, team: Team, t: Ms, areas: &[lying::Area], half: &[lying::Area], tables: &mut Tables, parts: &mut [Cow<Segment>]) -> usize {
     let mut n = 0;
     for h in (0..PLAYERS).filter(|h| foe(team, *h)) {
         // (`r` knows besides whom two in the death realm see, and `parts` may reach further back)
@@ -154,7 +154,8 @@ fn champions(r: &Replay, team: Team, t: Ms, areas: &[lying::Area], tables: &mut 
                 steps(x, hp, |v| v / 3);
             }
             steps(&mut c.shield, hp, |v| v + 200);
-            let cast = areas.iter().filter(|a| usize::from(a.by) == h).map(|a| a.went as Ms).max().unwrap_or(0);
+            // (nor would it land in the light if they went off elsewhere: what the team saw begin is aimed elsewhere by `aimed_elsewhere`)
+            let cast = areas.iter().chain(half).filter(|a| usize::from(a.by) == h).map(|a| a.went as Ms).max().unwrap_or(0);
             let mut v = c.places.rows();
             for (i, p) in v.iter_mut().enumerate() {
                 let at = s.t0 + i as Ms * PLACE_MS;
@@ -166,7 +167,7 @@ fn champions(r: &Replay, team: Team, t: Ms, areas: &[lying::Area], tables: &mut 
             let new = |x: Ms| part.0 < x && x <= t;
             c.look = Steps::new(c.look.rows().into_iter().filter(|r| !new(r.0)));
             c.attacks.retain(|a| !new(a.t));
-            c.dealt.retain(|a| !new(a.t));
+            c.dealt.retain(|a| !new(a.t) || lying::felt(r, areas, h, team, a));
             c.dashes.retain(|a| !new(a.0));
             c.frozen.retain(|a| !new(a.0));
             c.stealth.retain(|a| !new(a.0));
@@ -193,7 +194,7 @@ fn areas(r: &Replay, timings: &Timings, team: Team, t: Ms, parts: &[Cow<Segment>
         return vec![];
     }
     let eyes = ovr_motion::Eyes::default();
-    lying::shown(r, timings, parts.iter().flat_map(|s| &s.casts), team, t, &|t, at| eyes.lit(r, cover(), team, t, at))
+    lying::shown(r, timings, &parts.iter().map(|s| &**s).collect::<Vec<_>>(), team, t, &|t, at| eyes.lit(r, cover(), team, t, at))
 }
 /// What the enemies out of sight at `t` cast while they were, except what lies in the light (`areas`), was never cast. Gives how many casts these are.
 fn dark_areas(r: &Replay, team: Team, t: Ms, areas: &[lying::Area], parts: &mut [Cow<Segment>]) -> usize {
@@ -410,7 +411,7 @@ fn theirs(r: &Replay, timings: &Timings, team: Team, t: Ms, gone: bool, areas: &
         n += change.len();
         let all = &mut s.to_mut().projectiles;
         for i in change.into_iter().rev() {
-            if gone && went_off.contains(&(all[i].by, all[i].t, all[i].to)) {
+            if gone && (lying::brought(areas, &all[i]) || went_off.contains(&(all[i].by, all[i].t, all[i].to))) {
                 continue;
             } else if gone {
                 all.remove(i);
@@ -426,7 +427,7 @@ fn options<'a>(timings: &'a Timings, index: &'a Index, team: Team, lit: &'a dyn 
 }
 /// The shots of the others that begin away from them in the dark, or were let go by somebody out of sight all the time since, and have flown only in the
 /// dark until `t`, fly somewhere else in the dark. (Where to stays, if the team saw it cast there.)
-fn starts(r: &Replay, timings: &Timings, team: Team, t: Ms, parts: &mut [Cow<Segment>]) -> usize {
+fn starts(r: &Replay, timings: &Timings, team: Team, t: Ms, areas: &[lying::Area], parts: &mut [Cow<Segment>]) -> usize {
     let (eyes, mut n) = (ovr_motion::Eyes::default(), 0);
     if cover().side() == 0 {
         return 0;
@@ -448,16 +449,20 @@ fn starts(r: &Replay, timings: &Timings, team: Team, t: Ms, parts: &mut [Cow<Seg
         }
     };
     let sent: Vec<Cast> = parts.iter().flat_map(|s| &s.casts).filter(|c| c.t <= t && r.visible_to(Some(team), c.by.into(), c.t.into())).cloned().collect();
+    // (a shot and the ground it comes down on are one: without it that would lie there at another time)
+    let casts = parts.iter().flat_map(|s| &s.casts).filter(|c| foe(team, c.by.into()) && c.t <= t);
+    let aimed: Vec<lying::Area> = casts.filter_map(|c| lying::Area::of(r, timings, c)).collect();
     // (where they aimed at, as far as whole units go)
     let there = |p: &Projectile| {
         let near = |a: Point| (0..2).all(|i| (i32::from(a[i]) - i32::from(p.to[i])).abs() <= 2);
-        sent.iter().any(|c| c.by == p.by && c.t <= p.t + 20 && p.t <= c.t + 3000 && c.aim.is_some_and(near))
+        // (or as far that way as it reaches)
+        lying::flies_to(&aimed, p) || sent.iter().any(|c| c.by == p.by && c.t <= p.t + 20 && p.t <= c.t + 3000 && c.aim.is_some_and(near))
     };
     for s in parts {
         for i in 0..s.projectiles.len() {
             let p = s.projectiles[i].clone();
             let on = f64::from(u8::from(!there(&p)));
-            if !foe(team, p.by as usize) || p.t > t + 1000 || p.end.is_some_and(|e| e + 3000 < t) || !dark(&p, [0.; 2], on) {
+            if lying::brought(areas, &p) || !foe(team, p.by as usize) || p.t > t + 1000 || p.end.is_some_and(|e| e + 3000 < t) || !dark(&p, [0.; 2], on) {
                 continue;
             }
             let Some(by) = [[0., 300.], [300., 0.], [0., -300.], [-300., 0.], [0., 90.], [90., 0.], [0., -90.], [-90., 0.]].into_iter().find(|by| dark(&p, *by, on)) else { continue };
@@ -559,7 +564,10 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
     let lanes = ovr_player::wave::Lanes::of(r);
     let index = Index::default();
     let sees = ovr_motion::Eyes::default();
-    let lit = |t: f64, at: [f64; 2]| control() || sees.lit(r, cover(), team, t, at);
+    let light = |t: f64, at: [f64; 2]| control() || sees.lit(r, cover(), team, t, at);
+    // (the planted fault: grounds that met nobody are told of)
+    let untold = lying::untold(r, timings, team, t, &light);
+    let lit = |t: f64, at: [f64; 2]| light(t, at) || untold.iter().any(|a| (a.at[0] - at[0]).hypot(a.at[1] - at[1]) <= a.reach + 1.);
     let o = options(timings, &index, team, &lit);
     let s = ovr_motion::stage(r, at, &o);
     let there = |id: Who| s.actors.iter().any(|a| a.id == id);
@@ -732,7 +740,7 @@ impl Sum {
 const AFTER: [Ms; 5] = [100, 200, 300, 400, 500];
 /// At most `most` moments where it is easiest to tell too much, half of each kind: shortly after an enemy of a team came into its sight or went out of it, and
 /// while a shot flies whose shooter the team does not see. Evenly over all there are.
-fn aimed(g: &Game, r: &Replay, end: Ms, most: usize) -> Vec<Ms> {
+fn aimed(g: &Game, r: &Replay, timings: &Timings, end: Ms, most: usize) -> Vec<Ms> {
     let mut borders: Vec<Ms> = vec![];
     for h in 0..PLAYERS {
         let mut spans: Vec<(Ms, Ms)> = g.parts.iter().filter_map(|p| p.champions.get(h)).flat_map(|c| c.seen.iter().copied()).collect();
@@ -764,6 +772,8 @@ fn aimed(g: &Game, r: &Replay, end: Ms, most: usize) -> Vec<Ms> {
     all.extend(some(shots, most - most / 2));
     // (and after each Flash with an end in the dark: there are few of them)
     all.extend(some(flashes::moments(r, &g.parts), if most > 0 { usize::MAX } else { 0 }));
+    // (and while one of the grounds lies there that may show without who cast it)
+    all.extend(some(lying::moments(r, timings, &g.parts), if most > 0 || lying::planted().is_some() { usize::MAX } else { 0 }));
     all.sort_unstable();
     all.dedup();
     all
@@ -774,7 +784,7 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
     let end = g.meta.end.min(1_800_000);
     // (not on a whole second or the border of two parts)
     let mut all: Vec<Ms> = (0..moments as Ms).map(|i| (60_000 + (end - 60_000) / moments as Ms * i) / PLACE_MS * PLACE_MS + 37).collect();
-    all.extend(aimed(&g, r, end, number("AIMED", moments)));
+    all.extend(aimed(&g, r, timings, end, number("AIMED", moments)));
     // (one moment alone, to look at it)
     if let Some(t) = std::env::var("AT").ok().and_then(|t| t.parse().ok()) {
         all = vec![t];
@@ -794,6 +804,7 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
             let truth = said(&whole, timings, team, t);
             sum.from_unseen += from_unseen(known, timings, team, t);
             let areas = areas(known, timings, team, t, &parts);
+            let half = lying::half_seen(known, timings, team, t, &areas, &parts.iter().map(|s| &**s).collect::<Vec<_>>());
             for kind in ["champions", "units", "camps", "cameras", "starts", "shots in the dark", "whom shots meet", "areas in the dark", "ends of a Flash", "their bar"] {
                 let camera = kind == "cameras";
                 if camera && i % 4 != 0 {
@@ -802,9 +813,9 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
                 let (mut tables, mut purses, mut other) = (g.tables.clone(), g.purses.clone(), if camera { until.clone() } else { parts.clone() });
                 let mut more = Cow::Borrowed(&g.more);
                 let n = match kind {
-                    "champions" | "cameras" => champions(known, team, t, &areas, &mut tables, &mut other),
-                    "areas in the dark" => dark_areas(known, team, t, &areas, &mut other),
-                    "starts" => starts(known, timings, team, t, &mut other),
+                    "champions" | "cameras" => champions(known, team, t, &areas, &half, &mut tables, &mut other),
+                    "areas in the dark" => dark_areas(known, team, t, &areas, &mut other) + lying::aimed_elsewhere(known, t, &half, &mut other),
+                    "starts" => starts(known, timings, team, t, &areas, &mut other),
                     "shots in the dark" | "whom shots meet" => theirs(known, timings, team, t, kind == "shots in the dark", &areas, &mut other),
                     "ends of a Flash" => flashes::elsewhere(known, team, t, &mut other),
                     "their bar" => their_bar(team, more.to_mut()),
@@ -877,7 +888,7 @@ fn main() {
         std::process::exit(1);
     }
     // (as if all ground were seen, or as if those outside saw into the death realm, something has to differ)
-    if good == (control() || let_in()) {
+    if good == (control() || let_in() || lying::planted().is_some()) {
         eprintln!("{}", if good { "the control finds nothing" } else { "a team is told something of somebody it does not see" });
         std::process::exit(1);
     }

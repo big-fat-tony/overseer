@@ -1,0 +1,5 @@
+kind = "new"
+text = "The first Smite has its look: a bright beam of light onto the monster it hits."
+where = "3D replay"
+test = "Jump to a jungler's first camp: does a beam of light come down as Smite hits?"
+known = "It comes from League's files and wasn't compared with the running game. The stronger Smites later in the game still show nothing: which look belongs to which isn't clear yet."

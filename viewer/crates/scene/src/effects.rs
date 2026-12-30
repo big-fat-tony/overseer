@@ -6,7 +6,7 @@
 //!
 //! Lengths are map units, times seconds, angles degrees, sizes half of what they span. An effect has axes of its own: one that flies has y ahead and z
 //! up, any other y up and z ahead.
-use crate::{Stored, Texture};
+use crate::{Pixels, Stored, Texture};
 use serde::{Deserialize, Serialize};
 
 /// The list of the effects of a pack, with its version in the name; packs made before there were any have none.
@@ -134,7 +134,11 @@ pub struct Sheets {
     pub all: Vec<Sheet>,
 }
 impl Stored for Sheets {
-    const VERSION: u32 = 1;
+    // (1: every picture says how solid it is. A viewer from then would take the lean ones for others, so it is not to read them at all.)
+    const VERSION: u32 = 2;
+    fn earlier(version: u32, content: &[u8]) -> Option<Self> {
+        (version == 1).then(|| postcard::from_bytes(content).ok())?
+    }
 }
 /// Name in the pack of the file of pictures with this number.
 pub fn sheets(n: u64) -> String {
@@ -145,7 +149,19 @@ pub fn sheets(n: u64) -> String {
 pub struct Sheet {
     /// The same picture has the same one everywhere.
     pub id: u64,
+    /// In blocks: `Bc3`, or `Bc1` with four colours in each block if all of it is solid.
     pub picture: Texture,
+}
+impl Sheet {
+    /// As it is drawn, where all are of one kind: the lean ones get back the half of each block that says how solid it is.
+    pub fn whole(self) -> Texture {
+        let t = self.picture;
+        if t.pixels != Pixels::Bc1 {
+            return t;
+        }
+        let data = t.data.as_chunks::<8>().0.iter().flat_map(|b| [[255, 255, 0, 0, 0, 0, 0, 0], *b]).flatten().collect();
+        Texture { pixels: Pixels::Bc3, data, ..t }
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Shell {

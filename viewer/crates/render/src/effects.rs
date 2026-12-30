@@ -184,7 +184,7 @@ impl Sparks {
         }
     }
     pub fn add_sheets(&mut self, s: Sheets) {
-        self.pictures.extend(s.all.into_iter().map(|s| (s.id, s.picture)));
+        self.pictures.extend(s.all.into_iter().map(|s| (s.id, s.whole())));
     }
     /// Leaves out all other files, and the pictures that only those need. `awaited`: a picture of a file that is still to be added.
     pub fn keep(&mut self, keep: impl Fn(&str) -> bool, awaited: impl Fn(u64) -> bool) {

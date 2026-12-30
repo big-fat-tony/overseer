@@ -234,4 +234,10 @@ mod tests {
         assert_eq!(layout(&t).len(), 3);
         assert_eq!(t.data[32], (10 + 40 + 50) / 4);
     }
+    #[test]
+    fn a_lean_sheet_is_drawn_with_the_same_pixels() {
+        let picture = Texture { width: 4, height: 4, pixels: Pixels::Bc1, levels: 1, data: vec![0, 0xf8, 31, 0, 0b1110_0100, 0b0001_1011, 0, 0xff] };
+        let whole = ovr_scene::effects::Sheet { id: 1, picture: picture.clone() }.whole();
+        assert_eq!((whole.pixels, plain(&whole)), (Pixels::Bc3, plain(&picture)));
+    }
 }

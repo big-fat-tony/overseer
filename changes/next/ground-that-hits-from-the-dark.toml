@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "With one team's eyes, the ground of Miss Fortune's E, Swain's W, Soraka's Q and Lillia's W now shows from the moment it hits somebody of that team or somebody stands in it, even if it came from the dark."
+where = "3D replay"
+test = "Pick a team's eyes and watch Miss Fortune cast E on that team from out of sight: does the rain appear once it hits one of them?"
+known = "The orange warning of enemy skill shots follows an older rule: it can still show a spell before it hits, though your team doesn't see all of its ground."

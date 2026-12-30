@@ -445,7 +445,7 @@ impl<'a> Of<'a> {
         }
         Some((since.0, since.1, now.1))
     }
-    /// The area of a cast whose champion they do not see, as long as they see all of its ground: its radius, since when it lies there, and its landing as in
+    /// The area of a cast whose champion they do not see, as long as they see all of its ground, or once it has met one of them: its radius, since when it lies there, and its landing as in
     /// [`landing`]. Only of the spells in [`PLAIN`], and nothing before it lies there. Tells nothing of where the champion is: it points nowhere.
     pub fn lain(&self, c: &Cast, t: f64) -> Option<(f32, f64, Landing)> {
         let name = c.spell.to_lowercase();
@@ -469,11 +469,42 @@ impl<'a> Of<'a> {
             None => go + a.takes(far(from, at) as f32).map_or(f64::from(IN_TIME), |s| s as f64 * 1000. + RECKONED),
         };
         let ring = (0..8).map(|i| (i as f64 * std::f64::consts::FRAC_PI_4).sin_cos()).map(|(s, c)| [s, c].map(|v| v * AROUND.max(radius.into())));
-        if t < there || !(self.lit)(t, at) || !ring.into_iter().all(|v| (self.lit)(t, [at[0] + v[0], at[1] + v[1]])) {
+        let hits = there + a.delay.unwrap_or(0.) as f64 * 1000.;
+        let lit = || (self.lit)(t, at) && ring.into_iter().all(|v| (self.lit)(t, [at[0] + v[0], at[1] + v[1]]));
+        // (or as soon as it has met one of their own)
+        let over = hits + f64::from(a.lasts.unwrap_or(0.)) * 1000.;
+        if t < there || !lit() && !self.meets(c, (at, radius.into()), [go, hits, over], t) {
             return None;
         }
-        let hits = there + a.delay.unwrap_or(0.) as f64 * 1000.;
         Some((radius, there, Landing { at, way: [0., 1.], begins: c.t.into(), hits }))
+    }
+    /// Has the round ground of `c`, its middle and radius, met a champion of the team that looks by `t`? They stood in it as it hit or later, or its spell hurt
+    /// them: then they know where it lies. Whoever happens to stand where it is about to hit is not warned. (Who has fallen knows nothing, nor who is in the
+    /// death realm.) The times: when the cast went off, when it hits, when it is over.
+    fn meets(&self, c: &Cast, (middle, radius): (At, f64), [go, hits, over]: [f64; 3], t: f64) -> bool {
+        // (the replay may have the first damage a moment before the data has the ground there)
+        let (from, to) = (hits, t.min(over));
+        let last = to.max(hits.min(t));
+        let root = |n: &str| self.spell(n).map(|s| s.root.as_str()).filter(|r| !r.is_empty());
+        let realms = self.r.realms();
+        let there = |h: u8, x: f64| {
+            let fell = |d: &(Ms, Option<Ms>)| f64::from(d.0) <= x && d.1.is_none_or(|b| x < f64::from(b));
+            let away = realms.iter().any(|e| e.0 == h && f64::from(e.2) <= x && x < f64::from(e.3));
+            !away && self.r.champion_body(h, x).is_some_and(|b| !b.dead.iter().any(fell))
+        };
+        let own = |h: u8| self.view == Some(side(h));
+        // (one of before the border of two segments may be only in the earlier one)
+        let border = (last as Ms / SEGMENT_MS * SEGMENT_MS) as f64 - 1.;
+        let mut hurt = [border.max(0.), last].into_iter().flat_map(|x| self.r.dealt(self.by, go, x)).filter(|d| d.to < PLAYERS as Who && own(d.to as u8));
+        if hurt.any(|d| there(d.to as u8, d.t.into()) && d.spell.as_deref().and_then(root).is_some_and(|x| root(&c.spell) == Some(x))) {
+            return true;
+        }
+        if t < hits {
+            return false;
+        }
+        let steps = ((to - from).max(0.) / GLANCE) as u32;
+        let mut times = (0..=steps).map(|i| from + f64::from(i) * GLANCE).chain([to]);
+        times.any(|x| (0..PLAYERS as u8).filter(|h| own(*h)).any(|h| self.r.place_of(h.into(), x).is_some_and(|p| far(p, middle) <= radius) && there(h, x)))
     }
     /// When what `c` flings is there, a sphere, a minion or a monster: the replay has its way, and the game's data no time. None: `c` flings nothing, or
     /// the replay has no such way, or the team did not see that thing leave and arrive: then the moment would tell of it.

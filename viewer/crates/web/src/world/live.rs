@@ -119,7 +119,7 @@ impl World {
     }
     /// Everything is lit, and the brush is closed until the next picture says where it is open.
     pub fn no_fog(&mut self) {
-        self.renderer.set_vision(None, None);
+        self.renderer.set_vision(None, None, None);
         self.forget();
     }
     /// For a replay again: without the numbers that only the trainer has.

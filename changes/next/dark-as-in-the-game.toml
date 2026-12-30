@@ -1,0 +1,5 @@
+kind = "better"
+text = "With one team's sight the 3D replay is dark where the game is: unseen ground is a little darker, the light ends more softly along rocks and trees beside the lane, and the hills and the sky beyond the map stay light. What a team sees has not changed."
+where = "3D replay"
+test = "Open a replay with your team's sight and look at the top lane from the river to the outer turret. Do the rocks behind the lane, the trees beside it and the dark jungle look as in the game?"
+known = "Measured in frames of one game, at the top half of the map. Still open: some trees beside the top lane are darker than in the game, and high rocks out of sight are a little too bright."

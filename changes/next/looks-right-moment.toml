@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Karthus Q and Cassiopeia Q have the game's look, at the right moment. Leona W, Malzahar Q, Zyra R, Locke R, Jarvan IV E, Syndra's upgraded Q and Gnar's big E were drawn too early until now, and land with their damage. Rell W, Pyke R, Zaahen R and the end of Pantheon R are plain again."
+where = "3D replay"
+test = "Watch a game with Karthus or Leona, slowly: the circle of Karthus Q and the burst of Leona W come together with their damage."
+known = "These times are measured from recorded games: Cassiopeia Q's from one game only. Nothing tells exactly when Rell W, Pyke R and Pantheon R land. Zaahen R's look is still being compared with the game. Areas that hurt four times a second can hurt up to 0.25 seconds after they land."

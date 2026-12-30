@@ -33,6 +33,21 @@ pub fn scale([w, h]: [f64; 2], ratio: f64) -> f64 {
     ((high / 1200.).max(1.) * (high / 720.).min(1.) / ratio).max(0.72)
 }
 
+/// Measured in 40 recorded frames 720 pixels high: the upper edge of a turret's health is never higher than this while the bar is held, in pixels of the bar (its frame ends at 20).
+const EDGE: f64 = 26.;
+/// So far down from its place over the turret it is held at most, in pixels of a picture 720 high: in eight frames where it leaves the picture 118 to 125.
+const HELD: f64 = 123.;
+/// Between the frame and what lies at the top of the page.
+const GAP: f64 = 3.;
+/// Where the upper edge of a turret's health is, `top` by its place, in a picture so `high`: at the picture's upper edge it stays, as in the game, until the turret itself is nearly out.
+/// `unit`: a pixel of the bar, `above`: how far its frame stands out. `line`: down to where something of our own lies there; the bar stays below it, and is gone (None) when it no
+/// longer can. Bars of champions, monsters and minions are not held.
+pub fn held(top: f64, unit: f64, above: f64, high: f64, line: Option<f64>) -> Option<f64> {
+    let least = line.map_or(f64::MIN, |l| l + GAP + above);
+    let at = top.max((EDGE * unit).max(least).min(top + HELD * high / 720.));
+    (at >= least).then_some(at)
+}
+
 /// What a building loses at one blow is cream white at first if it is so much of its whole health (`burstTriggerPercent`), and is yellow after so long. The time is judged by eye.
 const BURST: f64 = 0.1;
 const BURST_MS: f64 = 250.;
@@ -124,6 +139,15 @@ mod tests {
         assert_eq!(reaches(300, [(600, 5000.), (400, 10.)]), 400.);
         // healed: nothing is lost
         assert_eq!(reaches(700, [(600, 0.)]), 700.);
+    }
+    #[test]
+    fn a_turrets_bar_stays_at_the_edge_until_the_turret_is_nearly_out() {
+        let of = |top, line| held(top, 1., 7., 720., line);
+        assert_eq!([60., 26., 0., -90., -97.].map(|t| of(t, None)), [60., 26., 26., 26., 26.].map(Some));
+        assert_eq!([-103., -123., -160.].map(|t| of(t, None)), [20., 0., -37.].map(Some), "then it leaves as fast as the turret");
+        // under our own line it stays lower, and never lies on it
+        assert_eq!([60., 0., -85., -88.].map(|t| of(t, Some(28.))), [Some(60.), Some(38.), Some(38.), None]);
+        assert_eq!(held(0., 1.5, 10.5, 1440., None), Some(39.));
     }
     #[test]
     fn a_great_blow_is_white_at_first() {

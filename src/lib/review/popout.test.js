@@ -1,12 +1,37 @@
 import { describe, expect, it, vi } from "vitest"
 
-vi.mock("@tauri-apps/api/webviewWindow", () => ({ WebviewWindow: {} }))
-vi.mock("@tauri-apps/api/event", () => ({ emitTo: () => {} }))
+/** The replay's window: what it answers when it is asked, or null. @type {{ answer: any } | null} */
+let popped = null
+/** @type {((e: any) => void) | null} */
+let hears = null
+vi.mock("@tauri-apps/api/webviewWindow", () => ({ WebviewWindow: { getByLabel: async () => popped } }))
+vi.mock("@tauri-apps/api/event", () => ({
+    emitTo: async () => popped?.answer && hears?.({ payload: popped.answer }),
+    listen: async (/** @type {string} */ _, /** @type {any} */ f) => {
+        hears = f
+        return () => (hears = null)
+    },
+}))
 vi.mock("@tauri-apps/api/window", () => ({ availableMonitors: () => [] }))
-const { placeAfter, usablePlace } = await import("./popout.js")
+const { askPopped, placeAfter, usablePlace } = await import("./popout.js")
 
 const screen = (/** @type {number} */ x, /** @type {number} */ y) => ({ position: { x, y }, size: { width: 1920, height: 1080 } })
 const at = (/** @type {number} */ x, /** @type {number} */ y) => ({ x, y, width: 1000, height: 600, maximized: false })
+
+describe("askPopped", () => {
+    it("says where the replay in the window is, of the same game only", async () => {
+        popped = { answer: { gameId: 7, time: 812.5, speed: 2 } }
+        expect(await askPopped(7)).toEqual({ time: 812.5, speed: 2 })
+        expect(await askPopped(8)).toBeNull()
+        expect(hears).toBeNull()
+    })
+    it("is nothing without a window or an answer", async () => {
+        popped = null
+        expect(await askPopped(7)).toBeNull()
+        popped = { answer: null }
+        expect(await askPopped(7, 1)).toBeNull()
+    })
+})
 
 describe("usablePlace", () => {
     it("is the last one while its title bar can be reached", () => {

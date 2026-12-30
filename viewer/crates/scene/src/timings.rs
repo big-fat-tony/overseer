@@ -125,7 +125,7 @@ pub enum Course {
     Lands,
     /// What he throws lies there; it goes off, as large as `Pet::radius`, when somebody sets it off and the unit is gone.
     Trap,
-    /// The caster leaps a while after the cast: around where he comes down, `delay` after that.
+    /// The caster leaps a while after the cast: around where he comes down, `delay` after that. A circle with a `speed`: he goes there so fast.
     Comes,
     /// Like `Struck`, but only with the next of his attacks.
     Strikes,

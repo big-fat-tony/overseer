@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Locke's Q no longer shows its effect twice. Shyvana's W bursts when the player sets it off, not when the shield goes up."
+where = "3D replay"
+test = "Watch a game with Shyvana: the fire around the champion comes with the second press of W, together with the damage."
+known = "When the shield bursts by itself, without a second press, no burst is shown."

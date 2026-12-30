@@ -157,6 +157,16 @@ pub fn stands(bar: &Bar, k: f64) -> f64 {
         Bar::Ward { .. } => plain_size(bar, k)[1],
     }
 }
+/// Where a turret's bar whose health belongs to `at` is drawn, see `ovr_player::health::held`; None: nowhere. `high`: of the picture, `panels`: what lies over it.
+pub fn held(bar: &Bar, k: f64, [x, y]: [f64; 2], high: f64, panels: &[Room]) -> Option<[f64; 2]> {
+    /// What begins no lower lies at the top of the page.
+    const TOP: f64 = 20.;
+    let Bar::Plain { frame, .. } = bar else { return Some([x, y]) };
+    let m = frame.measures();
+    let wide = (m.health[0] / 2. + m.side + m.points) * UNIT * k;
+    let line = panels.iter().filter(|p| p[1] < TOP && p[3] < high / 6. && p[0] < x + wide && x - wide < p[2]).map(|p| p[3]).reduce(f64::max);
+    Some([x, ovr_player::health::held(y, UNIT * k, m.above * UNIT * k, high, line)?])
+}
 /// A spell over a champion's bar.
 pub struct Chip {
     pub picture: Option<HtmlImageElement>,

@@ -340,7 +340,7 @@ impl Renderer {
         let globals = buffer(&device, size_of::<Globals>(), wgpu::BufferUsages::UNIFORM);
         let bones = bone_texture(&device, 16);
         let vision = vision_texture(&device, 1);
-        queue.write_texture(vision.as_image_copy(), &[255, 0], row(2), vision.size());
+        queue.write_texture(vision.as_image_copy(), &[255, 0, 255, 0], row(4), vision.size());
         let white = texture(&device, (1, 1), wgpu::TextureFormat::Rgba8Unorm, 1, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
         queue.write_texture(white.as_image_copy(), &[255; 4], row(4), white.size());
         let shadow = view(&shadow);
@@ -677,8 +677,8 @@ impl Renderer {
         (g.low, (g.width.max(g.height).max(1) as f32 * g.cell).max(1.))
     }
     /// What is seen of the map ([`Self::vision_area`]): a square of bytes from the south west corner, row by row to the north, 0 dark to 255 seen. None: all.
-    /// `open`: how open the brush is there, 255 the most. None: nowhere.
-    pub fn set_vision(&mut self, seen: Option<&[u8]>, open: Option<&[u8]>) {
+    /// `shown`: how light the ground is drawn there (`Cover::shown`), as `seen`. `open`: how open the brush is there, 255 the most. None: nowhere.
+    pub fn set_vision(&mut self, seen: Option<&[u8]>, shown: Option<&[u8]>, open: Option<&[u8]>) {
         let side = seen.or(open).map_or(0, |s| s.len().isqrt()) as u32;
         self.vision.1 = [seen.is_some_and(|s| !s.is_empty()), open.is_some_and(|o| o.iter().any(|v| *v > 0))];
         if side == 0 {
@@ -690,8 +690,8 @@ impl Renderer {
             self.regroup();
         }
         let one = |from: Option<&[u8]>, i: usize, none: u8| from.and_then(|f| f.get(i)).copied().unwrap_or(none);
-        let both: Vec<u8> = (0..(side * side) as usize).flat_map(|i| [one(seen, i, 255), one(open, i, 0)]).collect();
-        self.queue.write_texture(self.vision.0.as_image_copy(), &both, row(side * 2), self.vision.0.size());
+        let all: Vec<u8> = (0..(side * side) as usize).flat_map(|i| [one(seen, i, 255), one(open, i, 0), one(shown.or(seen), i, 255), 0]).collect();
+        self.queue.write_texture(self.vision.0.as_image_copy(), &all, row(side * 4), self.vision.0.size());
     }
     fn regroup(&mut self) {
         self.frame_groups = self.pipes.frame(&self.device, &self.globals, &view(&self.bones), &self.shadow, &view(&self.vision.0));
@@ -1105,5 +1105,5 @@ fn bone_texture(device: &wgpu::Device, rows: u32) -> wgpu::Texture {
     texture(device, (ROW as u32 * 3, rows), wgpu::TextureFormat::Rgba32Float, 1, FILLED)
 }
 fn vision_texture(device: &wgpu::Device, side: u32) -> wgpu::Texture {
-    texture(device, (side, side), wgpu::TextureFormat::Rg8Unorm, 1, FILLED)
+    texture(device, (side, side), wgpu::TextureFormat::Rgba8Unorm, 1, FILLED)
 }

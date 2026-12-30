@@ -92,6 +92,16 @@ fn lit_by_sun(at: vec3f) -> f32 {
 fn light(at: vec2f) -> f32 {
     return select(1.0, textureSampleLevel(seen, smooth_clamp, (at - g.vision.xy) * g.vision.z, 0.0).r, g.vision.w > 0.0);
 }
+// The same as the ground shows it: the light ends more softly, and a little further away.
+fn shown(at: vec2f) -> f32 {
+    return textureSampleLevel(seen, smooth_clamp, (at - g.vision.xy) * g.vision.z, 0.0).b;
+}
+// What lies far beyond the map, as hills and sky, is never dark: so light it is there, measured as the dark is.
+fn beyond(at: vec2f) -> f32 {
+    let uv = (at - g.vision.xy) * g.vision.z;
+    let out = max(abs(uv.x - 0.5), abs(uv.y - 0.5)) - 0.5;
+    return 0.55 * smoothstep(300.0, 1500.0, out / g.vision.z);
+}
 // How open the brush is there: 1 beside who stands in it.
 fn opened(at: vec2f) -> f32 {
     return select(0.0, textureSampleLevel(seen, smooth_clamp, (at - g.vision.xy) * g.vision.z, 0.0).g, g.screen.z > 0.0);
@@ -104,9 +114,9 @@ fn ground_colour(i: GroundOut, t: vec4f) -> vec4f {
     if m.glow > 0.0 { c += textureSample(glow, picture_sampler, i.uv).rgb; }
     c = fogged(c, i.at.y);
     if g.vision.w > 0.0 {
-        let v = light(i.at.xz);
-        // measured in the game's pictures
-        c = mix(c * 0.43 + vec3f(0.008, 0.01, 0.048), c, v);
+        // measured in the game's pictures, at 15 moments of a game: high rocks stay a little lighter
+        let kept = mix(0.35, 0.43, smoothstep(150.0, 300.0, i.at.y));
+        c = mix(c * kept + vec3f(0.009, 0.0075, 0.057), c, max(shown(i.at.xz), beyond(i.at.xz)));
     }
     return blended(c, a);
 }
@@ -119,7 +129,7 @@ fn ground_colour(i: GroundOut, t: vec4f) -> vec4f {
     if t.a * m.tint.a < m.cutoff || (m.sway > 0.0 && opened(i.at.xz) > CLOSED) { discard; }
     return c;
 }
-// Blades around who stands in them: darker, and what is behind them shows through.
+// Blades around who stands in them: what is behind them shows through.
 @fragment fn ground_open_f(i: GroundOut) -> @location(0) vec4f {
     let t = textureSample(picture, picture_sampler, i.uv);
     let c = ground_colour(i, t);
@@ -127,7 +137,7 @@ fn ground_colour(i: GroundOut, t: vec4f) -> vec4f {
     if t.a * m.tint.a < m.cutoff * 0.5 || o <= CLOSED { discard; }
     let soft = smoothstep(m.cutoff * 0.5, m.cutoff * 1.5, t.a * m.tint.a);
     let a = soft * mix(1.0, 0.35, o);
-    return vec4f(c.rgb * mix(1.0, 0.6, o) * a, a);
+    return vec4f(c.rgb * a, a);
 }
 fn sky_light(n: vec3f) -> vec3f {
     return mix(g.horizon.rgb, select(g.below.rgb, g.sky.rgb, n.y > 0.0), abs(n.y));

@@ -1,0 +1,5 @@
+kind = "better"
+text = "A bush with your team's champion or ward in it fades out around them as in the game: the blades there no longer get dark, and it opens a smaller circle."
+where = "3D replay, bushes"
+test = "Look at a bush with a ward of your team in it, and at one you walk through. Do they look as in the game?"
+known = "The round bush in the top river shows more grass than in the game."

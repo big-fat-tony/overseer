@@ -28,6 +28,7 @@
         unlisten.push(
             await listen("replay-load", (e) => load(e.payload)),
             await listen("replay-back", () => win.close()),
+            await listen("replay-ask", sayWhere),
             await win.onCloseRequested(handOver),
             await keepPlace(win),
         )
@@ -40,6 +41,10 @@
         args = next
         name = ""
         key++
+    }
+    /** The main window plays the video from here. */
+    function sayWhere() {
+        emitTo("main", "replay-now", { gameId: args?.gameId, ...replay?.stopHere() }).catch(() => {})
     }
     /** The main window goes on from here, once this one has let go of the graphics card. */
     async function handOver() {

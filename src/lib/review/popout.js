@@ -1,10 +1,11 @@
 // The 3D replay popped out into its own window ("replay"), on top of the others, so that Overseer or a game
 // can be used beside it. There is one: while it is open the main window has no 3D picture of its own.
-//   main -> replay: "replay-load" (what to show: { gameId, start, videoPath, state }), "replay-back" (close, and hand it over)
-//   replay -> main: "replay-closed" ({ gameId, state }: where it was, or null)
+//   main -> replay: "replay-load" (what to show: { gameId, start, videoPath, state }), "replay-back" (close, and hand it over),
+//     "replay-ask" (stop, and say where it is)
+//   replay -> main: "replay-closed" ({ gameId, state }: where it was, or null), "replay-now" ({ gameId, time, speed })
 import { IS_MAC } from "$lib/platform.js"
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow"
-import { emitTo } from "@tauri-apps/api/event"
+import { emitTo, listen } from "@tauri-apps/api/event"
 import { availableMonitors } from "@tauri-apps/api/window"
 import { place } from "$lib/review/layout.js"
 
@@ -32,6 +33,27 @@ export async function loadPopped(/** @type {any} */ args) {
     await emitTo(REPLAY_LABEL, "replay-load", args)
     await win.setFocus()
     return true
+}
+
+/**
+ * Stops the replay in the window, and says where it is. Null: there is no window, it shows another game, or it doesn't answer.
+ * @returns {Promise<{ time: number, speed: number } | null>}
+ */
+export async function askPopped(/** @type {number} */ gameId, wait = 1000) {
+    if (!(await replayWindow())) return null
+    /** @type {(now: any) => void} */
+    let answer = () => {}
+    const answered = new Promise((done) => (answer = done))
+    const end = await listen("replay-now", (e) => answer(e.payload))
+    const timer = setTimeout(answer, wait, null)
+    try {
+        await emitTo(REPLAY_LABEL, "replay-ask", null)
+        const now = await answered
+        return now?.gameId === gameId ? { time: now.time, speed: now.speed } : null
+    } finally {
+        clearTimeout(timer)
+        end()
+    }
 }
 
 /** Opens the window with a replay. Throws when it can't be made. */

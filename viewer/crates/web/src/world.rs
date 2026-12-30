@@ -16,7 +16,7 @@ use ovr_motion::thing_look;
 use ovr_player::{floats, ChampionNow, Colours, Replay};
 use ovr_render::{Options, Renderer, Target};
 use ovr_scene::sight::Cover;
-use ovr_scene::stage::{Drawn, Eye, Shape as Solid, Stage};
+use ovr_scene::stage::{Actor, Drawn, Eye, Shape as Solid, Stage};
 use ovr_own::figures::{self, Building as Own};
 use ovr_scene::land::{Afar, Land, THINGS};
 use ovr_scene::{Index, Thing, Timings};
@@ -60,6 +60,8 @@ const UPLOAD: usize = 2 << 20;
 const ENOUGH: usize = 4 * UPLOAD;
 /// So long the picture of a viewer that was closed is kept for the next one.
 const PARKED_MS: i32 = 180_000;
+/// So high over the ground a building has its bar while its model is not there.
+const BUILDING_UP: f32 = 500.;
 /// What the names of our own models begin with.
 const OWN: &str = "own/";
 
@@ -575,14 +577,16 @@ impl World {
         self.dark = now;
         let Some((_, team, ..)) = now else {
             self.small = None;
-            return self.renderer.set_vision(None, None);
+            return self.renderer.set_vision(None, None, None);
         };
         let watchers = ovr_motion::watchers(r, &self.cover, team, t);
-        let seen = chosen.map(|_| self.cover.soft(&self.cover.seen(&watchers)));
+        let sharp = chosen.map(|_| self.cover.seen(&watchers));
+        let seen = sharp.as_ref().map(|s| self.cover.soft(s));
+        let shown = sharp.as_ref().map(|s| self.cover.shown(s));
         // (the same for the small map)
         let before = self.small.take();
         self.small = seen.as_ref().and_then(|s| Dark::new(before, &self.cover.shade(s, DARK), self.cover.side(), self.cover.place()).ok());
-        self.renderer.set_vision(seen.as_deref(), Some(&self.cover.soft(&self.cover.opened(&watchers))));
+        self.renderer.set_vision(seen.as_deref(), shown.as_deref(), Some(&self.cover.soft(&self.cover.opened(&watchers))));
     }
     /// What the chosen team doesn't see, for the small map.
     pub fn dark(&self) -> Option<&Dark> {
@@ -660,10 +664,12 @@ impl World {
                 }
             }
             for (n, b) in r.buildings(t as Ms).enumerate().filter(|(_, b)| b.standing && b.building.hp_max.is_some() && b.building.kind != BuildingKind::Fountain) {
+                // (the tip of its bar points at the height the game's data has for it: as in recorded frames with turrets)
                 let [x, z] = b.building.at.map(f32::from);
-                let up = if b.building.kind == BuildingKind::Crystal { 300. } else { 620. };
-                if let Some(p) = view.pixel([x, self.renderer.ground(x, z) + up, z].into()) {
-                    let at = p.map(|v| v as f64 / ratio);
+                let is = |a: &&Actor| a.id == b.building.id;
+                let place = self.stage.actors.iter().find(is).and_then(|a| self.renderer.bar(a));
+                if let Some(p) = view.pixel(place.unwrap_or([x, self.renderer.ground(x, z) + BUILDING_UP, z]).into()) {
+                    let mut at = p.map(|v| v as f64 / ratio);
                     use BuildingKind::*;
                     // where a plating ends; without them what stands at the inhibitors and the nexus heals up to the next third
                     let platings = self.platings.left(r, &self.timings, &self.cover, sight.team(), n, t).and_then(|_| ovr_motion::platings::of(&self.timings, b.building.kind));
@@ -678,6 +684,11 @@ impl World {
                     let reaches = told.and_then(|id| r.reaches(id, t, sight.team()));
                     let burst = told.and_then(|id| r.burst(id, t, sight.team(), b.building.hp_max?));
                     let bar = Bar::Plain { frame: if b.building.kind == Crystal { Frame::Inhibitor } else { Frame::Turret }, lines };
+                    at[1] -= over::stands(&bar, size);
+                    if b.building.kind != Crystal {
+                        let Some(there) = over::held(&bar, size, at, h, panels) else { continue };
+                        at = there;
+                    }
                     list.push(Over { at, side: side(colours, b.building.team), hp: hp.zip(b.building.hp_max), reaches, burst, bar });
                 }
             }

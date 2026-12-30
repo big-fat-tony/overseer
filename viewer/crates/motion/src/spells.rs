@@ -1012,7 +1012,8 @@ fn lands(f: &Of, a: &Area, g: &Ground, shots: &[(&Projectile, f32)], go: f64) ->
             (.., Some(s)) => go + s as f64 * 1000.,
             _ => go,
         };
-        flies = lands.is_none() && hits > go;
+        // (who leaps there himself throws nothing)
+        flies = lands.is_none() && hits > go && a.course != Course::Comes;
     }
     (hits + a.delay.unwrap_or(0.) as f64 * 1000., flies)
 }

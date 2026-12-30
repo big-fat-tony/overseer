@@ -80,7 +80,7 @@ fn what_is_marked_ends_at_the_light() {
     r.set_terrain(field());
     // (the light covers twice the field)
     let row = [0, 0, 255, 255, 255, 255, 255, 255];
-    r.set_vision(Some(&row.repeat(8)), None);
+    r.set_vision(Some(&row.repeat(8)), None, None);
     // (blocks of 4 by 4 pixels: all white, nothing see-through)
     let levels = SIDE.ilog2() - 1;
     let block = [255, 255, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0];

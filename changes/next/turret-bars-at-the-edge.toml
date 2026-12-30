@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "A turret's health bar stays at the upper edge of the picture while the turret is only partly in it, as in the game, and sits as high over the turret as there."
+where = "3D replay"
+test = "Move the camera down from a turret until its top is out of the picture: its bar stays until the turret is nearly gone."
+known = "Compared with one recorded game in one window size. Bars of champions, monsters and minions leave the picture, as in the game."

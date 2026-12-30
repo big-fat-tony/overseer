@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "\"Watch the video\" goes to the replay's moment also while the 3D replay is in its own window. The video began at 0:00, or where the replay was when you popped it out. The replay stops meanwhile."
+where = "3D replay, in its own window, then Watch the video in Overseer's main window"
+test = "Pop the 3D replay out, let it run for a minute and click \"Watch the video\" in the main window. Does the video show the same moment?"

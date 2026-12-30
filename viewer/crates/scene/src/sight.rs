@@ -22,7 +22,7 @@ pub struct Cover {
 /// How many squares deep the face of a wall is still seen.
 const FACE: u32 = 3;
 /// So near to somebody in the brush its blades are as open as they get, and so far away they are closed again. Measured in the game's pictures.
-const BLADES: [f32; 2] = [180., 430.];
+const BLADES: [f32; 2] = [150., 300.];
 
 impl Cover {
     pub fn new(g: &Ground) -> Cover {
@@ -172,6 +172,50 @@ impl Cover {
         let rows = seen.chunks_exact(self.side.max(1)).rev();
         rows.flatten().flat_map(|v| [0, 0, 0, (u16::from(255 - v) * u16::from(deep) / 255) as u8]).collect()
     }
+    /// `seen` as the ground shows it: measured in the game's pictures its light ends two squares further out, and softly over five. Only for the ground:
+    /// whom and what a team sees is what `seen` says.
+    pub fn shown(&self, seen: &[u8]) -> Vec<u8> {
+        let n = self.side;
+        if n == 0 {
+            return vec![];
+        }
+        // whole lines at a time, for this is reckoned ten times a second
+        let line = |from: &[u8], y: usize, by: isize| -> std::ops::Range<usize> {
+            let y = y.saturating_add_signed(by).min(from.len() / n - 1);
+            y * n..(y + 1) * n
+        };
+        // each square with those up to two beside it, the line's ends going on
+        let beside = |from: &[u8], f: &dyn Fn(&[u8; 5]) -> u8| -> Vec<u8> {
+            let mut to = Vec::with_capacity(from.len());
+            let mut l = vec![0; n + 4];
+            for row in from.chunks_exact(n) {
+                l[2..n + 2].copy_from_slice(row);
+                l[..2].fill(row[0]);
+                l[n + 2..].fill(row[n - 1]);
+                to.extend(l.array_windows::<5>().map(f));
+            }
+            to
+        };
+        // a disc of two squares, then the mean of five along and five down
+        let [one, two] = [beside(seen, &|w| w[1].max(w[2]).max(w[3])), beside(seen, &|w| w.iter().fold(0, |a, b| a.max(*b)))];
+        let mut wide = two;
+        for y in 0..n {
+            for (from, by) in [(&one[..], -1), (&one, 1), (seen, -2), (seen, 2)] {
+                wide[y * n..(y + 1) * n].iter_mut().zip(&from[line(from, y, by)]).for_each(|(a, b)| *a = (*a).max(*b));
+            }
+        }
+        let along = beside(&wide, &|w| (w.iter().map(|v| u16::from(*v)).sum::<u16>() / 5) as u8);
+        let mut to = Vec::with_capacity(seen.len());
+        let mut sum = vec![0u16; n];
+        for y in 0..n {
+            sum.fill(0);
+            for by in -2..3 {
+                sum.iter_mut().zip(&along[line(&along, y, by)]).for_each(|(a, b)| *a += u16::from(*b));
+            }
+            to.extend(sum.iter().map(|v| (v / 5) as u8));
+        }
+        to
+    }
     /// Without hard steps from square to square.
     pub fn soft(&self, seen: &[u8]) -> Vec<u8> {
         let n = self.side as i32;
@@ -202,7 +246,7 @@ mod tests {
         };
         assert_eq!(open([325., 325.], [225., 325.]), 0, "beside it");
         assert_eq!(open([225., 25.], [225., 125.]), 255);
-        assert!((1..255).contains(&open([225., 25.], [225., 375.])), "less and less");
+        assert!((1..255).contains(&open([225., 25.], [225., 225.])), "less and less");
     }
     #[test]
     fn what_is_not_seen_is_dark_and_the_north_is_on_top() {
@@ -212,6 +256,17 @@ mod tests {
         let p = c.shade(&seen, 100);
         assert_eq!((p.len(), &p[..4], &p[19 * 20 * 4..][..8]), (1600, &[0, 0, 0, 100][..], &[0, 0, 0, 0, 0, 0, 0, 100][..]));
         assert_eq!(c.place(), ([0.; 2], 1000.));
+    }
+    #[test]
+    fn the_ground_shows_its_light_a_little_further_out_and_softly() {
+        let (c, w) = (cover(), Watcher { at: [325., 525.], range: 100., over_walls: false });
+        let seen = c.seen(&[w]);
+        let shown = c.shown(&seen);
+        // (row 10, from the last square that is seen on to the west)
+        let of = |v: &[u8]| (1..=4).rev().map(|x| v[10 * 20 + x]).collect::<Vec<_>>();
+        assert_eq!(of(&seen), [255, 0, 0, 0]);
+        let o = of(&shown);
+        assert!(o[0] > 200 && o.is_sorted_by(|a, b| a > b) && o[2] > 60 && c.shown(&vec![0; 400]) == vec![0; 400] && c.shown(&vec![255; 400]) == vec![255; 400], "{o:?}");
     }
     #[test]
     fn walls_and_brush_hide() {

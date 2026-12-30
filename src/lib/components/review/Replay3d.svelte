@@ -13,7 +13,7 @@
     import { recordingFor, videoTime } from "$lib/videos/match.js"
     import { videoSpeed } from "$lib/videos/player.js"
     import { playedAt } from "$lib/videos/filter.js"
-    import { REPLAY_LABEL, loadPopped, popOutReplay, replayWindow } from "$lib/review/popout.js"
+    import { REPLAY_LABEL, askPopped, loadPopped, popOutReplay, replayWindow } from "$lib/review/popout.js"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
     import { ArrowLeft, Rotate3d, TriangleAlert, Clapperboard, RotateCw, FileCog, Hourglass, Link, PictureInPicture2 } from "@lucide/svelte"
 
@@ -268,12 +268,19 @@
 
     $: hasVideo = !!video
 
-    /** The recording, from the moment the viewer is at. */
-    export function watchVideo() {
-        const seconds = viewer ? viewer.time : state?.time ?? start
+    /** Stops the replay, and says where it is. Until the game is there, that is where it will begin. */
+    export function stopHere() {
+        const time = whole ? viewer.time : state?.time ?? start
         viewer?.pause()
+        return { time, speed: pace }
+    }
+    /** The recording, from the moment the replay is at, here or in its own window. */
+    export async function watchVideo() {
+        const now = (away && (await askPopped(gameId).catch(() => null))) || stopHere()
+        if (gone) return
+        const seconds = now.time
         playing = {
-            speed: videoSpeed(pace),
+            speed: videoSpeed(now.speed),
             path: video.path,
             start: seconds > 0 ? videoTime(video, seconds * 1000, 0) : 0,
             title: video.title || video.name,

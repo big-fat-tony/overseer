@@ -485,6 +485,15 @@ fn a_circle_fills_flashes_and_goes() {
     assert!([1900., 3900.].iter().all(|t| !drawn(late.clone(), |_, _| (), *t).is_empty()) && drawn(late, |_, _| (), 4100.).is_empty());
 }
 #[test]
+fn who_leaps_onto_a_circle_themself_throws_nothing() {
+    // goes off at 1.5 s, 0.9 s on the way and 0.5 s in the air
+    let a = |course| Area { kind: Kind::Circle, range: vec![900.], radius: vec![250.], speed: Some(1000.), delay: Some(0.5), course, ..Default::default() };
+    let flies = |course| drawn(a(course), |_, _| (), 2000.).iter().any(|s| matches!(s, Shape::Bolt { .. }));
+    assert_eq!((flies(Course::Stays), flies(Course::Comes)), (true, false));
+    let full = |t| drawn(a(Course::Comes), |_, _| (), t).iter().any(|s| matches!(s, Shape::Disc { radius, inner: 0., .. } if radius.round() == 250.));
+    assert_eq!((full(2850.), full(2910.)), (false, true));
+}
+#[test]
 fn a_lane_is_the_way_of_its_missile() {
     let a = || Area { kind: Kind::Line, range: vec![1000.], half: vec![60.], ..Default::default() };
     let shot = |_: &mut Cast, v: &mut Vec<Projectile>| {

@@ -208,7 +208,8 @@ fn on_them(r: &Replay, team: Team, t: Ms, parts: &mut [Cow<Segment>], more: &mut
             let Section::Lasting(l) = s else { continue };
             // (who sweeps for wards stays as it is: the team sees its own wards go out. How long a summoner spell lasts is read from all of them in the game, so
             // these only move and keep their length)
-            let still: Vec<bool> = l.names.iter().map(|n| n == ovr_player::format::SWEEPER).collect();
+            // (nor who has Orianna's ball: whoever sees her sees whether she has it)
+            let still: Vec<bool> = l.names.iter().map(|n| n == ovr_player::format::SWEEPER || n.starts_with("orianaghost")).collect();
             let others = (0..still.len() as u16).filter(|n| !still[usize::from(*n)] && !l.names[usize::from(*n)].starts_with("summoner")).collect::<Vec<_>>();
             let Some(on) = l.on.get_mut(h) else { continue };
             for e in on.iter_mut().filter(|e| e.t1 > since && !still[usize::from(e.name)]) {
@@ -356,11 +357,21 @@ fn look(r: &mut Replay, team: Team, follow: Option<(&str, u8)>) {
     r.look_with(Some(team));
     ovr_motion::look_inside(r, cover(), follow.filter(|_| !let_in()).map(|f| f.1));
 }
-/// As the page before every picture: a shot whose end the team did not see flies on for it. (The planted fault: it stops where something stopped it.)
+/// As the page before every picture: a shot whose end the team did not see flies on for it. (Planted faults: with ENDS it stops where something stopped it; with
+/// GHOST one that would come into the light ends up to a tenth of a second too late, and is there for a moment.)
 fn fly_on(r: &mut Replay, timings: &Timings, t: Ms) {
-    if std::env::var("ENDS").is_err() {
+    if std::env::var("GHOST").is_ok() {
+        let eyes = ovr_motion::Eyes::default();
+        r.fly_on(t.into(), cover().side() as u32, |r, team, p| ovr_motion::flown_on(r, cover(), &eyes, timings, team, p).map(|e| e / 100 * 100 + 99));
+    } else if std::env::var("ENDS").is_err() {
         ovr_motion::fly_on(r, cover(), timings, t.into());
     }
+}
+/// As a shot that flies on in the dark is over for the others: then nothing of it may show.
+fn flown(g: &Game, r: &Replay, timings: &Timings) -> Vec<Ms> {
+    let (eyes, all) = (ovr_motion::Eyes::default(), g.parts.iter().flat_map(|s| &s.projectiles).filter(|p| p.by < PLAYERS as u8));
+    let over = |p: &Projectile| ovr_motion::flown_on(r, cover(), &eyes, timings, if p.by < 5 { Team::Red } else { Team::Blue }, p).filter(|e| Some(*e) != p.end);
+    all.filter_map(over).flat_map(|e| [e + 10, e + 40, e + 90]).collect()
 }
 /// The map, if there is one: which ground is seen.
 pub static COVER: std::sync::OnceLock<Cover> = std::sync::OnceLock::new();
@@ -948,7 +959,7 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
     all.extend(aimed(&g, r, timings, end, number("AIMED", moments)));
     // (and after shots that something stopped in the dark, and the way home of somebody there)
     if cover().side() > 0 && number("AIMED", moments) > 0 {
-        for mut after in [stops(&g, r, timings), homes(r, &g)] {
+        for mut after in [stops(&g, r, timings), flown(&g, r, timings), homes(r, &g)] {
             after.sort_unstable();
             after.dedup();
             let n = number("STOPS", 2 * number("AIMED", moments)).min(after.len());
@@ -1093,7 +1104,7 @@ fn main() {
         std::process::exit(1);
     }
     // (as if all ground were seen, or as if those outside saw into the death realm, something has to differ)
-    if good == (control() || let_in() || lying::planted().is_some() || ["LISTED", "ENDS"].iter().any(|x| std::env::var(x).is_ok())) {
+    if good == (control() || let_in() || lying::planted().is_some() || ["LISTED", "ENDS", "GHOST"].iter().any(|x| std::env::var(x).is_ok())) {
         eprintln!("{}", if good { "the control finds nothing" } else { "a team is told something of somebody it does not see" });
         std::process::exit(1);
     }

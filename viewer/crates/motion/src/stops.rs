@@ -14,36 +14,39 @@ pub fn fly_on(r: &mut Replay, cover: &Cover, timings: &Timings, t: f64) {
     let eyes = Eyes::default();
     // (what the data says may arrive after the first picture)
     let map = cover.side() as u32 * 2 + u32::from(!timings.characters.is_empty());
-    r.fly_on(t, map, |r, team, p| {
-        let end = p.end.filter(|_| side(p.by) != team && p.speed > 0 && !chain(p))?;
-        let name = r.meta()?.players.get(usize::from(p.by))?.champion.to_lowercase();
-        let area = timings.of(&name).and_then(|x| x.spell(&p.spell)).map(|s| &s.area);
-        let (from, to, k) = way(area, p, end.into());
-        // (by the speed in the replay and by that of the data)
-        let (plain, long) = (burst_at(p), far(from, to));
-        let at = area.and_then(|a| a.bend.as_ref()).map_or_else(|| ahead(from, to, long * k), |b| on_bow(from, to, b, k));
-        if [at, plain].iter().any(|at| eyes.lit(r, cover, team, end.into(), *at)) {
-            return None;
-        }
-        // (some are said to go to the end of the world: no further than the spell reaches, if that is known, and it was not further already)
-        let reach = area.and_then(|a| a.range.iter().copied().reduce(f32::max)).filter(|r| *r > 0.).map(|r| f64::from(r) * MORE + BESIDE);
-        let long = reach.filter(|r| *r > long * k).map_or(long, |r| r.min(long));
-        let takes = area.filter(|a| a.gains.is_some()).and_then(|a| a.takes(long as f32)).map_or(long / f64::from(p.speed), f64::from);
-        // (one that stays for a while where it arrived does so)
-        let on = end.max(p.t + (takes * 1000.).round().min(LONGEST) as Ms);
-        // (until it would be over ground they see, for there they see that it is gone. At the same times whenever it really ended)
-        let whole = Projectile { end: Some(on), ..p.clone() };
-        let place = |t: Ms| {
-            let (from, to, k) = way(area, &whole, t.into());
-            area.and_then(|a| a.bend.as_ref()).map_or_else(|| ahead(from, to, far(from, to) * k), |b| on_bow(from, to, b, k))
-        };
-        // (gone just before that: nothing of it is ever in the light)
-        let mut looks = (end / LOOK + 1..).map(|i| i * LOOK).take_while(|t| *t < on);
-        Some(looks.find(|t| eyes.lit(r, cover, team, (*t).into(), place(*t))).map_or(on, |t| t - 1))
-    });
+    r.fly_on(t, map, |r, team, p| flown_on(r, cover, &eyes, timings, team, p));
 }
-/// Milliseconds from one look at such a shot to the next: as often as it is known who sees what.
-const LOOK: Ms = 100;
+/// When the shot `p` is over for `team`, if they did not see what became of it. None: they did, or it is one of their own.
+pub fn flown_on(r: &Replay, cover: &Cover, eyes: &Eyes, timings: &Timings, team: Team, p: &Projectile) -> Option<Ms> {
+    let end = p.end.filter(|_| side(p.by) != team && p.speed > 0 && !chain(p))?;
+    let name = r.meta()?.players.get(usize::from(p.by))?.champion.to_lowercase();
+    let area = timings.of(&name).and_then(|x| x.spell(&p.spell)).map(|s| &s.area);
+    let (from, to, k) = way(area, p, end.into());
+    // (by the speed in the replay and by that of the data)
+    let (plain, long) = (burst_at(p), far(from, to));
+    let at = area.and_then(|a| a.bend.as_ref()).map_or_else(|| ahead(from, to, long * k), |b| on_bow(from, to, b, k));
+    if [at, plain].iter().any(|at| eyes.lit(r, cover, team, end.into(), *at)) {
+        return None;
+    }
+    // (some are said to go to the end of the world: no further than the spell reaches, if that is known, and it was not further already)
+    let reach = area.and_then(|a| a.range.iter().copied().reduce(f32::max)).filter(|r| *r > 0.).map(|r| f64::from(r) * MORE + BESIDE);
+    let long = reach.filter(|r| *r > long * k).map_or(long, |r| r.min(long));
+    let takes = area.filter(|a| a.gains.is_some()).and_then(|a| a.takes(long as f32)).map_or(long / f64::from(p.speed), f64::from);
+    // (one that stays for a while where it arrived does so)
+    let on = end.max(p.t + (takes * 1000.).round().min(LONGEST) as Ms);
+    // (until it would be over ground they see, for there they see that it is gone. At the same times whenever it really ended)
+    let whole = Projectile { end: Some(on), ..p.clone() };
+    let place = |t: Ms| {
+        let (from, to, k) = way(area, &whole, t.into());
+        area.and_then(|a| a.bend.as_ref()).map_or_else(|| ahead(from, to, far(from, to) * k), |b| on_bow(from, to, b, k))
+    };
+    // (gone just before that, to the millisecond: one that nobody could see before is never in the light, not even for a moment)
+    let there = |t: &Ms| eyes.lit(r, cover, team, (*t).into(), place(*t));
+    let look = (end / LOOK + 1..).map(|i| i * LOOK).take_while(|t| *t < on).find(there);
+    Some(look.map_or(on, |l| (end.max(l - LOOK) + 1..=l).find(there).unwrap_or(l) - 1))
+}
+/// Milliseconds from one look at such a shot to the next.
+const LOOK: Ms = 25;
 /// A shot may begin beside its champion, and go a bit further than its range says.
 const MORE: f64 = 1.3;
 const BESIDE: f64 = 300.;
@@ -80,5 +83,9 @@ mod tests {
         let again = ends(4500, 3000)[0].unwrap();
         assert!((4000..4600).contains(&again), "{again}");
         assert_eq!(ends(4500, 3300)[0], Some(again));
+        // (it flies a unit in a millisecond: they do not see it as it ends, and would a millisecond later)
+        let cover = Cover::new(&Ground { low: [0.; 2], cell: 50., width: 100, height: 10, heights: vec![0.; 1000], cells: vec![0; 1000] });
+        let eyes = |t: Ms| cover.sees(&ovr_scene::sight::Watcher { at: [4500., 100.], range: 1350., over_walls: false }, [t as f32 - 900., 100.]);
+        assert_eq!([again, again + 1].map(eyes), [false, true]);
     }
 }

@@ -38,7 +38,7 @@ pub use spells::{ended, missile_at, outside, shown, straight, Flight, Shown};
 pub use eyes::{watchers, Eyes};
 pub use late::late;
 pub use realm::look_inside;
-pub use stops::fly_on;
+pub use stops::{flown_on, fly_on};
 pub use step::{step, way, Step};
 
 use ovr_player::format::{Team, Unit, What};

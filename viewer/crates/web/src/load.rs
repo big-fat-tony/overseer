@@ -1,6 +1,7 @@
 //! The files of a pack on their way here. All come at the same time, a few at once, and what is in view goes first; what is already here waits
 //! to be taken over. See `World::tend`.
 use crate::dom::{now, window};
+use ovr_scene::numbers::Numbers;
 use ovr_scene::bits::Unpacking;
 use ovr_scene::chroma::Chroma;
 use ovr_scene::land::{Afar, LAND, Opened, finer_file, open, open_finer};
@@ -159,6 +160,11 @@ struct Inner {
     finer: Vec<(f32, usize)>,
     came: Vec<(f32, String, Result<Came, String>)>,
     map_came: bool,
+}
+/// What the numbers in the words about abilities are made of, in this patch, from the pack at this address. An older pack has none.
+pub async fn numbers_of(address: String, patch: String) -> Result<Numbers, String> {
+    let n = fetch(&format!("{address}/{}.ova", ovr_scene::numbers_of(&patch))).await.and_then(|b| Numbers::read(&b))?;
+    if ovr_scene::short(&n.patch) == ovr_scene::short(&patch) { Ok(n) } else { Err(format!("it is of patch {}", n.patch)) }
 }
 impl Pack {
     pub fn new(address: String) -> Pack {

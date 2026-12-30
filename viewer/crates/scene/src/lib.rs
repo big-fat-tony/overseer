@@ -18,6 +18,7 @@ pub mod sight;
 pub mod small;
 pub mod stage;
 mod timings;
+pub mod numbers;
 pub use pose::*;
 pub use timings::*;
 
@@ -65,6 +66,13 @@ impl Stored for Index {}
 impl Stored for String {}
 impl Stored for Timings {
     const VERSION: u32 = 9;
+}
+impl Stored for numbers::Numbers {
+    const VERSION: u32 = 1;
+}
+/// The file of [`numbers::Numbers`] of one patch.
+pub fn numbers_of(patch: &str) -> String {
+    of_patch("numbers-1", patch)
 }
 const MAGIC: [u8; 4] = *b"OVA1";
 

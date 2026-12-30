@@ -2,6 +2,7 @@
 //! without it the tooltips have only what the replay knows.
 use crate::dom::*;
 use ovr_player::Ware;
+use ovr_scene::numbers::{Abilities, Numbers};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -20,7 +21,7 @@ struct Pages {
     wares: HashMap<u32, Option<Ware>>,
 }
 #[derive(Clone, Default)]
-pub struct Book(Rc<RefCell<Pages>>);
+pub struct Book(Rc<RefCell<Pages>>, Rc<RefCell<Numbers>>);
 
 fn at(v: &JsValue, path: &[&str]) -> JsValue {
     path.iter().fold(v.clone(), |v, k| js_sys::Reflect::get(&v, &(*k).into()).unwrap_or(JsValue::UNDEFINED))
@@ -71,6 +72,17 @@ impl Book {
                 }
             });
         }
+    }
+    /// The formulas of a patch, once the pack has given them.
+    pub fn count_with(&self, n: Numbers) {
+        *self.1.borrow_mut() = n;
+    }
+    pub fn has_numbers(&self, patch: &str) -> bool {
+        ovr_scene::short(&self.1.borrow().patch) == ovr_scene::short(patch)
+    }
+    /// What `f` makes of a champion's formulas; None: there are none for this patch.
+    pub fn counted<T>(&self, patch: &str, champion: &str, f: impl FnOnce(&Abilities) -> Option<T>) -> Option<T> {
+        f(self.1.borrow().abilities(champion).filter(|_| self.has_numbers(patch))?)
     }
     pub fn item(&self, id: u32) -> Option<JsValue> {
         let v = at(&self.0.borrow().items, &[&id.to_string()]);

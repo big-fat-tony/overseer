@@ -44,6 +44,7 @@ pub mod room;
 pub mod shown;
 pub mod small;
 pub mod start;
+pub mod stats;
 mod step_in;
 pub mod switches;
 pub mod told;

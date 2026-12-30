@@ -614,6 +614,16 @@ impl App {
             if let Some(m) = self.replay.meta().filter(|m| !m.icons.is_empty()) {
                 self.book.open(&format!("{}/{}", self.icons, m.icons), m.players.iter().map(|p| p.champion.clone()), &self.dirty);
             }
+            if let Some((pack, m)) = self.assets.clone().zip(self.replay.meta()).filter(|(_, m)| !self.book.has_numbers(&m.patch)) {
+                let (book, dirty, patch) = (self.book.clone(), self.dirty.clone(), m.patch.clone());
+                wasm_bindgen_futures::spawn_local(async move {
+                    // (a pack without them: the words stay as Data Dragon has them)
+                    if let Ok(n) = load::numbers_of(pack, patch).await {
+                        book.count_with(n);
+                        dirty.set(true);
+                    }
+                });
+            }
             self.panel.note("");
             if let Some(w) = &mut self.world {
                 w.prepare(&self.replay);
@@ -1229,6 +1239,21 @@ impl Viewer {
     pub fn set_mouse(&self, file: &[u8]) {
         let saved = ovr_mouse::Saved::read(file);
         self.with(|a| a.set_mouse(saved));
+    }
+    /// The exact stats of a game that was made before its file had them: what `ovr stats GAME` prints. After `load` is done; the file's own are never replaced.
+    #[wasm_bindgen(js_name = setStats)]
+    pub fn set_stats(&self, said: &str) {
+        self.with(|a| {
+            if let Err(e) = a.replay.put_stats(said) {
+                log(&format!("no stats: {e}").into());
+            }
+            a.touch()
+        });
+    }
+    /// Whether they are asked for: this game's file has none, but its patch may have some.
+    #[wasm_bindgen(js_name = wantsStats)]
+    pub fn wants_stats(&self) -> bool {
+        self.with(|a| !a.replay.has_stats()).unwrap_or(false)
     }
     /// Whose sounds this game wants, for `setSounds`: names of champions, lower case, and "flash". After `load` is done.
     #[wasm_bindgen(js_name = soundsWanted)]

@@ -134,6 +134,7 @@ pub struct Replay {
     /// How many to count on, for the marksmen.
     pub(crate) assumed: Assumed,
     pub(crate) lasting: Lasting,
+    pub(crate) stats: Option<crate::stats::Rows>,
     /// The nexuses, and the health of each at each change.
     nexuses: Vec<(Building, Rows)>,
     /// When the inhibitors and the nexuses can be attacked.
@@ -216,6 +217,7 @@ impl Replay {
             Section::Purses(x) => self.purses = x.of.iter().map(Steps::rows).collect(),
             Section::Assumed(x) => self.assumed = x,
             Section::Lasting(x) => self.lasting = x,
+            Section::Stats(x) => self.stats = Some((&x).into()),
             Section::Structures(x) => {
                 self.nexuses = x.nexuses.into_iter().map(|b| (b.hp.rows(), b)).map(|(h, b)| (b, h)).collect();
                 self.open = x.open;

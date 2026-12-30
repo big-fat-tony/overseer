@@ -4,6 +4,13 @@ use ovr_format::Ms;
 /// Data Dragon's text as plain lines. Numbers that only a running game fills in stand there as 0: "(0s, max 0 charges)" goes, and so does a line that
 /// says nothing without them.
 pub fn plain(s: &str) -> Vec<String> {
+    lines(s, true)
+}
+/// The same of a text whose numbers are all there: a 0 in it is meant.
+pub fn whole(s: &str) -> Vec<String> {
+    lines(s, false)
+}
+fn lines(s: &str, holes: bool) -> Vec<String> {
     let mut out = vec![String::new()];
     let mut rest = s;
     while let Some(i) = rest.find('<') {
@@ -20,7 +27,7 @@ pub fn plain(s: &str) -> Vec<String> {
         rest = &rest[i + e + 1..];
     }
     out.last_mut().unwrap().push_str(rest);
-    let blank = |s: &str| s.split(|c: char| !(c.is_alphanumeric() || c == '.' || c == '%')).any(|w| ["0", "0s", "0%"].contains(&w));
+    let blank = |s: &str| holes && s.split(|c: char| !(c.is_alphanumeric() || c == '.' || c == '%')).any(|w| ["0", "0s", "0%"].contains(&w));
     let whole = |mut l: String| {
         for (a, b) in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] {
             l = l.replace(a, b);

@@ -10,6 +10,7 @@ use crate::own::Own;
 use crate::purse::Purses;
 use crate::ranks::Ranks;
 use crate::spoken::Spoken;
+use crate::stats::Stats;
 use crate::told::Told;
 use crate::types::*;
 use serde::{de::DeserializeOwned, Serialize};
@@ -46,6 +47,7 @@ const INPUTS: u8 = 22;
 const OWN: u8 = 23;
 const ORDERS: u8 = 24;
 const STRUCTURES: u8 = 25;
+const STATS: u8 = 26;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Section {
@@ -73,6 +75,7 @@ pub enum Section {
     Breakdown(Breakdown),
     Inputs(Inputs),
     Structures(Structures),
+    Stats(Stats),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -215,6 +218,7 @@ pub fn with(mut file: Vec<u8>, s: &Section) -> Vec<u8> {
         Section::Breakdown(x) => section(f, BREAKDOWN, x),
         Section::Inputs(x) => section(f, INPUTS, x),
         Section::Structures(x) => section(f, STRUCTURES, x),
+        Section::Stats(x) => section(f, STATS, x),
     }
     file
 }
@@ -324,6 +328,12 @@ pub fn with_structures(mut file: Vec<u8>, n: &Structures) -> Vec<u8> {
     file
 }
 
+/// `file` with everybody's stats at its end.
+pub fn with_stats(mut file: Vec<u8>, s: &Stats) -> Vec<u8> {
+    section(&mut file, STATS, s);
+    file
+}
+
 /// `file` with the effects that last at its end.
 pub fn with_lasting(mut file: Vec<u8>, l: &Lasting) -> Vec<u8> {
     section(&mut file, LASTING, l);
@@ -417,6 +427,7 @@ impl Reader {
                 ORDERS => Some(Section::Orders(open(kind, d, plain)?)),
                 BREAKDOWN => Some(Section::Breakdown(open(kind, d, plain)?)),
                 STRUCTURES => Some(Section::Structures(open(kind, d, plain)?)),
+                STATS => Some(Section::Stats(open(kind, d, plain)?)),
                 INPUTS => Some(Section::Inputs(open(kind, d, plain)?)),
                 SOLDIERS => Some(Section::Soldiers(open(kind, d, plain)?)),
                 FIGHTS => Some(Section::Fights(open(kind, d, plain)?)),
@@ -680,6 +691,18 @@ mod tests {
         r.push(&plain);
         all(&mut r, &mut got);
         assert!(!got.iter().any(|s| matches!(s, Section::Structures(_))));
+    }
+    #[test]
+    fn the_stats_have_a_section_of_their_own_and_a_game_without_them_opens() {
+        let (m, t, _, s) = game();
+        let plain = write(&m, &t, None, None, &s);
+        let x = Stats { ability_power: vec![Steps::new([(0, 0), (90, 45_500)])], ..Default::default() };
+        for (file, there) in [(with_stats(plain.clone(), &x), true), (plain, false)] {
+            let (mut r, mut got) = (Reader::default(), vec![]);
+            r.push(&file);
+            all(&mut r, &mut got);
+            assert_eq!(got.contains(&Section::Stats(x.clone())), there);
+        }
     }
     /// Section 23 as it was first written: a later program has to read the files of today. Change nothing here, add a section instead.
     #[test]

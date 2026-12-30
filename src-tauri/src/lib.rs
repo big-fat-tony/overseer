@@ -393,6 +393,7 @@ pub fn run(context: tauri::Context, version: Version) {
             viewer_mouse,
             viewer_sounds,
             application::viewer_whatif::viewer_what_if,
+            application::viewer_whatif::viewer_stats,
             viewer_choose,
             viewer_decode_new,
             viewer_decoder_update,

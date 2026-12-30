@@ -3,9 +3,11 @@ use crate::book::{number, words, Book};
 use crate::dom::*;
 use crate::paint::{nice, player_team, SLOTS};
 use crate::panel::{event_words, tool_name};
+use ovr_player::stats::Known;
 use ovr_player::format::*;
-use ovr_player::words::{place, plain, seconds, short, thousands, with_key};
+use ovr_player::words::{place, plain, seconds, short, thousands, whole, with_key};
 use ovr_player::{Colours, Replay};
+use ovr_scene::numbers::{Share, Stat};
 use web_sys::{Element, HtmlElement};
 
 /// What the pointer is over. A `Key` stands on the page's elements as data-tip.
@@ -278,7 +280,13 @@ fn spell(p: u8, k: usize, r: &Replay, t: Ms, team: Option<Team>, book: &Book) ->
         Some(n) => number(&d, &[list, &(n - 1).to_string()]).filter(|v| *v > 0.).map(short),
         None => words(&d, &[all]).filter(|v| v != "0"),
     };
-    if let Some(c) = of("cooldown", "cooldownBurn") {
+    let patch = &r.meta()?.patch;
+    let stats = r.stats_for(team, p, t);
+    let hasted = k < 4 && book.counted(patch, &who.champion, |a| Some(a.hasted[k])) == Some(true);
+    let haste = stats.haste.filter(|h| hasted && *h > 0.);
+    if let Some((c, h)) = rank.filter(|n| *n > 0).and_then(|n| number(&d, &["cooldown", &(n - 1).to_string()])).filter(|c| *c > 0.).zip(haste) {
+        x.row("Cooldown", format!("{} s ({} s before {} haste)", short((c * 1000. / (100. + h)).round() / 10.), short(c), short(h.round())));
+    } else if let Some(c) = of("cooldown", "cooldownBurn") {
         x.row(if k < 4 { "Cooldown before haste" } else { "Cooldown" }, format!("{c} s"));
     }
     if k < 4 {
@@ -298,8 +306,44 @@ fn spell(p: u8, k: usize, r: &Replay, t: Ms, team: Option<Team>, book: &Book) ->
     if let Some(ready) = r.score_for(team, p, t).ready_at[k].filter(|a| *a > t) {
         x.row("Ready in", format!("{}{}", if r.lacks("cooldowns") { "about " } else { "" }, seconds(ready - t)));
     }
-    plain(&words(&d, &["description"]).unwrap_or_default()).into_iter().for_each(|l| x.say(l));
+    // (without a rank there is no number to say)
+    let level = r.score_for(team, p, t).level;
+    let counted = rank.filter(|n| *n > 0).zip(level).and_then(|(n, l)| {
+        // (whoever is on the other side: only what everybody can read up)
+        let own = r.has_stats() && team.is_none_or(|x| x == player_team(p));
+        let pool = r.champions(t.into()).iter().find(|c| own && c.player == p).map_or([None; 2], |c| [c.hp_max, c.mana_max]);
+        let text = words(&d, &["tooltip"])?;
+        let said = book.counted(patch, &who.champion, |a| a.say(k, &text, n.into(), l.max(1) as usize, |s, of| stat(&stats, pool, s, of)))?;
+        Some((said, text.contains("Damage>")))
+    });
+    match counted {
+        Some((said, hurts)) => {
+            whole(&said).into_iter().for_each(|l| x.say(l));
+            if hurts {
+                x.muted("Before armor, magic resist and what runes add");
+            }
+        }
+        None => plain(&words(&d, &["description"]).unwrap_or_default()).into_iter().for_each(|l| x.say(l)),
+    }
     Some(x)
+}
+/// `pool`: the most health and mana.
+fn stat(k: &Known, pool: [Option<i32>; 2], s: Stat, of: Share) -> Option<f64> {
+    match (s, of) {
+        (Stat::AbilityPower, Share::All) => k.ability_power,
+        (Stat::Attack, Share::All) => Some(k.attack_base? + k.attack_bonus?),
+        (Stat::Attack, Share::Base) => k.attack_base,
+        (Stat::Attack, Share::Bonus) => k.attack_bonus,
+        (Stat::Armor, Share::All) => k.armor,
+        (Stat::MagicResist, Share::All) => k.magic_resist,
+        (Stat::Haste, Share::All) => k.haste,
+        (Stat::Lethality, Share::All) => k.lethality,
+        (Stat::CritChance, Share::All) => k.crit_chance,
+        (Stat::Health, Share::All) => pool[0].map(f64::from),
+        (Stat::Mana, Share::All) => pool[1].map(f64::from),
+        // (what came on top of the champion's own: not told apart)
+        _ => None,
+    }
 }
 fn champion(p: u8, r: &Replay, t: f64, team: Option<Team>, book: &Book) -> Option<Told> {
     let who = r.meta()?.players.get(p as usize)?;

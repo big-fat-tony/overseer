@@ -3,6 +3,8 @@
 //! `TOOL whatif FILE --at=MS --click=PLAYER:WHAT ...`
 //!
 //! and what it prints goes to the page as it is. The page knows the form (`viewer/crates/player/src/whatif.rs`).
+//!
+//! In the same way `TOOL stats FILE` says everybody's exact stats, for a game that was made before its file had them.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -14,10 +16,13 @@ use tokio::process::Command;
 use tokio::sync::watch;
 
 use crate::application::features::replays::decode::{quiet, stop};
+use crate::application::features::wad_swap::service::game_running;
 use crate::application::replay_viewer::ViewerFiles;
 
 /// It answers in a few milliseconds; whoever waits longer than this has clicked on.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// Nobody waits for the stats: the replay is there already.
+const STATS_PATIENCE: Duration = Duration::from_secs(20);
 /// Ten players with all they have are fewer.
 const MOST: usize = 200;
 
@@ -77,13 +82,14 @@ async fn all(from: Option<impl AsyncRead + Unpin>) -> String {
 
 async fn answer(
     tool: &Path,
+    what: &str,
     game: &Path,
     args: &[String],
     patience: Duration,
     mut newer: watch::Receiver<u64>,
 ) -> Result<String, String> {
     let mut command = Command::new(tool);
-    command.arg("whatif").arg(game).args(args);
+    command.arg(what).arg(game).args(args);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -124,7 +130,22 @@ pub async fn viewer_what_if(
     let found = tauri::async_runtime::spawn_blocking(move || (files.tool(), files.game(game_id)));
     let (tool, game) = found.await.map_err(|e| e.to_string())?;
     let tool = tool.ok_or("The program that decodes replays is not on this computer")?;
-    answer(&tool, &game, &args, PATIENCE, newer).await
+    answer(&tool, "whatif", &game, &args, PATIENCE, newer).await
+}
+
+/// Everybody's exact stats in a decoded game, as JSON for the viewer. The program reads them from what decoding left behind; nothing is decoded or saved.
+#[tauri::command]
+pub async fn viewer_stats(app: AppHandle, game_id: u64) -> Result<String, String> {
+    let files = app.state::<ViewerFiles>().inner().clone();
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        (!game_running()).then(|| (files.tool(), files.game(game_id)))
+    });
+    let found = found.await.map_err(|e| e.to_string())?;
+    let (tool, game) = found.ok_or("Not while a game is running")?;
+    let tool = tool.ok_or("The program that decodes replays is not on this computer")?;
+    // (nothing ends it early)
+    let alone = Newest::default();
+    answer(&tool, "stats", &game, &[], STATS_PATIENCE, alone.ask()).await
 }
 
 #[cfg(test)]
@@ -197,6 +218,7 @@ mod tests {
             let args = ["--at=5".to_string()];
             let said = answer(
                 &tool,
+                "whatif",
                 Path::new("7.ovr"),
                 &args,
                 Duration::from_millis(patience),

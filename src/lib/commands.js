@@ -74,6 +74,11 @@ export function viewerWhatIf(/** @type {number} */ gameId, /** @type {number} */
     return invoke("viewer_what_if", { gameId, at, clicks });
 }
 
+/** Everybody's exact stats in a game that was decoded before its file had them: for the viewer's `setStats`. */
+export function viewerStats(/** @type {number} */ gameId) {
+    return invoke("viewer_stats", { gameId });
+}
+
 /** Makes a game ready for the 3D viewer: how far it is, or what is in the way (`state`). */
 export function viewerPrepare(gameId, again = false) {
     return invoke("viewer_prepare", { gameId, again });

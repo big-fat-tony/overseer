@@ -1,0 +1,5 @@
+kind = "new"
+text = "An ability's tooltip has its numbers: what it does at its rank and how it is made up, like \"125 (60 + 65% AP)\". Damage, heals and shields for you and your team, with the stats of the moment. Enemies have only the formula, except in the panel with the eyes on \"All\". Most cooldowns count your haste."
+where = "Replay, 3D view, the pointer over an ability"
+test = "Stop at a moment of your game and point at your Q, then go on until you have bought an item with AP or AD: does the number grow? Does it say the same as in the game?"
+known = "Heals and shields weren't compared with real games. Cooldowns without haste say so. Numbers are before armor, magic resist and runes. Where real hits didn't fit, or stacks count, only the formula shows. Some abilities and all patches but 16.24 have no numbers yet."

@@ -1,5 +1,5 @@
 kind = "new"
-text = "Both champions start at level 1 in the last hit game and gain levels from minions. The enemy learns one spell a level and the ultimate at 6, with League's cooldowns and damage. Their spells and the seconds left stand over their health bar."
+text = "Both champions start at level 1 in the last hit game and gain levels from minions. The enemy gets its skill shots as it levels up, some an ultimate at 6, with League's cooldowns and damage. Their spells and the seconds left stand over their health bar."
 where = "Dodge trainer, Last hit"
 test = "Play until level 6. Does the enemy use only spells that are bright over their bar, and never before the seconds are over? Do both levels rise about as fast as in the game?"
-known = "The enemy throws only the skill shots the trainer has, one or two for each champion; others are not shown. Mana does not run out. What was called level on the start screen is now the difficulty."
+known = "The enemy throws only the skill shots the trainer has, one or two for each champion: Lux Q and R, Ezreal Q and W and no ultimate. Mana does not run out. What was called level on the start screen is now the difficulty."

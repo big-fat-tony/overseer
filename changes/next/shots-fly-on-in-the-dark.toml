@@ -1,4 +1,4 @@
 kind = "fixed"
-text = "In the replay, an enemy shot that hits something where your team sees no ground no longer stops there before your eyes: it flies on as far as it goes, or until your team would see that it is gone. Before, that told you that something stood in the dark."
+text = "In the replay, an enemy shot that hits something where your team sees no ground no longer shows where it stopped. Before, that told you that something stood in the dark."
 where = "3D replay, with your team's sight"
-test = "Find an enemy skill shot that flies into the fog and hits a minion or a monster there. Does it fly on, instead of stopping at something you cannot see?"
+test = "Find an enemy skill shot that flies into the fog and hits a minion or a monster there. Does nothing tell you where it stopped?"

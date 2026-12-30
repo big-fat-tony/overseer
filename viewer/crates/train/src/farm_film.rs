@@ -4,7 +4,7 @@ use crate::farm::{Event, Farm};
 use crate::fight::{FOE, Laner, ME, Minion, Swing};
 use crate::film::{Track, along, cast, point, shot, turn};
 use crate::game::Past;
-use crate::turret::{HP, Turret};
+use crate::turret::Turret;
 use ovr_format::{
     AROUND_MS, Attack, BODY_MS, Building, BuildingKind, Cast, Champion, FLOWN_MS, Gold, Hit, Hurt, Lane, Leg, Marks, Meta, Ms, PLACE_MS, PLAYERS, Player, PlayerTable, SEGMENT_MS,
     SLOT_ATTACK, Segment, Shown, Steps, Tables, Team, Unit,
@@ -114,7 +114,7 @@ fn building(t: &Turret) -> Building {
         lane: Lane::Bot,
         at: point(t.at),
         hp: Steps::new(t.hps.iter().copied()),
-        hp_max: Some(HP as i32),
+        hp_max: Some(t.full as i32),
         standing: t.fell.map(|at| (at, false)).into_iter().collect(),
         target: t.targets.clone(),
         strikes: Marks::new(lands(&t.swings)),
@@ -248,7 +248,7 @@ mod tests {
         show(&mut r, &f, &g);
         let t = &g.fight.turrets[0];
         let now = r.buildings(3000).find(|b| b.building.id == t.id).unwrap();
-        assert!(now.standing && now.hp == Some(t.hp.ceil() as i32) && t.hp < HP && now.target == Some(id));
+        assert!(now.standing && now.hp == Some(t.hp.ceil() as i32) && t.hp < t.full && now.building.hp_max == Some(t.full as i32) && now.target == Some(id));
         let swings = r.building_swings(0);
         assert_eq!(swings.iter().map(|s| (s.start, s.fired, s.target)).collect::<Vec<_>>(), t.swings.iter().map(|s| (Some(s.begins as Ms), Some(s.fires as Ms), s.on)).collect::<Vec<_>>());
         assert!(swings.len() == 3 && swings[..2].iter().all(|s| s.hit.is_some_and(|h| h < 3000)));

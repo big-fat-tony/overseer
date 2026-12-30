@@ -977,7 +977,7 @@ pub(crate) mod tests {
     /// The turrets, and the player beside blue's.
     fn towers() -> Fight {
         let mut f = Fight::new(ashe([10_300., 1100.]), None, Timings::default());
-        f.turrets = Turret::both();
+        f.turrets = Turret::both(&f.timings);
         f
     }
     fn beside(x: f64) -> At {
@@ -1024,7 +1024,7 @@ pub(crate) mod tests {
         f.minions[1].gone = Some((200, None));
         run(&mut f, 3000);
         assert_eq!(f.minions[0].target, Some(turret::IDS[0]));
-        assert!(f.turrets[0].hp < turret::HP && f.me.hp == f.me.body.hp);
+        assert!(f.turrets[0].hp < f.turrets[0].full && f.me.hp == f.me.body.hp);
     }
     #[test]
     fn whoever_attacks_a_champion_under_the_turret_is_shot_at() {

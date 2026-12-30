@@ -228,7 +228,7 @@ mod tests {
     fn stays_out_of_the_reach_of_the_players_turret() {
         let foe = Laner::new(FOE, ("Lux", "Lux"), 1, 335., along(-900.), &Timings::default());
         let mut f = Fight::new(ashe(along(-2700.)), Some(foe), Timings::default());
-        f.turrets = crate::turret::Turret::both();
+        f.turrets = crate::turret::Turret::both(&Timings::default());
         put(&mut f, UnitKind::Siege, true, along(-1700.), 1e9);
         let (mut h, mut dice, mut v) = (Harasser::new(vec![named("ball")]), Dice::new(3), vec![]);
         for _ in 0..12_000 {

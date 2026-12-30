@@ -203,7 +203,7 @@ impl Farm {
         let me = Laner::new(ME, s.me, strong, s.speed, at, s.timings);
         let foe = s.shots.first().map(|x| Laner::new(FOE, (x.champion, x.name), strong, FOE_SPEED, along(1100.), s.timings));
         let mut fight = Fight::new(me, foe, s.timings.clone());
-        fight.turrets = Turret::both();
+        fight.turrets = Turret::both(s.timings);
         Farm {
             fight,
             under: vec![],

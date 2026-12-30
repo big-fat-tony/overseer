@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "In Mordekaiser's R the two inside stay visible to each other, in the picture, on the small map and for the helpers. Before, the other one was often gone, sometimes for the whole fight."
+where = "3D replay, with one team's eyes"
+test = "Follow Mordekaiser, or whom he takes in, with their team's eyes during his R. Do you see the other one, unless brush, a wall or stealth hides them?"
+known = "If you follow somebody outside, it stays as in the recording: nobody sees in from there. Those outside are not hidden from the two inside. Recordings that don't say who is in there stay as they were."

@@ -553,6 +553,31 @@ fn a_teleport_ends_with_a_look_where_it_lands() {
     assert_eq!([there(150, 2000, true, None), there(150, 2000, true, Some(Team::Blue)), there(150, 2000, true, Some(Team::Red))], [on.clone(), on.clone(), vec![]]);
     assert_eq!([there(150, 1600, true, None), there(0, 2000, true, None), there(150, 2000, false, None)], [on, vec![], vec![]]);
 }
+/// Flash at 1.0 s from 0 to 400 north; the places say it at 1.1 s. Each end is shown to whoever sees the champion there, the aim is never used.
+#[test]
+fn a_flash_shows_each_end_only_to_who_sees_it() {
+    let there = |seen: Vec<(Ms, Ms)>, far: i16, view, t| {
+        let (r, timings) = changed(Area::default(), None, None, vec![], |s| {
+            (s.casts[0].spell, s.casts[0].aim) = ("SummonerFlash".into(), Some([9000, 9000]));
+            s.champions[0].places = Places::new(&(0..=N).map(|i| [0, if i < 11 { 0 } else { far }]).collect::<Vec<_>>());
+            (s.champions[0].jumps, s.champions[0].seen) = (vec![11], seen.clone());
+        });
+        let (index, mut e) = (Index::default(), on_spell(On::Lands));
+        e.uses = [On::Casts, On::Lands].map(|on| Use { what: name_hash("flash"), on, ..e.uses[0].clone() }).into();
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+        let mut s = stage(&r, t, &o);
+        effects(&r, t, &o, &Looks { file: &|n| (n == SHARED).then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects
+    };
+    let shown = |seen, far, view, t| there(seen, far, view, t).iter().map(|p| p.at[2]).collect::<Vec<_>>();
+    let red = |from, to| shown(vec![(from, to)], 400, Some(Team::Red), 1200.);
+    assert_eq!([shown(vec![], 400, None, 1050.), shown(vec![], 400, None, 1200.), shown(vec![], 400, Some(Team::Blue), 1200.)], [vec![], vec![0., 400.], vec![0., 400.]]);
+    assert_eq!([red(0, 9000), red(0, 1050), red(1100, 9000), red(1150, 9000)], [vec![0., 400.], vec![0.], vec![400.], vec![]]);
+    assert_eq!([red(1040, 9000), red(1000, 9000)], [[400.], [400.]], "who comes into sight by landing did not start in sight");
+    assert_eq!(shown(vec![], 60, None, 1200.), [0f32; 0], "a step is no jump");
+    let start = |far| there(vec![(0, 1050)], far, Some(Team::Red), 1200.);
+    assert_eq!((start(400), start(400).len()), (start(-300), 1), "who saw only the start cannot tell where they went");
+}
 /// Begun at 1.0 s and held until 9.0 s.
 #[test]
 fn a_look_stays_as_long_as_its_spell_is_held() {

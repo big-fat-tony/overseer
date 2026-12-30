@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The circle of a Soraka Q cast out of sight no longer flashes up for a moment as she lets it go. It shows once the shot has landed."
+where = "3D replay, with one team's eyes"
+test = "With your team's eyes, watch a Soraka Q come out of the dark onto ground you see. Does the circle show only when it lands?"
+known = "It showed for about 0.02 seconds too early, so one picture or two. The ground of Miss Fortune's E and Swain's W now shows 0.06 seconds later than before while you don't see who cast it."

@@ -2,7 +2,8 @@
 //! since they were seen last: what the page says and draws for that team has to stay the same.
 //! cargo run --release -p ovr-motion --example hidden -- TIMINGS.ova GAME.ovr ...   (MOMENTS=40 spread over the game, AIMED=as many where
 //! somebody comes into sight or goes out of it, or shoots from out of sight; SHOW=2 of each are written out;
-//! TERRAIN=terrain.ova: also shots of champions in sight that begin at something else in the dark, as a shadow or a ball; CONTROL=1 with it: as if all ground were seen, so these have to differ)
+//! TERRAIN=terrain.ova: also shots of champions in sight that begin at something else in the dark, as a shadow or a ball; CONTROL=1 with it: as if all ground were seen, so these have to differ;
+//! EFFECTS=CACHE/effect: also the looks of the spells)
 use ovr_player::format::*;
 use ovr_player::{Replay, UnitNow};
 use ovr_scene::sight::{Cover, Watcher};
@@ -14,6 +15,8 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 #[path = "lying/mod.rs"]
 mod lying;
+#[path = "flashes/mod.rs"]
+mod flashes;
 
 /// Parts of the game before the moment that what is said may look back to.
 const BACK: Ms = 5;
@@ -113,7 +116,8 @@ impl Game {
 fn champions(r: &Replay, team: Team, t: Ms, areas: &[lying::Area], tables: &mut Tables, parts: &mut [Cow<Segment>]) -> usize {
     let mut n = 0;
     for h in (0..PLAYERS).filter(|h| foe(team, *h)) {
-        let since = last(parts.iter().map(|p| &p.champions[h].seen), t).unwrap_or(parts[0].t0);
+        // (`r` knows besides whom two in the death realm see, and `parts` may reach further back)
+        let since = last(parts.iter().map(|p| &p.champions[h].seen), t).max(r.last_sight(h as u8, t)).unwrap_or(parts[0].t0);
         // (just gone: the next place is still that of the last look)
         if since + 2 * PLACE_MS >= t {
             continue;
@@ -282,6 +286,25 @@ fn units(r: &Replay, team: Team, t: Ms, camps: bool, parts: &mut [Cow<Segment>])
     n
 }
 
+const OUTSIDE: &str = "outside the death realm";
+const INSIDE: &str = "inside the death realm";
+/// Whom to follow around `t`: nobody, and while two are in the death realm or shortly after also the one of `team` in there, who must not be told what the
+/// others do in the dark, and one outside, who must not be told what the one in there sees.
+fn follows(r: &Replay, team: Team, t: Ms) -> Vec<Option<(&'static str, u8)>> {
+    let now: Vec<u8> = r.realms().into_iter().filter(|x| !foe(team, x.0.into()) && x.2 <= t && t < x.3 + 2000).map(|x| x.0).collect();
+    let outside = (0..PLAYERS as u8).find(|h| !foe(team, (*h).into()) && !now.contains(h)).filter(|_| !now.is_empty());
+    [None].into_iter().chain(now.first().map(|h| Some((INSIDE, *h)))).chain(outside.map(|h| Some((OUTSIDE, h)))).collect()
+}
+/// As a control: who is outside sees into the death realm like the one in there.
+fn let_in() -> bool {
+    static LET_IN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LET_IN.get_or_init(|| std::env::var("LET_IN").is_ok())
+}
+/// With the eyes of `team`, as the page does it.
+fn look(r: &mut Replay, team: Team, follow: Option<(&str, u8)>) {
+    r.look_with(Some(team));
+    ovr_motion::look_inside(r, cover(), follow.filter(|_| !let_in()).map(|f| f.1));
+}
 /// The map, if there is one: which ground is seen.
 pub static COVER: std::sync::OnceLock<Cover> = std::sync::OnceLock::new();
 fn cover() -> &'static Cover {
@@ -290,6 +313,23 @@ fn cover() -> &'static Cover {
 pub fn read(terrain: &std::path::Path) -> Cover {
     Cover::new(&ovr_scene::from_bytes::<Terrain>(&std::fs::read(terrain).unwrap()).expect("a terrain").ground)
 }
+/// The looks of the game, by their files, if their folder is given: EFFECTS=CACHE/effect.
+fn looks() -> &'static BTreeMap<String, ovr_scene::effects::Effects> {
+    static LOOKS: std::sync::OnceLock<BTreeMap<String, ovr_scene::effects::Effects>> = std::sync::OnceLock::new();
+    LOOKS.get_or_init(|| {
+        let Ok(folder) = std::env::var("EFFECTS") else { return BTreeMap::new() };
+        let files = std::fs::read_dir(folder).expect("the folder of the looks").flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "ova"));
+        files.filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), ovr_scene::from_bytes::<ovr_scene::effects::Effects>(&std::fs::read(&p).ok()?).ok()?))).collect()
+    })
+}
+/// Does this missile stay where it landed, as a mine? Nothing does without the looks.
+fn leaves(spell: &str) -> bool {
+    let name = ovr_scene::name_hash(&format!("{}/left", spell.to_lowercase()));
+    looks().values().any(|e| !e.of(name, ovr_scene::effects::On::Marks).is_empty())
+}
+/// No mine lies longer, and so far from whom it hurts one may lie, in ms and units.
+const LIES: Ms = 15_000;
+const BESIDE: f64 = 250.;
 /// As a control: as if all ground were seen. Then the shots from the dark have to differ.
 fn control() -> bool {
     static CONTROL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -339,6 +379,26 @@ fn theirs(r: &Replay, timings: &Timings, team: Team, t: Ms, gone: bool, areas: &
             }
         }
     }
+    // (a mine in the dark that hurt somebody they see goes off before their eyes, and those beside it lie there still: the nearest to each hit. All others
+    // in the dark they know nothing of.)
+    let mines: Vec<&Projectile> = parts.iter().flat_map(|s| &s.projectiles).filter(|p| foe(team, p.by.into()) && p.end.is_some_and(|e| e <= t) && leaves(&p.spell)).collect();
+    let hits = parts.iter().flat_map(|s| s.champions.iter().enumerate()).filter(|(h, _)| foe(team, *h)).flat_map(|(h, c)| c.dealt.iter().map(move |d| (h, d)));
+    let mut hits: Vec<_> = hits.filter(|(_, d)| d.t <= t && r.visible_to(Some(team), d.to, d.t.into())).collect();
+    hits.sort_by_key(|x| x.1.t);
+    let mut went_off: Vec<(u8, Ms, [i16; 2])> = vec![];
+    let mut gone_by_then: Vec<(u8, Ms, [i16; 2])> = vec![];
+    for (h, d) in hits {
+        let (Some(at), Some(name)) = (r.place_of(d.to, d.t.into()), d.spell.as_ref().map(|s| s.to_lowercase())) else { continue };
+        let which = |p: &Projectile| (p.by, p.t, p.to);
+        let away = |p: &&&Projectile| (f64::from(p.to[0]) - at[0]).hypot(f64::from(p.to[1]) - at[1]);
+        let its = |p: &&&Projectile| usize::from(p.by) == h && p.end.is_some_and(|e| e <= d.t && d.t < e + LIES) && p.spell.to_lowercase().starts_with(&name);
+        let near = mines.iter().filter(its).filter(|p| away(p) <= BESIDE && !gone_by_then.contains(&which(p)));
+        if let Some(p) = near.min_by(|a, b| away(a).total_cmp(&away(b))) {
+            went_off.push(which(p));
+            // (one that lay in the light then is gone with it)
+            gone_by_then.extend(lit(d.t.into(), p.to.map(f64::from)).then(|| which(p)));
+        }
+    }
     for s in parts {
         if s.casts.iter().any(|c| alone.contains(c)) {
             s.to_mut().casts.retain(|c| !alone.contains(c));
@@ -350,7 +410,9 @@ fn theirs(r: &Replay, timings: &Timings, team: Team, t: Ms, gone: bool, areas: &
         n += change.len();
         let all = &mut s.to_mut().projectiles;
         for i in change.into_iter().rev() {
-            if gone {
+            if gone && went_off.contains(&(all[i].by, all[i].t, all[i].to)) {
+                continue;
+            } else if gone {
                 all.remove(i);
             } else {
                 all[i].end = all[i].end.map(|e| e + 40);
@@ -450,10 +512,11 @@ fn meets(g: &Game, r: &Replay, timings: &Timings, name: &str, all: &mut Sum) {
             let (mut sum, parts) = (Sum::default(), g.around(t));
             let mut other = parts.clone();
             let mut whole = g.open(r, &g.tables, &g.purses, &parts, &g.aims, &g.more);
-            whole.look_with(Some(team));
+            look(&mut whole, team, None);
             if theirs(&whole, timings, team, t, false, &[], &mut other) > 0 {
                 let mut new = g.open(r, &g.tables, &g.purses, &other, &g.aims, &g.more);
                 new.look_with(Some(team));
+                new.sees_besides_as(&whole);
                 for ((what, a), (_, b)) in said(&whole, timings, team, t).iter().zip(&said(&new, timings, team, t)) {
                     sum.put(what, "whom shots meet", a, b, || format!("{team:?} at {t} in {name}"));
                 }
@@ -525,6 +588,8 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
         );
         format!("{drawn:?} {words:?} {:?} {:?} {:?}", r.takes(me, at), r.all_lost(me, t), r.camp_counts(me, t))
     };
+    let mut looked = s.clone();
+    ovr_motion::effects::effects(r, at, &o, &ovr_motion::effects::Looks { file: &|n| looks().get(n), me: None, others: 1. }, &mut looked);
     let straight = |p: &Projectile| ovr_motion::straight(r, timings, p).filter(|_| r.helpers().is_some_and(|h| ovr_player::dodge::sound(h, &p.spell)));
     vec![
         ("figures", s.actors.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join("\n")),
@@ -536,6 +601,7 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
         ("spells and shots", s.shapes.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join("\n")),
         ("small map, bars", format!("{:?}", all.iter().filter(|c| r.seen_by(eyes, c, t)).map(|c| (c.at, c.hp, c.mana, c.dead, c.recall)).collect::<Vec<_>>())),
         ("bodies nobody saw fall (before)", format!("{:?}", all.iter().filter(|c| c.dead && !r.seen_by(eyes, c, t)).map(|c| c.at).collect::<Vec<_>>())),
+        ("looks of spells", looked.effects.iter().map(|e| format!("{e:?}")).collect::<Vec<_>>().join("\n")),
         ("units", format!("{units:?}")),
         ("darkness", format!("{:?}", ovr_motion::watchers(r, cover(), team, at))),
         ("side panel", theirs().map(|h| format!("{:?}", r.score_for(eyes, h, t))).collect::<Vec<_>>().join("\n")),
@@ -627,6 +693,10 @@ impl Sum {
             let from = x.bytes().zip(y.bytes()).take_while(|(p, q)| p == q).count().saturating_sub(60);
             let cut = |s: &str| s.chars().skip(from).take(260).collect::<String>();
             let lines = [a, b].map(|s| s.lines().count());
+            if std::env::var("AT").is_ok() && !what.contains("(before)") {
+                let only = |a: &str, b: &str| a.lines().filter(|l| !b.lines().any(|m| m == *l)).map(|l| format!("    {l}\n")).collect::<String>();
+                println!("{what} / {kind}, {}\n  only true:\n{}  only other:\n{}", at(), only(a, b), only(b, a));
+            }
             let text = format!("{what} / {kind}, {} ({} and {} lines)\n  true:  {}\n  other: {}\n", at(), lines[0], lines[1], cut(x), cut(y));
             self.first.push((what, kind, c[0], text));
         }
@@ -686,7 +756,14 @@ fn aimed(g: &Game, r: &Replay, end: Ms, most: usize) -> Vec<Ms> {
         (0..n.min(all.len())).map(|i| all[i * all.len() / n.min(all.len())]).collect()
     };
     let mut all = some(borders, most / 2);
+    // (and while two are in the death realm: there are few of them)
+    let mut inside: Vec<Ms> = r.realms().iter().flat_map(|x| [1, 2, 3].map(|k| x.2 + (x.3 - x.2) * k / 4)).collect();
+    inside.sort_unstable();
+    inside.dedup();
+    all.extend(some(inside, if most > 0 { 12 } else { 0 }));
     all.extend(some(shots, most - most / 2));
+    // (and after each Flash with an end in the dark: there are few of them)
+    all.extend(some(flashes::moments(r, &g.parts), if most > 0 { usize::MAX } else { 0 }));
     all.sort_unstable();
     all.dedup();
     all
@@ -698,18 +775,26 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
     // (not on a whole second or the border of two parts)
     let mut all: Vec<Ms> = (0..moments as Ms).map(|i| (60_000 + (end - 60_000) / moments as Ms * i) / PLACE_MS * PLACE_MS + 37).collect();
     all.extend(aimed(&g, r, end, number("AIMED", moments)));
+    // (one moment alone, to look at it)
+    if let Some(t) = std::env::var("AT").ok().and_then(|t| t.parse().ok()) {
+        all = vec![t];
+    }
     let moment = |(i, t): (usize, Ms)| {
         let mut sum = Sum::default();
         let parts = g.around(t);
         let until: Vec<Cow<Segment>> = g.parts.iter().filter(|p| p.t0 <= t).map(Cow::Borrowed).collect();
         let mut whole = g.open(r, &g.tables, &g.purses, &parts, &g.aims, &g.more);
-        for team in [Team::Blue, Team::Red] {
+        let both = [Team::Blue, Team::Red].into_iter().flat_map(|team| follows(&whole, team, t).into_iter().map(move |f| (team, f))).collect::<Vec<_>>();
+        for (team, follow) in both {
             let others = g.other_aims(team);
-            whole.look_with(Some(team));
+            look(&mut whole, team, follow);
+            // (who follows somebody outside knows of those in there what the recording says, whatever the replay has)
+            let plain = follow.filter(|f| f.0 == OUTSIDE).map(|_| g.open(r, &g.tables, &g.purses, &parts, &g.aims, &g.more));
+            let known = plain.as_ref().unwrap_or(&whole);
             let truth = said(&whole, timings, team, t);
-            sum.from_unseen += from_unseen(&whole, timings, team, t);
-            let areas = areas(&whole, timings, team, t, &parts);
-            for kind in ["champions", "units", "camps", "cameras", "starts", "shots in the dark", "whom shots meet", "areas in the dark", "their bar"] {
+            sum.from_unseen += from_unseen(known, timings, team, t);
+            let areas = areas(known, timings, team, t, &parts);
+            for kind in ["champions", "units", "camps", "cameras", "starts", "shots in the dark", "whom shots meet", "areas in the dark", "ends of a Flash", "their bar"] {
                 let camera = kind == "cameras";
                 if camera && i % 4 != 0 {
                     continue;
@@ -717,12 +802,13 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
                 let (mut tables, mut purses, mut other) = (g.tables.clone(), g.purses.clone(), if camera { until.clone() } else { parts.clone() });
                 let mut more = Cow::Borrowed(&g.more);
                 let n = match kind {
-                    "champions" | "cameras" => champions(&whole, team, t, &areas, &mut tables, &mut other),
-                    "areas in the dark" => dark_areas(&whole, team, t, &areas, &mut other),
-                    "starts" => starts(&whole, timings, team, t, &mut other),
-                    "shots in the dark" | "whom shots meet" => theirs(&whole, timings, team, t, kind == "shots in the dark", &areas, &mut other),
+                    "champions" | "cameras" => champions(known, team, t, &areas, &mut tables, &mut other),
+                    "areas in the dark" => dark_areas(known, team, t, &areas, &mut other),
+                    "starts" => starts(known, timings, team, t, &mut other),
+                    "shots in the dark" | "whom shots meet" => theirs(known, timings, team, t, kind == "shots in the dark", &areas, &mut other),
+                    "ends of a Flash" => flashes::elsewhere(known, team, t, &mut other),
                     "their bar" => their_bar(team, more.to_mut()),
-                    _ => units(&whole, team, t, kind == "camps", &mut other),
+                    _ => units(known, team, t, kind == "camps", &mut other),
                 };
                 if camera || kind == "champions" {
                     let theirs = purses.of.iter_mut().enumerate().filter(|(h, _)| foe(team, *h));
@@ -733,15 +819,22 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
                 }
                 let mut new = g.open(r, &tables, &purses, &other, &others, &more);
                 new.look_with(Some(team));
+                // (they see at the same times: only what cannot be known is other)
+                new.sees_besides_as(&whole);
                 let views;
                 let (truth, new) = if camera {
-                    views = cameras(&g.open(r, &g.tables, &g.purses, &until, &g.aims, &g.more), team, t);
+                    let mut all = g.open(r, &g.tables, &g.purses, &until, &g.aims, &g.more);
+                    all.look_with(Some(team));
+                    all.sees_besides_as(&whole);
+                    views = cameras(&all, team, t);
                     (&views, cameras(&new, team, t))
                 } else {
                     (&truth, said(&new, timings, team, t))
                 };
                 for ((what, a), (_, b)) in truth.iter().zip(&new) {
-                    sum.put(what, kind, a, b, || format!("{team:?} at {t} in {name}"));
+                    let flash = (kind == "ends of a Flash" && *what == "figures").then(|| [a, b].map(|x| flashes::without_steps(x)));
+                    let [a, b] = flash.as_ref().map_or([a, b], |[a, b]| [a, b]);
+                    sum.put(what, follow.map_or(kind, |f| f.0), a, b, || format!("{kind}, {team:?} at {t}, {:?} followed, in {name}", follow.map(|f| f.1)));
                 }
             }
         }
@@ -783,8 +876,8 @@ fn main() {
         eprintln!("no shot of anybody out of sight was in the picture: nothing was looked at");
         std::process::exit(1);
     }
-    // (as if all ground were seen, something has to differ)
-    if good == control() {
+    // (as if all ground were seen, or as if those outside saw into the death realm, something has to differ)
+    if good == (control() || let_in()) {
         eprintln!("{}", if good { "the control finds nothing" } else { "a team is told something of somebody it does not see" });
         std::process::exit(1);
     }

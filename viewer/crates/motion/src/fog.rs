@@ -7,7 +7,8 @@ use ovr_player::Replay;
 pub fn last_seen(r: &Replay, o: &Options, who: Who, t: f64) -> Option<f64> {
     let Some(view) = o.view else { return Some(t) };
     let ms = t.max(0.) as Ms;
-    let last = |spans: &[(Ms, Ms)]| spans.iter().filter(|s| s.0 <= ms).map(|s| if ms < s.1 { t } else { s.1 as f64 }).reduce(f64::max);
+    // (at the end of a span they are out of sight, and may have blinked away just then: the moment before is the last)
+    let last = |spans: &[(Ms, Ms)]| spans.iter().filter(|s| s.0 <= ms).map(|s| if ms < s.1 { t } else { s.1 as f64 - 1. }).reduce(f64::max);
     if who >= PLAYERS as Who {
         return match r.unit_body(who, t) {
             Some(b) if b.u.team != view => last(&b.u.seen[usize::from(view == Team::Red)]),

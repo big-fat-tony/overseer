@@ -396,6 +396,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
                 given(r, t, o, (h, SHARED, e), &|to| strong(h.into(), Some(to)), &there, s);
             }
             arrives(r, t, o, (h, SHARED, e), strong(h.into(), None), s);
+            flashes(r, t, o, (h, SHARED, e), strong(h.into(), None), there(h.into()), s);
         }
         let Some((file, e)) = files(r, h).and_then(|f| first(l, &f)) else { continue };
         casts(r, t, o, (h, &file, e), strong(h.into(), None), s);
@@ -797,6 +798,48 @@ fn arrives(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
                 of: None,
                 worn: Some(who),
             });
+        }
+    }
+}
+/// The name under which the looks of a Flash are in the shared file: Casts is where it starts, Lands where it ends. Under the spell's own name they would
+/// be drawn around who casts it, and where they aimed.
+const FLASH: &str = "flash";
+/// What is seen where a Flash starts, and where it ends: each only by who sees the champion there. Both places are the champion's own, never the aim.
+fn flashes(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: f32, there: bool, s: &mut Stage) {
+    let (who, looks) = (Who::from(h), [On::Casts, On::Lands].map(|on| e.of(name_hash(FLASH), on)));
+    if looks.iter().all(|l| l.is_empty()) {
+        return;
+    }
+    for c in recent(r, h, t).filter(|c| c.spell.eq_ignore_ascii_case("summonerflash")) {
+        // the places say it a little after the cast, at their next step
+        let steps = (c.t.saturating_sub(25).div_ceil(PLACE_MS)..=(c.t + 200) / PLACE_MS).map(|i| f64::from(i * PLACE_MS));
+        let jump = |j: f64| Some((j, r.place_of(who, j - 1.)?, r.place_of(who, j)?)).filter(|x| far(x.1, x.2) > 100.);
+        let Some((j, from, to)) = steps.filter_map(jump).next().filter(|x| x.0 <= t) else { continue };
+        // (who comes into sight between the cast and that step has landed already: nobody saw them start)
+        let start = [f64::from(c.t) - 1., f64::from(c.t)].iter().all(|t| seen(r, o, who, *t));
+        let (age, now) = (((t - j) / 1000.) as f32, r.place_of(who, t).filter(|_| there).unwrap_or(to));
+        for (uses, at, now, _) in [(looks[0], from, from, start), (looks[1], to, now, seen(r, o, who, j))].into_iter().filter(|x| x.3) {
+            for u in uses.iter().filter(|u| age < e.effects[u.effect as usize].lasts) {
+                let at = on(o, at, 0.);
+                s.effects.push(Played {
+                    file: file.into(),
+                    effect: u.effect,
+                    seed: seed(who, j, u.effect),
+                    age,
+                    over: None,
+                    from: at,
+                    at: on(o, now, 0.),
+                    // (always the same way: turned to an end it would tell who saw only one where the other is)
+                    ahead: [0., 1.],
+                    flies: false,
+                    tied: at,
+                    strength,
+                    scale: 1.,
+                    lit: 0.,
+                    of: None,
+                    worn: (u.on == On::Lands).then_some(who),
+                });
+            }
         }
     }
 }

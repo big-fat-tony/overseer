@@ -93,6 +93,18 @@ impl UnitRows {
     }
 }
 /// What the rows were made of is not kept beside them.
+/// The places say up to so much later than the game that somebody blinked (ms).
+const LATE: Ms = 200;
+/// Who comes into sight just before the places jump has landed already: the others see them only from then on, or they would stand for a moment where
+/// they came from, and nobody saw them there. (What goes on from the part before begins with this one, and stays.)
+fn landed(t0: Ms, c: &mut Champion) {
+    let jumps = &c.jumps;
+    for s in c.seen.iter_mut().filter(|s| s.0 > t0) {
+        let jump = jumps.iter().map(|j| t0 + Ms::from(*j) * PLACE_MS).find(|j| s.0 < *j && *j <= s.0 + LATE);
+        s.0 = jump.unwrap_or(s.0);
+    }
+    c.seen.retain(|s| s.0 < s.1);
+}
 fn unpacked(s: &mut Segment) {
     for c in &mut s.champions {
         c.places = Places::default();
@@ -146,6 +158,7 @@ pub struct Replay {
     pub orders: Option<Orders>,
     /// With whose eyes the page looks.
     pub(crate) eyes: Option<Team>,
+    pub(crate) besides: crate::realm::Besides,
     /// No words at all.
     pub(crate) silent: Coach,
     /// Only words for this rank.
@@ -217,7 +230,10 @@ impl Replay {
             Section::Ranks(x) => self.ranks = x,
             Section::Purses(x) => self.purses = x.of.iter().map(Steps::rows).collect(),
             Section::Assumed(x) => self.assumed = x,
-            Section::Lasting(x) => self.lasting = x,
+            Section::Lasting(x) => {
+                self.as_recorded();
+                self.lasting = x;
+            }
             Section::Stats(x) => self.stats = Some((&x).into()),
             Section::MoreStats(x) => self.more_stats = Some((&x).into()),
             Section::Structures(x) => {
@@ -235,6 +251,7 @@ impl Replay {
             Section::Soldiers(s) => self.soldiers = Some(s),
             Section::Bounces(b) => self.bounces = Some(b),
             Section::Segment(mut s) => {
+                s.champions.iter_mut().for_each(|c| landed(s.t0, c));
                 let champions = s.champions.iter().map(ChampionRows::of).collect();
                 let units = s.units.iter().map(|u| [u.hp.rows(), u.hp_max.rows()]).collect();
                 let bodies = s.units.iter().map(UnitRows::of).collect();
@@ -252,6 +269,7 @@ impl Replay {
     }
     fn put(&mut self, k: u32, p: Arc<Part>) {
         self.waits.take();
+        self.as_recorded();
         for u in p.s.units.iter().filter(|u| u.kind == UnitKind::Monster) {
             if let (Some(gone), Some(by), Some(at)) = (u.gone, u.killer.filter(|k| *k < PLAYERS as Who), u.legs.first().and_then(|l| l.path.first())) {
                 self.big.entry(u.id).or_insert((u.born, gone, by as u8, *at));
@@ -638,6 +656,20 @@ pub(crate) fn fly(s: &Projectile, t: f64) -> Option<[f64; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_blinks_into_sight_is_seen_from_when_they_are_there() {
+        let seen = |spans: &[(Ms, Ms)]| {
+            let mut c = Champion { jumps: vec![10], seen: spans.to_vec(), ..Default::default() };
+            landed(30_000, &mut c);
+            c.seen
+        };
+        assert_eq!(seen(&[(30_930, 35_000)]), [(31_000, 35_000)], "not where they came from");
+        assert_eq!(seen(&[(30_930, 30_980)]), [], "gone again before that");
+        for same in [(30_000, 35_000), (30_700, 35_000), (31_000, 35_000), (31_050, 35_000)] {
+            assert_eq!(seen(&[same]), [same]);
+        }
+    }
 
     #[test]
     fn cooldown_says_how_sure_it_is() {

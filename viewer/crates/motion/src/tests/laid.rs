@@ -11,9 +11,14 @@ fn seen_by(view: Option<Team>, area: Area, name: &str, dashes: Vec<(Ms, Ms, bool
 }
 /// The same on another way, each tenth of a second, and seen until then.
 fn walks(way: fn(i16) -> [i16; 2], until: Ms, view: Option<Team>, area: Area, name: &str, dashes: Vec<(Ms, Ms, bool)>, t: f64) -> Vec<Played> {
+    casts_after(0, way, until, view, area, name, dashes, t)
+}
+/// The same, and the cast goes off `windup` ms after it began.
+#[allow(clippy::too_many_arguments)]
+fn casts_after(windup: u16, way: fn(i16) -> [i16; 2], until: Ms, view: Option<Team>, area: Area, name: &str, dashes: Vec<(Ms, Ms, bool)>, t: f64) -> Vec<Played> {
     let places = Places::new(&(0..=N).map(|i| way(i as i16)).collect::<Vec<_>>());
     let me = Champion { places, dashes, seen: vec![(0, until)], mana: Steps::new([(0, 100), (1000, 87)]), ..Default::default() };
-    let aimed = Cast { aim: Some([0, 1000]), ..north("S", 0, 1000, 0) };
+    let aimed = Cast { aim: Some([0, 1000]), ..north("S", 0, 1000, windup) };
     let segment = Segment { t0: 0, champions: vec![me], casts: vec![aimed], ..Default::default() };
     let meta = Meta { end: 30_000, players: vec![Player { champion: "A".into(), ..Default::default() }], ..Default::default() };
     let mut r = Replay::default();
@@ -52,6 +57,46 @@ fn the_last_piece_does_not_say_where_to_they_went_out_of_sight() {
     let last = |view| walks(way, 2850, Some(view), area.clone(), "s/laid", vec![], 2950.).iter().find(|p| p.at[2] == 840.).map(|p| p.ahead);
     assert_eq!((last(Team::Blue), last(Team::Red)), (Some([30., 0.]), Some([0., 30.])));
 }
+/// Champion 0 of blue walks north through two segments, has their trail on from 1.0 s until 33.0 s and, `again`, from 33.3 s on: what lies there at `t`.
+fn long_trail(again: bool, t: f64) -> Vec<f32> {
+    let segment = |t0: Ms, casts: Vec<Cast>, mana: Vec<(u32, i32)>| {
+        let places = Places::new(&(0..=N).map(|i| [0, ((t0 / PLACE_MS) as usize + i) as i16 * 10]).collect::<Vec<_>>());
+        let me = Champion { places, seen: vec![(t0, t0 + SEGMENT_MS)], mana: Steps::new(mana.into_iter().map(|(x, v)| (x as _, v as _))), ..Default::default() };
+        Segment { t0, champions: vec![me], casts, ..Default::default() }
+    };
+    let cast = |t| Cast { aim: Some([0, 1000]), ..north("S", 0, t, 0) };
+    let mut later = vec![cast(33_000)];
+    later.extend(again.then(|| cast(33_300)));
+    let all = [segment(0, vec![cast(1000)], vec![(0, 100), (1000, 87)]), segment(30_000, later, vec![(30_000, 87), (33_300, 74)])];
+    let meta = Meta { end: 60_000, players: vec![Player { champion: "A".into(), ..Default::default() }], ..Default::default() };
+    let mut r = Replay::default();
+    r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &all)).unwrap();
+    let area = Area { kind: Kind::Line, half: vec![100.], lasts: Some(2.), course: Course::Walked, ..Default::default() };
+    let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }] };
+    let index = Index::default();
+    let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+    let uses = vec![Use { what: name_hash("s/laid"), on: On::Marks, effect: 0, start: 2., goes: false, at: [0.; 3] }];
+    let e = Effects { effects: vec![Effect { emitters: vec![], lasts: f32::MAX, fades: 0.5, faint: false }], uses, ..Default::default() };
+    let mut s = stage(&r, t, &o);
+    effects(&r, t, &o, &Looks { file: &|n| (n == "a_0").then_some(&e), me: None, others: 1. }, &mut s);
+    s.effects.iter().map(|p| p.at[2].round()).collect()
+}
+#[test]
+fn a_trail_that_was_on_for_long_stays_its_time_after_it_is_put_out() {
+    let on = long_trail(false, 32_900.);
+    let out = long_trail(false, 33_600.);
+    assert!(on.len() >= 6 && out.len() >= 4, "{on:?} {out:?}");
+    assert!(out.iter().all(|z| *z <= 3300.) && long_trail(false, 36_000.).is_empty(), "no longer than its time");
+    // (and with a new one the old one does not go)
+    let both = long_trail(true, 33_600.);
+    assert!(out.iter().all(|z| both.contains(z)) && both.len() > out.len(), "{both:?}");
+}
+#[test]
+fn whether_a_trail_is_put_on_or_out_is_not_told_to_who_does_not_see_it_any_more() {
+    let area = Area { kind: Kind::Line, half: vec![100.], lasts: Some(2.), course: Course::Walked, ..Default::default() };
+    let at = |until, view| walks(|i| [0, i * 30], until, Some(view), area.clone(), "s/laid", vec![], 1200.).len();
+    assert_eq!([at(1050, Team::Red), at(3000, Team::Red), at(1050, Team::Blue)], [0, 1, 1]);
+}
 #[test]
 fn a_leap_leaves_pieces_where_it_has_passed() {
     let area = Area { kind: Kind::Dash, half: vec![100.], lasts: Some(2.), ..Default::default() };
@@ -67,6 +112,16 @@ fn what_falls_into_a_circle_goes_on_as_long_as_its_record_says() {
     assert_eq!((at(2450.).len(), all.len()), (10, 20));
     assert!(all.iter().all(|p| p.at[0].hypot(p.at[2] - 1000.) <= 300.));
     assert!(all.iter().any(|p| p.at[0] > 100.) && all.iter().any(|p| p.at[0] < -100.));
+}
+#[test]
+fn where_a_circle_lands_is_told_only_to_who_saw_it_go_off() {
+    // (she casts as far as she can, so it lands at another place for each step she takes)
+    let area = Area { kind: Kind::Circle, radius: vec![100.], range: vec![400.], delay: Some(0.5), ..Default::default() };
+    let at = |until, view| casts_after(250, |i| [0, i * 30], until, view, area.clone(), "s/laid", vec![], 2500.).iter().map(|p| p.at).collect::<Vec<_>>();
+    let all = at(3000, None);
+    assert!(!all.is_empty() && all.iter().all(|p| (675. ..=875.).contains(&p[2])), "{all:?}");
+    assert_eq!([at(3000, Some(Team::Red)), at(1300, Some(Team::Red)), at(1100, Some(Team::Blue))], [all.clone(), all.clone(), all], "as before for who saw it");
+    assert_eq!(at(1100, Some(Team::Red)), [[0f32; 3]; 0], "out of sight before it went off");
 }
 #[test]
 fn what_is_held_goes_with_its_caster_until_it_is_over() {

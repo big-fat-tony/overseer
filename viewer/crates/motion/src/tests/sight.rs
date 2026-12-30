@@ -521,7 +521,7 @@ fn who_fell_in_sight_is_not_heard_from_the_dark() {
 }
 
 /// What is drawn at `now` for red of a round area of champion 0, whom they never see: cast at 2.0 s from `him` with the name `spell`, 300 wide around 0 3000,
-/// there about 1 s later if `flies`, or with a shot that ends then. Red sees the ground north of `edge`, and that from `dawn` on.
+/// there about 1 s later if `flies`, or with a shot that leaves 0.03 s after the cast and ends then. Red sees the ground north of `edge`, and that from `dawn` on.
 fn lain(spell: &str, him: Point, flies: bool, shot: bool, edge: f64, dawn: f64, now: f64) -> String {
     lain_after(None, spell, him, flies, shot, edge, dawn, now)
 }
@@ -534,7 +534,7 @@ fn lain_after(before: Option<(Ms, Point)>, spell: &str, him: Point, flies: bool,
     let looks = Effects { effects: vec![look(), look()], uses: vec![use_(On::Lands, 0), use_(On::Marks, 1)], ..Default::default() };
     let mut champions = vec![Champion { places: Places::new(&vec![[9000, 0]; N + 1]), ..Default::default() }; 6];
     champions[0].places = Places::new(&vec![him; N + 1]);
-    let down = Projectile { by: 0, slot: 0, t: 2000, from: him, to: [0, 3000], speed: 1000, end: Some(3000), spell: format!("{spell}missile") };
+    let down = Projectile { by: 0, slot: 0, t: 2030, from: him, to: [0, 3000], speed: 1000, end: Some(3000), spell: format!("{spell}missile") };
     let cast = Cast { aim: Some([0, 3000]), ..north(spell, 0, 2000, 0) };
     let earlier = before.map(|(t, aim)| Cast { aim: Some(aim), ..north(spell, 0, t, 0) });
     let segment = Segment { t0: 0, champions, casts: earlier.into_iter().chain([cast]).collect(), projectiles: if shot { vec![down] } else { vec![] }, ..Default::default() };
@@ -573,6 +573,10 @@ fn an_area_tells_nothing_of_where_they_are() {
 fn with_a_shot_an_area_lies_there_when_that_is_down() {
     let of = |shot, now| lain("SwainW", [0, 0], true, shot, 2600., 0., now);
     assert!(of(true, 2950.).is_empty() && !of(true, 3050.).is_empty() && of(false, 3050.).is_empty());
+    // (without a speed in the data)
+    let of = |shot, now| !lain("SorakaQ", [0, 0], false, shot, 2600., 0., now).is_empty();
+    assert_eq!([2010., 2040., 2950., 3050.].map(|now| of(true, now)), [false, false, false, true], "nor before the shot has left");
+    assert_eq!([2010., 2070.].map(|now| of(false, now)), [false, true], "if none leaves it lies there soon");
 }
 #[test]
 fn the_shot_of_the_next_cast_does_not_bring_an_old_area_back() {

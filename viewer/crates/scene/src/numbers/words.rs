@@ -195,6 +195,11 @@ impl Abilities {
                 Said::Line(l) if percent && l.plain() && l.base < 0. && l.base > -1. => said.times(-100.),
                 _ => said,
             };
+            // (without any haste the wait is just what it is)
+            let said = match said {
+                Said::Waits(s) if stat(Stat::Haste, Share::All) == Some(0.) => *s,
+                s => s,
+            };
             // (that haste shortens a wait is not a matter of the hits)
             let value = said.value(&stat).filter(|_| self.sure[slot] || self.worked_out(slot) || matches!(said, Said::Waits(_)));
             // (only damage was ever held against real hits; what needs no stat is not worked out)
@@ -271,6 +276,16 @@ mod tests {
         assert_eq!(say(&a), ("<magicDamage>~50 (50% AP) magic damage</magicDamage>, <shield>~50 (50% AP)</shield>".into(), true));
         a.sure[0] = true;
         assert_eq!(say(&a), ("<magicDamage>50 (50% AP) magic damage</magicDamage>, <shield>~50 (50% AP)</shield>".into(), true), "nobody compared the shield");
+    }
+    #[test]
+    fn a_wait_without_haste_is_only_a_number() {
+        use super::super::Part;
+        let wait = Part::Times(Box::new(Part::Is(24.)), Box::new(Part::less_with_haste()));
+        let a = Abilities { of: [vec![(crate::name_hash("x"), wait)], vec![], vec![], vec![]], ..Default::default() };
+        let say = |haste: Option<f64>| a.say(0, "{{ x }} s", 1, 1, |_, _| haste).map(|t| (t.words, t.worked_out)).unwrap();
+        assert_eq!(say(Some(0.)), ("24 s".into(), false));
+        assert_eq!(say(Some(20.)), ("~20 (24 before haste) s".into(), true));
+        assert_eq!(say(None), ("24 before haste s".into(), false));
     }
     #[test]
     fn attack_damage_and_mana_are_no_damage() {

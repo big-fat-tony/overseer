@@ -1,5 +1,6 @@
 //! Looks that are not over with the cast: laid in pieces over the ground a spell covers, each where it was put and as old as it is, and what is held on
 //! its caster for as long as its record says. Both by names of their own in a champion's file: the spell's with [`LAID`] or [`HELD`].
+use crate::course::PAID;
 use crate::effects::{on, seed, FOE};
 use crate::far;
 use crate::fog::seen;
@@ -70,7 +71,12 @@ impl<'a> Of<'a> {
             (Course::Walked, _, Some(lasts)) if self.lays(a, c) => {
                 let from = c.t as f64;
                 let dead = self.r.champion_body(self.by, t).and_then(|b| b.dead.iter().map(|d| d.0).find(|d| *d >= c.t)).map_or(t, f64::from);
-                on_way(from, self.again(c, t).unwrap_or(t).min(dead), WALKS, lasts as f64 * 1000.)
+                let mut all = on_way(from, self.again(c, t).unwrap_or(t).min(dead), WALKS, lasts as f64 * 1000.);
+                // (whether this cast puts it on or out, the replay tells by the mana a moment later: who does not see them then is not told)
+                if !seen(self.r, o, self.by.into(), t.min(from + PAID[1])) {
+                    all.retain(|p| p.2 >= from + PAID[1]);
+                }
+                all
             }
             (_, Kind::Dash, Some(lasts)) => self.rush(c).map_or(vec![], |(.., from, to)| on_way(from, to, RUSHES, lasts as f64 * 1000.)),
             (_, Kind::Circle, _) => {
@@ -92,8 +98,8 @@ impl<'a> Of<'a> {
 /// `ours`: is the caster one of the team that is looked at from?
 pub(crate) fn laid(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), ours: bool, strength: f32, s: &mut Stage) {
     let casts = f.long_casts(t);
-    let on_still = f.still_on(t).filter(|c| casts.iter().all(|x| (x.t, x.slot) != (c.t, c.slot)));
-    for c in on_still.into_iter().chain(casts).filter(|c| c.t as f64 <= t && !c.stopped) {
+    let trails: Vec<_> = f.trails(t).into_iter().filter(|c| casts.iter().all(|x| (x.t, x.slot) != (c.t, c.slot))).collect();
+    for c in trails.into_iter().chain(casts).filter(|c| c.t as f64 <= t && !c.stopped) {
         let uses = of(e, &format!("{}{LAID}", c.spell.to_lowercase()), ours);
         let Some(goes_on) = uses.iter().map(|u| u.start).reduce(f32::max) else { continue };
         for (i, p, since, until, ahead) in f.pieces(o, c, t, goes_on) {

@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "With one team's eyes the replay no longer shows where an enemy came from who flashes or leaps into sight out of the fog. The line between the two places is only there if they were seen starting."
+where = "Replay, 3D view, the eyes of one team"
+test = "Watch with one team's eyes how an enemy flashes out of the fog: does the line from where they started stay away, and is it there when they flash in plain sight?"

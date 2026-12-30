@@ -1,0 +1,4 @@
+kind = "better"
+text = "In an ability's tooltip a recharge time is a plain number as long as you have no ability haste, without \"~\" and \"before haste\"."
+where = "Replay, 3D view, the pointer over an ability"
+test = "Point at Caitlyn's W before she has any ability haste: does the time for the next trap stand there as one number?"

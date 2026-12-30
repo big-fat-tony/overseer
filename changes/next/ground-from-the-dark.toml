@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "With one team's eyes, the ground of Miss Fortune's E no longer shows where she stood once she was out of sight. Singed's poison trail stays for its full time after he puts it out, however long it was on."
+where = "3D replay"
+test = "Watch Singed run with his trail on for half a minute and then put it out: do the last clouds fade by themselves instead of all vanishing at once?"
+known = "Ziggs' mines show on ground your team sees, even if they landed there in the dark. That isn't confirmed with the running game yet."

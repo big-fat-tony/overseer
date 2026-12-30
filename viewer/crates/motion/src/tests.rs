@@ -1000,3 +1000,36 @@ fn who_is_seen_and_what_only_stands_there() {
         assert!(s.actors.iter().any(|a| a.model.contains("minion")) && s.actors.iter().all(|a| a.seen == !a.model.contains("turret")), "a building stands there anyway");
     });
 }
+#[test]
+fn nobody_is_seen_any_more_when_sight_of_them_ends() {
+    let me = Champion { places: Places::new(&(0..=N).map(|i| [0, if i < 20 { 0 } else { 400 }]).collect::<Vec<_>>()), jumps: vec![20], seen: vec![(1000, 2000)], ..Default::default() };
+    let mut r = Replay::default();
+    let meta = Meta { end: 30_000, players: vec![Player::default()], ..Default::default() };
+    r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &[Segment { t0: 0, champions: vec![me], ..Default::default() }])).unwrap();
+    let (timings, index) = (Timings { patch: String::new(), characters: vec![] }, Index::default());
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: Some(Team::Red), follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+    assert_eq!([1999., 2000., 2001.].map(|t| fog::seen(&r, &o, 0, t)), [true, false, false]);
+    assert_eq!(fog::known_place(&r, &o, 0, 2500.), Some([0., 0.]), "not where they blinked to just then");
+}
+/// Champion 0 is 400 further on from 2.0 s on, and leaps from 5.0 to 6.0 s, 100 each tenth: where the line of each begins that the others see.
+#[test]
+fn a_blink_or_leap_out_of_the_dark_does_not_tell_from_where() {
+    let drawn = |seen: Vec<(Ms, Ms)>, t: f64| {
+        let z = |i: usize| (i.clamp(50, 60) as i16 - 50) * 100 + if i < 20 { 0 } else { 400 };
+        let me = Champion { places: Places::new(&(0..=N).map(|i| [0, z(i)]).collect::<Vec<_>>()), jumps: vec![20], dashes: vec![(5000, 6000, false)], seen, ..Default::default() };
+        let player = || Player { champion: "A".into(), ..Default::default() };
+        let meta = Meta { end: 30_000, players: (0..6).map(|_| player()).collect(), ..Default::default() };
+        let segment = Segment { t0: 0, champions: std::iter::once(me).chain((0..5).map(|_| Champion { places: Places::new(&vec![[5000, 5000]; N + 1]), ..Default::default() })).collect(), ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 6], ..Default::default() }, None, None, &[segment])).unwrap();
+        let (timings, index) = (Timings { patch: String::new(), characters: vec![] }, Index::default());
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: Some(Team::Red), follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        stage(&r, t, &o).shapes.into_iter().map(|d| d.shape).collect::<Vec<_>>()
+    };
+    let begins = |seen, t| drawn(seen, t).iter().find_map(|s| if let Shape::Band { from, .. } = s { Some(from[1].round()) } else { None });
+    let rings = |seen, t| drawn(seen, t).iter().any(|s| matches!(s, Shape::Disc { at: [_, z], .. } if z.round() == 400.));
+    assert_eq!([begins(vec![(1000, 9000)], 2100.), begins(vec![(2000, 9000)], 2100.), begins(vec![(1930, 9000)], 2100.)], [Some(0.), None, None]);
+    let ring = |seen: Vec<(Ms, Ms)>| rings(seen, 2250.);
+    assert_eq!([ring(vec![(1000, 9000)]), ring(vec![(2210, 9000)])], [true, false], "nor where they came out unseen");
+    assert_eq!([begins(vec![(1000, 9000)], 5800.), begins(vec![(5500, 9000)], 5800.)], [Some(400.), Some(900.)]);
+}

@@ -338,7 +338,7 @@ struct Aim {
 #[derive(Default)]
 struct Uses {
     /// Of whom, with whose eyes, and as far as the game was there.
-    key: Option<(u8, Option<Team>, Ms)>,
+    key: Option<(u8, Option<Team>, (Ms, u32))>,
     /// The champion.
     name: String,
     /// (what, "Q", when)
@@ -1100,7 +1100,7 @@ impl Panel {
     }
     /// Of the one followed, else of the file's own player.
     fn find_uses(&mut self, r: &Replay, m: &Meta, follow: Option<u8>) {
-        let key = follow.or(m.pov).map(|p| (p, r.looking(), r.loaded()));
+        let key = follow.or(m.pov).map(|p| (p, r.looking(), (r.loaded(), r.sights())));
         // (a list that is open would close)
         let held = self.steps.as_ref().is_some_and(|s| document().active_element().is_some_and(|e| s.kind.is_same_node(Some(&e))));
         if key == self.uses.key || held {

@@ -465,7 +465,8 @@ impl<'a> Of<'a> {
         let shots: Vec<_> = [go + 1000., go + 4000., t].iter().flat_map(|x| self.r.shots_since(c.t.into(), x.min(t))).filter(mine).collect();
         let there = match shots.iter().map(|m| m.end.map_or(f64::MAX, f64::from)).reduce(f64::max) {
             Some(end) => go.max(end),
-            None => go + a.takes(far(from, at) as f32).map_or(0., |s| s as f64 * 1000. + RECKONED),
+            // (where the data has no speed the shot may be about to leave)
+            None => go + a.takes(far(from, at) as f32).map_or(f64::from(IN_TIME), |s| s as f64 * 1000. + RECKONED),
         };
         let ring = (0..8).map(|i| (i as f64 * std::f64::consts::FRAC_PI_4).sin_cos()).map(|(s, c)| [s, c].map(|v| v * AROUND.max(radius.into())));
         if t < there || !(self.lit)(t, at) || !ring.into_iter().all(|v| (self.lit)(t, [at[0] + v[0], at[1] + v[1]])) {
@@ -493,10 +494,11 @@ impl<'a> Of<'a> {
         let same = |n: &&Cast| n.by == c.by && n.spell == c.spell && n.aim == c.aim && n.t + FLUNG >= c.t;
         self.r.casts(c.t.into(), BACK).find(same).is_some_and(|n| !std::ptr::eq(n, c))
     }
-    /// Where a cast lands, for who saw it cast or sees its ground.
+    /// Where a cast lands, for who saw it cast or sees its ground. (Where it lands hangs on where they stand as it goes off, so that has to be seen too.)
     pub fn landed(&self, o: &Options, c: &Cast, t: f64) -> Option<Landing> {
-        let seen = |x: &Landing| crate::fog::seen(self.r, o, self.by.into(), x.begins.min(t));
-        landing(self.r, o, c, t).filter(seen).or_else(|| Some(self.lain(c, t)?.2))
+        let sees = |x: f64| crate::fog::seen(self.r, o, self.by.into(), x.min(t));
+        let off = self.spell(&c.spell).map_or(c.t.into(), |s| self.goes(self.form(s, c), c));
+        landing(self.r, o, c, t).filter(|x| sees(x.begins) && sees(off)).or_else(|| Some(self.lain(c, t)?.2))
     }
     /// [`way`] of a missile of his. What goes through all and hits along its way (Yunara's W, Ekko's Q) stays a while where it ends: the replay's speed is
     /// that of both together. In 71 games 87 of 110 first hits were within 0.1 s of where the data's speed has it, 8 of where the replay's has it.
@@ -1491,7 +1493,10 @@ fn body(f: &Of, t: f64, o: &Options, p: &mut Paint) {
     let slot = |at: Ms| f.casts(t).filter(|c| c.t <= at + 100 && at <= c.t + c.windup as Ms + 700).last().map_or(9, |c| c.slot);
     let team = o.colours.shown(side(f.by));
     for d in b.c.dashes.iter().filter(|d| !d.2 && d.0 as f64 <= t && t < d.1 as f64 + FLASH) {
-        if let (Some(from), Some(to)) = (f.place(d.0 as f64), f.place(t.min(d.1 as f64))) {
+        // (from where the others saw it: not from out of the dark)
+        let there = |x: &Ms| crate::fog::seen(f.r, o, f.by.into(), *x as f64);
+        let Some(begins) = (d.0..d.1.min(t as Ms + 1)).step_by(50).find(there) else { continue };
+        if let (Some(from), Some(to)) = (f.place(begins as f64), f.place(t.min(d.1 as f64))) {
             p.colour = colour(team, slot(d.0));
             p.line(from, to, 40., 0.3 * fades(t - d.1 as f64, FLASH));
         }
@@ -1504,12 +1509,15 @@ fn body(f: &Of, t: f64, o: &Options, p: &mut Paint) {
         if let (Some(from), Some(to)) = (f.place(j as f64 - 1.), f.place(j as f64)) {
             let k = fades(t - j as f64, RING);
             p.colour = colour(team, slot(j));
-            // (home or to a far away place there is no way between)
-            if far(from, to) < 1500. {
+            // (home or to a far away place there is no way between, and who only saw them come out is not told from where)
+            if far(from, to) < 1500. && crate::fog::seen(f.r, o, f.by.into(), j as f64 - 1.) {
                 p.line(from, to, 25., 0.35 * k);
                 p.feet(from, FEET, 0.5 * k);
             }
-            p.feet(to, FEET * (1.35 - 0.35 * k), 0.7 * k);
+            // (and one that ended in the dark is nobody's business once they are in sight again)
+            if crate::fog::seen(f.r, o, f.by.into(), j as f64) {
+                p.feet(to, FEET * (1.35 - 0.35 * k), 0.7 * k);
+            }
         }
     }
     let Some(me) = f.place(t) else { return };
@@ -1752,9 +1760,8 @@ pub fn spells(r: &Replay, t: f64, o: &Options, shown: &dyn Fn(u8) -> bool, s: &m
             continue;
         }
         let mut casts = f.long_casts(t);
-        if let Some(c) = f.still_on(t).filter(|c| casts.iter().all(|x| (x.t, x.slot) != (c.t, c.slot))) {
-            casts.insert(0, c);
-        }
+        let trails: Vec<_> = f.trails(t).into_iter().filter(|c| casts.iter().all(|x| (x.t, x.slot) != (c.t, c.slot))).collect();
+        casts.splice(0..0, trails);
         let struck = f.struck(&casts, t);
         for (i, c) in casts.iter().enumerate().filter(|c| c.1.t as f64 <= t) {
             let mine: Vec<Hit> = struck.iter().filter(|h| std::ptr::eq(h.0, *c)).map(|h| h.1).collect();

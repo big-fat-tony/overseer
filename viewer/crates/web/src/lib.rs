@@ -158,7 +158,7 @@ struct App {
 }
 /// Player, with the eyes of which team, 100 times the width over the height, the height in pixels, up to when the game is there, and whether the
 /// wishes are.
-type WayKey = (u8, Option<Team>, i32, i32, Ms, bool);
+type WayKey = (u8, Option<Team>, i32, i32, (Ms, u32), bool);
 /// Left, right, up, down.
 fn arrow(key: &str) -> Option<usize> {
     ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].iter().position(|k| *k == key)
@@ -314,7 +314,7 @@ impl App {
             }),
             Hold::Smart | Hold::Mine if self.goes_smart() => {
                 let (w, h) = (self.painter.canvas.client_width().max(1), self.painter.canvas.client_height().max(1));
-                let key = (p, self.sight.team(), 100 * w / h, h, self.replay.loaded(), self.replay.has_aims());
+                let key = (p, self.sight.team(), 100 * w / h, h, (self.replay.loaded(), self.replay.sights()), self.replay.has_aims());
                 if self.way.as_ref().is_none_or(|x| x.0 != key) {
                     let screen = aim::Screen { wide: f64::from(w) / f64::from(h), covered: panel::covered(w, h) };
                     self.way = Some((key, aim::Path::of(&self.replay, p, self.sight.team(), &screen)));
@@ -642,6 +642,9 @@ impl App {
         self.board.frame(now);
         let was = self.clock.t();
         self.replay.look_with(self.sight.team());
+        let follow = self.following();
+        let cover = self.world.as_ref().filter(|w| w.cover.side() > 0).map_or(&self.flat.0, |w| &w.cover);
+        ovr_motion::look_inside(&mut self.replay, cover, follow);
         let loaded = self.replay.loaded();
         let waits = self.clock.tick(real, loaded as f64);
         if self.filled && waits != self.waiting {

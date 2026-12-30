@@ -1,0 +1,5 @@
+kind = "new"
+text = "Flash has its look: a golden cloud with sparks where it starts, and a golden light on the champion where it ends."
+where = "3D replay"
+test = "Jump to somebody using Flash: a cloud where they were, and light around them where they land?"
+known = "Each team sees only the end at which it sees the champion. If only one end is in sight, nothing shows where the other one is."

@@ -11,7 +11,9 @@ const HELD: Ms = 9000;
 /// A cast that puts something on takes at least so much mana from so many milliseconds before it to so many after it; what grows back meanwhile
 /// is less.
 const COSTS: i32 = 5;
-const PAID: [f64; 2] = [20., 150.];
+pub(crate) const PAID: [f64; 2] = [20., 150.];
+/// A trail may be seen fading for so long after its time, in milliseconds.
+const FADES: f64 = 1000.;
 /// Units between two places a tenth of a second apart: more is a blink, and no ground is walked over.
 const BLINK: f64 = 250.;
 /// Pieces of a bow.
@@ -49,12 +51,28 @@ impl<'a> Of<'a> {
     pub fn goes_on(&self, a: &Area, c: &Cast) -> bool {
         self.lays(a, c) && (a.kind != Kind::Line || a.lasts.is_some())
     }
-    /// What the caster still has on since a cast longer ago than `long_casts` goes back.
-    pub fn still_on(&self, t: f64) -> Option<&'a Cast> {
-        let walked = |s: &Spell| s.area.course == Course::Walked;
-        self.known?.spells.iter().any(walked).then_some(())?;
-        let c = self.r.last_cast(t, |c| c.by == self.by && c.slot < SLOT_OTHER && !c.stopped && self.spell(&c.spell).is_some_and(walked))?;
-        self.spell(&c.spell).filter(|s| self.lays(&s.area, c)).map(|_| c)
+    /// The casts whose trail may still lie there, by time: what the caster has on, and what they put out less than its time ago, however long they had it on.
+    pub fn trails(&self, t: f64) -> Vec<&'a Cast> {
+        let walked = |s: &&Spell| s.area.course == Course::Walked;
+        let mut all = vec![];
+        if !self.known.is_some_and(|k| k.spells.iter().any(|s| walked(&s))) {
+            return all;
+        }
+        let lays = |c: &Cast| c.by == self.by && c.slot < SLOT_OTHER && !c.stopped && self.spell(&c.spell).filter(walked).is_some_and(|s| self.lays(&s.area, c));
+        let mut before = t;
+        while let Some(c) = self.r.last_cast(before, lays) {
+            let lasts = self.spell(&c.spell).and_then(|s| s.area.lasts).unwrap_or(0.) as f64 * 1000.;
+            if self.again(c, t).is_some_and(|x| x + lasts + FADES < t) {
+                break;
+            }
+            all.push(c);
+            if c.t == 0 {
+                break;
+            }
+            before = f64::from(c.t) - 1.;
+        }
+        all.reverse();
+        all
     }
     /// The places a spell around its caster goes off at, each with its sizes by rank.
     pub fn middles<'b>(&self, a: &'b Area, c: &Cast, t: f64) -> Vec<(At, &'b [f32])> {

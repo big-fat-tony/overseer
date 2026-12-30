@@ -325,7 +325,7 @@ fn spell(p: u8, k: usize, r: &Replay, t: Ms, team: Option<Team>, book: &Book) ->
                 x.muted("~ worked out from League's formula, not proven on real hits");
             }
             if said.missing {
-                x.muted("Left out: what has a number that is not known here");
+                x.muted("Left out: a part whose number is not known");
             }
         }
         None => plain(&words(&d, &["description"]).unwrap_or_default()).into_iter().for_each(|l| x.say(l)),

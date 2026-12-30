@@ -20,6 +20,7 @@ mod laid;
 pub mod platings;
 mod presses;
 mod real;
+mod realm;
 mod shapes;
 mod spells;
 mod step;
@@ -31,6 +32,7 @@ pub mod wards;
 
 pub use spells::{ended, missile_at, outside, shown, straight, Flight, Shown};
 pub use eyes::{watchers, Eyes};
+pub use realm::look_inside;
 pub use step::{step, way, Step};
 
 use ovr_player::format::{Team, Unit, What};

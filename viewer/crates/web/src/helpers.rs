@@ -332,7 +332,7 @@ pub struct Steps {
     came: HashMap<(u8, Ms), Option<Came>>,
 }
 /// Whose, how much of the file was there, and of which patch the spells.
-type StepKey = (u8, Ms, String);
+type StepKey = (u8, (Ms, u32), String);
 /// So many are kept: what the words ask for is up to two seconds before and after, for four or five champions.
 const SAMPLES: usize = 512;
 fn kept<K: Eq + Hash, T: Clone>(all: &mut HashMap<K, T>, key: K, make: impl FnOnce() -> T) -> T {
@@ -343,8 +343,8 @@ fn kept<K: Eq + Hash, T: Clone>(all: &mut HashMap<K, T>, key: K, make: impl FnOn
 }
 impl Steps {
     fn about(&mut self, r: &Replay, timings: &ovr_scene::Timings, me: u8) {
-        if (self.key.0, self.key.1, &self.key.2) != (me, r.loaded(), &timings.patch) {
-            *self = Steps { key: (me, r.loaded(), timings.patch.clone()), ..Default::default() };
+        if (self.key.0, self.key.1, &self.key.2) != (me, (r.loaded(), r.sights()), &timings.patch) {
+            *self = Steps { key: (me, (r.loaded(), r.sights()), timings.patch.clone()), ..Default::default() };
         }
     }
     fn way(&mut self, r: &Replay, timings: &ovr_scene::Timings, me: u8, t: Ms, land: &Land) -> Option<Option<[f64; 2]>> {

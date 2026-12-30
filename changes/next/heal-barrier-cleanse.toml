@@ -1,0 +1,5 @@
+kind = "new"
+text = "Heal, Barrier, Cleanse and Exhaust look as in the game: green swirls for Heal, a pale bubble for as long as Barrier holds, a light blue ring for Cleanse, and an orange ring at the feet of whoever is exhausted."
+where = "3D replay"
+test = "Jump to a fight in the bot lane with Heal or Barrier in it: do you see it on the champion?"
+known = "The replay often doesn't say which teammate a Heal helped too, so then only who cast it shows it. These come from League's files and weren't compared with the running game."

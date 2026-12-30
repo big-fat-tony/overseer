@@ -33,4 +33,6 @@ for from in "$home"/registry/cache/*/; do
   wait
 done
 rm -f "$list"
+# (to see in the log whether this is worth it: with what cargo does after it, it should be less than the 20 s that cargo took alone)
+echo "unpacked in $SECONDS s"
 exit 0

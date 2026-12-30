@@ -45,6 +45,7 @@ const BREAKDOWN: u8 = 21;
 const INPUTS: u8 = 22;
 const OWN: u8 = 23;
 const ORDERS: u8 = 24;
+const STRUCTURES: u8 = 25;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Section {
@@ -71,6 +72,7 @@ pub enum Section {
     Orders(Orders),
     Breakdown(Breakdown),
     Inputs(Inputs),
+    Structures(Structures),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,6 +214,7 @@ pub fn with(mut file: Vec<u8>, s: &Section) -> Vec<u8> {
         Section::Orders(x) => section(f, ORDERS, x),
         Section::Breakdown(x) => section(f, BREAKDOWN, x),
         Section::Inputs(x) => section(f, INPUTS, x),
+        Section::Structures(x) => section(f, STRUCTURES, x),
     }
     file
 }
@@ -315,6 +318,12 @@ pub fn with_assumed(mut file: Vec<u8>, a: &Assumed) -> Vec<u8> {
     file
 }
 
+/// `file` with what is known of the inhibitors and the nexuses at its end.
+pub fn with_structures(mut file: Vec<u8>, n: &Structures) -> Vec<u8> {
+    section(&mut file, STRUCTURES, n);
+    file
+}
+
 /// `file` with the effects that last at its end.
 pub fn with_lasting(mut file: Vec<u8>, l: &Lasting) -> Vec<u8> {
     section(&mut file, LASTING, l);
@@ -407,6 +416,7 @@ impl Reader {
                 OWN => Some(Section::Own(open(kind, d, plain)?)),
                 ORDERS => Some(Section::Orders(open(kind, d, plain)?)),
                 BREAKDOWN => Some(Section::Breakdown(open(kind, d, plain)?)),
+                STRUCTURES => Some(Section::Structures(open(kind, d, plain)?)),
                 INPUTS => Some(Section::Inputs(open(kind, d, plain)?)),
                 SOLDIERS => Some(Section::Soldiers(open(kind, d, plain)?)),
                 FIGHTS => Some(Section::Fights(open(kind, d, plain)?)),
@@ -641,6 +651,35 @@ mod tests {
         assert_eq!(got[got.len() - 2..], [Section::Assumed(a.clone()), Section::Lasting(l.clone())]);
         assert_eq!(postcard::to_allocvec(&a).unwrap(), ASSUMED_BYTES);
         assert_eq!(postcard::to_allocvec(&l).unwrap(), LASTING_BYTES);
+    }
+    #[test]
+    fn the_structures_have_a_section_of_their_own_and_a_game_without_it_opens() {
+        let core = Building {
+            id: 106,
+            team: Team::Red,
+            kind: BuildingKind::Core,
+            lane: Lane::Base,
+            at: [1, 2],
+            hp: Steps::new([(0, 5500), (90, 0)]),
+            hp_max: Some(5500),
+            standing: vec![(90, false)],
+            target: vec![],
+            strikes: Marks::default(),
+            starts: Marks::default(),
+            windups: vec![],
+        };
+        let (n, (m, t, _, s)) = (Structures { nexuses: vec![core], open: vec![(106, vec![(80, true)])] }, game());
+        let plain = write(&m, &t, None, None, &s);
+        let (mut r, mut got) = (Reader::default(), vec![]);
+        r.push(&with_structures(plain.clone(), &n));
+        all(&mut r, &mut got);
+        assert_eq!(got.last(), Some(&Section::Structures(n)));
+        // (the kind that is new must not change what a file had before)
+        assert_eq!(postcard::to_allocvec(&BuildingKind::Crystal).unwrap(), [5]);
+        let (mut r, mut got) = (Reader::default(), vec![]);
+        r.push(&plain);
+        all(&mut r, &mut got);
+        assert!(!got.iter().any(|s| matches!(s, Section::Structures(_))));
     }
     /// Section 23 as it was first written: a later program has to read the files of today. Change nothing here, add a section instead.
     #[test]

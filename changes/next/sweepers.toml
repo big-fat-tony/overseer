@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "A stealth ward near a champion who sweeps gives no light while the sweeper is on it, as in the game: the ground around it goes dark."
+where = "Replay, 3D view, with one team's eyes"
+test = "Find a moment where an enemy sweeps near one of your team's wards: does the ground around the ward go dark?"
+known = "It comes with games decoded again."

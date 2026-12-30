@@ -84,7 +84,7 @@ pub struct PlayerTable {
     pub cooldowns: Vec<(Ms, u8, Ms)>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum BuildingKind { Outer, Inner, Inhibitor, Nexus, Fountain, /** the inhibitor itself */ Crystal }
+pub enum BuildingKind { Outer, Inner, Inhibitor, Nexus, Fountain, /** the inhibitor itself */ Crystal, /** the nexus itself: only in the section [`Structures`], in `Tables` it would need a new `VERSION` */ Core }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Lane { Top, Mid, Bot, Base }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -106,6 +106,13 @@ pub struct Building {
     /// Its shots: when each began, and at whom; and milliseconds from there until it leaves, 0: not known.
     pub starts: Marks,
     pub windups: Vec<u16>,
+}
+/// What only a later version tells of the inhibitors and the nexuses. A section of its own: files made before there was one lack it, and a game whose replay does not tell it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Structures {
+    pub nexuses: Vec<Building>,
+    /// Of an inhibitor or a nexus: (time, it can be attacked from now on). Before the first: it cannot.
+    pub open: Vec<(Who, Vec<(Ms, bool)>)>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Event { pub t: Ms, pub at: Option<Point>, pub what: What }
@@ -233,6 +240,14 @@ pub struct Unit {
     pub walked: u32,
     /// Spans seen by blue, by red. A unit's own team always sees it: its list is empty.
     pub seen: [Vec<(Ms, Ms)>; 2],
+}
+/// The game's name for what grows around a turret while no enemy champion hits it.
+pub const CRYSTALS: &str = "TurretOvergrowth";
+impl Unit {
+    /// Its `seen` is empty: the replay does not say who sees it, it is where the turret of its team stands.
+    pub fn crystals(&self) -> bool {
+        self.kind == UnitKind::Other && self.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(CRYSTALS))
+    }
 }
 /// From `t` on along `path` at `speed` units a second, and stay at its end. `dash`: a leap, or thrown, not walked.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

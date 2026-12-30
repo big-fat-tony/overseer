@@ -112,6 +112,7 @@ struct Uniform {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Copy1 {
+    /// The first of its bones; the highest bit: it is light wherever it stands.
     bone: u32,
     colour: [f32; 4],
     edge: [f32; 4],
@@ -886,7 +887,7 @@ impl Renderer {
             let n = copies.len() as u32;
             let [r, g, b] = a.tint;
             let edge = a.outline.map_or([0.; 4], |[r, g, b]| [r, g, b, (self.size.1 as f32 / 360.).max(1.5)]);
-            copies.push(Copy1 { bone, colour: [r, g, b, a.alpha.min(1.)], edge });
+            copies.push(Copy1 { bone: bone | u32::from(a.seen) << 31, colour: [r, g, b, a.alpha.min(1.)], edge });
             if a.outline.is_some() {
                 edges.push(Batch { body, shown, copies: n..n + 1, ghost, edge: true });
             }

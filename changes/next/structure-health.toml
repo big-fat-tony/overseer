@@ -1,0 +1,5 @@
+kind = "new"
+text = "Inhibitors and the nexus have a health bar while they can be attacked, as in the game. Of an enemy one you see the health your team last saw."
+where = "3D replay"
+test = "Go to a moment where an inhibitor is attacked: does the bar appear once its turret has fallen, and go down with the hits?"
+known = "It comes with games decoded again. In a few games an inhibitor that comes back has a striped bar, for health not known, until it is hit: the replay does not tell it earlier."

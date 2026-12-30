@@ -112,3 +112,34 @@ fn what_is_marked_ends_at_the_light() {
     assert_eq!([changed(&bolts(1.)), changed(&bolts(0.5)), changed(&bolts(0.))], [[false, true], [true, true], [true, true]], "shot");
     assert_eq!([changed(&look(1.)), changed(&look(0.5)), changed(&look(0.))], [[false, true], [true, true], [true, true]], "look");
 }
+/// As dark as the ground there, and the light a model stands in is its own place's.
+#[test]
+fn who_stands_out_of_sight_is_dark() {
+    let Ok(mut r) = pollster::block_on(Renderer::new(Target::Memory, (640, 360), Options { samples: 1, shadow: 0, ..Default::default() })) else { return eprintln!("no graphics card here") };
+    r.set_terrain(field());
+    r.add_model("own/tank_red", figures::model("own/tank_red").unwrap());
+    let seen = std::cell::Cell::new(false);
+    let at = |x| Stage { actors: vec![Actor { model: "own/tank_red".into(), at: [x, 1000.], seen: seen.get(), scale: 1., alpha: 1., tint: [1.; 3], ..Default::default() }], ..Default::default() };
+    // how light everything is where the picture without a light and without anybody changes when one stands there
+    let mut whole = |light: Option<[u8; 64]>, x| {
+        r.set_vision(None, None, None);
+        let (bare, lit) = (shot(&mut r, &Stage::default()), shot(&mut r, &at(x)));
+        r.set_vision(light.as_ref().map(|l| &l[..]), light.as_ref().map(|l| &l[..]), None);
+        let now = shot(&mut r, &at(x));
+        let own: Vec<usize> = (0..bare.len()).filter(|i| i % 4 == 0 && lit[*i..*i + 3] != bare[*i..*i + 3]).collect();
+        assert!(own.len() > 200, "nobody there");
+        let red = |p: &[u8]| own.iter().map(|i| p[*i] as f64).sum::<f64>() / own.len() as f64;
+        (red(&lit), red(&now))
+    };
+    let (lit, dark) = whole(Some([0; 64]), 1000.);
+    assert!((dark - (lit * 0.35 + 0.009 * 255.)).abs() < 2., "{lit} {dark}");
+    let (lit, same) = whole(Some([255; 64]), 1000.);
+    assert!((lit - same).abs() < 0.01);
+    // (dark in the west)
+    let half: [u8; 64] = std::array::from_fn(|i| if i % 8 < 2 { 0 } else { 255 });
+    let [(a, west), (b, east)] = [600., 1400.].map(|x| whole(Some(half), x));
+    assert!(west < a * 0.6 && (east - b).abs() < 1., "{a} {west} {b} {east}");
+    seen.set(true);
+    let (lit, still) = whole(Some([0; 64]), 1000.);
+    assert!((lit - still).abs() < 2., "seen, but dark: {lit} {still}");
+}

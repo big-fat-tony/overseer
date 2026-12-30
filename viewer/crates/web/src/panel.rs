@@ -400,6 +400,7 @@ pub fn building_words(kind: BuildingKind, lane: Lane) -> (&'static str, &'static
         BuildingKind::Inhibitor => "inhibitor tower",
         BuildingKind::Nexus => "nexus tower",
         BuildingKind::Crystal => "inhibitor",
+        BuildingKind::Core => "nexus",
         BuildingKind::Fountain => "fountain",
     };
     let lane = match lane {

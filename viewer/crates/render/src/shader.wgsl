@@ -107,18 +107,22 @@ fn opened(at: vec2f) -> f32 {
     return select(0.0, textureSampleLevel(seen, smooth_clamp, (at - g.vision.xy) * g.vision.z, 0.0).g, g.screen.z > 0.0);
 }
 const CLOSED: f32 = 0.02;
+// What is out of sight is darker, and bluer: the ground, and what stands on it without being seen. `a`: how solid it is.
+fn dark(c: vec3f, at: vec3f, a: f32) -> vec3f {
+    if g.vision.w == 0.0 { return c; }
+    // measured in the game's pictures, at 15 moments of a game: high rocks stay a little lighter
+    let kept = mix(0.35, 0.43, smoothstep(150.0, 300.0, at.y));
+    // (what only adds light gets no colour of the dark, and what has its opacity in it already as much as it is solid)
+    let blue = vec3f(0.009, 0.0075, 0.057) * select(select(1.0, a, m.blend == 2.0), 0.0, m.blend == 3.0);
+    return mix(c * kept + blue, c, max(shown(at.xz), beyond(at.xz)));
+}
 fn ground_colour(i: GroundOut, t: vec4f) -> vec4f {
     // the light is painted into the pictures of the map
     var c = t.rgb * m.tint.rgb * i.colour * (1.0 - g.direction.w * (1.0 - lit_by_sun(i.at)));
     let a = t.a * m.tint.a;
     if m.glow > 0.0 { c += textureSample(glow, picture_sampler, i.uv).rgb; }
     c = fogged(c, i.at.y);
-    if g.vision.w > 0.0 {
-        // measured in the game's pictures, at 15 moments of a game: high rocks stay a little lighter
-        let kept = mix(0.35, 0.43, smoothstep(150.0, 300.0, i.at.y));
-        c = mix(c * kept + vec3f(0.009, 0.0075, 0.057), c, max(shown(i.at.xz), beyond(i.at.xz)));
-    }
-    return blended(c, a);
+    return blended(dark(c, i.at, a), a);
 }
 @fragment fn ground_f(i: GroundOut) -> @location(0) vec4f {
     return ground_colour(i, textureSample(picture, picture_sampler, i.uv));
@@ -160,6 +164,8 @@ struct ModelOut {
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
     @location(3) colour: vec4f,
+    // 1: seen, so it is light wherever it stands
+    @location(4) @interpolate(flat, either) seen: u32,
 }
 const ROW = 512u;
 fn bone(i: u32) -> mat3x4f {
@@ -168,8 +174,9 @@ fn bone(i: u32) -> mat3x4f {
     return mat3x4f(textureLoad(bones, vec2i(x, y), 0), textureLoad(bones, vec2i(x + 1, y), 0), textureLoad(bones, vec2i(x + 2, y), 0));
 }
 fn skinned(v: ModelIn) -> mat3x4f {
-    return bone(v.first + v.bones.x) * v.weights.x + bone(v.first + v.bones.y) * v.weights.y
-        + bone(v.first + v.bones.z) * v.weights.z + bone(v.first + v.bones.w) * v.weights.w;
+    let first = v.first & 0x7fffffffu;
+    return bone(first + v.bones.x) * v.weights.x + bone(first + v.bones.y) * v.weights.y
+        + bone(first + v.bones.z) * v.weights.z + bone(first + v.bones.w) * v.weights.w;
 }
 @vertex fn model_v(v: ModelIn) -> ModelOut {
     let s = skinned(v);
@@ -179,6 +186,7 @@ fn skinned(v: ModelIn) -> mat3x4f {
     o.clip = g.view * vec4f(o.at, 1.0);
     o.uv = v.uv + m.scroll * g.eye.w;
     o.colour = v.colour;
+    o.seen = v.first >> 31u;
     return o;
 }
 fn model_colour(i: ModelOut, t: vec4f) -> vec4f {
@@ -192,6 +200,7 @@ fn model_colour(i: ModelOut, t: vec4f) -> vec4f {
     }
     if m.glow > 0.0 { c += textureSample(glow, picture_sampler, i.uv).rgb; }
     let a = t.a * m.tint.a;
+    if i.seen < 1u { c = dark(c, i.at, a); }
     if m.blend == 0.0 { return vec4f(c * i.colour.a, i.colour.a); }
     return blended(c, a) * i.colour.a;
 }

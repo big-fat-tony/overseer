@@ -24,6 +24,11 @@ const FACE: u32 = 3;
 /// So near to somebody in the brush its blades are as open as they get, and so far away they are closed again. Measured in the game's pictures.
 const BLADES: [f32; 2] = [150., 300.];
 
+/// How open the brush is at a place because of one who stands in it.
+fn open(w: &Watcher, at: [f32; 2]) -> f32 {
+    ((BLADES[1] - (at[0] - w.at[0]).hypot(at[1] - w.at[1])) / (BLADES[1] - BLADES[0])).clamp(0., 1.)
+}
+
 impl Cover {
     pub fn new(g: &Ground) -> Cover {
         let (w, h) = (g.width as usize, g.height as usize);
@@ -123,12 +128,33 @@ impl Cover {
                     if self.patch[i] != home && (self.patch[i] != 0 || !beside(x, y)) {
                         continue;
                     }
-                    let far = (self.low[0] + (x as f32 + 0.5) * self.cell - w.at[0]).hypot(self.low[1] + (y as f32 + 0.5) * self.cell - w.at[1]);
-                    out[i] = out[i].max((((BLADES[1] - far) / (BLADES[1] - BLADES[0])).clamp(0., 1.) * 255.) as u8);
+                    let middle = [self.low[0] + (x as f32 + 0.5) * self.cell, self.low[1] + (y as f32 + 0.5) * self.cell];
+                    out[i] = out[i].max((open(w, middle) * 255.) as u8);
                 }
             }
         }
         out
+    }
+    /// How deep in the brush this place is: 0 outside, 1 inside, evenly over the edge. `near`: counts only as far as the brush is open around these; None: all of it.
+    pub fn deep(&self, at: [f32; 2], near: Option<&[Watcher]>) -> f32 {
+        if self.side == 0 {
+            return 0.;
+        }
+        let of = |i: usize| match near {
+            _ if self.patch[i] == 0 => 0.,
+            None => 1.,
+            Some(all) => all.iter().filter(|w| self.square(w.at).is_some_and(|o| self.patch[o] == self.patch[i])).map(|w| open(w, at)).fold(0., f32::max),
+        };
+        // the four squares whose middles are around it, each as much as it is near
+        let from = [0, 1].map(|k| (at[k] - self.low[k]) / self.cell - 0.5);
+        let (x, y) = (from[0].floor(), from[1].floor());
+        let (a, b) = (from[0] - x, from[1] - y);
+        let one = |dx: f32, dy: f32, much: f32| {
+            let (x, y) = (x + dx, y + dy);
+            let there = x >= 0. && y >= 0. && x < self.side as f32 && y < self.side as f32;
+            if there && much > 0. { of(y as usize * self.side + x as usize) * much } else { 0. }
+        };
+        one(0., 0., (1. - a) * (1. - b)) + one(1., 0., a * (1. - b)) + one(0., 1., (1. - a) * b) + one(1., 1., a * b)
     }
     /// Does this one see that place? What `seen` says of all of them at once.
     pub fn sees(&self, w: &Watcher, at: [f32; 2]) -> bool {
@@ -256,6 +282,19 @@ mod tests {
         let p = c.shade(&seen, 100);
         assert_eq!((p.len(), &p[..4], &p[19 * 20 * 4..][..8]), (1600, &[0, 0, 0, 100][..], &[0, 0, 0, 0, 0, 0, 0, 100][..]));
         assert_eq!(c.place(), ([0.; 2], 1000.));
+    }
+    #[test]
+    fn how_deep_in_the_brush() {
+        let c = cover();
+        let along = |y: f32, near: Option<&[Watcher]>| [175., 185., 200., 215., 225.].map(|x| c.deep([x, y], near));
+        let all = along(225., None);
+        assert!(all[0] == 0. && all[4] == 1. && all.is_sorted_by(|a, b| a < b), "evenly over the edge: {all:?}");
+        let w = |at| [Watcher { at, range: 900., over_walls: false }];
+        assert_eq!(along(225., Some(&w([225., 225.])))[4], 1.);
+        assert_eq!([along(225., Some(&w([325., 225.])))[4], along(25., Some(&w([225., 475.])))[4], along(225., Some(&[]))[4]], [0.; 3], "nobody in it, or too far away");
+        let some = along(25., Some(&w([225., 250.])))[4];
+        assert!(some > 0.2 && some < 0.8, "{some}");
+        assert_eq!([c.deep([-500., 0.], None), c.deep([9e9, 5.], None), Cover::default().deep([1.; 2], None)], [0.; 3]);
     }
     #[test]
     fn the_ground_shows_its_light_a_little_further_out_and_softly() {

@@ -1,0 +1,5 @@
+kind = "new"
+text = "Olaf R has the game's fire and lightning as it is cast, and sparks around him while it lasts."
+where = "3D replay"
+test = "Watch a game with Olaf in his usual skin and jump to a cast of R."
+known = "In the game his whole body burns as well; that isn't there yet. The sparks end after 3 seconds, though his hits can make R last longer."

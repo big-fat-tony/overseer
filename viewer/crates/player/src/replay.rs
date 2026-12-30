@@ -111,6 +111,14 @@ pub(crate) fn far(a: Point, b: Point) -> f64 {
     (b[0] as f64 - a[0] as f64).hypot(b[1] as f64 - a[1] as f64)
 }
 
+fn building_now<'a>(b: &'a Building, hp: &[(Ms, i32)], t: Ms) -> BuildingNow<'a> {
+    BuildingNow {
+        building: b,
+        standing: b.standing.iter().rev().find(|s| s.0 <= t).is_none_or(|s| s.1),
+        hp: held(hp, t),
+        target: b.target.partition_point(|x| x.0 <= t).checked_sub(1).and_then(|i| b.target[i].1),
+    }
+}
 #[derive(Default)]
 pub struct Replay {
     reader: Reader,
@@ -126,6 +134,10 @@ pub struct Replay {
     /// How many to count on, for the marksmen.
     pub(crate) assumed: Assumed,
     pub(crate) lasting: Lasting,
+    /// The nexuses, and the health of each at each change.
+    nexuses: Vec<(Building, Rows)>,
+    /// When the inhibitors and the nexuses can be attacked.
+    open: Vec<(Who, Vec<(Ms, bool)>)>,
     /// The followed player's bar and their experience.
     pub(crate) own: Option<(Own, Rows)>,
     /// For the player's own camera only (`ovr_mouse::view`).
@@ -204,6 +216,10 @@ impl Replay {
             Section::Purses(x) => self.purses = x.of.iter().map(Steps::rows).collect(),
             Section::Assumed(x) => self.assumed = x,
             Section::Lasting(x) => self.lasting = x,
+            Section::Structures(x) => {
+                self.nexuses = x.nexuses.into_iter().map(|b| (b.hp.rows(), b)).map(|(h, b)| (b, h)).collect();
+                self.open = x.open;
+            }
             Section::Own(x) => {
                 let xp = x.xp.rows();
                 self.own = Some((x, xp));
@@ -441,17 +457,22 @@ impl Replay {
     }
     pub fn buildings(&self, t: Ms) -> impl Iterator<Item = BuildingNow<'_>> {
         self.tables.iter().flat_map(move |x| {
-            x.t.buildings.iter().zip(&x.hp).map(move |(b, hp)| BuildingNow {
-                building: b,
-                standing: b.standing.iter().rev().find(|s| s.0 <= t).is_none_or(|s| s.1),
-                hp: held(hp, t),
-                target: b.target.partition_point(|x| x.0 <= t).checked_sub(1).and_then(|i| b.target[i].1),
-            })
+            x.t.buildings.iter().zip(&x.hp).map(move |(b, hp)| building_now(b, hp, t))
         })
     }
-    /// The health of a building, the n-th of [`Replay::buildings`], at each change.
+    /// All of [`Replay::buildings`], and after them the nexuses, if the game tells their health.
+    pub fn structures(&self, t: Ms) -> impl Iterator<Item = BuildingNow<'_>> {
+        self.buildings(t).chain(self.nexuses.iter().map(move |(b, hp)| building_now(b, hp, t)))
+    }
+    /// Whether this inhibitor or nexus can be attacked, which everybody knows: what stands before it has fallen. Not known: no.
+    pub fn is_open(&self, who: Who, t: Ms) -> bool {
+        let of = self.open.iter().find(|o| o.0 == who).map_or(&[][..], |o| &o.1);
+        of.partition_point(|o| o.0 <= t).checked_sub(1).is_some_and(|i| of[i].1)
+    }
+    /// The health of a building, the n-th of [`Replay::structures`], at each change.
     pub fn changes(&self, n: usize) -> &[(Ms, i32)] {
-        self.tables.as_ref().and_then(|x| x.hp.get(n)).map_or(&[], |v| v)
+        let Some(x) = &self.tables else { return &[] };
+        x.hp.get(n).or_else(|| Some(&self.nexuses.get(n.checked_sub(x.hp.len())?)?.1)).map_or(&[], |v| v)
     }
     /// When the health of a building, the n-th of [`Replay::buildings`], first was `at_most` that.
     pub fn first_down_to(&self, n: usize, at_most: f32) -> Option<Ms> {
@@ -517,7 +538,8 @@ impl Replay {
     /// Every change of a building's health; None: it is no building.
     pub(crate) fn building_healths(&self, who: Who) -> Option<&[(Ms, i32)]> {
         let x = self.tables.as_ref()?;
-        Some(&x.hp[x.t.buildings.iter().position(|b| b.id == who)?])
+        let n = x.t.buildings.iter().chain(self.nexuses.iter().map(|n| &n.0)).position(|b| b.id == who)?;
+        Some(self.changes(n))
     }
     /// Where somebody is, or where it died. None: not in this part of the game, or not known.
     pub fn whereabouts(&self, who: Who, t: f64) -> Option<[f64; 2]> {

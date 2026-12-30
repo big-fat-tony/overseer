@@ -69,7 +69,7 @@ pub fn building(kind: BuildingKind) -> Option<&'static str> {
     match kind {
         BuildingKind::Outer | BuildingKind::Inner | BuildingKind::Inhibitor | BuildingKind::Nexus => Some("turret"),
         BuildingKind::Crystal => Some("inhibitor"),
-        BuildingKind::Fountain => None,
+        BuildingKind::Fountain | BuildingKind::Core => None,
     }
 }
 /// A turret that has so many parts of its health left, each ending where a plating falls. None: it has no such parts.

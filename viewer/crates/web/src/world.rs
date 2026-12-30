@@ -67,7 +67,7 @@ const OWN: &str = "own/";
 
 fn own_building(b: &Building) -> Option<String> {
     let kind = match b.kind {
-        BuildingKind::Fountain => return None,
+        BuildingKind::Fountain | BuildingKind::Core => return None,
         BuildingKind::Crystal => Own::Inhibitor,
         // (the replay names the towers of the nexus so)
         _ => Own::Turret,
@@ -385,6 +385,9 @@ impl World {
             want_things(p, &self.things, numbers.colours, camera);
         }
         self.stand_in(numbers.colours, r, t, &mut stage);
+        if let Some(ours) = ours {
+            ovr_motion::brush::see_through(&mut stage.actors, &self.cover, ours, || ovr_motion::watchers(r, &self.cover, ours, t));
+        }
         let decided = now();
         self.renderer.draw(&stage, &eye);
         self.stage = stage;
@@ -663,12 +666,18 @@ impl World {
                     list.push(Over { at, side: side(colours, u.unit.team), hp: u.hp.zip(u.hp_max), reaches: r.reaches(u.unit.id, t, sight.team()), burst: None, bar });
                 }
             }
-            for (n, b) in r.buildings(t as Ms).enumerate().filter(|(_, b)| b.standing && b.building.hp_max.is_some() && b.building.kind != BuildingKind::Fountain) {
-                // (the tip of its bar points at the height the game's data has for it: as in recorded frames with turrets)
+            // (an inhibitor and a nexus have one while they can be attacked, as in the game)
+            let has_bar = |b: &ovr_player::BuildingNow| match b.building.kind {
+                BuildingKind::Fountain => false,
+                BuildingKind::Crystal | BuildingKind::Core => r.is_open(b.building.id, t as Ms),
+                _ => true,
+            };
+            for (n, b) in r.structures(t as Ms).enumerate().filter(|(_, b)| b.standing && b.building.hp_max.is_some() && has_bar(b)) {
+                // (the tip of its bar points at the height the game's data has for it: as in three recorded frames with turrets)
                 let [x, z] = b.building.at.map(f32::from);
-                let is = |a: &&Actor| a.id == b.building.id;
-                let place = self.stage.actors.iter().find(is).and_then(|a| self.renderer.bar(a));
-                if let Some(p) = view.pixel(place.unwrap_or([x, self.renderer.ground(x, z) + BUILDING_UP, z]).into()) {
+                let is = |a: &&Actor| a.id == b.building.id || b.building.kind == BuildingKind::Core && a.model.contains("/nexus") && (a.at[0] - x).hypot(a.at[1] - z) < 500.;
+                let bar = self.stage.actors.iter().find(is).and_then(|a| self.renderer.bar(a));
+                if let Some(p) = view.pixel(bar.unwrap_or([x, self.renderer.ground(x, z) + BUILDING_UP, z]).into()) {
                     let mut at = p.map(|v| v as f64 / ratio);
                     use BuildingKind::*;
                     // where a plating ends; without them what stands at the inhibitors and the nexus heals up to the next third
@@ -685,7 +694,7 @@ impl World {
                     let burst = told.and_then(|id| r.burst(id, t, sight.team(), b.building.hp_max?));
                     let bar = Bar::Plain { frame: if b.building.kind == Crystal { Frame::Inhibitor } else { Frame::Turret }, lines };
                     at[1] -= over::stands(&bar, size);
-                    if b.building.kind != Crystal {
+                    if !matches!(b.building.kind, Crystal | Core) {
                         let Some(there) = over::held(&bar, size, at, h, panels) else { continue };
                         at = there;
                     }

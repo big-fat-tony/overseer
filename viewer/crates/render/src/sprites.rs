@@ -91,6 +91,10 @@ struct Paint {
 }
 impl Paint {
     fn corner(&self, at: Vec3, uv: Vec2) -> Corner {
+        self.corner_of_two(at, uv, uv)
+    }
+    /// The second picture may lie otherwise than the first.
+    fn corner_of_two(&self, at: Vec3, uv: Vec2, uv2: Vec2) -> Corner {
         let middle = Vec2::splat(0.5);
         let mut a = self.turn.rotate(uv - middle) * self.scale + middle + self.from;
         if let Some([cell, all]) = self.cell {
@@ -98,7 +102,7 @@ impl Paint {
             let edge = all / SIDE as f32 * 0.5;
             a = (cell + a.clamp(edge, 1. - edge)) / all;
         }
-        let b = self.turn2.rotate(uv - middle) * self.scale2 + middle + self.from2;
+        let b = self.turn2.rotate(uv2 - middle) * self.scale2 + middle + self.from2;
         Corner { at: at.into(), uv: a.into(), second: b.into(), colour: self.colour, what: self.what, more: self.more }
     }
 }
@@ -292,8 +296,10 @@ impl With<'_> {
     }
     /// Pieces between points, each with its width and how far along the picture it is. The width of the picture of a trail goes along the way, that
     /// of a beam across it.
+    /// Where the first picture of a beam begins anew after a while, the second lies once along all of it: it is there to soften both ends.
     fn ribbon(&self, points: &[(Sprite, f32)], out: &mut Heap) {
         let trail = matches!(self.e.form, Form::Trail(_));
+        let once = !trail && matches!(self.e.second, Some((_, Second::Multiplies)));
         let uv = |side: f32, along: f32| if trail { Vec2::new(along, side) } else { Vec2::new(side, along) };
         let side = |i: usize| {
             let (a, b) = (points[i.saturating_sub(1)].0.at, points[(i + 1).min(points.len() - 1)].0.at);
@@ -303,7 +309,8 @@ impl With<'_> {
             let (s, v) = &points[i];
             let w = side(i) * s.size.x;
             let paint = self.paint(s);
-            [paint.corner(s.at - w, uv(0., *v)), paint.corner(s.at + w, uv(1., *v))]
+            let v2 = if once { i as f32 / (points.len() - 1) as f32 } else { *v };
+            [(-w, 0.), (w, 1.)].map(|(w, side)| paint.corner_of_two(s.at + w, uv(side, *v), uv(side, v2)))
         };
         let first = out.corners.len() as u32;
         out.corners.extend((0..points.len()).flat_map(row));
@@ -536,6 +543,17 @@ mod tests {
         let v = drawn(Emitter { form: Form::Trail(0.), ..dots() }, &played(1., None));
         assert_eq!(v.len(), 3 * 6);
         assert!(v.iter().all(|c| (690. ..1001.).contains(&c.at[2])) && v[0].uv[0] == 1. && v.last().unwrap().uv[0] == 0.);
+    }
+    #[test]
+    fn a_beam_repeats_its_first_picture_and_not_the_one_that_softens_its_ends() {
+        let far = |how| {
+            let v = drawn(Emitter { form: Form::Beam(100.), bound: Value::still(&[1.]), second: Some((0, how)), ..dots() }, &played(1., None));
+            v.iter().fold([0f32; 2], |m, c| [m[0].max(c.uv[1]), m[1].max(c.second[1])])
+        };
+        let [first, second] = far(Second::Multiplies);
+        assert!(first > 9. && second == 1.);
+        let [first, second] = far(Second::Erodes);
+        assert_eq!(first, second);
     }
     #[test]
     fn a_comet_flies_with_its_head_ahead() {

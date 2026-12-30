@@ -109,7 +109,7 @@ impl Game {
 }
 /// The champions `team` does not see at `t` do something else since. Gives how many there are.
 /// (`areas`: of whom something lies in the light. They went on from where they cast it only after that, and the team sees it.)
-fn champions(team: Team, t: Ms, areas: &[lying::Area], tables: &mut Tables, parts: &mut [Cow<Segment>]) -> usize {
+fn champions(r: &Replay, team: Team, t: Ms, areas: &[lying::Area], tables: &mut Tables, parts: &mut [Cow<Segment>]) -> usize {
     let mut n = 0;
     for h in (0..PLAYERS).filter(|h| foe(team, *h)) {
         let since = last(parts.iter().map(|p| &p.champions[h].seen), t).unwrap_or(parts[0].t0);
@@ -118,6 +118,8 @@ fn champions(team: Team, t: Ms, areas: &[lying::Area], tables: &mut Tables, part
             continue;
         }
         let all = (since, t);
+        // (the team sees its own wards go out: who sweeps stays where they are)
+        let sweeps = r.lasting(None, h as u8, t).iter().any(|l| l.name == SWEEPER);
         let p = &mut tables.players[h];
         let dead = p.dead.iter().any(|d| d.0 <= t && d.1.is_none_or(|b| t < b));
         n += 1;
@@ -150,7 +152,7 @@ fn champions(team: Team, t: Ms, areas: &[lying::Area], tables: &mut Tables, part
             let mut v = c.places.rows();
             for (i, p) in v.iter_mut().enumerate() {
                 let at = s.t0 + i as Ms * PLACE_MS;
-                if at > since.max(cast) + PLACE_MS && at <= t + PLACE_MS {
+                if !sweeps && at > since.max(cast) + PLACE_MS && at <= t + PLACE_MS {
                     *p = p.map(|x| if x > 7400 { x - 1500 } else { x + 1500 });
                 }
             }
@@ -199,7 +201,7 @@ fn dark_areas(r: &Replay, team: Team, t: Ms, areas: &[lying::Area], parts: &mut 
     }
     n
 }
-/// The units and monsters `team` does not see stand elsewhere with another health since.
+/// The units and monsters `team` does not see stand elsewhere with another health since; crystals in the dark are not there.
 /// (A minion stays in its lane: everybody knows how many each lane gets, and none of 69,199 in 71 games ever changed it.)
 fn units(r: &Replay, team: Team, t: Ms, camps: bool, parts: &mut [Cow<Segment>]) -> usize {
     let ways = r.ways();
@@ -217,9 +219,18 @@ fn units(r: &Replay, team: Team, t: Ms, camps: bool, parts: &mut [Cow<Segment>])
         u.kind == UnitKind::WardControl && !control() && own.iter().any(|w| then(w) && (cover().side() == 0 || cover().sees(&eye, w.0.map(f32::from))))
     };
     let mut n = 0;
+    // (crystals stand at their turret, and that is no secret; whether they are there is one while the ground there is dark: then they are not)
+    let eyes = ovr_motion::Eyes::default();
+    let there = |u: &Unit| u.legs.last().and_then(|l| l.path.last()).is_some_and(|p| eyes.lit(r, cover(), team, t.into(), p.map(f64::from)));
+    let gone = |u: &Unit| u.crystals() && u.team != team && u.born <= t && u.gone.is_none_or(|g| t < g) && !there(u);
     for s in parts {
         let end = s.t0 + SEGMENT_MS;
-        let other = |u: &Unit| u.team != team && u.born <= t && u.gone.is_none_or(|g| t < g);
+        if !camps && s.units.iter().any(gone) {
+            let before = s.units.len();
+            s.to_mut().units.retain(|u| !gone(u));
+            n += if end > t { before - s.units.len() } else { 0 };
+        }
+        let other = |u: &Unit| u.team != team && !u.crystals() && u.born <= t && u.gone.is_none_or(|g| t < g);
         // (the same questions as below: a part where nothing changes stays as it is)
         if !s.units.iter().any(|u| other(u) && seen[&u.id] + 2 * PLACE_MS < t && end > seen[&u.id]) {
             continue;
@@ -634,7 +645,7 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
                 let (mut tables, mut purses, mut other) = (g.tables.clone(), g.purses.clone(), if camera { until.clone() } else { parts.clone() });
                 let mut more = Cow::Borrowed(&g.more);
                 let n = match kind {
-                    "champions" | "cameras" => champions(team, t, &areas, &mut tables, &mut other),
+                    "champions" | "cameras" => champions(&whole, team, t, &areas, &mut tables, &mut other),
                     "areas in the dark" => dark_areas(&whole, team, t, &areas, &mut other),
                     "starts" => starts(&whole, timings, team, t, &mut other),
                     "shots in the dark" | "whom shots meet" => theirs(&whole, timings, team, t, kind == "shots in the dark", &mut other),

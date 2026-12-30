@@ -1,0 +1,5 @@
+kind = "better"
+text = "A champion who stands in a bush can be seen through, as in the game. The health bar, the name and the ring under the one you follow stay solid. An enemy in a bush is only see-through where your team has opened it."
+where = "3D replay, bushes"
+test = "Follow yourself through a bush in your lane, then watch an enemy in a bush that your team has a ward in. Can you still find both at once? If not, say so: one number makes them more solid."
+known = "Measured on one champion, the player's own, in one game on low graphics. That it is the same for team mates and enemies is assumed. The trainer has not changed."

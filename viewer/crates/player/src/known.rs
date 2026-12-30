@@ -54,7 +54,8 @@ impl Replay {
     }
     /// The units `team` sees, on both maps.
     pub fn units_for(&self, team: Option<Team>, t: f64) -> impl Iterator<Item = UnitNow<'_>> {
-        self.units(t).filter(move |u| team.is_none_or(|x| u.seen[usize::from(x == Team::Red)]))
+        // (the crystals around a turret are only in the 3D picture)
+        self.units(t).filter(|u| !u.unit.crystals()).filter(move |u| team.is_none_or(|x| u.seen[usize::from(x == Team::Red)]))
     }
     /// The pings `team` hears: its own.
     pub fn pings_for(&self, team: Option<Team>, t: f64, back: Ms) -> impl Iterator<Item = &Ping> {

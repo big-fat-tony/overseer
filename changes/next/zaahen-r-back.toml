@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Zaahen R has the game's look again, now at the moment it hurts. Before, it came about 0.7 seconds too early."
+where = "3D replay"
+test = "Watch a game with Zaahen, slowly: the red burst on the ground comes together with the damage of R."
+known = "The moment is measured from six hits in two recorded games."

@@ -41,6 +41,8 @@ pub struct Actor {
     pub parts: Vec<(u32, bool)>,
     /// Map units a second, for models that run differently when fast; None: not known, an ordinary speed is taken.
     pub speed: Option<f32>,
+    /// Somebody of the team whose eyes these are sees it: it is light even where the ground is dark. The others are as light as the ground they stand on.
+    pub seen: bool,
 }
 /// Plain shapes: stand-ins for effects, and what the coach draws.
 #[derive(Clone, Debug, PartialEq)]

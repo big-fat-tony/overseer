@@ -1,0 +1,5 @@
+kind = "better"
+text = "Chains and beams look more like the game's: the rope of Nautilus is twisted, the beams of Karma and Malzahar flicker along their length, and LeBlanc's chain has no wide yellow sheet any more."
+where = "3D replay"
+test = "Jump to a Q of Nautilus or an E of LeBlanc and stop while it flies."
+known = "Only for the usual skins. There are no pictures from the game itself to compare these with."

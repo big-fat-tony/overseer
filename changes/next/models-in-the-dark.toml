@@ -1,0 +1,5 @@
+kind = "better"
+text = "With one team's sight, turrets and other buildings out of sight, and bodies that lie there, are as dark as the ground around them, as in the game. Whoever your team sees stays bright. Spells, warning areas, health bars and names stay as bright as before."
+where = "3D replay"
+test = "Open a replay with your team's sight and look at an enemy turret that nobody of your team sees, then walk up to it. Is it dark, and does it get light without flickering?"
+known = "Measured on a turret and a body in one game on low graphics. The tops of tall turrets follow the numbers of the ground."

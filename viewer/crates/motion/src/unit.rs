@@ -337,8 +337,12 @@ pub fn units(r: &Replay, t: f64, o: &Options, only: Option<&dyn Fn([f64; 2]) -> 
         let at = at.map(|x| x as f32);
         if let Some(v) = o.view.filter(|v| *v != u.team) {
             // a body is seen where it was seen fall
-            let at = u.gone.map_or(ms, |g| ms.min(g.saturating_sub(1)));
-            if !u.seen[(v == Team::Red) as usize].iter().any(|x| x.0 <= at && at < x.1) {
+            let last = u.gone.map_or(ms, |g| ms.min(g.saturating_sub(1)));
+            if u.crystals() {
+                if !(o.lit)(last.into(), at.map(f64::from)) {
+                    continue;
+                }
+            } else if !u.seen[(v == Team::Red) as usize].iter().any(|x| x.0 <= last && last < x.1) {
                 continue;
             }
         }
@@ -346,7 +350,9 @@ pub fn units(r: &Replay, t: f64, o: &Options, only: Option<&dyn Fn([f64; 2]) -> 
         if name.is_empty() || NO_BODY.contains(&&*name) || helper(r, &name) {
             continue;
         }
-        let file = if name == CLONE { crate::champion::model(o, CLONE, worn(r, u)) } else { model(o, &looks_like(u, o.colours)) };
+        let file = if u.crystals() {
+            crate::crystals::model(o, u.team)
+        } else if name == CLONE { crate::champion::model(o, CLONE, worn(r, u)) } else { model(o, &looks_like(u, o.colours)) };
         let k = Clips { t: o.timings.of(&name), model: (o.model)(&file), ..Default::default() };
         let dead = u.gone.filter(|g| *g <= ms).map(|g| t - g as f64);
         // what has no clip for its end is gone at once
@@ -375,7 +381,7 @@ pub fn units(r: &Replay, t: f64, o: &Options, only: Option<&dyn Fn([f64; 2]) -> 
                     (1..=STEPS).fold(a, |at, i| turned(at, look(seen, &b, &k, &blows, from + step * i as f64).unwrap_or(at), step))
                 }
                 // (nobody said: to where the camera stands)
-                (_, z) => z.unwrap_or(180.),
+                (_, z) => z.unwrap_or(if u.crystals() { crate::crystals::looks(u.team) } else { 180. }),
             }
         };
         let long = |_: &State, s: &State| if matches!(s.doing, Doing::Blow(_)) { BLEND_QUICK } else { BLEND };
@@ -393,12 +399,14 @@ pub fn units(r: &Replay, t: f64, o: &Options, only: Option<&dyn Fn([f64; 2]) -> 
             turn: (turn as f32).to_radians(),
             scale: 1.,
             before: if quiet(seen, &b, &k, &gaits, near, &now, (t - BLEND, t)) { vec![] } else { blended(t, &now, long, before, |d| act(&b, &k, &gaits, d, t)) },
-            now: act(&b, &k, &gaits, &now, t),
+            now: if u.crystals() && dead.is_none() { crate::crystals::act(&k, t - u.born as f64) } else { act(&b, &k, &gaits, &now, t) },
             alpha: (dead.map_or(1., |d| ((stays - d) / FADE).clamp(0., 1.)) * crate::wards::solid(u, t)) as f32,
             tint: [1.; 3],
             outline: None,
             parts: vec![],
             speed: Some(b.walked(t).1 as f32),
+            // (here only who is seen; what dies is gone soon)
+            seen: true,
         });
     }
 }
@@ -446,6 +454,8 @@ pub fn buildings(r: &Replay, t: f64, o: &Options, only: Option<&dyn Fn([f64; 2])
             outline: None,
             parts: vec![],
             speed: Some(0.),
+            // (it stands there also when nobody sees it)
+            seen: false,
         });
     }
 }

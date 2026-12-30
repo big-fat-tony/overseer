@@ -1,0 +1,5 @@
+kind = "new"
+text = "Crystals grow around the outer turrets, blue or red, until a champion hits the turret and they burst. Around an enemy turret you see them only where your team has sight."
+where = "3D replay"
+test = "Are the crystals around your turret as high as they were in your game, and are they gone once an enemy champion hits it?"
+known = "They come with games decoded again. They vanish when they burst, without the splinters. When they start to grow is read off the game's pictures."

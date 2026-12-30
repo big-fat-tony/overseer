@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "\"What to do now\" follows the fight card: where nobody on either side can die soon it no longer says that you win the fight."
+where = "3D replay, \"What to do now\""
+test = "Pause in a slow fight where the card says that nobody dies soon: does \"What to do now\" say the same?"
+known = "It comes with games decoded again."

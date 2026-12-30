@@ -4,6 +4,8 @@ use crate::{Ms, Who};
 use serde::{Deserialize, Serialize};
 use std::{string::String, vec::Vec};
 
+/// Somebody sweeps for wards, and puts out those near them.
+pub const SWEEPER: &str = "trinketsweeperlvl3";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lasting {
     /// The game's own names in small letters, each once. A name nobody knows is no error.

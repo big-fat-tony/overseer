@@ -27,7 +27,7 @@ pub fn of(timings: &Timings, kind: BuildingKind) -> Option<Platings> {
 const BROKEN: [(&str, f64); 2] = [("State3", 1. / 3.), ("State2", 2. / 3.)];
 /// Turrets that lost much stand broken. `health`: of the n-th of [`Replay::buildings`] as far as one may know, see [`Counter::health`]; None: whole.
 pub fn broken(r: &Replay, t: f64, health: &dyn Fn(usize) -> Option<i32>, s: &mut Stage) {
-    for (n, now) in r.buildings(t.max(0.) as Ms).enumerate().filter(|(_, b)| b.standing) {
+    for (n, now) in r.buildings(t.max(0.) as Ms).enumerate().filter(|(_, b)| b.standing && b.building.kind != BuildingKind::Crystal) {
         let Some(actor) = s.actors.iter_mut().find(|a| a.id == now.building.id) else { continue };
         let Some((full, hp)) = now.building.hp_max.filter(|h| *h > 0).zip(health(n)) else { continue };
         if let Some((name, _)) = BROKEN.iter().find(|b| f64::from(hp) <= b.1 * f64::from(full)) {
@@ -74,25 +74,31 @@ impl Counter {
         let known = gone.filter(|at| since(*at)).count();
         Some((p.falls.len() + 1 - known, p.falls.len() + 1))
     }
-    /// The health of the `n`-th of [`Replay::buildings`] as far as `view` can know: of an enemy's the one it had when the team saw it last, at first the
-    /// whole of it. All of it known: with everybody's eyes, one's own, and one that has fallen, for its fall is announced. None: not known, and without the
+    /// The health of the `n`-th of [`Replay::structures`] as far as `view` can know: of an enemy's the one it had when the team saw it last, at first the
+    /// whole of it. All of it known: with everybody's eyes, one's own, and one that has fallen, for its fall is announced; so is that it stands again, and with what. None: not known, and without the
     /// map of an enemy's never.
     pub fn health(&self, r: &Replay, cover: &Cover, view: Option<Team>, n: usize, t: f64) -> Option<i32> {
         let ms = t.max(0.) as Ms;
-        let now = r.buildings(ms).nth(n)?;
+        let now = r.structures(ms).nth(n)?;
+        let back = now.building.standing.iter().rev().find(|s| s.1 && s.0 <= ms).map_or(0, |s| s.0);
         if !now.standing || view.is_none_or(|v| v == now.building.team) {
-            return now.hp;
+            // (it stands again, and with what is not told yet)
+            return now.hp.filter(|h| back == 0 || !now.standing || *h > 0);
         }
         if cover.side() == 0 {
             return None;
         }
         let changes = r.changes(n);
         let last = changes.partition_point(|c| c.0 <= ms).checked_sub(1)?;
-        Some(changes[(1..=last).rev().find(|i| self.met(r, cover, view, n, *i, ms)).unwrap_or(0)].1)
+        // (what it had when it fell is over; with what it comes back may be told a moment before or later)
+        let first = changes.iter().position(|c| back == 0 || c.0 + LOOKS >= back && c.1 > 0)?;
+        // (told much later, it is the health after a hit: only who saw that knows it, and nobody before it)
+        let announced = Some(first).filter(|i| back == 0 || changes[*i].0 <= back + LOOKS);
+        (first..=last).rev().find(|i| self.met(r, cover, view, n, *i, ms)).or(announced).map(|i| changes[i].1)
     }
     /// Did `view` see the building while it had the health of its `i`-th change, up to `now`?
     fn met(&self, r: &Replay, cover: &Cover, view: Option<Team>, n: usize, i: usize, now: Ms) -> bool {
-        let Some(b) = r.buildings(now).nth(n).map(|b| b.building) else { return false };
+        let Some(b) = r.structures(now).nth(n).map(|b| b.building) else { return false };
         let Some(team) = view.filter(|v| *v != b.team) else { return true };
         // (without the map nobody knows what is seen)
         if cover.side() == 0 {
@@ -200,6 +206,38 @@ mod tests {
         assert_eq!([of(blue, 0, 26_000.), of(None, RED, 10_000.), of(Some(Team::Red), RED, 10_000.)], [300, 900, 900].map(Some));
         assert_eq!([of(Some(Team::Red), 0, 26_000.), of(Some(Team::Red), 0, 28_000.)], [1000, 300].map(Some));
         assert_eq!([of(blue, 0, 26_000.), k.health(&r, &Cover::default(), blue, RED, 10_000.)], [Some(300), None], "without the map: not known");
+    }
+    /// A nexus and an inhibitor are asked for like a turret. This one is hit at 21 s in sight of blue's champion, falls and comes back.
+    #[test]
+    fn what_comes_back_is_whole_and_a_nexus_is_no_exception() {
+        let mut core = game().tables().unwrap().buildings[RED].clone();
+        (core.id, core.kind) = (9, BuildingKind::Core);
+        core.hp = Steps::new([(0, 1000), (10_000, 700), (21_000, 400), (22_000, 0), (24_010, 1000), (29_900, 600)]);
+        core.standing = vec![(22_000, false), (24_000, true)];
+        let n = Structures { nexuses: vec![core], open: vec![(9, vec![(0, false), (20_000, true), (22_000, false)])] };
+        let with = |there: fn(Ms) -> bool| {
+            let mut r = Replay::default();
+            r.push(&with_structures(file(there).0, &n)).unwrap();
+            r
+        };
+        let of = |r: &Replay, t| Counter::default().health(r, &open(), Some(Team::Blue), 2, t);
+        let r = with(|ms| (20_000..25_000).contains(&ms));
+        assert_eq!([15_000., 20_500., 21_500., 24_000., 26_000., 29_950.].map(|t| of(&r, t)), [1000, 700, 400, 1000, 1000, 1000].map(Some));
+        assert_eq!(of(&with(|ms| ms < 23_000), 26_000.), Some(1000), "with what it comes back is announced");
+        // (it is back at 24 s, but its health is told only at the next hit, at 26 s)
+        let mut late = n.clone();
+        late.nexuses[0].hp = Steps::new([(0, 1000), (22_000, 0), (26_000, 800)]);
+        let of_late = |there: fn(Ms) -> bool, view| {
+            let mut r = Replay::default();
+            r.push(&with_structures(file(there).0, &late)).unwrap();
+            [25_000., 27_000.].map(|t| Counter::default().health(&r, &open(), view, 2, t))
+        };
+        assert_eq!(of_late(|_| true, Some(Team::Blue)), [None, Some(800)], "a hit to come is not told");
+        assert_eq!(of_late(|ms| ms < 23_000, Some(Team::Blue)), [None, None], "nor one nobody saw");
+        assert_eq!(of_late(|_| false, None), [None, Some(800)], "nor is it empty");
+        assert_eq!([19_999, 20_000, 22_000].map(|t| r.is_open(9, t)), [false, true, false]);
+        assert!(!game().is_open(9, 21_000), "a file without it");
+        assert_eq!((game().structures(0).count(), r.structures(0).count(), r.buildings(0).count()), (2, 3, 2));
     }
     #[test]
     fn a_turret_breaks_with_the_health_one_knows() {

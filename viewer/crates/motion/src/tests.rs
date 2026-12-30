@@ -971,3 +971,11 @@ fn what_has_one_look_keeps_it() {
         assert_eq!(thing_look(is, Colours::default()), is);
     }
 }
+#[test]
+fn who_is_seen_and_what_only_stands_there() {
+    with(|at| {
+        assert!(who(&at(5000.), 0).seen && !who(&at(52_000.), 0).seen, "a champion, and the body");
+        let s = at(5000.);
+        assert!(s.actors.iter().any(|a| a.model.contains("minion")) && s.actors.iter().all(|a| a.seen == !a.model.contains("turret")), "a building stands there anyway");
+    });
+}

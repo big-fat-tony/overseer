@@ -437,6 +437,8 @@ pub fn champions(r: &Replay, t: f64, o: &Options, acts: bool, s: &mut Stage) {
             outline: (o.follow == Some(h as u8)).then_some([1., 0.85, 0.4]),
             parts: if name == "orianna" && ball_is_out(r, h as u8, t) { BALL.map(|b| (name_hash(b), false)).to_vec() } else { vec![] },
             speed: Some(b.walked(t).1 as f32),
+            // (a body lies in the light of its place)
+            seen: !matches!(now.doing, Doing::Dead(_)),
         });
     }
 }

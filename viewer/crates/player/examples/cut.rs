@@ -132,6 +132,14 @@ fn cut(s: &Section, t: Ms) -> Option<Section> {
             x.on.iter_mut().for_each(|v| spans(v, t, |e| (e.t, &mut e.t1)));
             Section::Lasting(x)
         }
+        Section::Structures(mut x) => {
+            for b in &mut x.nexuses {
+                steps(&mut b.hp, t);
+                b.standing.retain(|s| s.0 <= t);
+            }
+            x.open.iter_mut().for_each(|o| o.1.retain(|o| o.0 <= t));
+            Section::Structures(x)
+        }
         Section::Own(mut x) => {
             spans(&mut x.on, t, |e| (e.t, &mut e.t1));
             x.on.iter_mut().for_each(|e| e.said.retain(|s| s.t <= t));
@@ -351,6 +359,7 @@ fn said(r: &mut Replay, views: &[Option<Path>], wave: String, me: u8, t: Ms) -> 
             ),
         ),
         ("count on", format!("{:?}", r.assume_words(you, t))),
+        ("the inhibitors and the nexuses", format!("{:?}", r.structures(t).map(|b| (b.standing, b.hp, r.is_open(b.building.id, t))).collect::<Vec<_>>())),
         ("what lasts", format!("{:?}", r.lasting(None, me, t))),
         ("own bar", own_bar(r, me, t)),
         ("ultimate", format!("{:?}", r.ultimate(me, t))),

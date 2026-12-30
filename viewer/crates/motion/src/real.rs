@@ -90,13 +90,38 @@ mod tests {
     /// Looks of a sprite `wide` to each side that fades out over 1 s: 0 one that is seen well, 1 one that is easily missed.
     fn looks(wide: f32) -> Effects {
         let fades = Value { times: vec![0., 1.], numbers: vec![1., 1., 1., 1., 1., 1., 1., 0.], chance: vec![] };
-        let e = Emitter { lasts: 1., burst: true, life: Value::still(&[1.]), size: Value::still(&[wide; 3]), shows: [1., 0.9, 0.7, 0.5, 0.3, 0.1], fades, ..Default::default() };
+        let e = Emitter {
+            lasts: 1.,
+            burst: true,
+            life: Value::still(&[1.]),
+            size: Value::still(&[wide; 3]),
+            shows: [1., 0.9, 0.7, 0.5, 0.3, 0.1],
+            fades,
+            ..Default::default()
+        };
         let one = |faint| Effect { emitters: vec![e.clone()], lasts: 1., fades: 0., faint };
         Effects { effects: vec![one(false), one(true)], ..Default::default() }
     }
     fn played() -> Played {
         let at = [0., 0., 0.];
-        Played { file: "x".into(), effect: 0, seed: 1, age: 0.2, over: None, from: at, at, ahead: [0., 1.], flies: false, tied: at, strength: 1., scale: 1., lit: 0., of: Some((0, 0)), worn: None }
+        Played {
+            file: "x".into(),
+            effect: 0,
+            seed: 1,
+            age: 0.2,
+            over: None,
+            from: at,
+            at,
+            ahead: [0., 1.],
+            pull: 0.,
+            flies: false,
+            tied: at,
+            strength: 1.,
+            scale: 1.,
+            lit: 0.,
+            of: Some((0, 0)),
+            worn: None,
+        }
     }
     fn round(radius: f32) -> Shape {
         Shape::Disc { at: [0.; 2], radius, inner: 0., turn: 0., angle: std::f32::consts::PI }

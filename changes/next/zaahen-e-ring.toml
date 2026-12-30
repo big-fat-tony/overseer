@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Where Zaahen lands with E, only the red ring shows. The bright yellow arc is gone, as pictures of the game show none."
+where = "3D replay"
+test = "Jump to a Zaahen E: do you see the red ring without any yellow?"
+known = "Why the arc was there isn't found yet, so other spells could have a part too many for the same reason."

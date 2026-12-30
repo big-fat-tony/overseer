@@ -1,0 +1,5 @@
+kind = "new"
+text = "Runes that fly have their looks: Summon Aery, Arcane Comet with its burst where it lands, Lethal Tempo, Fleet Footwork's heal, First Strike, Glacial Augment and Dark Harvest."
+where = "3D replay"
+test = "Open a game with Summon Aery or Arcane Comet and jump to a trade: does it fly to the target and, for the comet, burst on the ground?"
+known = "They come from League's files and weren't compared with the running game. Electrocute, Press the Attack and Grasp still show nothing: a prepared game doesn't say when they go off."

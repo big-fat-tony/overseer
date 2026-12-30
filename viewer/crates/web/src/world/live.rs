@@ -104,6 +104,7 @@ impl World {
     }
     fn show(&mut self, r: &Replay, mut stage: Stage, shapes: Vec<Drawn>, colours: Colours, camera: &Camera3, t: f64) {
         stage.shapes.extend(shapes);
+        self.sparks.clicks(&self.renderer, &std::mem::take(&mut self.clicked), t, &mut stage);
         if let Some(p) = &self.pack {
             want_actors(p, &stage, camera);
             want_things(p, &self.things, colours, camera);

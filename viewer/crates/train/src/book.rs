@@ -120,6 +120,12 @@ pub(crate) fn listed() -> impl Iterator<Item = &'static str> {
     ROWS.iter().map(|r| r.0).filter(move |n| std::mem::replace(&mut last, n) != *n)
 }
 
+/// Who has a shot on which key.
+#[cfg(test)]
+pub(crate) fn slots() -> impl Iterator<Item = (&'static str, u8)> {
+    ROWS.iter().map(|r| (r.0, r.2))
+}
+
 /// Whether such an area can be trained with: it says where it hits and when, and a player on foot can get out of it.
 pub fn usable(a: &Area) -> bool {
     let is = |v: &[f32], low: f32, high: f32| ranked(v, 1).is_some_and(|x| (low..=high).contains(&x));

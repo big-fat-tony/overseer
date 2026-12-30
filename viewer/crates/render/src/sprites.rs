@@ -129,6 +129,12 @@ fn way(speed: Vec3, gains: Vec3, drag: Vec3, t: f32) -> Vec3 {
     let one = |v: f32, a: f32, d: f32| if d > 1e-3 { (v - a / d) * (1. - (-d * t).exp()) / d + a / d * t } else { v * t + a * t * t / 2. };
     Vec3::new(one(speed.x, gains.x, drag.x), one(speed.y, gains.y, drag.y), one(speed.z, gains.z, drag.z))
 }
+/// How far from the middle a sprite is that takes others along, so many seconds after the effect began.
+fn ridden(r: &Ride, t: f32) -> Vec3 {
+    let t = (t - r.since).max(0.);
+    let orbit = Vec3::from(r.orbit) * t;
+    Quat::from_euler(EulerRot::YXZ, orbit.y, orbit.x, orbit.z) * (Vec3::from(r.offset) + way(r.speed.into(), Vec3::ZERO, r.drag.into(), t))
+}
 fn pace(speed: Vec3, gains: Vec3, drag: Vec3, t: f32) -> Vec3 {
     let one = |v: f32, a: f32, d: f32| if d > 1e-3 { (v - a / d) * (-d * t).exp() + a / d } else { v + a * t };
     Vec3::new(one(speed.x, gains.x, drag.x), one(speed.y, gains.y, drag.y), one(speed.z, gains.z, drag.z))
@@ -146,12 +152,21 @@ fn heading(z: Vec3) -> Mat3 {
     let x = Vec3::Y.cross(z).try_normalize().unwrap_or(Vec3::X);
     Mat3::from_cols(x, z.cross(x), z)
 }
+/// Seconds it has been on its way.
+fn moved(p: &Played) -> f32 {
+    (p.age - p.over.unwrap_or(0.)).max(1e-3)
+}
+/// Where it heads now, as fast as it goes: straight on, or down its arc.
+fn heads(p: &Played) -> Vec3 {
+    let t = moved(p);
+    (Vec3::from(p.at) - Vec3::from(p.from)) / t - Vec3::Y * (p.pull / 2. * t)
+}
 /// The axes of an effect on the map.
 fn axes(p: &Played) -> Mat3 {
     let ahead = Vec3::new(p.ahead[0], 0., p.ahead[1]).try_normalize().unwrap_or(Vec3::Z);
     if p.flies {
         // as steep as it flies
-        let way = (Vec3::from(p.at) - Vec3::from(p.from)).try_normalize().filter(|w| w.dot(ahead) > 0.2).unwrap_or(ahead);
+        let way = heads(p).try_normalize().filter(|w| w.dot(ahead) > 0.2).unwrap_or(ahead);
         let side = way.cross(Vec3::Y).normalize_or(Vec3::NEG_X);
         Mat3::from_cols(side, way, side.cross(way))
     } else {
@@ -176,7 +191,7 @@ impl With<'_> {
         let (mut from, mut speed) = (of(&e.offset, 10, [0.; 3]), of(&e.speed, 13, [0.; 3]));
         let by = |n: u32| chance(seed, n);
         match &e.spread {
-            Spread::Point => {}
+            Spread::Point | Spread::Rides(_) => {}
             Spread::Box(half) => from += Vec3::from(*half) * (Vec3::new(by(20), by(21), by(22)) * 2. - 1.),
             Spread::Round(radius, high) => {
                 let (s, c) = (by(20) * std::f32::consts::TAU).sin_cos();
@@ -199,7 +214,11 @@ impl With<'_> {
         }
         local += of(&e.place, 39, [0.; 3]);
         let bound = e.bound.at(y, [0.], |_| 0.5)[0].clamp(0., 1.);
-        let base = self.origin(born).lerp(self.origin(p.age), bound);
+        let rides = |t: f32| match &e.spread {
+            Spread::Rides(r) => self.origin(t) + self.axes * ridden(r, t) * p.scale,
+            _ => self.origin(t),
+        };
+        let base = rides(born).lerp(rides(p.age), bound);
         let axes = self.axes;
         let pull = Vec3::from(e.pull);
         // (what has no speed of its own on a missile lies as the missile does)
@@ -210,7 +229,8 @@ impl With<'_> {
         if e.even {
             size = Vec3::splat(size.x);
         }
-        let (tint, fades) = (e.tint.at(y, [1.; 4], |i| chance(seed, 54 + i as u32)), e.fades.at(x, [1.; 4], |i| chance(seed, 58 + i as u32)));
+        let (tint, fades) =
+            (e.tint.at(y, [1.; 4], |i| chance(seed, 54 + i as u32)), e.fading(chance(seed, 62)).at(x, [1.; 4], |i| chance(seed, 58 + i as u32)));
         let mut colour: [f32; 4] = std::array::from_fn(|i| (tint[i] * fades[i]).max(0.));
         if over > 0. {
             colour[3] *= 1. - over / e.stays.max(1e-3);
@@ -230,8 +250,9 @@ impl With<'_> {
     }
     /// Where the effect was so many seconds after it began.
     fn origin(&self, t: f32) -> Vec3 {
-        let moved = (self.p.age - self.p.over.unwrap_or(0.)).max(1e-3);
-        Vec3::from(self.p.from).lerp(self.p.at.into(), (t / moved).clamp(0., 1.))
+        let moved = moved(self.p);
+        let t = t.clamp(0., moved);
+        Vec3::from(self.p.from).lerp(self.p.at.into(), t / moved) + Vec3::Y * (self.p.pull / 2. * t * (moved - t))
     }
     /// What all corners of a sprite share, worked out once.
     fn paint(&self, s: &Sprite) -> Paint {
@@ -402,20 +423,15 @@ impl With<'_> {
         // nothing here is told how far away it is: the farthest first
         let far: Vec<f32> = all.iter().map(|c| Vec3::from(c.at).dot(self.view.ahead)).collect();
         let faces: Vec<&[u16; 3]> = faces.collect();
-        let mut keys: Vec<u64> = faces.iter().enumerate().map(|(n, f)| u64::from(nearness(f.iter().map(|i| far[*i as usize]).sum())) << 32 | n as u64).collect();
+        let mut keys: Vec<u64> =
+            faces.iter().enumerate().map(|(n, f)| u64::from(nearness(f.iter().map(|i| far[*i as usize]).sum())) << 32 | n as u64).collect();
         keys.sort_unstable();
         out.order.extend(keys.iter().flat_map(|k| order(faces[*k as u32 as usize])));
     }
 }
 fn bits(e: &Emitter, second: Option<Second>) -> u8 {
-    let all = [
-        (1, e.mix == Mix::Adds),
-        (2, e.mix == Mix::Solid),
-        (4, second == Some(Second::Erodes)),
-        (8, second.is_none()),
-        (16, e.clamp),
-        (32, e.second_clamp),
-    ];
+    let all =
+        [(1, e.mix == Mix::Adds), (2, e.mix == Mix::Solid), (4, second == Some(Second::Erodes)), (8, second.is_none()), (16, e.clamp), (32, e.second_clamp)];
     all.iter().filter(|b| b.1).map(|b| b.0).sum()
 }
 /// Layers of one kind on a body at once, at most.
@@ -458,7 +474,11 @@ pub fn coats(
 /// Smaller the farther away: whole numbers are sorted much faster than the distances, and with a face's number behind them.
 fn nearness(far: f32) -> u32 {
     let bits = far.to_bits();
-    if bits >> 31 == 0 { !(bits | 1 << 31) } else { bits }
+    if bits >> 31 == 0 {
+        !(bits | 1 << 31)
+    } else {
+        bits
+    }
 }
 /// `layer`: where a picture of the file is; None: nowhere, then what needs it is left out.
 pub fn add(p: &Played, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>, view: &View, ground: &Ground, out: &mut [Heap; 2]) {
@@ -477,7 +497,14 @@ pub fn add(p: &Played, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>,
         let second = e.second.and_then(|(n, how)| Some((layer(n)?, how)));
         let bits = bits(e, second.map(|s| s.1));
         let turned = if e.upright { Mat3::IDENTITY } else { axes(p) };
-        let w = With { e, p, view, ground, what: [own, second.map_or(0, |s| s.0), bits | if p.lit > 0. { LIT } else { 0 } | if p.flies { FLIES } else { 0 }, (p.lit * 255.) as u8], axes: turned };
+        let w = With {
+            e,
+            p,
+            view,
+            ground,
+            what: [own, second.map_or(0, |s| s.0), bits | if p.lit > 0. { LIT } else { 0 } | if p.flies { FLIES } else { 0 }, (p.lit * 255.) as u8],
+            axes: turned,
+        };
         let to = &mut out[usize::from(!e.lies)];
         let sprites = births.iter().filter_map(|(k, b)| w.sprite(*k, *b, ended, seed));
         if let Form::Trail(tile) = e.form {
@@ -515,6 +542,7 @@ mod tests {
             from: [0., 100., 0.],
             at: [0., 100., 1000.],
             ahead: [0., 1.],
+            pull: 0.,
             flies: true,
             tied: [0.; 3],
             strength: 1.,
@@ -538,9 +566,27 @@ mod tests {
         Emitter { lasts: f32::MAX, rate: Value::still(&[10.]), life: Value::still(&[0.35]), size: Value::still(&[10.; 3]), ..Default::default() }
     }
     #[test]
+    fn what_another_sprite_takes_along_circles_with_it() {
+        let r = Ride { offset: [0., 0., 10.], speed: [0., 0., 10.], drag: [0.; 3], orbit: [0., std::f32::consts::PI, 0.], since: 1. };
+        assert_eq!([0.5, 1., 2., 3.].map(|t| ridden(&r, t).round().to_array()), [[0., 0., 10.], [0., 0., 10.], [0., 0., -20.], [0., 0., 30.]]);
+        // the middle of one sprite in the air, 500 along its way
+        let e = Emitter { spread: Spread::Rides(Ride { offset: [0., 50., 0.], ..Default::default() }), bound: Value::still(&[1.]), burst: true, ..dots() };
+        let middle = |e| {
+            let v = drawn(e, &played(0.2, None));
+            (v.iter().map(|c| c.at[2]).sum::<f32>() / v.len() as f32).round()
+        };
+        assert_eq!(middle(e.clone()) - middle(Emitter { spread: Spread::Point, ..e }), 50.);
+    }
+    #[test]
     fn a_mesh_fades_to_its_clear_corners() {
         let of = |solid: &[u8]| {
-            let m = Shell { at: vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], uv: vec![[0.; 2]; 3], corners: vec![0, 1, 2], solid: solid.to_vec(), ..Default::default() };
+            let m = Shell {
+                at: vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]],
+                uv: vec![[0.; 2]; 3],
+                corners: vec![0, 1, 2],
+                solid: solid.to_vec(),
+                ..Default::default()
+            };
             let e = Emitter { form: Form::Mesh(0), burst: true, rate: Value::still(&[1.]), tint: Value::still(&[1., 1., 1., 0.5]), ..dots() };
             drawn_with(vec![m], e, &played(0.1, None)).iter().map(|c| c.colour[3]).collect::<Vec<_>>()
         };
@@ -669,5 +715,13 @@ mod tests {
         let n = births(&e, 1, 5., f32::MAX).len();
         assert!((8..16).contains(&n), "{n}");
         assert!(births(&e, 1, 1., f32::MAX).len() < n);
+    }
+    #[test]
+    fn a_thrown_one_follows_its_arc() {
+        // half a second up and down again: highest in the middle, and it heads up, level, down
+        let p = |age: f32, high: f32| Played { pull: 4000., from: [0., 100., 0.], at: [0., 100. + high, 1000. * age], ..played(age, None) };
+        let (up, down) = (p(0.125, 93.75), p(0.5, 0.));
+        assert!(heads(&up).y > 0. && heads(&p(0.25, 125.)).y.abs() < 1. && heads(&down).y < 0.);
+        assert!((axes(&down).y_axis.y - heads(&down).normalize().y).abs() < 1e-3);
     }
 }

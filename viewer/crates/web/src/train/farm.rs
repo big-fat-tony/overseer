@@ -14,6 +14,7 @@ use ovr_train::harass;
 use ovr_train::heard::heard_farm;
 use ovr_train::lane::harasses;
 use ovr_train::setup::volume;
+use ovr_train::xp;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 
 pub const ABOUT: &str = "Two waves meet in the bottom lane. Get the last hits while one enemy harasses you.";
@@ -163,11 +164,15 @@ impl App {
         self.replay = Replay::default();
         let mut m = farm_film::meta(self.setup.played(), skin, &g);
         m.patch = w.patch().into();
+        if !m.patch.is_empty() {
+            m.icons = format!("{}.1", ovr_scene::short(&m.patch));
+        }
         self.replay.take(Section::Meta(m));
         self.camera.as_in_game();
         self.camera.look_at(g.fight.me.walk.at.map(|v| v as f32));
         self.sound.prepare(g.shots().iter());
         self.sound.until = 0.;
+        g.numbers = self.numbers.clone();
         self.farm.round = Some(g);
         self.farm.told = [0; 5];
         self.farm.attacks.again();
@@ -201,7 +206,7 @@ impl App {
         g.go(at);
         self.held = Some(now());
         if first {
-            self.clicks.push((g.now(), at));
+            self.clicks.push(Click { t: g.now(), at });
         }
     }
     pub(super) fn stop_farm(&mut self) {
@@ -211,10 +216,8 @@ impl App {
     pub(super) fn strike(&mut self) {
         let (at, on) = (self.under(self.pointer), self.pointed());
         let (Some(g), Some(at)) = (&mut self.farm.round, at) else { return };
+        // (the game shows no marker of a click that attacks)
         g.strike(at, on);
-        if matches!(g.fight.me.order, Order::Sweep(_)) {
-            self.clicks.push((g.now(), at));
-        }
         self.held = None;
     }
     pub(super) fn go_on_farm(&mut self, ms: f64, at: f64) {
@@ -234,9 +237,10 @@ impl App {
         f.tell(&mut self.replay);
         let Some(g) = &f.round else { return };
         let (h, c) = (&self.hud, &g.count);
-        h.level.set(&if g.practice() { format!("Practice, level {}", g.level()) } else { format!("Wave {} of {WAVES}", g.level()) });
+        h.level.set(&if g.practice() { format!("Practice, difficulty {}", g.difficulty()) } else { format!("Wave {} of {WAVES}", g.wave()) });
         h.time.set(&clock(g.now(), false));
-        h.points.set(&format!("{:.0} gold", c.gold));
+        let me = &g.fight.me;
+        h.points.set(&format!("Level {} ({:.0} %), {:.0} gold", me.level, (100. * xp::on_the_way(me.xp)).floor(), c.gold));
         h.dodged.set(&format!("{} of {} last hits", c.last_hits, c.possible()));
         h.row.set(&match c.hits() {
             0 => String::new(),
@@ -267,8 +271,9 @@ impl App {
         let t = g.shown();
         let bare: Vec<(u8, u8)> =
             if self.setup.ways { vec![] } else { g.shots().iter().filter(|s| !s.round() && s.area.speed.is_some()).map(|s| (FOE as u8, s.slot)).collect() };
-        self.clicks.retain(|c| t - c.0 < CLICK_MS);
-        let mut shapes = clicks(&self.clicks, t);
+        self.clicks.retain(|c| t - c.t < CLICK_MS);
+        w.clicked.clone_from(&self.clicks);
+        let mut shapes = vec![];
         for p in &g.past {
             if let Some(h) = p.hit.filter(|h| t - h < HIT_MS) {
                 shapes.push(ground(&p.live, 0.3 * (1. - (t - h) / HIT_MS)));
@@ -286,7 +291,8 @@ impl App {
             shapes.push(ranges::own(g.me_shown(), g.fight.me.reach(0.), w.pixel_wide(&self.camera)));
         }
         let live = Live { bare: &bare, shapes, book: &self.book };
-        let over = Over { painter: &mut self.farm.painter, helpers: &self.farm.helpers, floor: self.floor.as_deref() };
+        let spells = if self.setup.cooldowns { g.spells() } else { vec![] };
+        let over = Over { spells: &spells, painter: &mut self.farm.painter, helpers: &self.farm.helpers, floor: self.floor.as_deref() };
         let more = w.draw_farm(&self.replay, t, &self.camera, live, over).unwrap_or_else(|e| {
             log(&e);
             false
@@ -297,10 +303,10 @@ impl App {
     pub(super) fn show_farm(&self, line: &dyn Fn(&str) -> HtmlElement) {
         let s = &self.setup;
         let e = line("Round");
-        pick(&e, "survive", &format!("{WAVES} waves, each harder"), s.survive);
+        pick(&e, "survive", &format!("{WAVES} waves, harder and harder"), s.survive);
         pick(&e, "practice", "Endless practice", !s.survive);
         if !s.survive {
-            let e = line("Level");
+            let e = line("Difficulty");
             (1..=harass::LEVELS).for_each(|l| pick(&e, &format!("step {l}"), &l.to_string(), s.step == l));
         }
         let e = line("You play");
@@ -312,6 +318,7 @@ impl App {
         names.dedup();
         names.iter().for_each(|(id, name)| pick(&e, &format!("against {id}"), name, s.against.as_deref() == Some(id)));
         let e = line("Help");
+        pick(&e, "cooldowns", "Enemy's cooldowns over their bar", s.cooldowns);
         pick(&e, "ways", "Show where shots will go", s.ways);
         pick(&e, "locked", "Locked camera", s.locked);
     }
@@ -330,7 +337,7 @@ impl App {
         let c = &g.count;
         text(p, "h2", "", &format!("{} of {} last hits", c.last_hits, c.possible()));
         if !g.practice() && !g.fight.me.lives() {
-            text(p, "p", "bad", &format!("You died in wave {}.", g.level()));
+            text(p, "p", "bad", &format!("You died in wave {}.", g.wave()));
         }
         let facts = add(p, "div", "ovr-train-facts");
         let fact = |v: String, name: &str| {
@@ -392,6 +399,8 @@ impl App {
             ("foe", row(&foe).into()),
             ("along", row(&[g.fight.me.walk.at, g.fight.foe.as_ref().map_or([0.; 2], |f| f.walk.at)].map(ovr_train::fight::how_far)).into()),
             ("turrets", g.fight.turrets.iter().map(|t| (t, pixel(t.at))).map(|(t, p)| row(&[t.hp, p[0], p[1], t.target().map_or(-1., f64::from)])).collect::<js_sys::Array>().into()),
+            ("levels", row(&std::iter::once(&g.fight.me).chain(&g.fight.foe).flat_map(|l| [f64::from(l.level), l.xp]).collect::<Vec<_>>()).into()),
+            ("spells", g.spells().iter().map(|s| row(&[s.slot.into(), s.rank.into(), s.left])).collect::<js_sys::Array>().into()),
             ("minions", minions.into()),
             ("shots", shots.into()),
             ("sounds", row(&self.farm.attacks.noise.stats().map(f64::from)).into()),

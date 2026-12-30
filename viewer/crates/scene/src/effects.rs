@@ -61,14 +61,28 @@ impl Stored for Effects {
         (version == 3).then(|| postcard::from_bytes(content).ok().map(three::Effects::now))?
     }
     fn behind(&self) -> Vec<u8> {
-        if self.coats.is_empty() {
-            vec![]
-        } else {
-            postcard::to_allocvec(&self.coats).expect("plain data")
+        let all = self.effects.iter().enumerate().flat_map(|(n, e)| e.emitters.iter().enumerate().map(move |(k, m)| (n as u32, k as u32, &m.picks)));
+        let picks: Vec<_> = all.filter(|p| !p.2.is_empty()).collect();
+        let mut b = vec![];
+        if !self.coats.is_empty() || !picks.is_empty() {
+            b.extend(postcard::to_allocvec(&self.coats).expect("plain data"));
         }
+        // (last, so that a viewer that knows only the layers reads those as before)
+        if !picks.is_empty() {
+            b.extend(postcard::to_allocvec(&picks).expect("plain data"));
+        }
+        b
     }
-    fn with_behind(self, behind: &[u8]) -> Self {
-        Effects { coats: postcard::from_bytes(behind).unwrap_or_default(), ..self }
+    fn with_behind(mut self, behind: &[u8]) -> Self {
+        let (coats, rest) = postcard::take_from_bytes(behind).unwrap_or_default();
+        self.coats = coats;
+        let picks: Vec<(u32, u32, Vec<Value>)> = postcard::from_bytes(rest).unwrap_or_default();
+        for (effect, emitter, picks) in picks {
+            if let Some(m) = self.effects.get_mut(effect as usize).and_then(|e| e.emitters.get_mut(emitter as usize)) {
+                m.picks = picks;
+            }
+        }
+        self
     }
 }
 /// How version 3 was laid out, where that was different: meshes were all there and stood still, and nothing was nearer than it is.
@@ -395,6 +409,18 @@ pub enum Spread {
     Round(f32, f32),
     /// Place and speed are turned around these axes, one after the other.
     Turned(Vec<([f32; 3], Value)>),
+    /// Where the sprite that spawned it is by then.
+    Rides(Ride),
+}
+/// How a sprite moves that takes others along: it begins at `offset` from the middle, `since` seconds after the effect, with `speed`, loses `drag` of
+/// it a second, and circles by `orbit` radians a second.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Ride {
+    pub offset: [f32; 3],
+    pub speed: [f32; 3],
+    pub drag: [f32; 3],
+    pub orbit: [f32; 3],
+    pub since: f32,
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Emitter {
@@ -470,6 +496,16 @@ pub struct Emitter {
     /// The same of the alpha of a second picture that takes pieces out of it.
     #[serde(skip)]
     pub keeps: [f32; 6],
+    /// Each sprite takes one of these by chance, all four numbers of it, instead of `fades`; none: `fades` it is. They lie behind the rest of the file, so
+    /// a viewer from before shows `fades`. (Not for a [`Coat`].)
+    #[serde(skip)]
+    pub picks: Vec<Value>,
+}
+impl Emitter {
+    /// What a sprite is multiplied with over its life. `by`: 0-1, its own chance.
+    pub fn fading(&self, by: f32) -> &Value {
+        self.picks.get(((by * self.picks.len() as f32) as usize).min(self.picks.len().saturating_sub(1))).unwrap_or(&self.fades)
+    }
 }
 
 /// An effect under way: one of a file, where, and since when.
@@ -483,9 +519,11 @@ pub struct Played {
     /// Seconds since it began, and since it was ended; None: it goes on.
     pub age: f32,
     pub over: Option<f32>,
-    /// Where it began and where it is now, or was when it was ended: it went straight there, always as fast.
+    /// Where it began and where it is now, or was when it was ended: it went straight there, always as fast, but for its `pull`.
     pub from: [f32; 3],
     pub at: [f32; 3],
+    /// Units a second it is pulled down by each second: it went from the one to the other in an arc. 0: straight.
+    pub pull: f32,
     /// To where it looks, on the map.
     pub ahead: [f32; 2],
     pub flies: bool,
@@ -610,6 +648,7 @@ impl Effect {
                 Spread::Point | Spread::Turned(_) => 0.,
                 Spread::Box(half) => long(half),
                 Spread::Round(radius, _) => radius,
+                Spread::Rides(ref r) => long(r.offset) + long(r.speed) * old,
             };
             Some((wide, spread + long(three(&e.offset, 0.)) + long(three(&e.speed, 0.)) * old))
         };
@@ -640,6 +679,27 @@ mod tests {
         // (so it read: the content, and no word of what lies behind it)
         let before: Effects = postcard::from_bytes(&to_bytes(&coated())[8..]).unwrap();
         assert_eq!(before, Effects { coats: vec![], ..coated() });
+    }
+    #[test]
+    fn colours_by_chance_lie_behind_the_layers() {
+        let picks = vec![Value::still(&[1., 0., 0., 1.]), Value::still(&[0., 0., 1., 1.])];
+        let with = |picks: Vec<Value>, coats: Vec<Coat>| Effects {
+            effects: vec![Effect { emitters: vec![Emitter::default(), Emitter { picks, ..Default::default() }], ..Default::default() }],
+            coats,
+            ..coated()
+        };
+        for coats in [vec![], coated().coats] {
+            let all = with(picks.clone(), coats.clone());
+            let b = crate::to_bytes(&all);
+            assert_eq!(crate::from_bytes::<Effects>(&b).unwrap(), all);
+            // a viewer from before takes the layers and leaves the rest
+            let (_, behind) = postcard::take_from_bytes::<Effects>(&b[8..]).unwrap();
+            assert_eq!(postcard::from_bytes::<Vec<Coat>>(behind).unwrap(), coats);
+        }
+        // each number takes one whole colour, never a part of each
+        let e = &with(picks.clone(), vec![]).effects[0].emitters[1];
+        assert_eq!([0., 0.49, 0.5, 1.].map(|by| e.fading(by).numbers[0]), [1., 1., 0., 0.]);
+        assert_eq!(*Emitter::default().fading(0.7), Value::default());
     }
     #[test]
     fn a_file_without_layers_on_the_body_is_the_same_as_before() {

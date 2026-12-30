@@ -8,17 +8,18 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::borrow::Cow;
 
 pub mod act;
+pub mod alone;
 pub mod bits;
 pub mod chroma;
 pub mod effects;
 pub mod extras;
 pub mod land;
+pub mod numbers;
 mod pose;
 pub mod sight;
 pub mod small;
 pub mod stage;
 mod timings;
-pub mod numbers;
 pub use pose::*;
 pub use timings::*;
 
@@ -66,6 +67,18 @@ impl Stored for Index {}
 impl Stored for String {}
 impl Stored for Timings {
     const VERSION: u32 = 9;
+    fn behind(&self) -> Vec<u8> {
+        let all: Vec<&Vec<(u32, f32)>> = self.characters.iter().map(|c| &c.pulls).collect();
+        if all.iter().all(|p| p.is_empty()) {
+            return vec![];
+        }
+        postcard::to_allocvec(&all).expect("plain data")
+    }
+    fn with_behind(mut self, behind: &[u8]) -> Self {
+        let all: Vec<Vec<(u32, f32)>> = postcard::from_bytes(behind).unwrap_or_default();
+        self.characters.iter_mut().zip(all).for_each(|(c, p)| c.pulls = p);
+        self
+    }
 }
 impl Stored for numbers::Numbers {
     const VERSION: u32 = 1;

@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "Olaf's axe lies as in the game: it leans the way it was thrown, with the blade in the ground, instead of standing up like a post."
+where = "3D replay"
+test = "Jump to an Olaf Q: do you see blade and handle at a slant?"

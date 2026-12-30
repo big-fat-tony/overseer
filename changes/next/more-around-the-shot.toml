@@ -1,0 +1,5 @@
+kind = "better"
+text = "More parts fly along with some spells: Miss Fortune's E, Caitlyn's E and R, Kai'Sa's W, Renata's E and Yunara's W."
+where = "3D replay, spells"
+test = "Jump to a Miss Fortune E. Do the bullets rain down over the whole circle?"
+known = "Looked at in our replays, but not held against pictures of the game. Kindred's R has some too, but is in none of our test games."

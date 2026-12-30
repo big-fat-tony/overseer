@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Sparks and splinters of many spells come in several colours, as League's files say. Until now all of one kind had the same colour."
+where = "3D replay, spells"
+test = "Watch a Lux Q that hits. Do the sparks have different colours?"
+known = "Often small and hard to see. Not compared with the running game."

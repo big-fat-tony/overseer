@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "Olaf's axe no longer sets off a large purple and blue cloud on whoever it hits. The running game shows nothing like it there."
+where = "3D replay"
+test = "Jump to an Olaf Q that hits somebody: is the target clear to see, without a coloured cloud over them?"

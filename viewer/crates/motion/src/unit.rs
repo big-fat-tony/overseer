@@ -314,6 +314,17 @@ fn look_after((r, view): Seen, b: &UnitBody, last: Option<Blow>, t: f64) -> Opti
     way.map(|(d, _)| d[0].atan2(d[1]).to_degrees())
 }
 
+/// What lies where it was thrown, and by which spell: it looks the way it flew, for a team that saw it thrown or saw it land. (To others it would tell
+/// from where.)
+const THROWN: (&str, &str) = ("OlafAxe", "OlafAxeThrow");
+fn thrown(r: &Replay, u: &Unit, o: &Options) -> Option<f64> {
+    let born = f64::from(u.born);
+    let of = |s: &&ovr_player::format::Projectile| s.spell == THROWN.1 && Some(s.by) == u.owner && s.end.is_some_and(|e| e.abs_diff(u.born) < 100);
+    let shot = (u.name.as_deref() == Some(THROWN.0)).then(|| [born, born - 1000.].iter().find_map(|t| r.shots_since(born - 2000., *t).find(of)))??;
+    let to = shot.to.map(f64::from);
+    let told = o.view.is_none_or(|v| v == u.team) || r.visible_to(o.view, shot.by.into(), shot.t.into()) || (o.lit)(shot.end?.into(), to);
+    told.then(|| towards(shot.from.map(f64::from), to))
+}
 /// Its body has a size and shows nothing: the orb that Syndra's Q leaves, which her E pushes. (Of others like it some would tell what no player sees.)
 const MARKED: &str = "syndrasphere";
 /// The radius of the plain mark for what has the model `file`, if it gets one.
@@ -381,7 +392,7 @@ pub fn units(r: &Replay, t: f64, o: &Options, only: Option<&dyn Fn([f64; 2]) -> 
                     (1..=STEPS).fold(a, |at, i| turned(at, look(seen, &b, &k, &blows, from + step * i as f64).unwrap_or(at), step))
                 }
                 // (nobody said: to where the camera stands)
-                (_, z) => z.unwrap_or(if u.crystals() { crate::crystals::looks(u.team) } else { 180. }),
+                (_, z) => z.or_else(|| thrown(r, u, o)).unwrap_or(if u.crystals() { crate::crystals::looks(u.team) } else { 180. }),
             }
         };
         let long = |_: &State, s: &State| if matches!(s.doing, Doing::Blow(_)) { BLEND_QUICK } else { BLEND };

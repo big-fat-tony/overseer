@@ -167,7 +167,7 @@ impl Known<'_> {
         let k = i.fract() as f32;
         Some([(a[0] + k * (b[0] - a[0])) as f64, (a[1] + k * (b[1] - a[1])) as f64])
     }
-    fn camera(&self, o: &Order, delay: f64, distance: f64) -> Option<At> {
+    pub(crate) fn camera(&self, o: &Order, delay: f64, distance: f64) -> Option<At> {
         let c = self.mouse(o.t - delay).filter(|c| !(self.covered)(*c) && (self.minimap)(*c).is_none())?;
         let mut at = sub(o.at, under(c, self.screen, distance, 0.));
         for _ in 0..2 {

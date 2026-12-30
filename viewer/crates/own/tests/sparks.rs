@@ -17,7 +17,7 @@ fn says_that_pictures_are_still_to_come() {
     r.add_effects("x", e);
     let at = [1000., 50., 1000.];
     let p =
-        Played { file: "x".into(), effect: 0, seed: 1, age: 0.5, over: None, from: at, at, ahead: [0., 1.], flies: false, tied: at, strength: 1., scale: 1., lit: 0., of: None, worn: None };
+        Played { file: "x".into(), effect: 0, seed: 1, age: 0.5, over: None, from: at, at, ahead: [0., 1.], pull: 0., flies: false, tied: at, strength: 1., scale: 1., lit: 0., of: None, worn: None };
     let s = Stage { effects: vec![p], ..Default::default() };
     let mut left = vec![];
     for _ in 0..4 {

@@ -14,6 +14,7 @@ use crate::dom::*;
 use crate::load::{self, Pack};
 use crate::world::{self, live::Live, World};
 use crate::{icons, option, style_page};
+use ovr_motion::clicks::{Click, LONG as CLICK_MS};
 use ovr_motion::eye::{Camera3, FAR};
 use ovr_player::format::{Section, Segment};
 use ovr_player::Replay;
@@ -47,7 +48,6 @@ const ROUNDS: &str = "ovr-train-rounds";
 const BEST: usize = 10;
 /// While the button is down the champion walks after the pointer: a new order so often, in ms.
 const HELD_MS: f64 = 60.;
-const CLICK_MS: f64 = 350.;
 /// Where a shot that hit went, and why it hit, stay so long.
 const HIT_MS: f64 = 1500.;
 const HURT_MS: f64 = 300.;
@@ -114,11 +114,13 @@ struct App {
     frame: f64,
     /// The picture has to be made again though nothing goes on.
     dirty: bool,
-    /// (moment of the round, place)
-    clicks: Vec<(f64, At)>,
+    /// By the moment of the round.
+    clicks: Vec<Click>,
     /// (words, good, until)
     said: Option<(String, bool, f64)>,
     own: Own,
+    /// The pack's, of what abilities do.
+    numbers: Option<Rc<ovr_scene::numbers::Numbers>>,
     farm: LastHit,
     sound: Sound,
 }
@@ -317,6 +319,7 @@ impl App {
                 self.set(|s| s.sound = of.parse().unwrap_or(s.sound));
                 self.sound.sample(LOUD[self.setup.sound].0);
             }
+            "cooldowns" => self.set(|s| s.cooldowns = !s.cooldowns),
             "ways" => self.set(|s| s.ways = !s.ways),
             "locked" => self.set(|s| s.locked = !s.locked),
             "foe" => self.set(|s| {
@@ -394,7 +397,7 @@ impl App {
         g.go(at);
         self.held = Some(now());
         if first {
-            self.clicks.push((g.now(), at));
+            self.clicks.push(Click { t: g.now(), at });
         }
     }
     /// A key or a button of the mouse goes down and is for something here. `again`: it is only held on.
@@ -578,8 +581,9 @@ impl App {
         let t = g.shown();
         let flying = g.foes.iter().enumerate().flat_map(|(i, f)| f.shots().iter().filter(|s| !s.round() && s.area.speed.is_some()).map(move |s| ((FIRST_FOE + i) as u8, s.slot)));
         let bare: Vec<(u8, u8)> = if self.setup.ways { vec![] } else { flying.collect() };
-        self.clicks.retain(|c| t - c.0 < CLICK_MS);
-        let mut shapes = clicks(&self.clicks, t);
+        self.clicks.retain(|c| t - c.t < CLICK_MS);
+        w.clicked.clone_from(&self.clicks);
+        let mut shapes = vec![];
         for p in g.past.iter().filter(|p| p.hit.is_some_and(|h| t - h < HIT_MS)) {
             shapes.push(ground(&p.live, 0.3 * (1. - (t - p.hit.unwrap_or(t)) / HIT_MS)));
         }
@@ -841,9 +845,6 @@ fn pick(parent: &Element, act: &str, words: &str, on: bool) {
 fn disc(at: At, radius: f64, inner: f32, colour: [f32; 4]) -> Drawn {
     Drawn { shape: Shape::Disc { at: at.map(|v| v as f32), radius: radius as f32, inner, turn: 0., angle: std::f32::consts::PI }, colour, glows: false, lit: 0. }
 }
-fn clicks(v: &[(f64, At)], t: f64) -> Vec<Drawn> {
-    v.iter().map(|c| ring(c.1, 60. * (1. - (t - c.0) / CLICK_MS) + 10., [0.24, 0.86, 0.59, 0.9])).collect()
-}
 fn ring(at: At, radius: f64, colour: [f32; 4]) -> Drawn {
     disc(at, radius, (1. - 8. / radius as f32).max(0.4), colour)
 }
@@ -924,6 +925,7 @@ impl Trainer {
             dirty: false,
             clicks: vec![],
             said: None,
+            numbers: None,
             own: Own::new(&options),
             farm,
             runs: option(&options, "runs").and_then(|f| f.dyn_into().ok()),
@@ -992,7 +994,7 @@ impl Trainer {
         });
     }
     fn get_world(&self, url: Option<String>, version: Option<String>, only_webgl: bool) {
-        let app = Rc::downgrade(&self.app);
+        let (app, pack) = (Rc::downgrade(&self.app), url.clone());
         wasm_bindgen_futures::spawn_local(async move {
             let put = |c: &web_sys::HtmlCanvasElement| {
                 let stage = app.upgrade()?.borrow().stage.clone();
@@ -1014,8 +1016,12 @@ impl Trainer {
             match made {
                 Ok(w) if !a.root.is_connected() => world::park(w),
                 Ok(w) => {
+                    let patch = w.patch().to_string();
                     a.world = Some(w);
                     a.lay_out();
+                    if let Some(pack) = pack {
+                        get_numbers(Rc::downgrade(&app), pack, patch);
+                    }
                 }
                 Err(e) => {
                     log(&format!("no 3D picture: {e}").into());
@@ -1163,4 +1169,18 @@ impl Trainer {
             })
         });
     }
+}
+/// What the abilities do, for the enemy who harasses. Without them a hit takes a made-up number.
+fn get_numbers(app: std::rc::Weak<RefCell<App>>, pack: String, patch: String) {
+    wasm_bindgen_futures::spawn_local(async move {
+        match (load::numbers_of(pack, patch).await, app.upgrade()) {
+            (Ok(n), Some(app)) => {
+                let (n, mut a) = (Rc::new(n), app.borrow_mut());
+                a.farm.round.iter_mut().for_each(|g| g.numbers = Some(n.clone()));
+                a.numbers = Some(n);
+            }
+            (Err(e), _) => log(&format!("no numbers of abilities: {e}").into()),
+            _ => {}
+        }
+    });
 }

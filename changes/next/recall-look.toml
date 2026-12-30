@@ -1,0 +1,5 @@
+kind = "new"
+text = "Going home looks as in the game: a bright ring around the champion that gets smaller until they are gone, and light where they arrive."
+where = "3D replay"
+test = "Jump to a recall in lane: does a blue ring close around the champion, and fade at once if the recall is broken off?"
+known = "The fast recall (Empowered Recall) shows the same ring as the usual one. An enemy's recall only shows while your team sees them."

@@ -38,6 +38,10 @@ pub struct Timing {
     pub clips: Vec<(u32, f32)>,
     /// (clip, units a second at which its feet stand still on the ground), for the clips that walk; by hash.
     pub paces: Vec<(u32, f32)>,
+    /// ([`crate::name_hash`] of what flies, units a second it is pulled down by each second), of what is thrown in an arc; by hash. It lies behind
+    /// the rest of the file, see [`crate::Stored::behind`].
+    #[serde(skip)]
+    pub pulls: Vec<(u32, f32)>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Strike {
@@ -267,10 +271,22 @@ impl Platings {
     pub fn entry(&self, kind: &str) -> Timing {
         let of = |v: &[f32]| (0..).zip(v.iter().copied()).collect();
         let until = self.until.map(|s| Spell { name: "until".into(), cast: Some(s), ..Default::default() });
-        Timing { name: format!("{PLATINGS}{kind}"), speed: self.full, clips: of(&self.lines), paces: of(&self.falls), spells: until.into_iter().collect(), ..Default::default() }
+        Timing {
+            name: format!("{PLATINGS}{kind}"),
+            speed: self.full,
+            clips: of(&self.lines),
+            paces: of(&self.falls),
+            spells: until.into_iter().collect(),
+            ..Default::default()
+        }
     }
 }
 impl Timing {
+    /// Units a second that this shot is pulled down by each second; 0: it does not fly in an arc, or nobody knows.
+    pub fn pull(&self, spell: &str) -> f32 {
+        let what = crate::name_hash(spell);
+        self.pulls.binary_search_by_key(&what, |p| p.0).map_or(0., |i| self.pulls[i].1)
+    }
     /// Ends the name of an entry that says how long a spell takes until it goes off and nothing else, for programs that have no replay. A replay
     /// carries the windup of each cast, so the viewer asks for none of these.
     pub const WINDUP: &'static str = "#windup";
@@ -352,4 +368,14 @@ fn a_shot_that_gains_speed() {
     let down = a(2500., (-3000., 1000.));
     assert_eq!((down.flown(0.5), down.flown(1.5)), (Some(875.), Some(1875.)));
     assert!((down.takes(700.).unwrap() - 0.356).abs() < 1e-3 && Area::default().takes(1.).is_none());
+}
+#[test]
+fn what_pulls_a_shot_down_is_kept() {
+    let pulls = vec![(crate::name_hash("lob"), 9000.)];
+    let t = Timings { patch: "1.2".into(), characters: vec![Timing { name: "x".into(), pulls, ..Default::default() }] };
+    let back = Timings::read(&crate::to_bytes(&t)).unwrap();
+    assert_eq!((back.characters[0].pull("LOB"), back.characters[0].pull("flat")), (9000., 0.));
+    // a file without them reads as before
+    let flat = Timings { characters: vec![Timing { name: "x".into(), ..Default::default() }], ..t };
+    assert_eq!(Timings::read(&crate::to_bytes(&flat)).unwrap(), flat);
 }

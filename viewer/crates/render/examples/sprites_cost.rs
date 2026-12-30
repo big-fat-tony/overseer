@@ -21,7 +21,7 @@ fn main() {
     r.push(&std::fs::read(&a[1]).expect("a game")).expect("a game");
     let (t, who) = (a[2].parse::<f64>().expect("seconds") * 1000., a[3].parse::<u32>().expect("0-9"));
     let units = ["shared", "turret", "turret_3", "sru_orderminionranged", "sru_chaosminionranged", "sru_orderminionsiege", "sru_chaosminionsiege"];
-    let wanted = (0..10).filter_map(|h| files(&r, h)).flatten().chain(units.map(String::from));
+    let wanted = (0..10).filter_map(|h| files(&r, h)).flatten().chain(units.into_iter().chain(ovr_motion::alone::Needed::of(&r)).map(String::from));
     let all: HashMap<String, Effects> = wanted.filter_map(|f| Some((f.clone(), from_bytes(&read(&format!("effect/{f}"))?).ok()?))).collect();
     let ground = |x: f32, z: f32| terrain.ground.at(x, z);
     let o = ovr_motion::Options {

@@ -1,0 +1,5 @@
+kind = "new"
+text = "Varus looks like in the game: the arrow in the bow while Q charges, also with W, the marks of W and their burst, the arrows of E in an arc, and the arrow and ring of the ultimate."
+where = "3D replay, spells"
+test = "Jump to a fight with Varus. Does the arrow lie in the bow while Q charges, and do the marks on the target burst?"
+known = "Compared with pictures of the game, not next to it. The glow on the ground while Q charges with W is left out, and so is the root growing towards the next champion: it would give away whom it reaches."

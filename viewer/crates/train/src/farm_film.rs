@@ -4,6 +4,7 @@ use crate::farm::{Event, Farm};
 use crate::fight::{FOE, Laner, ME, Minion, Swing};
 use crate::film::{Track, along, cast, point, shot, turn};
 use crate::game::Past;
+use crate::spells::Kind;
 use crate::turret::Turret;
 use ovr_format::{
     AROUND_MS, Attack, BODY_MS, Building, BuildingKind, Cast, Champion, FLOWN_MS, Gold, Hit, Hurt, Lane, Leg, Marks, Meta, Ms, PLACE_MS, PLAYERS, Player, PlayerTable, SEGMENT_MS,
@@ -42,7 +43,7 @@ pub fn shown(g: &Farm) -> Shown {
         by: h.by,
         to: h.on,
         amount: h.much.round() as u32,
-        kind: if h.shot { Hurt::Magic } else { Hurt::Physical },
+        kind: if h.kind == Kind::Magic { Hurt::Magic } else { Hurt::Physical },
         crit: false,
     });
     Shown { gold, hits: hits.collect(), ..Default::default() }
@@ -91,7 +92,7 @@ impl Film {
         for (l, k) in laners(g).zip(&self.tracks) {
             champions[l.id as usize] = Champion {
                 hp: Steps::new(l.hps.iter().copied()),
-                hp_max: Steps::new(l.levels.iter().map(|x| (x.0, l.body.hp as i32))),
+                hp_max: Steps::new(l.fulls.iter().copied()),
                 attacks: l.swings.iter().filter(|s| s.begins as Ms + AROUND_MS > t0).map(attack).collect(),
                 ..k.champion(now, &l.walk)
             };
@@ -220,7 +221,7 @@ mod tests {
                 assert_eq!((u.unit.id, u.hp, u.hp_max), (m.id, Some(m.hp.ceil() as i32), Some(m.stats.hp as i32)));
             }
             let me = &r.champions(t)[0];
-            assert_eq!((me.hp, me.level), (Some(g.fight.me.hp.ceil() as i32), Some(g.fight.me.level as i32)));
+            assert_eq!((me.hp, me.hp_max, me.level), (Some(g.fight.me.hp.ceil() as i32), Some(g.fight.me.body.hp as i32), Some(g.fight.me.level as i32)));
         });
         assert!(g.fight.minions.iter().any(|m| m.kind == UnitKind::Siege) || g.fight.minions.len() > 12);
     }

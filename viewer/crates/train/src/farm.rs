@@ -4,19 +4,22 @@ use crate::aim::Habit;
 use crate::book::Shot;
 use crate::fight::{Deed, FOE, Fight, LEAD, Laner, ME, Order, along, how_far};
 use crate::game::{Aimed, CLOSE, Mode, Past, STEP, Walker, clear, turned};
-use crate::harass::{Harasser, LEVELS, steps_up, stopped_at};
+use crate::harass::{Harasser, LEVELS, Spell, steps_up, stopped_at};
 use crate::shot::Live;
-use crate::stats::{LEVEL_AT, WAVE_MS, grown, through};
+use crate::spells::takes;
+use crate::stats::{WAVE_MS, grown};
 use crate::tally::{Seen, Why};
 use crate::turret::Turret;
 use crate::{At, BODY, Dice, ahead, far};
 use ovr_format::Who;
 use ovr_scene::Timings;
+use ovr_scene::numbers::Numbers;
+use std::rc::Rc;
 
 /// A hit taken costs so much gold: as much as a missed caster minion.
 pub const HIT_COST: f64 = 14.;
-/// A round that gets harder has so many waves, one for each level.
-pub const WAVES: u32 = LEVELS;
+/// A round that gets harder has so many waves: enough to reach level 6. The difficulty rises with each of the first.
+pub const WAVES: u32 = 10;
 /// It is over so long after the last wave set out, whoever still stands.
 const LAST_MS: u32 = 50_000;
 /// So far along the lane the player gets: to behind the own turret, and into the reach of the other. And so far to its sides.
@@ -25,8 +28,6 @@ const ASIDE: f64 = 1300.;
 /// After a shot that hit no other hits for so long.
 const GRACE: f64 = 1000.;
 const FOE_SPEED: f64 = 335.;
-/// What a skill shot takes before armour. The pack does not say; most take 60 to 90 at their first rank: assumed.
-const SHOT: f64 = 70.;
 /// With each wave both champions get back so much health: about a potion and what comes by itself in half a minute. Assumed.
 const HEALS: f64 = 90.;
 /// An enemy that died is back after so long, in ms.
@@ -160,6 +161,8 @@ pub struct Under {
     pub live: Live,
     /// It would have hit somebody who did nothing.
     pub threat: bool,
+    /// What the spell's rank was.
+    rank: u32,
     seen: Seen,
     gap: f64,
 }
@@ -181,6 +184,8 @@ pub struct Farm {
     pub count: Count,
     /// Gold from last hits: when, for whom, how much.
     pub paid: Vec<(u32, Who, f64)>,
+    /// The pack's, for what the enemy's spells take; they may come later.
+    pub numbers: Option<Rc<Numbers>>,
     harasser: Harasser,
     habit: Habit,
     open: Box<dyn Fn(At, At) -> bool>,
@@ -198,10 +203,8 @@ pub struct Farm {
 impl Farm {
     pub fn new(s: Settings, open: Box<dyn Fn(At, At) -> bool>) -> Farm {
         let at = clear(along(-650.), &*open);
-        let level = if let Mode::Practice(l) = s.mode { l.clamp(1, LEVELS) } else { 1 };
-        let strong = LEVEL_AT[level as usize - 1];
-        let me = Laner::new(ME, s.me, strong, s.speed, at, s.timings);
-        let foe = s.shots.first().map(|x| Laner::new(FOE, (x.champion, x.name), strong, FOE_SPEED, along(1100.), s.timings));
+        let me = Laner::new(ME, s.me, 1, s.speed, at, s.timings);
+        let foe = s.shots.first().map(|x| Laner::new(FOE, (x.champion, x.name), 1, FOE_SPEED, along(1100.), s.timings));
         let mut fight = Fight::new(me, foe, s.timings.clone());
         fight.turrets = Turret::both(s.timings);
         Farm {
@@ -210,6 +213,7 @@ impl Farm {
             past: vec![],
             count: Count::default(),
             paid: vec![],
+            numbers: None,
             harasser: Harasser::new(s.shots),
             habit: Habit::default(),
             open,
@@ -239,12 +243,20 @@ impl Farm {
     pub fn practice(&self) -> bool {
         self.mode != Mode::Survive
     }
-    /// 1 to [`LEVELS`].
-    pub fn level(&self) -> u32 {
+    /// So many waves have come.
+    pub fn wave(&self) -> u32 {
+        self.waves
+    }
+    /// 1 to [`LEVELS`]: how well and how often the enemy plays. (Champions have levels of their own.)
+    pub fn difficulty(&self) -> u32 {
         match self.mode {
             Mode::Practice(l) => l.clamp(1, LEVELS),
             Mode::Survive => self.waves.clamp(1, LEVELS),
         }
+    }
+    /// The enemy's spells that can come, learned or not.
+    pub fn spells(&self) -> Vec<Spell> {
+        self.fight.foe.as_ref().map_or(vec![], |f| self.harasser.spells(f.champion, f.level, self.now()))
     }
     pub fn shots(&self) -> &[Shot] {
         &self.harasser.shots
@@ -310,7 +322,7 @@ impl Farm {
     }
     fn step(&mut self, events: &mut Vec<Event>) {
         let was = self.now();
-        self.wave(events);
+        self.sets_out(events);
         self.harassed();
         let mut deeds = vec![];
         self.fight.step(&*self.open, &mut deeds);
@@ -328,37 +340,31 @@ impl Farm {
             events.push(Event::Over);
         }
     }
-    /// Strength of the `n`-th wave, from 0.
-    fn strength(&self, n: u32) -> u32 {
-        if let Mode::Practice(l) = self.mode { l.clamp(1, LEVELS) } else { (n + 1).clamp(1, LEVELS) }
-    }
-    fn wave(&mut self, events: &mut Vec<Event>) {
+    fn sets_out(&mut self, events: &mut Vec<Event>) {
         let ends = |n: u32| self.mode == Mode::Survive && n == WAVES;
         // (they walk for a while before they are where the first one began)
         if !ends(self.sent) && (self.sent == 0 || self.fight.now + LEAD >= self.sent * WAVE_MS) {
-            self.fight.send(self.sent, grown(self.strength(self.sent) - 1));
+            self.fight.send(self.sent, grown(self.sent));
             self.sent += 1;
         }
         if self.fight.now < self.waves * WAVE_MS || self.mode == Mode::Survive && self.waves == WAVES {
             return;
         }
         self.waves += 1;
-        let level = self.level();
-        self.fight.grow(LEVEL_AT[level as usize - 1]);
         let now = self.fight.now;
         std::iter::once(&mut self.fight.me).chain(&mut self.fight.foe).filter(|l| l.lives()).for_each(|l| l.heal(HEALS, now));
         events.push(Event::Wave(self.waves));
     }
     fn harassed(&mut self) {
-        let (now, level) = (self.now(), self.level());
-        let Some(a) = self.harasser.acts(&mut self.fight, level, &self.habit, &mut self.dice, &*self.open) else { return };
+        let (now, difficulty) = (self.now(), self.difficulty());
+        let Some((a, rank)) = self.harasser.acts(&mut self.fight, difficulty, &self.habit, &mut self.dice, &*self.open) else { return };
         let Aimed { live, latest, on, threat } = a;
         if let Some(f) = &mut self.fight.foe {
             f.tell(Order::Stand, now);
             f.busy = live.goes.max(now + 250.);
         }
         let seen = Seen { began: now, latest, stood: self.fight.me.walk.at, out: !on, was_out: !on, first: None };
-        self.under.push(Under { live, threat, seen, gap: f64::MAX });
+        self.under.push(Under { live, threat, rank, seen, gap: f64::MAX });
     }
     fn shots_fly(&mut self, was: f64, now: f64, deeds: &mut Vec<Deed>, events: &mut Vec<Event>) {
         let mut i = 0;
@@ -371,8 +377,10 @@ impl Farm {
                 let u = self.under.remove(i);
                 (self.safe, self.shot_at) = (now + GRACE, now);
                 self.struck();
-                let took = SHOT * through(self.fight.me.body.armour);
-                self.fight.hurt(ME, (FOE, true), took, deeds);
+                let me = &self.fight.me.body;
+                let by = self.fight.foe.as_ref().map_or((me, 1), |f| (&f.body, f.level));
+                let (took, kind) = takes(&u.live.shot, u.rank, by, me, self.numbers.as_deref());
+                self.fight.hurt(ME, (FOE, kind), took, deeds);
                 events.push(Event::Hit { by: u.live.shot.title(), why: u.seen.why(u.threat) });
                 self.past.push(Past { live: u.live, foe: 0, hit: Some(now) });
                 continue;
@@ -495,7 +503,7 @@ pub(crate) mod tests {
     impl Farm {
         pub fn kill_the_enemy(&mut self) -> Vec<Event> {
             let (mut deeds, mut v) = (vec![], vec![]);
-            self.fight.hurt(FOE, (ME, false), 9000., &mut deeds);
+            self.fight.hurt(FOE, (ME, crate::spells::Kind::Physical), 9000., &mut deeds);
             deeds.into_iter().for_each(|d| self.came(d, &mut v));
             v
         }
@@ -599,7 +607,7 @@ pub(crate) mod tests {
         let m = put(&mut g.fight, Melee, true, at(600.), 60.);
         let live = Live::new(named("ball"), g.now(), at(900.), at(0.));
         let seen = Seen { began: 0., latest: Some(500.), stood: at(0.), out: false, was_out: false, first: None };
-        g.under.push(Under { live, threat: true, seen, gap: f64::MAX });
+        g.under.push(Under { live, threat: true, rank: 1, seen, gap: f64::MAX });
         assert_eq!(dies(&mut g, m, 300.), missed(Dodging));
     }
     #[test]
@@ -607,7 +615,7 @@ pub(crate) mod tests {
         let mut g = quiet();
         let live = Live::new(named("ball"), g.now(), at(600.), at(0.));
         let seen = Seen { began: 0., latest: Some(500.), stood: at(0.), out: false, was_out: false, first: None };
-        g.under.push(Under { live, threat: true, seen, gap: f64::MAX });
+        g.under.push(Under { live, threat: true, rank: 1, seen, gap: f64::MAX });
         let hp = g.fight.me.hp;
         let v = g.go_on(1200.);
         assert!(matches!(&v[..], [Event::Hit { why: Why::Stayed { .. }, .. }]), "{v:?}");
@@ -622,7 +630,7 @@ pub(crate) mod tests {
         let hook = Shot { area: ovr_scene::Area { stops: ovr_scene::Stops::AtFirst, ..hook.area.clone() }, ..hook };
         let live = Live::new(hook, g.now(), at(800.), at(0.));
         let seen = Seen { began: 0., latest: Some(500.), stood: at(0.), out: false, was_out: false, first: None };
-        g.under.push(Under { live, threat: true, seen, gap: f64::MAX });
+        g.under.push(Under { live, threat: true, rank: 1, seen, gap: f64::MAX });
         assert_eq!(g.go_on(1500.), []);
         assert!(g.under.is_empty() && g.past.len() == 1 && g.count.shots_dodged == 0);
     }
@@ -639,16 +647,26 @@ pub(crate) mod tests {
         assert_eq!(Count::default().worst(), "");
     }
     #[test]
-    fn a_whole_round_ends_and_everything_is_counted() {
+    fn a_round_ends_and_everything_is_counted() {
         let mut g = round(Mode::Survive, &[], 4);
-        let v = plays(&mut g, 240, 220.);
+        // (all but the last three waves are over)
+        (g.sent, g.waves, g.fight.now) = (WAVES - 3, WAVES - 3, (WAVES - 3) * WAVE_MS - LEAD);
+        let v = plays(&mut g, 150, 220.);
         let n = |f: fn(&Event) -> bool| v.iter().filter(|e| f(e)).count() as u32;
         assert!(g.over() && v.last() == Some(&Event::Over));
-        assert_eq!(n(|e| matches!(e, Event::Wave(_))), WAVES);
+        assert_eq!(n(|e| matches!(e, Event::Wave(_))), 3);
         assert_eq!((n(|e| matches!(e, Event::LastHit { .. })), n(|e| matches!(e, Event::Missed(_)))), (g.count.last_hits, g.count.missed()));
-        // (four waves of six and two of seven)
-        assert!((34..=38).contains(&g.count.possible()) && g.count.last_hits * 2 >= g.count.possible(), "{:?}", g.count);
+        // (two waves of six and one of seven)
+        assert!((17..=19).contains(&g.count.possible()) && g.count.last_hits * 2 >= g.count.possible(), "{:?}", g.count);
         assert_eq!(g.count.hits(), 0, "nobody harasses");
+    }
+    #[test]
+    fn both_begin_at_level_one_and_gain_levels() {
+        let mut g = round(Mode::Survive, &["ball"], 4);
+        let levels = |g: &Farm| [g.fight.me.level, g.fight.foe.as_ref().unwrap().level];
+        assert_eq!(levels(&g), [1, 1]);
+        plays(&mut g, 60, 220.);
+        assert!(levels(&g).iter().all(|l| (2..=3).contains(l)), "{:?}", levels(&g));
     }
     #[test]
     fn a_coin_is_heard_for_each_last_hit_and_for_no_miss() {

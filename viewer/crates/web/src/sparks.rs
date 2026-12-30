@@ -1,7 +1,9 @@
 //! The effects of a pack: fetched for the skins of this game once the models are there, and handed to the renderer. A pack made before there were any
 //! has no list of them; then, and until a file has come, shots stay plain streaks.
 use crate::load::fetch;
+use ovr_motion::alone::Needed;
 use ovr_motion::breaks::breaks;
+use ovr_motion::clicks::{clicks, Click};
 use ovr_motion::effects::{effects, files, Looks, SHARED};
 use ovr_player::calm::Rank;
 use ovr_player::format::{Ms, PLAYERS};
@@ -18,7 +20,7 @@ use wasm_bindgen_futures::spawn_local;
 /// Files under way at the same time.
 const AT_ONCE: usize = 12;
 /// Files that stay when the next game opens: two games and a bit.
-const KEPT: usize = 30;
+const KEPT: usize = 40;
 /// What the units of every game need.
 const UNITS: [&str; 9] = [
     SHARED,
@@ -56,6 +58,10 @@ pub struct Sparks {
     parts: Vec<(String, Effects)>,
     /// Files of pictures: whether they are there already.
     sheets: HashMap<u64, bool>,
+    /// The game that `needed` is of: its champions' files and how long it is.
+    game: (Vec<String>, Ms),
+    /// What belongs to nobody and is only in some games.
+    needed: Needed,
     on: bool,
     /// For tests: on or off whatever the switch says.
     pub test: Option<bool>,
@@ -124,8 +130,13 @@ impl Sparks {
             renderer.add_effects(&name, e);
         }
         let Some(list) = post.list.as_ref().filter(|_| !wait && self.on) else { return post.under_way > 0 || !self.parts.is_empty() };
-        let own = (0..PLAYERS as u8).filter_map(|h| files(r, h)?.into_iter().find(|f| list.contains(f)));
-        let all: Vec<String> = own.chain(UNITS.iter().filter(|u| list.contains(**u)).map(|u| u.to_string())).collect();
+        let own: Vec<String> = (0..PLAYERS as u8).filter_map(|h| files(r, h)?.into_iter().find(|f| list.contains(f))).collect();
+        if self.game != (own.clone(), r.end()) {
+            (self.game, self.needed) = ((own.clone(), r.end()), Needed::default());
+        }
+        self.needed.tend(r);
+        let nobodys = UNITS.into_iter().chain(self.needed.files()).filter(|u| list.contains(*u)).map(String::from);
+        let all: Vec<String> = own.into_iter().chain(nobodys).collect();
         if self.asked.len() > KEPT && all.iter().any(|f| !self.asked.contains(f)) {
             self.asked.retain(|f| all.contains(f));
             self.parts.retain(|p| all.contains(&p.0));
@@ -161,9 +172,23 @@ impl Sparks {
         }
         post.under_way > 0 || !self.parts.is_empty()
     }
+    /// Where the player clicked. With the switch off, or without the file, plain.
+    pub fn clicks(&self, renderer: &Renderer, all: &[Click], t: f64, stage: &mut Stage) {
+        clicks(renderer.effects(SHARED).filter(|_| self.on), all, t, &|x, z| renderer.ground(x, z), stage);
+    }
     /// `busy`: see `calm::busy`. `broke`: see `ovr_motion::breaks`.
     #[allow(clippy::too_many_arguments)]
-    pub fn add<'a>(&self, renderer: &Renderer, r: &'a Replay, t: f64, how: &ovr_motion::Options<'a>, me: Option<u8>, busy: f64, broke: &dyn Fn(usize) -> Vec<(&'static str, Ms)>, stage: &mut Stage) {
+    pub fn add<'a>(
+        &self,
+        renderer: &Renderer,
+        r: &'a Replay,
+        t: f64,
+        how: &ovr_motion::Options<'a>,
+        me: Option<u8>,
+        busy: f64,
+        broke: &dyn Fn(usize) -> Vec<(&'static str, Ms)>,
+        stage: &mut Stage,
+    ) {
         if self.on {
             let looks = Looks { file: &|n| renderer.effects(n), me, others: Rank::Fight.left(busy) as f32 };
             effects(r, t, how, &looks, stage);

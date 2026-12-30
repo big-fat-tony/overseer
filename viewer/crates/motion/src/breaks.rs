@@ -50,6 +50,7 @@ fn of(a: &Actor, t: f64, o: &Options, l: &Looks, how: &str, began: Ms) -> Vec<Pl
             from: at,
             at,
             ahead: [sin, cos],
+            pull: 0.,
             flies: false,
             tied: at,
             strength: l.others,
@@ -119,7 +120,18 @@ mod tests {
         let e = Effects { effects: vec![Effect { emitters: vec![], lasts: 2., fades: 0., faint: false }], uses, ..Default::default() };
         let (r, timings, index) = (game(), Timings::default(), Index::default());
         let things = [Thing { model: "unit/turret".into(), at: [1000., 7., 2000.], turn: std::f32::consts::FRAC_PI_2, scale: 1., name: Default::default() }];
-        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &things, ground: &|_, _| 3., view: Some(Team::Red), follow: None, colours: Colours::default(), bare: &[], lit: &|_, _| light };
+        let o = Options {
+            timings: &timings,
+            index: &index,
+            model: &|_| None,
+            things: &things,
+            ground: &|_, _| 3.,
+            view: Some(Team::Red),
+            follow: None,
+            colours: Colours::default(),
+            bare: &[],
+            lit: &|_, _| light,
+        };
         let mut s = crate::stage(&r, t, &o);
         breaks(&r, t, &o, &Looks { file: &|_| Some(&e), me: None, others: 1. }, &|_| broke.clone(), &mut s);
         s.effects.into_iter().map(|p| (p.file, p.at.map(|v| v.round() as i32), p.age < 2.)).collect()
@@ -133,7 +145,11 @@ mod tests {
     #[test]
     fn a_fall_is_seen_by_all_and_turned_as_the_turret() {
         assert_eq!(seen(false, 20_500., vec![]), [("turret".into(), [1100, 57, 2000], true)]);
-        assert_eq!([seen(false, 15_000., vec![("State2", 14_500)]).len(), seen(false, 15_000., vec![("State3", 14_500)]).len()], [1, 0], "only what has a look");
+        assert_eq!(
+            [seen(false, 15_000., vec![("State2", 14_500)]).len(), seen(false, 15_000., vec![("State3", 14_500)]).len()],
+            [1, 0],
+            "only what has a look"
+        );
         assert_eq!(seen(false, 20_500., vec![("State2", 19_500)]).len(), 1, "it has fallen since");
     }
 }

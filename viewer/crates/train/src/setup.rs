@@ -34,8 +34,10 @@ pub struct Setup {
     pub foes: Vec<String>,
     /// Who harasses while the player last hits; None: a thrown one.
     pub against: Option<String>,
-    /// The level of last hitting without an end.
+    /// The difficulty of last hitting without an end.
     pub step: u32,
+    /// Shows how long the enemy's spells still take, while last hitting.
+    pub cooldowns: bool,
     /// Shows where a shot will go. Not as in the game.
     pub ways: bool,
     pub locked: bool,
@@ -46,7 +48,7 @@ pub struct Setup {
 }
 impl Default for Setup {
     fn default() -> Setup {
-        Setup { farm: false, survive: true, against: None, step: 2, lane: Lane::Mid, level: 3, me: "Ashe".into(), speed: 1, foes: vec![], ways: false, locked: true, sound: 2, skins: vec![] }
+        Setup { farm: false, survive: true, against: None, step: 2, lane: Lane::Mid, level: 3, me: "Ashe".into(), speed: 1, foes: vec![], cooldowns: true, ways: false, locked: true, sound: 2, skins: vec![] }
     }
 }
 impl Setup {
@@ -56,7 +58,7 @@ impl Setup {
         let Setup { level, me, speed, sound, step, .. } = self;
         let skins: Vec<String> = self.skins.iter().map(|(c, n)| format!("{c}:{n}")).collect();
         let last_hit = format!("farm={} step={step} against={}", flag(self.farm), self.against.as_deref().unwrap_or(""));
-        format!("{last_hit} survive={} lane={lane} level={level} me={me} speed={speed} foes={} ways={} locked={} sound={sound} skins={}", flag(self.survive), self.foes.join(","), flag(self.ways), flag(self.locked), skins.join(","))
+        format!("{last_hit} survive={} lane={lane} level={level} me={me} speed={speed} foes={} cooldowns={} ways={} locked={} sound={sound} skins={}", flag(self.survive), self.foes.join(","), flag(self.cooldowns), flag(self.ways), flag(self.locked), skins.join(","))
     }
     /// What cannot be read stays as usual.
     pub fn parse(s: &str) -> Setup {
@@ -70,6 +72,7 @@ impl Setup {
                 "against" => x.against = Some(v.to_string()).filter(|v| !v.is_empty()),
                 "survive" => x.survive = flag(x.survive),
                 "lane" => x.lane = n.and_then(|n| LANES.get(n as usize)).map_or(x.lane, |l| l.0),
+                "cooldowns" => x.cooldowns = flag(x.cooldowns),
                 "ways" => x.ways = flag(x.ways),
                 "locked" => x.locked = flag(x.locked),
                 "level" => x.level = n.unwrap_or(x.level).clamp(1, LEVELS),
@@ -136,7 +139,7 @@ mod tests {
     }
     #[test]
     fn is_the_same_after_a_restart() {
-        let x = Setup { farm: true, against: Some("Ezreal".into()), step: 5, survive: false, lane: Lane::Bot, level: 7, me: "Jhin".into(), speed: 2, foes: vec!["Lux".into(), "Leona".into()], ways: true, locked: false, sound: 0, skins: vec![("Jhin".into(), 4), ("Ashe".into(), 43)] };
+        let x = Setup { farm: true, against: Some("Ezreal".into()), step: 5, survive: false, lane: Lane::Bot, level: 7, me: "Jhin".into(), speed: 2, foes: vec!["Lux".into(), "Leona".into()], cooldowns: false, ways: true, locked: false, sound: 0, skins: vec![("Jhin".into(), 4), ("Ashe".into(), 43)] };
         assert_eq!(Setup::parse(&x.words()), x);
         assert_eq!(Setup::parse(&Setup::default().words()), Setup::default());
     }

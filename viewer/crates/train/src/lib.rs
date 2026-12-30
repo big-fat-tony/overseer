@@ -5,7 +5,7 @@
 //! [`keys`] says which key does what, as the player has it in the game.
 //! [`moment`] is the other kind of round: the shots that hit the player in a real game, once more.
 //!
-//! [`farm`] is last hitting in the bottom lane: [`stats`] has the numbers of minions and champions, [`fight`] lets the waves fight, [`turret`] has the turrets at both ends, [`harass`] is the
+//! [`farm`] is last hitting in the bottom lane: [`stats`] has the numbers of minions and champions, [`fight`] lets the waves fight, [`turret`] has the turrets at both ends, [`xp`] says what a level needs, [`spells`] what the enemy can cast at each, [`harass`] is the
 //! enemy beside them, and [`farm_film`] writes it down for the replay viewer.
 pub mod aim;
 pub mod book;
@@ -25,9 +25,11 @@ pub mod setup;
 pub mod silent;
 pub mod shot;
 pub mod skins;
+pub mod spells;
 pub mod stats;
 pub mod tally;
 pub mod turret;
+pub mod xp;
 
 /// A place on the map: to the east, to the north.
 pub type At = [f64; 2];

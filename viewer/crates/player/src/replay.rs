@@ -454,6 +454,10 @@ impl Replay {
     pub fn shots_since(&self, since: f64, t: f64) -> impl Iterator<Item = &Projectile> {
         self.part(t.max(0.) as Ms).into_iter().flat_map(move |p| self.projectiles(p).iter().filter(move |s| s.t as f64 >= since && s.t as f64 <= t))
     }
+    /// The names of all that flies or is cast, by the segments that are here.
+    pub fn spells(&self) -> impl Iterator<Item = (u32, impl Iterator<Item = &str>)> {
+        self.parts.iter().map(|(i, p)| (*i, p.s.projectiles.iter().map(|x| x.spell.as_str()).chain(p.s.casts.iter().map(|c| c.spell.as_str()))))
+    }
     /// Casts of the last `back` milliseconds (at most 3 s), without the parts of spells.
     pub fn casts(&self, t: f64, back: Ms) -> impl Iterator<Item = &Cast> {
         self.all_casts(t, back).filter(|c| c.slot < SLOT_PART)

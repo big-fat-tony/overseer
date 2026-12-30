@@ -1,0 +1,5 @@
+kind = "new"
+text = "Basic attacks look like in the game: what a champion shoots, the swing of a weapon and the hit on the target, each with the champion's own look."
+where = "3D replay, spells"
+test = "Jump to a trade in bot lane with Jinx, Lucian or Miss Fortune. Do you see their own bullets fly and hit?"
+known = "Still without a look: Aatrox, Alistar, Anivia, Brand, Braum, Draven, Fiora, Gragas, Nilah, Rumble, Sejuani, Sett, Skarner, Viktor, Zaahen and Ziggs. Critical hits of Yasuo and Tryndamere don't show on the target. Most weren't compared with the running game."

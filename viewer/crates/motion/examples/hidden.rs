@@ -186,6 +186,54 @@ fn champions(r: &Replay, team: Team, t: Ms, areas: &[lying::Area], half: &[lying
     }
     n
 }
+/// The way home of the enemies out of sight went otherwise than it did since `team` lost sight of them (broken off instead of finished, and the other way
+/// round, and at another time), and everything that lasts on somebody in this game is on them since then instead of what was. Gives how many these are.
+fn on_them(r: &Replay, team: Team, t: Ms, parts: &mut [Cow<Segment>], more: &mut [Section]) -> usize {
+    let mut n = 0;
+    for h in (0..PLAYERS).filter(|h| foe(team, *h) && !r.visible_to(Some(team), *h as Who, f64::from(t))) {
+        let since = r.last_sight(h as u8, t).unwrap_or(0);
+        if since + 2 * PLACE_MS >= t {
+            continue;
+        }
+        n += 1;
+        for s in parts.iter_mut().filter(|s| s.t0 + SEGMENT_MS > since) {
+            for i in 0..s.champions[h].recall.len() {
+                if (since + 1..=t).contains(&s.champions[h].recall[i].1) {
+                    let c = &mut s.to_mut().champions[h].recall[i];
+                    (c.1, c.2) = ((c.1 + 700).min(t), !c.2);
+                }
+            }
+        }
+        for s in more.iter_mut() {
+            let Section::Lasting(l) = s else { continue };
+            // (who sweeps for wards stays as it is: the team sees its own wards go out. How long a summoner spell lasts is read from all of them in the game, so
+            // these only move and keep their length)
+            let still: Vec<bool> = l.names.iter().map(|n| n == ovr_player::format::SWEEPER).collect();
+            let others = (0..still.len() as u16).filter(|n| !still[usize::from(*n)] && !l.names[usize::from(*n)].starts_with("summoner")).collect::<Vec<_>>();
+            let Some(on) = l.on.get_mut(h) else { continue };
+            for e in on.iter_mut().filter(|e| e.t1 > since && !still[usize::from(e.name)]) {
+                let summoner = l.names[usize::from(e.name)].starts_with("summoner");
+                match e.t > since {
+                    true => (e.t, e.t1) = (e.t + 2300, e.t1 + 2300),
+                    false if !summoner => e.t1 += 2300,
+                    false => {}
+                }
+            }
+            on.extend(others.iter().map(|name| ovr_player::format::Effect { t: since + 1, t1: t + 5000, name: *name, by: Some(h as Who) }));
+            on.sort_by_key(|e| e.t);
+        }
+    }
+    n
+}
+/// Shortly after somebody's way home was over where the other team did not see it.
+fn homes(r: &Replay, g: &Game) -> Vec<Ms> {
+    let of = |(h, c): (usize, &Champion)| {
+        let team = if h < 5 { Team::Red } else { Team::Blue };
+        let unseen = c.recall.iter().filter(|c| !r.visible_to(Some(team), h as Who, c.1.into()));
+        unseen.flat_map(|c| [c.1 + 60, c.1 + 300]).collect::<Vec<_>>()
+    };
+    g.parts.iter().flat_map(|s| s.champions.iter().enumerate()).flat_map(of).collect()
+}
 /// So long before a moment nothing is followed back any more (ms).
 const SWEPT_BEFORE: Ms = 10_000;
 /// Control wards that were put elsewhere, and those that stayed.
@@ -898,13 +946,14 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
     // (not on a whole second or the border of two parts)
     let mut all: Vec<Ms> = (0..moments as Ms).map(|i| (60_000 + (end - 60_000) / moments as Ms * i) / PLACE_MS * PLACE_MS + 37).collect();
     all.extend(aimed(&g, r, timings, end, number("AIMED", moments)));
-    // (and after shots that something stopped in the dark)
+    // (and after shots that something stopped in the dark, and the way home of somebody there)
     if cover().side() > 0 && number("AIMED", moments) > 0 {
-        let mut after = stops(&g, r, timings);
-        after.sort_unstable();
-        after.dedup();
-        let n = number("STOPS", 2 * number("AIMED", moments)).min(after.len());
-        all.extend((0..n).map(|i| after[i * after.len() / n]).filter(|t| *t < end));
+        for mut after in [stops(&g, r, timings), homes(r, &g)] {
+            after.sort_unstable();
+            after.dedup();
+            let n = number("STOPS", 2 * number("AIMED", moments)).min(after.len());
+            all.extend((0..n).map(|i| after[i * after.len() / n]).filter(|t| *t < end));
+        }
     }
     // (one moment alone, to look at it)
     if let Some(t) = std::env::var("AT").ok().and_then(|t| t.parse().ok()) {
@@ -927,7 +976,7 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
             sum.from_unseen += from_unseen(known, timings, team, t);
             let areas = areas(known, timings, team, t, &parts);
             let half = lying::half_seen(known, timings, team, t, &areas, &parts.iter().map(|s| &**s).collect::<Vec<_>>());
-            for kind in ["champions", "units", "camps", "cameras", "starts", "ends in the dark", "shots in the dark", "whom shots meet", "areas in the dark", "ends of a Flash", "their bar"] {
+            for kind in ["champions", "units", "camps", "cameras", "starts", "what is on them", "ends in the dark", "shots in the dark", "whom shots meet", "areas in the dark", "ends of a Flash", "their bar"] {
                 // (one kind alone, to look at it: that is no check)
                 if std::env::var("ONLY").is_ok_and(|x| x != kind) {
                     continue;
@@ -943,6 +992,7 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
                     "areas in the dark" => dark_areas(known, team, t, &areas, &mut other) + lying::aimed_elsewhere(known, t, &half, &mut other),
                     "starts" => starts(known, timings, team, t, &areas, &mut other),
                     "shots in the dark" | "whom shots meet" => theirs(known, timings, team, t, kind == "shots in the dark", &areas, &mut other),
+                    "what is on them" => on_them(known, team, t, &mut other, more.to_mut()),
                     "ends in the dark" => stopped(known, timings, team, t, &areas, &mut other),
                     "ends of a Flash" => flashes::elsewhere(known, team, t, &mut other),
                     "their bar" => their_bar(team, more.to_mut()),

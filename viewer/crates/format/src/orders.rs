@@ -1,4 +1,5 @@
-//! Where the followed player sent their champion, for one thing only: to find out where their own camera stood (`ovr_mouse::view`). The others' are never in
+//! Where the followed player sent their champion, to find out where their own camera stood (`ovr_mouse::view`), and to
+//! show their own clicks while the picture is what they saw. The others' are never in
 //! a file: nobody in the game sees where somebody else wants to go. A section of its own: files made before there was one lack it.
 use crate::{Ms, Point};
 use serde::{Deserialize, Serialize};

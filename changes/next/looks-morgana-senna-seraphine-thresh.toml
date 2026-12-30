@@ -1,0 +1,5 @@
+kind = "better"
+text = "More of four champions is shown: Morgana's root and the start and red rim of W, Senna's warning lines and hits of Q, the light under Seraphine's shield, and the flash when Thresh throws Q."
+where = "3D replay, spells"
+test = "Watch a Morgana Q that hits. Is the target bound until the root ends?"
+known = "Senna's Q as an enemy and Morgana's W on your own side were only seen in our replays, not beside a picture of the game. Of Senna's hit only the colour on the body is shown."

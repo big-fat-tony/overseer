@@ -804,7 +804,7 @@ impl App {
             let kind = || self.book.champion(&self.replay.meta()?.players.get(p as usize)?.champion).and_then(|c| book::words(&c, &["partype"]));
             over::Resource::of(&kind().unwrap_or_default())
         };
-        let numbers = world::Numbers { gold: self.switches.whose(helpers::GOLD), damage: self.switches.whose(helpers::DAMAGE), me: self.replay.helped(self.last), kept: self.replay.kept_from(self.last), colours: self.colours(), helpers: &self.switches, panels: &self.fixed, floor: self.floor.as_ref(), resource: &resource };
+        let numbers = world::Numbers { gold: self.switches.whose(helpers::GOLD), damage: self.switches.whose(helpers::DAMAGE), me: self.replay.helped(self.last), kept: self.replay.kept_from(self.last), colours: self.colours(), helpers: &self.switches, panels: &self.fixed, floor: self.floor.as_ref(), resource: &resource, chips: None };
         let (hold, smart, team, who) = (self.hold(), self.goes_smart(), self.sight.team(), self.following());
         let (replay, mine, way, high) = (&self.replay, &self.mine, &self.way, f64::from(self.camera3.distance / eye::FAR));
         // (as `go_along` has it)
@@ -826,6 +826,9 @@ impl App {
                     let at = x.renderer.unproject(&eye, p.map(|v| (v * ratio) as f32));
                     *s = at.map_or(*s, |a| [a[0] as f64, a[2] as f64]);
                 }
+                // (the player's own, and only while the picture is what they saw)
+                let mine = self.on_mine.filter(|_| hold == Hold::Mine && who.is_some() && who == replay.orders.as_ref().map(|o| o.player)).and(mine.mine());
+                x.clicked = mine.map_or(vec![], |m| m.clicked(t, ovr_motion::clicks::LONG).map(|(t, at)| ovr_motion::clicks::Click { t, at }).collect());
                 x.draw(&self.replay, t, &self.drawn, &along, self.sight, &numbers, &self.painter, size).map(|more| self.dirty.set(self.dirty.get() || more))
             }
             None if self.comes.is_some() => {

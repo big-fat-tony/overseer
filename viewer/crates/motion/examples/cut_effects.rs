@@ -1,6 +1,7 @@
 //! Do the effects show anything from later, or from the fog? Each moment is made again from the game cut off there, and, for each team, from the
 //! game with everybody whom that team does not see put somewhere else and doing nothing: the effects have to be the same.
 //! cargo run --release -p ovr-motion --example cut_effects -- CACHE GAME.ovr ...
+use ovr_motion::alone::Needed;
 use ovr_motion::effects::{effects, files, shots, Looks, SHARED};
 use ovr_motion::{stage, Options};
 use ovr_player::format::*;
@@ -97,7 +98,7 @@ fn main() {
             all.push(s);
         }
         let whole = open(&bytes);
-        for f in (0..10).filter_map(|h| files(&whole, h)).flatten().chain(UNITS.map(String::from)) {
+        for f in (0..10).filter_map(|h| files(&whole, h)).flatten().chain(UNITS.into_iter().chain(Needed::of(&whole)).map(String::from)) {
             looks.entry(f.clone()).or_insert_with(|| read(&cache, &format!("effect/{f}"), from_bytes));
         }
         let find = |n: &str| looks.get(n).and_then(|f| f.as_ref());

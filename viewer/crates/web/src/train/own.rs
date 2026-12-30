@@ -97,7 +97,7 @@ impl App {
         d.go(at);
         self.held = Some(now());
         if first {
-            self.clicks.push((t, at));
+            self.clicks.push(Click { t, at });
         }
     }
     pub(super) fn go_on_own(&mut self, ms: f64, at: f64) {
@@ -145,8 +145,9 @@ impl App {
     pub(super) fn draw_own(&mut self) -> bool {
         let (Some(w), Some(d)) = (&mut self.world, &self.own.drill) else { return false };
         let t = d.shown();
-        self.clicks.retain(|c| t - c.0 < CLICK_MS);
-        let mut shapes = clicks(&self.clicks, t);
+        self.clicks.retain(|c| t - c.t < CLICK_MS);
+        w.clicked.clone_from(&self.clicks);
+        let mut shapes = vec![];
         if let Some(c) = d.came {
             let colour = if matches!(c, Came::Hit { .. }) { [1., 0.35, 0.37, 0.25] } else { [0.24, 0.86, 0.59, 0.15] };
             shapes.extend(d.this().lanes.iter().map(|l| lane(l, colour)));

@@ -35,6 +35,8 @@ pub mod live;
 const GOLD_MS: Ms = floats::GOLD.long();
 const HIT_MS: Ms = if floats::HIT.long() > floats::CRIT.long() { floats::HIT.long() } else { floats::CRIT.long() };
 const LEVEL_MS: Ms = 2200;
+/// The spells over the bar of that champion.
+pub type Chips<'a> = dyn Fn(&Painter, u8) -> Vec<over::Chip> + 'a;
 /// Whose gold and damage are written over the heads.
 pub struct Numbers<'a> {
     pub gold: Whose,
@@ -51,6 +53,8 @@ pub struct Numbers<'a> {
     pub floor: Option<&'a ovr_map::Floor>,
     /// What each player's champion pays with.
     pub resource: &'a dyn Fn(u8) -> Resource,
+    /// The spells over a champion's bar, if they are not what the replay's viewer knows of them.
+    pub chips: Option<&'a Chips<'a>>,
 }
 /// So long taking over what has arrived may take in one picture, in ms; the last step can go beyond.
 const TEND_MS: f64 = 3.;
@@ -121,6 +125,8 @@ pub struct World {
     /// Files the pack could not give, and what stands in for each; None: nothing does.
     own: HashMap<String, Option<String>>,
     pub sparks: crate::sparks::Sparks,
+    /// The player's own that the next picture shows, and only that one.
+    pub clicked: Vec<ovr_motion::clicks::Click>,
     failed: HashSet<String>,
     chromas: chromas::List,
     /// Files that could not be had, for the user.
@@ -183,7 +189,7 @@ impl World {
         timings.characters.sort_by(|a, b| a.name.cmp(&b.name));
         let renderer = card.await?;
         let index = there.as_ref().map_or_else(Rc::default, Pack::index);
-        let mut w = World { sparks: crate::sparks::Sparks::new(there.as_ref().map(Pack::address)), canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), eyes: Default::default(), dark: None, small: None, platings: Default::default(), crystals: Default::default(), camps: Default::default(), things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, version, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), chromas: Rc::default(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default(), champions: RefCell::default(), icons: RefCell::default(), open: Default::default() };
+        let mut w = World { sparks: crate::sparks::Sparks::new(there.as_ref().map(Pack::address)), clicked: vec![], canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), eyes: Default::default(), dark: None, small: None, platings: Default::default(), crystals: Default::default(), camps: Default::default(), things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, version, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), chromas: Rc::default(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default(), champions: RefCell::default(), icons: RefCell::default(), open: Default::default() };
         let (land, file) = match land {
             Some((x, file)) => (x.land, Some((file, [x.vertices, x.indices]))),
             None => (Land { terrain: ovr_own::rift::terrain(), finer: vec![] }, None),
@@ -376,6 +382,7 @@ impl World {
             let broke = |n: usize| self.platings.broke(r, cover, view, n, t, ovr_motion::breaks::LONG);
             self.sparks.add(&self.renderer, r, t, &how, numbers.me, busy, &broke, &mut stage);
         }
+        self.sparks.clicks(&self.renderer, &std::mem::take(&mut self.clicked), t, &mut stage);
         // (after the splinters: what is only remembered does not burst)
         let more = self.crystals.remembered(r, t, &how, cover, &mut stage) || more;
         let mut ground = Ground::default();
@@ -624,7 +631,7 @@ impl World {
         self.things.iter().filter(|t| t.model.contains("/nexus")).map(of).collect()
     }
     #[allow(clippy::too_many_arguments)]
-    fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), desk: &Desk, &Numbers { me, helpers: on, panels, colours, resource, .. }: &Numbers, labels: &[helpers::under::Label], follow: Option<u8>) -> Result<(), JsValue> {
+    fn bars(&self, r: &Replay, t: f64, sight: Sight, eye: &Eye, champions: &[ChampionNow], painter: &Painter, (w, h, ratio): (f64, f64, f64), desk: &Desk, &Numbers { me, helpers: on, panels, colours, resource, chips: own_chips, .. }: &Numbers, labels: &[helpers::under::Label], follow: Option<u8>) -> Result<(), JsValue> {
         let c = painter.ctx();
         let Some(m) = r.meta() else { return Ok(()) };
         // the bars keep their size when the camera comes nearer, as in the game; from far away they get smaller
@@ -733,7 +740,7 @@ impl World {
             let own = self.stage.actors.iter().any(|a| a.id == x.player as u32 && a.model.starts_with(OWN));
             let face = if own || !words { painter.pictures.get(&painter.champion_icon(m, x.player)) } else { None };
             // (the one that is followed has them in the panel)
-            let chips = fights.filter(|f| words && !x.dead && follow != Some(x.player) && helpers::above::shown(on, f.0, x.player)).map_or(vec![], |f| helpers::above::chips(r, m, painter, self.open.get(), f, x.player, t as Ms));
+            let chips = if let Some(chips) = own_chips.filter(|_| words && !x.dead) { chips(painter, x.player) } else { fights.filter(|f| words && !x.dead && follow != Some(x.player) && helpers::above::shown(on, f.0, x.player)).map_or(vec![], |f| helpers::above::chips(r, m, painter, self.open.get(), f, x.player, t as Ms)) };
             let bar = Bar::Champion { face, name: if words { &m.players[x.player as usize].name } else { "" }, level: x.level, mana: x.mana.zip(x.mana_max), resource: resource(x.player), shield: x.shield.unwrap_or(0), control: if words { control } else { "" }, back, recall: x.recall.map(|r| r.0), chips };
             let Some(at) = place(x.player as u32, over::stands(&bar, size), true) else { continue };
             if follow == Some(x.player) && !x.dead && words {

@@ -2,11 +2,13 @@
 //!
 //! [`stage`] looks only at the time it is asked for: a jump to a moment gives the same as playing up to it. Nothing is remembered between two
 //! calls; what a body did a moment ago, and how far the change from it has come, is worked out anew from the times in the replay.
+pub mod alone;
 mod borne;
 pub mod breaks;
 pub mod brush;
 mod champion;
 pub mod camps;
+pub mod clicks;
 pub mod clips;
 mod course;
 mod crowd;

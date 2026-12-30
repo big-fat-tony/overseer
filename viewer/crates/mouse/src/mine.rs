@@ -38,8 +38,12 @@ pub struct Mine {
     view: View,
     keys: bool,
     clicks: usize,
+    /// By time, in milliseconds of the replay: the orders that came from a click on the ground.
+    clicked: Vec<(f64, At)>,
     speed: Option<i32>,
 }
+/// A click and its order are no further apart than this: the champion also gets orders without one, as it runs after its target.
+const SAME: f64 = 150.;
 
 /// The minimap at its largest, as parts of the height of the screen: where the map begins and ends (left, top, right, bottom), from the right and the
 /// lower edge. Measured in pictures of the game; how it shrinks with its setting is not known, so only the largest is read.
@@ -124,7 +128,14 @@ impl Mine {
                 *s = Sure::No;
             }
         }
-        Ok(Mine { view, keys: since[0].is_finite(), clicks: game.orders.len(), speed: track.setting(Setting::ScrollSpeed) })
+        let (delay, path) = (view.seen.delay, &view.path);
+        let fits = |o: &&Order| {
+            let i = ((o.t - delay) / STEP).max(0.) as usize;
+            let seen = path.get(i).copied().flatten().filter(|_| view.sure[i] != Sure::No);
+            seen.zip(known.camera(o, delay, view.seen.distance(o.t))).is_some_and(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < SAME)
+        };
+        let clicked = game.orders.iter().filter(fits).map(|o| (o.t * 1000., o.at)).collect();
+        Ok(Mine { view, clicked, keys: since[0].is_finite(), clicks: game.orders.len(), speed: track.setting(Setting::ScrollSpeed) })
     }
     /// What the player saw at this time of the replay, in milliseconds. None: not known.
     pub fn at(&self, t: f64) -> Option<Place> {
@@ -139,6 +150,11 @@ impl Mine {
     /// When the mouse was where it belongs to this time of the replay: a click and its order come together.
     pub fn mouse_time(&self, t: f64) -> f64 {
         t - self.view.seen.delay * 1000.
+    }
+    /// Where the player clicked on the ground in the `long` milliseconds up to `t`: (when, where). A click on the minimap or on the bars is none.
+    pub fn clicked(&self, t: f64, long: f64) -> impl Iterator<Item = (f64, At)> + '_ {
+        let from = self.clicked.partition_point(|c| c.0 <= t - long);
+        self.clicked[from..].iter().take_while(move |c| c.0 <= t).copied()
     }
     /// (the setting, units a second), if this recording says so: for the next one.
     pub fn learned(&self) -> Option<(i32, f64)> {
@@ -302,6 +318,19 @@ mod tests {
         assert!(setting == 5000 && (speed / SPEED - 1.).abs() < 0.05, "{speed}");
         assert!((m.view.seen.delay - LATE).abs() < 0.02 && (m.view.seen.distance(9.) - 2100.).abs() < 40., "{:?}", m.check());
         assert_eq!(m.at(-50.), None);
+    }
+    #[test]
+    fn an_order_away_from_the_mouse_was_no_click() {
+        let mut made = made(true, 1, false);
+        // (as where a target runs to)
+        made.1.iter_mut().skip(7).step_by(20).for_each(|o| o.at[0] += 700.);
+        let m = mine(&made).unwrap();
+        let clicks: Vec<_> = m.clicked(240_000., 240_000.).collect();
+        let far = |c: &(f64, At)| made.1.iter().skip(7).step_by(20).any(|o| o.t * 1000. == c.0);
+        assert!(clicks.len() > made.1.len() * 85 / 100 && !clicks.iter().any(far), "{} of {}", clicks.len(), made.1.len());
+        let t = clicks[9].0;
+        assert_eq!(m.clicked(t, 500.).last(), Some(clicks[9]));
+        assert!(m.clicked(t - 1., 300.).all(|c| c.0 < t && c.0 > t - 301.));
     }
     #[test]
     fn learns_whose_key_it_is() {

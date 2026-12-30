@@ -14,7 +14,7 @@ pub struct Lasts<'a> {
 }
 
 impl Replay {
-    pub(crate) fn lasting_names(&self) -> &[String] {
+    pub fn lasting_names(&self) -> &[String] {
         &self.lasting.names
     }
     /// Those on everybody, of the whole game.

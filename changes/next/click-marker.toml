@@ -1,0 +1,5 @@
+kind = "better"
+text = "With the League models, a click to walk shows the game's own marker: a blue ring that closes, then four arrows that run into the middle. Both trainer games have it, and My view shows it at your own clicks."
+where = "Dodge trainer, Last hit trainer and 3D replay"
+test = "Click around in a trainer game, then watch My view in a replay: does the marker look as it does in League?"
+known = "Compared with stills of two clicks in one game. It is blue, as with League's colour-blind mode on; without it League's is green. League's ring has a short thinner piece, here it is even. A replay doesn't say which clicks were attack moves: in My view one of those can show the marker too."

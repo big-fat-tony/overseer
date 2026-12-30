@@ -1,0 +1,5 @@
+kind = "better"
+text = "Thrown spells and shots fly in an arc as in the game: up, over and down, like Ziggs's R, Lillia's E, Heimerdinger's E or Katarina's daggers. Until now they slid flat over the ground."
+where = "3D replay, spells"
+test = "Watch a Katarina Q. Does the dagger rise and come down where it lands?"
+known = "Where League's files don't say how high something is thrown, it still flies flat."

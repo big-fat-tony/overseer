@@ -553,6 +553,73 @@ fn a_teleport_ends_with_a_look_where_it_lands() {
     assert_eq!([there(150, 2000, true, None), there(150, 2000, true, Some(Team::Blue)), there(150, 2000, true, Some(Team::Red))], [on.clone(), on.clone(), vec![]]);
     assert_eq!([there(150, 1600, true, None), there(0, 2000, true, None), there(150, 2000, false, None)], [on, vec![], vec![]]);
 }
+/// On the way home from 1.0 s to 2.0 s, and there, 3000 north, at once after it. Red sees them until `until`, and nobody of red sees them come home.
+#[test]
+fn the_way_home_shows_as_long_as_they_are_seen() {
+    let there = |until, done, view, t| {
+        let (r, timings) = changed(Area::default(), None, None, vec![], |s| {
+            s.casts.clear();
+            s.champions[0].places = Places::new(&(0..=N).map(|i| [0, if done && i >= 20 { 3000 } else { 0 }]).collect::<Vec<_>>());
+            (s.champions[0].jumps, s.champions[0].recall, s.champions[0].seen) = (vec![20], vec![(1000, 2000, done, false)], vec![(0, until)]);
+        });
+        let mut e = on_spell(On::Casts);
+        (e.effects[1].lasts, e.effects[1].fades) = (5., 0.5);
+        e.uses = [On::Casts, On::Lands].map(|on| Use { what: name_hash("recall/way"), on, ..e.uses[0].clone() }).into();
+        ages_of(SHARED, &r, &timings, &e, view, t).iter().map(|a| a.0[2]).collect::<Vec<_>>()
+    };
+    let (blue, red) = (Some(Team::Blue), Some(Team::Red));
+    assert_eq!([900., 1400., 2100.].map(|t| there(1500, false, blue, t)), [vec![], vec![0.], vec![0.]]);
+    assert_eq!([1400., 1700., 2100.].map(|t| there(1500, false, red, t)), [vec![0.], vec![], vec![]]);
+    // (who comes home is seen by their own. On the way it does not tell whether they get there)
+    assert_eq!([there(2000, true, None, 1400.), there(2000, true, red, 1400.)], [there(2000, false, None, 1400.), there(2000, false, red, 1400.)]);
+    assert_eq!([there(2000, true, blue, 2100.).contains(&3000.), there(2000, true, red, 2100.).contains(&3000.)], [true, false]);
+}
+/// Thrown east from 1.0 s to 1.5 s, and lies there: it looks east. Another thing in the same place looks to the camera, and so does the axe to a team that
+/// saw it neither thrown nor land.
+#[test]
+fn an_axe_looks_the_way_it_was_thrown() {
+    let turn = |name: &str, view, seen: (Ms, Ms), lit: &dyn Fn(f64, [f64; 2]) -> bool| {
+        let (r, timings) = changed(Area::default(), None, None, vec![], |s| {
+            s.champions[0].seen = vec![seen];
+            (s.units[0].team, s.units[0].seen) = (Team::Blue, [vec![(0, 9000)], vec![(0, 9000)]]);
+            s.projectiles = vec![Projectile { by: 0, slot: SLOT_OTHER, t: 1000, from: [0, 400], to: [600, 400], speed: 1200, end: Some(1500), spell: "OlafAxeThrow".into() }];
+            (s.units[0].name, s.units[0].owner, s.units[0].born) = (Some(name.into()), Some(0), 1520);
+        });
+        let index = Index::default();
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit };
+        stage(&r, 1800., &o).actors.iter().find(|a| a.id == 0x4000_1000).unwrap().turn.to_degrees().round()
+    };
+    let (never, dark) = ((8000, 9000), |_: f64, _: [f64; 2]| false);
+    assert_eq!([turn("OlafAxe", None, never, &dark), turn("Box", None, never, &dark)], [90., 180.]);
+    let red = |seen, lit: &dyn Fn(f64, [f64; 2]) -> bool| turn("OlafAxe", Some(Team::Red), seen, lit);
+    // (thrown in sight; landed in sight; ground that is lit only later)
+    assert_eq!([red((900, 1100), &dark), red(never, &|t, _| t == 1500.), red(never, &|t, _| t > 1700.)], [90., 90., 180.]);
+}
+/// A comet that flies from 1.0 s to 1.5 s bursts on the ground where it ends, whether or not it hits somebody.
+#[test]
+fn a_comet_bursts_where_it_lands() {
+    let (r, timings) = changed(Area::default(), None, None, vec![], |s| {
+        (s.casts, s.projectiles) = (vec![], vec![Projectile { by: 0, slot: SLOT_OTHER, t: 1000, from: [0, 0], to: [0, 600], speed: 1200, end: Some(1500), spell: "Perks_ArcaneComet_Mis".into() }]);
+        // (whose it is, the others see all the time)
+        s.champions[0].seen = vec![(0, 9000)];
+    });
+    let mut e = on_spell(On::Lands);
+    // (its flight is over at once)
+    e.effects[0].fades = 0.;
+    e.uses = [(On::Flies, 0), (On::Lands, 1)].map(|(on, effect)| Use { what: name_hash("perks_arcanecomet_mis"), on, effect, ..e.uses[0].clone() }).into();
+    let at = |t| ages_of("rune_comet", &r, &timings, &e, None, t).iter().map(|a| a.1).collect::<Vec<_>>();
+    assert_eq!([at(1400.), at(1600.)], [vec![0.4], vec![0.1]]);
+    let index = Index::default();
+    let shown = |view, lit: &dyn Fn(f64, [f64; 2]) -> bool| {
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: Some(view), follow: None, colours: Default::default(), bare: &[], lit };
+        let mut s = stage(&r, 1600., &o);
+        effects(&r, 1600., &o, &Looks { file: &|n| (n == "rune_comet").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.len()
+    };
+    // (the second half of its way, or only the first)
+    let (there, not_there) = (|_: f64, at: [f64; 2]| at[1] > 300., |_: f64, at: [f64; 2]| at[1] < 300.);
+    assert_eq!([shown(Team::Red, &there), shown(Team::Red, &not_there), shown(Team::Blue, &not_there)], [1, 0, 1], "one of the others only on ground in sight");
+}
 /// Flash at 1.0 s from 0 to 400 north; the places say it at 1.1 s. Each end is shown to whoever sees the champion there, the aim is never used.
 #[test]
 fn a_flash_shows_each_end_only_to_who_sees_it() {
@@ -788,6 +855,99 @@ fn a_shield_is_worn_as_long_as_it_lasts_and_only_where_it_is_seen() {
     effects(&r, 4500., &o, &Looks { file: &file, me: None, others: 1. }, &mut s);
     assert_eq!(s.effects.iter().map(|p| (p.at[0], p.file.as_str())).collect::<Vec<_>>(), [(600., SHARED), (700., SHARED)]);
 }
+/// Champion 0 hurts champion 6 with what piles up at 4, 5 and 6 s, and uses it up at 7 s, or lets it run out.
+#[test]
+fn marks_pile_up_with_every_blow_and_burst_only_with_one() {
+    let shown = |blows: &[Ms], view, t| {
+        let mut on = vec![vec![]; 10];
+        on[6] = vec![ovr_player::format::Effect { t: 4000, t1: 7000, name: 0, by: Some(0) }];
+        let champion = |i: usize| Champion {
+            dealt: if i == 0 { blows.iter().map(|t| Dealt { t: *t, to: 6, spell: Some("TestW".into()) }).collect() } else { vec![] },
+            places: Places::new(&vec![[i as i16 * 100, 0]; N + 1]),
+            seen: vec![(0, if i == 6 { 5500 } else { 29_000 })],
+            ..Default::default()
+        };
+        let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
+        let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+        let file = write(&meta, &tables, None, None, &[Segment { champions: (0..10).map(champion).collect(), ..Default::default() }]);
+        let mut r = Replay::default();
+        r.push(&with_lasting(file, &Lasting { names: vec!["testwdebuff".into()], on })).unwrap();
+        r.finish().unwrap();
+        let (timings, mut e) = (timings(), looks());
+        e.effects = vec![ovr_scene::effects::Effect { lasts: 0.5, ..Default::default() }; 6];
+        e.effects[..3].iter_mut().for_each(|x| x.lasts = 100.);
+        let of = |i: u32, on| Use { what: name_hash(&format!("testwdebuff#{}", i % 3 + 1)), on, effect: i, start: 0., goes: false, at: [0.; 3] };
+        e.uses = (0..3).map(|i| of(i, On::Marks)).chain((3..6).map(|i| of(i, On::Hits))).collect();
+        e.uses.sort_by_key(|u| (u.what, u.on));
+        which(&r, &timings, &e, view, t)
+    };
+    let all = [4000, 5000, 6000, 7000];
+    assert_eq!([3900., 4500., 5500., 6500., 7100.].map(|t| shown(&all, None, t)), [vec![], vec![0], vec![1], vec![2], vec![5]]);
+    assert!(shown(&all[..2], None, 7100.).is_empty(), "it ran out");
+    assert!(shown(&[], None, 4500.).is_empty(), "nobody knows how many there are");
+    assert_eq!([5400., 6500., 7100.].map(|t| shown(&all, Some(Team::Blue), t)), [vec![1], vec![], vec![]], "blue does not see them after 5.5 s");
+}
+/// Which effects there are.
+fn which(r: &Replay, k: &Timings, e: &Effects, view: Option<Team>, t: f64) -> Vec<u32> {
+    let index = Index::default();
+    let o = Options { timings: k, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+    let mut s = stage(r, t, &o);
+    effects(r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(e), me: None, others: 1. }, &mut s);
+    s.effects.iter().map(|p| p.effect).collect()
+}
+/// Champion 5 has something from champion 0 from 4 to 6 s, champion 6 from 5 s, champion 7 from 4.1 s, all in sight.
+#[test]
+fn what_spreads_does_not_tell_whom_it_will_reach() {
+    let there = |view, t| {
+        let gets = |t, by| vec![ovr_player::format::Effect { t, t1: t + 2000, name: 0, by: Some(by) }];
+        let mut on = vec![vec![]; 10];
+        (on[5], on[6], on[7]) = (gets(4000, 0), gets(5000, 0), gets(4100, 0));
+        let champion = |i: usize| Champion {
+            places: Places::new(&vec![[i as i16 * 100, 0]; N + 1]),
+            seen: vec![(0, 29_000)],
+            ..Default::default()
+        };
+        let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
+        let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+        let file = write(&meta, &tables, None, None, &[Segment { champions: (0..10).map(champion).collect(), ..Default::default() }]);
+        let mut r = Replay::default();
+        r.push(&with_lasting(file, &Lasting { names: vec!["testrroot".into()], on })).unwrap();
+        r.finish().unwrap();
+        let (k, index, mut e) = (timings(), Index::default(), looks());
+        e.effects = vec![ovr_scene::effects::Effect { lasts: 3., ..Default::default() }; 2];
+        let of = |name: &str, effect| Use { what: name_hash(name), on: On::Marks, effect, start: 0., goes: false, at: [0.; 3] };
+        e.uses = vec![of("testrroot", 0), of("testrroot/next", 1)];
+        e.uses.sort_by_key(|u| (u.what, u.on));
+        let o = Options { timings: &k, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+        let mut s = stage(&r, t, &o);
+        effects(&r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
+        (0..2).map(|e| s.effects.iter().filter(|p| p.effect == e).count()).collect::<Vec<_>>()
+    };
+    // (how many have it, and how much grows from them)
+    for view in [None, Some(Team::Blue), Some(Team::Red)] {
+        assert_eq!([4550., 5100.].map(|t| there(view, t)), [vec![2, 0], vec![3, 0]]);
+    }
+}
+/// Champion 0 holds something from 4 to 6 s and has something else on them from 4.5 to 5 s.
+#[test]
+fn two_states_together_may_have_a_look_of_their_own() {
+    let e_of = |t, t1, name| ovr_player::format::Effect { t, t1, name, by: Some(0) };
+    let mut on = vec![vec![]; 10];
+    on[0] = vec![e_of(4000, 6000, 0), e_of(4500, 5000, 1)];
+    let champion = |_| Champion { places: Places::new(&vec![[0, 0]; N + 1]), seen: vec![(0, 29_000)], ..Default::default() };
+    let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
+    let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+    let file = write(&meta, &tables, None, None, &[Segment { champions: (0..10).map(champion).collect(), ..Default::default() }]);
+    let mut r = Replay::default();
+    r.push(&with_lasting(file, &Lasting { names: vec!["testq".into(), "testwon".into()], on })).unwrap();
+    r.finish().unwrap();
+    let mut e = looks();
+    e.effects = vec![ovr_scene::effects::Effect { lasts: 9., ..Default::default() }; 2];
+    let of = |name: &str, effect| Use { what: name_hash(name), on: On::Marks, effect, start: 0., goes: false, at: [0.; 3] };
+    e.uses = vec![of("testq", 0), of("testq/testwon", 1)];
+    e.uses.sort_by_key(|u| (u.what, u.on));
+    assert_eq!([4200., 4700., 5500.].map(|t| which(&r, &timings(), &e, None, t)), [vec![0], vec![0, 1], vec![0]]);
+}
 /// Briar's R from 0, 0 north at 1.2 s, 1000 a second, marks champion 5, who stands 500 north, at 1.7 s; blue sees them until `seen`.
 #[test]
 fn a_shot_that_marks_ends_at_whom_it_marked_if_they_are_seen() {
@@ -1008,4 +1168,43 @@ fn what_is_flung_bursts_as_it_comes_down() {
     assert_eq!([1100., 1300., 1600.].map(|t| shown([600, 0], t)), [const { Vec::<f32>::new() }; 3]);
     // (nor who does not see it all the way)
     assert_eq!([(0, 9000), (0, 1300)].map(|seen| shown_to(Some(Team::Blue), seen, [0, 750], 1600.).len()), [1, 0]);
+}
+/// What is thrown rises and comes down, and is over the same places at the same times as if it flew flat.
+#[test]
+fn a_throw_goes_up_and_lands_where_it_did() {
+    let (r, flat, index) = (game(), timings(), Index::default());
+    let shots = |timings: &Timings, t: f64| {
+        let o = Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        crate::effects::shots(&r, t, &o, &|_| true)
+    };
+    let mut thrown = timings();
+    let what: std::collections::BTreeSet<u32> = [1400., 1650., 1900.].iter().flat_map(|t| shots(&flat, *t)).map(|x| name_hash(&x.spell)).collect();
+    thrown.characters.iter_mut().for_each(|c| c.pulls = what.iter().map(|w| (*w, 4000.)).collect());
+    // it flies from 1.4 to 1.9 s
+    for (t, up) in [(1400., 0.), (1525., 93.75), (1650., 125.), (1900., 0.), (2000., 0.)] {
+        let (a, b) = (shots(&flat, t), shots(&thrown, t));
+        let (a, b) = (a.iter().find(|x| x.start == 1400.).unwrap(), b.iter().find(|x| x.start == 1400.).unwrap());
+        assert_eq!((a.start, a.end, a.at[0], a.at[2], a.from), (b.start, b.end, b.at[0], b.at[2], b.from), "{t}");
+        assert!((b.at[1] - a.at[1] - up).abs() < 0.1, "{t}: {:?} {:?}", a.at, b.at);
+    }
+}
+/// Only whoever saw it thrown sees its arc, and sees it until it lands: whether its champion is in sight now changes nothing.
+#[test]
+fn an_arc_is_for_those_who_saw_the_throw() {
+    // (thrown at 1.0 s, down at 1.5 s; asked at 1.25 s, where it is highest)
+    let high = |sight: (Ms, Ms), view: Option<Team>| {
+        let (r, mut timings) = changed(Area::default(), None, None, vec![], |s| {
+            (s.casts, s.projectiles) = (vec![], vec![Projectile { by: 0, slot: SLOT_OTHER, t: 1000, from: [0, 0], to: [0, 600], speed: 1200, end: Some(1500), spell: "Lob".into() }]);
+            s.champions[0].seen = vec![sight];
+        });
+        timings.characters[0].pulls = vec![(name_hash("lob"), 4000.)];
+        let index = Index::default();
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+        let there = |w: Who| crate::fog::seen(&r, &o, w, 1250.);
+        crate::effects::shots(&r, 1250., &o, &there).iter().find(|x| x.spell == "lob").map(|x| x.at[1].round())
+    };
+    assert_eq!(high((0, 9000), Some(Team::Red)), Some(225.), "seen all the time");
+    assert_eq!(high((1200, 9000), Some(Team::Red)), Some(100.), "thrown from the dark");
+    assert_eq!(high((0, 1200), Some(Team::Red)), Some(225.), "gone into the dark since");
+    assert_eq!([high((20_000, 21_000), Some(Team::Blue)), high((20_000, 21_000), None)], [Some(225.); 2], "the own team, and everybody's eyes");
 }

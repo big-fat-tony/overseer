@@ -123,6 +123,9 @@ jobs:
     concurrency:
       group: release-page-${{ github.event_name }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
 
     steps:
@@ -131,14 +134,22 @@ jobs:
         with:
           fetch-depth: 0
 
+      # A nightly's page without the 3D viewer comes from its tests (ci.yml, Page), which build it anyway: so all of this machine is for the viewer.
       - uses: pnpm/action-setup@v4
+        if: github.event_name != 'push'
         with:
           version: 9
 
       - uses: actions/setup-node@v4
+        if: github.event_name != 'push'
         with:
           node-version: 20
           cache: pnpm
+
+      # (rust-cache would do it without a word)
+      - name: The viewer's Rust
+        working-directory: viewer
+        run: rustup toolchain install
 
       # (saved by caches.yml)
       - uses: Swatinem/rust-cache@v2
@@ -151,10 +162,23 @@ jobs:
       - name: No private files in the repository
         run: cargo run --profile tools --manifest-path viewer/Cargo.toml -p ovr-clean -- repo
 
-      - run: pnpm install --frozen-lockfile
+      # The page does not look into the 3D viewer, it only loads it.
+      - name: Build the 3D viewer, and fetch the page
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (unset GH_TOKEN; cd viewer && cargo run --profile tools -p ovr-build -- ../static/viewer) & viewer=$!
+          bash .github/wait-for.sh "tests / Page" front build
+          wait $viewer
+          rm -rf build/viewer && cp -R static/viewer build/viewer
 
-      # The page does not look into the 3D viewer, it only loads it: side by side.
+      - if: github.event_name != 'push'
+        run: pnpm install --frozen-lockfile
+
+      # Side by side.
       - name: Build the page and the 3D viewer
+        if: github.event_name != 'push'
         run: |
           pnpm viewer & viewer=$!
           pnpm build

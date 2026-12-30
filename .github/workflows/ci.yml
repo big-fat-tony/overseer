@@ -80,6 +80,21 @@ jobs:
       - name: Build frontend
         run: pnpm build
 
+      # The page of the nightly, but for the 3D viewer: the job `page` of release.yml puts that in, and looks for private files in all of it. (In here is
+      # only what was made from this repository.)
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: front
+          path: build/
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+      - name: Tests of wait-for.sh
+        run: bash .github/wait-for-test.sh
+
       # `Test` below runs no others.
       - name: Every test of the app is in a library
         run: bash .github/left-out.sh

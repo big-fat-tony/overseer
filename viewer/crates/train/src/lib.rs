@@ -27,6 +27,7 @@ pub mod shot;
 pub mod skins;
 pub mod spells;
 pub mod stats;
+pub mod strokes;
 pub mod tally;
 pub mod turret;
 pub mod xp;

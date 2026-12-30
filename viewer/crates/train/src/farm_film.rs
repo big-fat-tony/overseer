@@ -93,7 +93,7 @@ impl Film {
             champions[l.id as usize] = Champion {
                 hp: Steps::new(l.hps.iter().copied()),
                 hp_max: Steps::new(l.fulls.iter().copied()),
-                attacks: l.swings.iter().filter(|s| s.begins as Ms + AROUND_MS > t0).map(attack).collect(),
+                attacks: l.swings.iter().filter(|s| s.begins as Ms + AROUND_MS > t0 && !forgotten(s, &l.swings, now)).map(attack).collect(),
                 ..k.champion(now, &l.walk)
             };
         }
@@ -125,19 +125,30 @@ fn building(t: &Turret) -> Building {
 }
 /// Where a blow will land is written before it does: what flies is drawn on its way there.
 fn lands(all: &[Swing]) -> Vec<(Ms, u32)> {
-    let mut v: Vec<(Ms, u32)> = all.iter().filter_map(|s| Some((s.lands? as Ms, s.on))).collect();
+    let mut v: Vec<(Ms, u32)> = all.iter().filter_map(|s| Some((arrives(s.lands?), s.on))).collect();
     v.sort_unstable();
     v
+}
+/// Never before it does: cut off, a moment just ahead would be one that is over, and be heard twice.
+fn arrives(t: f64) -> Ms {
+    t.ceil() as Ms
+}
+/// So long after it did its damage nothing is seen or heard any more of an attack but how the body goes on after it.
+const HEARD_MS: Ms = 100;
+/// Who broke off an attack does not go on with the one before it.
+fn forgotten(s: &Swing, all: &[Swing], now: Ms) -> bool {
+    let broken = all.last().is_some_and(|l| l.stopped.is_some() && l.begins > s.begins);
+    broken && s.landed && s.lands.is_some_and(|t| arrives(t) + HEARD_MS < now)
 }
 fn attack(s: &Swing) -> Attack {
     Attack {
         t: s.begins as Ms,
         target: Some(s.on),
-        fired: s.fired.then_some(s.fires as Ms),
-        hit: s.lands.filter(|_| s.fired).map(|t| t as Ms),
+        // (told before it does: the clip is drawn so that it goes off then, and not as fast as the file has it until it jumps there)
+        fired: s.stopped.is_none().then_some(s.fires as Ms),
+        hit: s.lands.filter(|_| s.fired).map(arrives),
         stopped: s.stopped.map(|t| t as Ms),
-        // (one like the next: a champion has two of them at least)
-        slot: Some(SLOT_ATTACK + (s.begins as Ms / 100 % 2) as u8),
+        slot: Some(SLOT_ATTACK + s.which),
         spell: None,
     }
 }
@@ -161,7 +172,7 @@ fn unit(m: &Minion) -> Unit {
         hp_max: Steps::new([(m.born, m.stats.hp as i32)]),
         strikes: Marks::new(lands(&m.swings)),
         starts: Marks::new(m.swings.iter().map(|s| (s.begins as Ms, s.on))),
-        slots: vec![SLOT_ATTACK; m.swings.len()],
+        slots: m.swings.iter().map(|s| SLOT_ATTACK + s.which).collect(),
         windups: m.swings.iter().map(|s| if ranged && s.stopped.is_none() { m.stats.arm.windup as u16 } else { 0 }).collect(),
         walked: 0,
         seen: Default::default(),
@@ -256,6 +267,71 @@ mod tests {
         g.fight.turrets[0].hit(3100, 1e6);
         show(&mut r, &f, &g);
         assert!(!r.buildings(3200).any(|b| b.building.id == turret_id() && b.standing));
+    }
+    /// The player attacks a siege minion that stands still, and only that happens.
+    fn duel() -> (Farm, Film, Who) {
+        let mut g = round(Mode::Practice(1), &[], 3);
+        let at = g.fight.me.walk.at;
+        let on = crate::fight::tests::put(&mut g.fight, UnitKind::Siege, true, [at[0] + 400., at[1]], 1e6);
+        g.attack(on);
+        (g, Film::default(), on)
+    }
+    fn mine(f: &Film, g: &Farm) -> Vec<Attack> {
+        f.segment(g).champions[0].attacks.clone()
+    }
+    #[test]
+    fn when_a_shot_will_leave_is_told_from_the_start() {
+        let (mut g, mut f, _) = duel();
+        f.go_on(&mut g, 20.);
+        let first = mine(&f, &g)[0].clone();
+        assert!(first.fired.is_some_and(|t| f64::from(t) > g.now()) && first.hit.is_none());
+        f.go_on(&mut g, 1000.);
+        assert_eq!(mine(&f, &g)[0].fired, first.fired, "and stays as it was");
+        g.stop();
+        f.go_on(&mut g, 1000.);
+        g.attack(first.target.unwrap());
+        f.go_on(&mut g, 20.);
+        g.stop();
+        let last = mine(&f, &g).last().cloned().unwrap();
+        assert!(last.stopped.is_some() && last.fired.is_none(), "one that was broken off never leaves");
+    }
+    #[test]
+    fn each_shot_leaves_and_arrives_in_one_picture_only() {
+        let (mut g, mut f, _) = duel();
+        let (mut left, mut came, mut since) = (0, 0, 0.);
+        while g.now() < 9000. {
+            f.go_on(&mut g, 8.);
+            let new = |t: Option<Ms>| t.is_some_and(|t| f64::from(t) > since && f64::from(t) <= g.now()) as usize;
+            for a in mine(&f, &g) {
+                left += new(a.fired);
+                came += new(a.hit);
+            }
+            since = g.now();
+        }
+        let shots = g.fight.me.swings.iter().filter(|s| s.landed).count();
+        assert!(shots >= 5 && came == shots && left == g.fight.me.swings.iter().filter(|s| s.fired).count(), "{left} {came} {shots}");
+    }
+    #[test]
+    fn who_breaks_off_an_attack_does_not_go_on_with_the_one_before() {
+        let (mut g, mut f, on) = duel();
+        let period = g.fight.me.body.arm.period;
+        f.go_on(&mut g, period + 20.);
+        assert_eq!(mine(&f, &g).len(), 2);
+        g.stop();
+        f.go_on(&mut g, 20.);
+        let left = mine(&f, &g);
+        assert!(left.len() == 1 && left[0].stopped.is_some());
+        g.attack(on);
+        f.go_on(&mut g, 20.);
+        assert!(mine(&f, &g).iter().any(|a| a.fired.is_some()));
+    }
+    #[test]
+    fn which_attack_it_is_is_told() {
+        let (mut g, mut f, _) = duel();
+        g.fight.me.champion = "Kaisa";
+        f.go_on(&mut g, 6500.);
+        let slots: Vec<u8> = mine(&f, &g).iter().map(|a| a.slot.unwrap() - SLOT_ATTACK).collect();
+        assert_eq!(slots[..4], [0, 1, 2, 0]);
     }
     fn turret_id() -> Who {
         crate::turret::IDS[0]

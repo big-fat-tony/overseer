@@ -800,7 +800,7 @@ impl App {
             let kind = || self.book.champion(&self.replay.meta()?.players.get(p as usize)?.champion).and_then(|c| book::words(&c, &["partype"]));
             over::Resource::of(&kind().unwrap_or_default())
         };
-        let numbers = world::Numbers { gold: self.switches.whose(helpers::GOLD), damage: self.switches.whose(helpers::DAMAGE), me: self.replay.helped(self.last), kept: self.replay.kept_from(self.last), colours: self.colours(), helpers: &self.switches, panels: &self.fixed, floor: self.floor.as_ref(), resource: &resource };
+        let numbers = world::Numbers { gold: self.switches.whose(helpers::GOLD), damage: self.switches.whose(helpers::DAMAGE), me: self.replay.helped(self.last), kept: self.replay.kept_from(self.last), colours: self.colours(), helpers: &self.switches, panels: &self.fixed, floor: self.floor.as_ref(), resource: &resource, chips: None };
         let (hold, smart, team, who) = (self.hold(), self.goes_smart(), self.sight.team(), self.following());
         let (replay, mine, way, high) = (&self.replay, &self.mine, &self.way, f64::from(self.camera3.distance / eye::FAR));
         // (as `go_along` has it)

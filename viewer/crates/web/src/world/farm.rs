@@ -37,6 +37,7 @@ impl World {
             panels: &[],
             floor: over.floor,
             resource: &|_| Resource::default(),
+            chips: None,
         };
         // (the game counts nobody's mana, so there is no line for it, not even that it isn't known)
         let mut champions = r.champions(t);

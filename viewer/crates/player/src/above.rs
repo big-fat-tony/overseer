@@ -34,6 +34,88 @@ fn crowded(all: &[ChampionNow], me: u8, h: u8) -> bool {
     there.filter(|c| (c.at[0] - at[0]).hypot(c.at[1] - at[1]) < CLOSE).count() >= MANY
 }
 
+/// Where such a spell stands in the picture: whose it is, which, its middle and half its width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Icon {
+    pub player: u8,
+    pub slot: u8,
+    pub at: [f64; 2],
+    pub half: f64,
+}
+/// The pointer is on one up to so far beside it, for they are small and move.
+const NEAR: f64 = 8.;
+/// A hand that trembles by so much rests.
+const RESTS: f64 = 3.;
+fn rests(p: [f64; 2], from: [f64; 2]) -> bool {
+    (p[0] - from[0]).hypot(p[1] - from[1]) <= RESTS
+}
+impl Icon {
+    /// How far a place is beside it; 0: on it.
+    fn beside(&self, p: [f64; 2]) -> f64 {
+        let [x, y] = [0, 1].map(|i| ((p[i] - self.at[i]).abs() - self.half).max(0.));
+        x.hypot(y)
+    }
+    fn off_middle(&self, p: [f64; 2]) -> f64 {
+        (p[0] - self.at[0]).hypot(p[1] - self.at[1])
+    }
+    fn is(&self, (player, slot): (u8, u8)) -> bool {
+        self.player == player && self.slot == slot
+    }
+}
+/// Which of them the pointer took. While it rests it keeps that one, however far the champion runs; nothing that comes by under a resting pointer is taken.
+#[derive(Debug, Default)]
+pub struct Hover {
+    held: Option<Held>,
+    /// Where the pointer was last.
+    last: Option<[f64; 2]>,
+    /// It was closed with the pointer here, and stays so until that moves.
+    shut: Option<[f64; 2]>,
+}
+#[derive(Debug)]
+struct Held {
+    who: (u8, u8),
+    from: [f64; 2],
+    /// The followed team saw the champion since. (Who looks with everybody's eyes can point at one it does not see.)
+    seen: bool,
+}
+impl Hover {
+    /// Whose spell, and which.
+    pub fn held(&self) -> Option<(u8, u8)> {
+        self.held.as_ref().map(|h| h.who)
+    }
+    /// Whether it may stay for now; `seen`: whether the followed team sees a champion.
+    pub fn stays(&self, all: &[Icon], seen: impl Fn(u8) -> bool) -> bool {
+        self.held.as_ref().is_none_or(|h| seen(h.who.0) || !h.seen && all.iter().any(|i| i.is(h.who)))
+    }
+    /// `all`: those of the last picture, the nearer ones to the eye later; `p`: the pointer; None: it is elsewhere, or pulls the map.
+    pub fn on(&mut self, all: &[Icon], p: Option<[f64; 2]>, seen: impl Fn(u8) -> bool) -> Option<(u8, u8)> {
+        let Some(p) = p else {
+            *self = Hover::default();
+            return None;
+        };
+        let moved = self.last.replace(p) != Some(p);
+        if self.held.as_ref().is_some_and(|h| rests(p, h.from)) {
+            if !self.stays(all, &seen) {
+                self.close();
+            }
+        } else if self.shut.is_none_or(|from| !rests(p, from)) {
+            (self.held, self.shut) = (None, None);
+            let near = all.iter().rev().filter(|i| moved && i.beside(p) <= NEAR).min_by(|a, b| a.off_middle(p).total_cmp(&b.off_middle(p)));
+            self.held = near.map(|i| Held { who: (i.player, i.slot), from: p, seen: false });
+        }
+        if let Some(h) = &mut self.held {
+            h.seen |= seen(h.who.0);
+        }
+        self.held()
+    }
+    /// A button or a key ends it. False: there was nothing.
+    pub fn close(&mut self) -> bool {
+        let was = self.held.take();
+        self.shut = was.as_ref().map(|h| h.from).or(self.shut);
+        was.is_some()
+    }
+}
+
 impl Replay {
     /// Who stands in a fight, or did a moment ago. By the moment alone, so that a jump shows what playing shows.
     pub fn in_fights(&self, me: u8, t: Ms) -> [bool; 10] {
@@ -66,6 +148,54 @@ mod tests {
     use super::*;
     use ovr_format::*;
 
+    /// Four spells of 5 beside each other, the first with its middle at `x`.
+    fn row(x: f64) -> Vec<Icon> {
+        (0..4).map(|slot| Icon { player: 5, slot, at: [x + 21. * f64::from(slot), 50.], half: 9.5 }).collect()
+    }
+    const ALWAYS: fn(u8) -> bool = |_| true;
+    #[test]
+    fn the_nearest_around_the_pointer() {
+        let on = |p| Hover::default().on(&row(100.), Some(p), ALWAYS);
+        assert_eq!(on([100., 50.]), Some((5, 0)));
+        assert_eq!(on([83., 50.]), Some((5, 0)), "beside it");
+        assert_eq!(on([112., 67.]), Some((5, 1)), "below, between two");
+        assert_eq!((on([80., 50.]), on([100., 69.])), (None, None), "too far");
+        assert_eq!(Hover::default().on(&[], Some([100., 50.]), ALWAYS), None);
+    }
+    #[test]
+    fn while_the_mouse_rests_it_stays_however_far_they_run() {
+        let mut h = Hover::default();
+        let p = Some([100., 50.]);
+        assert_eq!(h.on(&row(100.), p, ALWAYS), Some((5, 0)));
+        assert_eq!(h.on(&row(79.), Some([102., 51.]), ALWAYS), Some((5, 0)), "another one is under it now");
+        assert_eq!(h.on(&row(900.), p, ALWAYS), Some((5, 0)));
+        assert_eq!(h.on(&[], p, ALWAYS), Some((5, 0)), "out of the picture, but not out of sight");
+        assert_eq!(h.on(&row(79.), Some([104., 50.]), ALWAYS), Some((5, 1)), "the mouse moves");
+        assert_eq!(h.on(&row(900.), Some([110., 50.]), ALWAYS), None);
+        assert_eq!(h.on(&row(110.), Some([110., 50.]), ALWAYS), None, "who runs under a resting mouse opens nothing");
+    }
+    #[test]
+    fn it_goes_when_the_team_loses_sight() {
+        let (mut h, all, p) = (Hover::default(), row(100.), Some([100., 50.]));
+        assert_eq!(h.on(&all, p, ALWAYS), Some((5, 0)));
+        assert!(h.stays(&[], ALWAYS) && !h.stays(&all, |_| false));
+        assert_eq!(h.on(&all, p, |_| false), None);
+        assert_eq!(h.on(&all, p, ALWAYS), None, "until the mouse moves");
+        // with everybody's eyes one can point at whom the team does not see
+        assert_eq!(h.on(&all, Some([106., 50.]), |_| false), Some((5, 0)));
+        assert!(h.stays(&all, |_| false) && !h.stays(&[], |_| false));
+    }
+    #[test]
+    fn a_button_a_key_or_a_pull_closes_it() {
+        let (mut h, all, p) = (Hover::default(), row(100.), Some([100., 50.]));
+        assert!(!h.close(), "nothing is open");
+        assert_eq!(h.on(&all, p, ALWAYS), Some((5, 0)));
+        assert!(h.close());
+        assert_eq!(h.on(&all, Some([101., 50.]), ALWAYS), None, "it does not come back by itself");
+        assert_eq!(h.on(&all, Some([106., 50.]), ALWAYS), Some((5, 0)));
+        assert_eq!(h.on(&all, None, ALWAYS), None, "the map is pulled");
+        assert_eq!(h.held(), None);
+    }
     /// Blue's 0 and 1, red's 5 at level 6, seen for the first 5 s. Everybody used Q at 4 s, the ultimate at 9 s and Flash at 4 s.
     /// `n` of blue's stand together with red's, the others far off.
     fn game(n: usize) -> Replay {

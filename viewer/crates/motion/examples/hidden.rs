@@ -1,6 +1,7 @@
 //! Does the page tell a team anything of an enemy it cannot see? In a copy of the game the enemies that are out of sight at a moment do something else
 //! since they were seen last: what the page says and draws for that team has to stay the same.
-//! cargo run --release -p ovr-motion --example hidden -- TIMINGS.ova GAME.ovr ...   (MOMENTS=40, SHOW=2 of each are written out;
+//! cargo run --release -p ovr-motion --example hidden -- TIMINGS.ova GAME.ovr ...   (MOMENTS=40 spread over the game, AIMED=as many where
+//! somebody comes into sight or goes out of it, or shoots from out of sight; SHOW=2 of each are written out;
 //! TERRAIN=terrain.ova: also shots of champions in sight that begin at something else in the dark, as a shadow or a ball; CONTROL=1 with it: as if all ground were seen, so these have to differ)
 use ovr_player::format::*;
 use ovr_player::{Replay, UnitNow};
@@ -620,14 +621,48 @@ impl Sum {
         (s, self.count.iter().filter(|(what, _)| !what.contains("(before)")).all(|(_, k)| k.values().all(|c| c[0] == 0)))
     }
 }
-/// One game, at so many moments.
+/// So long after somebody came into sight or went out of it (ms), one after the other.
+const AFTER: [Ms; 5] = [100, 200, 300, 400, 500];
+/// At most `most` moments where it is easiest to tell too much, half of each kind: shortly after an enemy of a team came into its sight or went out of it, and
+/// while a shot flies whose shooter the team does not see. Evenly over all there are.
+fn aimed(g: &Game, r: &Replay, end: Ms, most: usize) -> Vec<Ms> {
+    let mut borders: Vec<Ms> = vec![];
+    for h in 0..PLAYERS {
+        let mut spans: Vec<(Ms, Ms)> = g.parts.iter().filter_map(|p| p.champions.get(h)).flat_map(|c| c.seen.iter().copied()).collect();
+        spans.sort_unstable();
+        // (where two parts of the game meet nobody goes)
+        let all: Vec<Ms> = spans.iter().flat_map(|s| [s.0, s.1]).collect();
+        borders.extend(all.iter().filter(|t| all.iter().filter(|x| x == t).count() == 1));
+    }
+    borders.sort_unstable();
+    let borders: Vec<Ms> = borders.iter().zip(AFTER.iter().cycle()).map(|(t, a)| t + a).collect();
+    let unseen = |p: &Projectile, t: Ms| p.by < PLAYERS as u8 && !r.visible_to(Some(if p.by < 5 { Team::Red } else { Team::Blue }), p.by.into(), t.into());
+    let flight = |p: &Projectile| {
+        let long = f64::from(p.to[0] - p.from[0]).hypot(f64::from(p.to[1] - p.from[1]));
+        p.end.unwrap_or(p.t + (long / f64::from(p.speed).max(1.) * 1000.).min(3000.) as Ms).max(p.t) - p.t
+    };
+    let mut shots: Vec<Ms> = g.parts.iter().flat_map(|s| &s.projectiles).zip([1, 2, 3].iter().cycle()).map(|(p, k)| (p, p.t + flight(p) * k / 4)).filter(|(p, t)| unseen(p, *t)).map(|x| x.1).collect();
+    shots.sort_unstable();
+    shots.dedup();
+    let some = |all: Vec<Ms>, n: usize| -> Vec<Ms> {
+        let all: Vec<Ms> = all.into_iter().map(|t| t / PLACE_MS * PLACE_MS + 37).filter(|t| *t > 1000 && *t < end).collect();
+        (0..n.min(all.len())).map(|i| all[i * all.len() / n.min(all.len())]).collect()
+    };
+    let mut all = some(borders, most / 2);
+    all.extend(some(shots, most - most / 2));
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+/// One game, at so many moments spread over it, and at those of `aimed`.
 pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usize) -> Sum {
     let g = Game::read(file);
     let end = g.meta.end.min(1_800_000);
-    let moment = |i: Ms| {
+    // (not on a whole second or the border of two parts)
+    let mut all: Vec<Ms> = (0..moments as Ms).map(|i| (60_000 + (end - 60_000) / moments as Ms * i) / PLACE_MS * PLACE_MS + 37).collect();
+    all.extend(aimed(&g, r, end, number("AIMED", moments)));
+    let moment = |(i, t): (usize, Ms)| {
         let mut sum = Sum::default();
-        // (not on a whole second or the border of two parts)
-        let t = (60_000 + (end - 60_000) / moments as Ms * i) / PLACE_MS * PLACE_MS + 37;
         let parts = g.around(t);
         let until: Vec<Cow<Segment>> = g.parts.iter().filter(|p| p.t0 <= t).map(Cow::Borrowed).collect();
         let mut whole = g.open(r, &g.tables, &g.purses, &parts, &g.aims, &g.more);
@@ -675,13 +710,13 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
         }
         sum
     };
-    let mut all = Sum::default();
+    let mut sum = Sum::default();
     let [may, there] = whose(&g);
-    all.put("whose bar is in the file", "file", &may, &there, || name.into());
-    unnamed(&g, r, name, &mut all);
-    meets(&g, r, timings, name, &mut all);
-    (0..moments as Ms).into_par_iter().map(moment).collect::<Vec<_>>().into_iter().for_each(|s| all.add(s));
-    all
+    sum.put("whose bar is in the file", "file", &may, &there, || name.into());
+    unnamed(&g, r, name, &mut sum);
+    meets(&g, r, timings, name, &mut sum);
+    all.into_iter().enumerate().collect::<Vec<_>>().into_par_iter().map(moment).collect::<Vec<_>>().into_iter().for_each(|s| sum.add(s));
+    sum
 }
 #[allow(dead_code)] // (this file is also a module of others)
 fn main() {

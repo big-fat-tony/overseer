@@ -136,6 +136,8 @@ struct App {
     tip: Tip,
     /// Where the pointer is on the page, and over what; None: elsewhere, or holding the map.
     pointer: Option<([f64; 2], Element)>,
+    /// On which of the spells over the health bars.
+    hover: ovr_player::above::Hover,
     /// The game's cursor, and whether it is now that over an enemy; None: the usual pointer.
     cursor: Option<(cursor::Cursor, bool)>,
     switches: helpers::Switches,
@@ -162,6 +164,10 @@ fn arrow(key: &str) -> Option<usize> {
     ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].iter().position(|k| *k == key)
 }
 type Shared = Rc<RefCell<App>>;
+/// Whether a team sees a champion.
+fn sees(r: &Replay, team: Team, h: u8, t: f64) -> bool {
+    r.champions(t).iter().any(|c| c.player == h && r.seen_by(Some(team), c, t.max(0.) as Ms))
+}
 /// The walls of the flat map, for whom a turret hides from. Its brush is left out: no building stands in any.
 fn walls(floor: &ovr_map::Floor) -> ovr_scene::sight::Cover {
     const CELL: f32 = 50.;
@@ -501,8 +507,10 @@ impl App {
         let wanted = if self.scrub.is_some() || self.on_bar || self.noise.asleep(now) { Some(true) } else { self.low.filter(|_| !stays) };
         if self.bar.look(now, wanted) {
             self.panel.show_bar(self.bar.on());
-            // (something else lies under the pointer now)
-            self.pointer = None;
+            // (something else lies under the pointer now; an open tooltip of a spell over a bar stays)
+            if self.hover.held().is_none() {
+                self.pointer = None;
+            }
             self.look();
             self.touch();
         }
@@ -709,6 +717,11 @@ impl App {
         } else if self.again > 0 {
             self.again -= 1;
             self.paint();
+        }
+        // (whoever went out of sight takes the words along at once)
+        let me = self.hover.held().and(self.replay.helped(self.last)).map(ovr_player::more::team_of);
+        if me.zip(self.world.as_ref()).is_some_and(|(team, w)| !self.hover.stays(&w.icons.borrow(), |h| sees(&self.replay, team, h, self.clock.t()))) {
+            self.look();
         }
     }
     /// What began between the two moments. A pause, a gap, more than twice as fast and another team's eyes end all that sounds.
@@ -931,6 +944,21 @@ impl App {
         let at = self.pointer.as_ref().filter(|_| !held && self.filled);
         let notes = tip::Notes { picked: self.panel.picked, all: self.switches.on(helpers::ALL_NOTES.id) };
         let over = at.and_then(|(at, e)| self.over(*at, e));
+        // (before what stands behind them; what floats over the picture hides them)
+        let p = at.filter(|(_, e)| self.painter.canvas.is_same_node(Some(e))).map(|(at, _)| {
+            let r = self.painter.canvas.get_bounding_client_rect();
+            [at[0] - r.left(), at[1] - r.top()]
+        });
+        let icon = self.world.as_ref().zip(self.replay.helped(self.last)).and_then(|(w, me)| {
+            let under = if matches!(over, Some(Over::Key(_))) { vec![] } else { w.icons.borrow().clone() };
+            let team = ovr_player::more::team_of(me);
+            let icon = self.hover.on(&under, p, |h| sees(&self.replay, team, h, self.clock.t()));
+            if w.open.replace(icon) != icon {
+                self.dirty.set(true);
+            }
+            icon.map(|(p, k)| Over::Spell(p, k, team))
+        });
+        let over = icon.or(over);
         let enemy = over.as_ref().is_some_and(|o| self.is_enemy(o));
         if let Some((c, was)) = self.cursor.as_mut().filter(|c| c.1 != enemy) {
             *was = enemy;
@@ -1094,6 +1122,7 @@ impl Viewer {
             book: book::Book::default(),
             tip: Tip::new(&root),
             pointer: None,
+            hover: Default::default(),
             cursor: None,
             switches: helpers::Switches::load(),
             noise: noise::Noise::new(option(&options, "volume").and_then(|v| v.as_f64())),
@@ -1722,7 +1751,14 @@ impl Viewer {
         // (wherever in the page: the first one lets the browser sound)
         for name in ["pointerdown", "click", "keydown"] {
             let f = act.clone();
-            l.on(&window(), name, move |e: web_sys::Event| f(&mut |app| app.noise.touched(e.is_trusted())));
+            l.on(&window(), name, move |e: web_sys::Event| f(&mut |app| {
+                app.noise.touched(e.is_trusted());
+                // (who pauses wants to read it)
+                let pauses = e.dyn_ref::<KeyboardEvent>().is_some_and(|k| matches!(k.key().as_str(), " " | "k"));
+                if name != "click" && !pauses && app.hover.close() {
+                    app.look();
+                }
+            }));
         }
         // (a press beside the open menu closes it, and is for nothing else: on the picture it would follow somebody. So before all others)
         let (f, c) = (act.clone(), canvas.clone());

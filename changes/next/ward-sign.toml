@@ -1,0 +1,5 @@
+kind = "new"
+text = "Over your own hidden wards is the small round golden sign, as in the game: it comes when the ward hides, two seconds after a trinket and one second after a stealth ward was put down. In that moment the ward also gets see-through, within half a second. Your teammates' wards don't have it."
+where = "3D replay, over the wards of the player you follow"
+test = "Follow yourself and put down a ward. Does the sign come where and when it does in the game?"
+known = "The sign lies over the grass, in the game a blade can be in front of it. Measured on four wards of one player; one ward of a teammate had none."

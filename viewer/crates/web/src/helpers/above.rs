@@ -34,9 +34,12 @@ pub fn fights(r: &Replay, on: &Switches, me: Option<u8>, t: Ms) -> Option<(u8, [
 pub fn shown(on: &Switches, me: u8, h: u8) -> bool {
     on.on(if (h < 5) == (me < 5) { OWN } else { FOES })
 }
-pub fn chips(r: &Replay, m: &Meta, painter: &Painter, (me, fights): (u8, [bool; 10]), h: u8, t: Ms) -> Vec<Chip> {
+/// `open`: the one whose tooltip is.
+pub fn chips(r: &Replay, m: &Meta, painter: &Painter, open: Option<(u8, u8)>, (me, fights): (u8, [bool; 10]), h: u8, t: Ms) -> Vec<Chip> {
     let file = |slot: u8| m.players.get(usize::from(h))?.spells.get(usize::from(slot)).filter(|f| !m.icons.is_empty() && !f.is_empty());
     let chip = |a: ovr_player::above::Above| Chip {
+        of: (h, a.slot),
+        open: open == Some((h, a.slot)),
         picture: file(a.slot).and_then(|f| painter.pictures.get(&format!("{}/{}/img/spell/{f}", painter.icons, m.icons))),
         letter: ["Q", "W", "E", "R", "D", "F"][usize::from(a.slot).min(5)],
         says: if a.known { r.cooldown_words(a.left, false, a.sure) } else { String::new() },

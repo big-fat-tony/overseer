@@ -13,6 +13,8 @@ use web_sys::{Element, HtmlElement};
 pub enum Over {
     Key(String),
     Who(Who),
+    /// A spell over a champion's bar: whose, which, and with the eyes of which team it stands there.
+    Spell(u8, u8, Team),
     /// Its place in the tables.
     Building(usize),
     /// A place on the timeline.
@@ -100,6 +102,7 @@ pub struct Notes {
 pub fn tell(over: &Over, r: &Replay, t: f64, team: Option<Team>, colours: Colours, book: &Book, notes: &Notes, health: &dyn Fn(usize) -> Option<i32>) -> Option<Told> {
     match over {
         Over::Key(k) => key(k, r, t, team, colours, book, notes),
+        Over::Spell(p, k, team) => spell(*p, usize::from(*k), r, t.max(0.) as Ms, Some(*team), book),
         Over::Who(w) if (*w as usize) < PLAYERS => champion(*w as u8, r, t, team, book),
         Over::Who(w) => unit(*w, r, t, colours),
         Over::Building(i) => building(*i, r, t, team, colours, health(*i)),

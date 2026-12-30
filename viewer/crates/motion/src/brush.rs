@@ -6,9 +6,8 @@ use ovr_scene::stage::Actor;
 
 /// So much of somebody in the brush is left. Measured in the game's pictures; more of it is easier to find.
 pub const IN_BRUSH: f32 = 0.3;
-/// So much of a hidden ward there, and between which seconds after it was put down it gets so faint. Measured on four trinkets of the player's own team.
+/// So much of a ward there once it has hidden. Measured on four trinkets of the player's own team.
 const WARD: f32 = 0.2;
-const FAINTER: [f64; 2] = [3000., 5000.];
 
 /// The team of a champion or a minion. Monsters, wards and everything else stay as they are: no picture of the game shows them seen through.
 pub fn team(r: &Replay, id: Who, t: f64) -> Option<Team> {
@@ -26,9 +25,7 @@ pub fn left(r: &Replay, ours: Team, id: Who, t: f64) -> Option<(Team, f32)> {
         return Some((whose, IN_BRUSH));
     }
     let u = r.unit_body(id, t)?.u;
-    let old = ((t - f64::from(u.born) - FAINTER[0]) / (FAINTER[1] - FAINTER[0])).clamp(0., 1.) as f32;
-    // (a destroyed one hides no longer)
-    let hides = if u.gone.is_some_and(|g| f64::from(g) <= t) { 0. } else { old };
+    let hides = crate::wards::hid(u, t) as f32;
     (u.team == ours && crate::wards::hidden(u.kind)).then_some((ours, IN_BRUSH + (WARD - IN_BRUSH) * hides))
 }
 
@@ -114,7 +111,7 @@ mod tests {
         let units = kinds.iter().enumerate().map(unit).collect();
         r.push(&write(&Meta { end: SEGMENT_MS, ..Default::default() }, &Tables::default(), None, None, &[Segment { units, ..Default::default() }])).unwrap();
         let of = |n: Who, t| left(&r, Blue, 0x4000_0000 + n, t).map(|x| (x.0, (x.1 * 100.).round()));
-        assert_eq!([1500., 4000., 5000., 8000.].map(|t| of(1, t)), [30., 30., 25., 20.].map(|x| Some((Blue, x))));
+        assert_eq!([1500., 3000., 3250., 8000.].map(|t| of(1, t)), [30., 30., 25., 20.].map(|x| Some((Blue, x))));
         assert_eq!([2, 3, 4, 5, 6].map(|n| of(n, 8000.)), [Some((Blue, 20.)), None, None, None, Some((Red, 30.))]);
         assert_eq!(left(&r, Red, 0x4000_0005, 8000.), Some((Red, WARD)), "it goes by whose eyes these are");
     }

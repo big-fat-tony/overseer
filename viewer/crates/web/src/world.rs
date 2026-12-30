@@ -132,6 +132,10 @@ pub struct World {
     pub covered: std::cell::Cell<[u32; 2]>,
     /// What the champions' names, bars and spells took in the last picture.
     pub champions: RefCell<Vec<ovr_player::room::Room>>,
+    /// The spells over the champions' bars in the last picture, in pixels of the canvas.
+    pub icons: RefCell<Vec<ovr_player::above::Icon>>,
+    /// Which of them has its tooltip open.
+    pub open: std::cell::Cell<Option<(u8, u8)>>,
     /// The health bars of units in the last picture: left, top, width, height.
     unit_bars: RefCell<HashMap<Who, [f64; 4]>>,
     /// Where the words over the picture are.
@@ -179,7 +183,7 @@ impl World {
         timings.characters.sort_by(|a, b| a.name.cmp(&b.name));
         let renderer = card.await?;
         let index = there.as_ref().map_or_else(Rc::default, Pack::index);
-        let mut w = World { sparks: crate::sparks::Sparks::new(there.as_ref().map(Pack::address)), canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), eyes: Default::default(), dark: None, small: None, platings: Default::default(), crystals: Default::default(), camps: Default::default(), things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, version, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), chromas: Rc::default(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default(), champions: RefCell::default() };
+        let mut w = World { sparks: crate::sparks::Sparks::new(there.as_ref().map(Pack::address)), canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), eyes: Default::default(), dark: None, small: None, platings: Default::default(), crystals: Default::default(), camps: Default::default(), things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, version, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), chromas: Rc::default(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default(), champions: RefCell::default(), icons: RefCell::default(), open: Default::default() };
         let (land, file) = match land {
             Some((x, file)) => (x.land, Some((file, [x.vertices, x.indices]))),
             None => (Land { terrain: ovr_own::rift::terrain(), finer: vec![] }, None),
@@ -665,7 +669,15 @@ impl World {
                     WardTrinket | WardStealth | WardControl | WardFarsight => {
                         // (whether the game tells the other team how long it stands is not known)
                         let ours = sight.team().or(me.map(player_team)).is_none_or(|x| x == u.unit.team);
-                        Bar::Ward { left: r.ward_left(u.unit, t).filter(|_| ours) }
+                        // (where it is in the picture, and a place as far beside it as it is large)
+                        let sign = || {
+                            use ovr_motion::wards::{signed, SIGN};
+                            let [x, z] = (ours && signed(u.unit, me, t)).then(|| u.at.map(|v| v as f32))?;
+                            let at = |east: f32| view.pixel([x + east, self.renderer.ground(x, z) + SIGN[0], z].into()).map(|p| p.map(|v| v as f64 / ratio));
+                            let (a, b) = (at(0.)?, at(SIGN[1])?);
+                            Some([a[0], a[1], (b[0] - a[0]).hypot(b[1] - a[1])])
+                        };
+                        Bar::Ward { left: r.ward_left(u.unit, t).filter(|_| ours), sign: sign() }
                     }
                     _ => continue,
                 };
@@ -721,7 +733,7 @@ impl World {
             let own = self.stage.actors.iter().any(|a| a.id == x.player as u32 && a.model.starts_with(OWN));
             let face = if own || !words { painter.pictures.get(&painter.champion_icon(m, x.player)) } else { None };
             // (the one that is followed has them in the panel)
-            let chips = fights.filter(|f| words && !x.dead && follow != Some(x.player) && helpers::above::shown(on, f.0, x.player)).map_or(vec![], |f| helpers::above::chips(r, m, painter, f, x.player, t as Ms));
+            let chips = fights.filter(|f| words && !x.dead && follow != Some(x.player) && helpers::above::shown(on, f.0, x.player)).map_or(vec![], |f| helpers::above::chips(r, m, painter, self.open.get(), f, x.player, t as Ms));
             let bar = Bar::Champion { face, name: if words { &m.players[x.player as usize].name } else { "" }, level: x.level, mana: x.mana.zip(x.mana_max), resource: resource(x.player), shield: x.shield.unwrap_or(0), control: if words { control } else { "" }, back, recall: x.recall.map(|r| r.0), chips };
             let Some(at) = place(x.player as u32, over::stands(&bar, size), true) else { continue };
             if follow == Some(x.player) && !x.dead && words {
@@ -770,7 +782,11 @@ impl World {
         if !over::is_aside() {
             self.champions.replace(stand.rooms.clone());
         }
-        let (covered, rooms) = over::paint(c, &list, size, stand)?;
+        let mut icons = vec![];
+        let (covered, rooms) = over::paint(c, &list, size, stand, &mut icons)?;
+        if !over::is_aside() {
+            self.icons.replace(icons);
+        }
         self.covered.set(covered);
         desk.take(rooms);
         for d in me.filter(|_| on.on(helpers::MARKS)).into_iter().flat_map(|me| r.draws(Some(me), t as Ms)).filter(|d| !d.text.is_empty()) {

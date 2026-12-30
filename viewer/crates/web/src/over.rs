@@ -1,4 +1,5 @@
 //! Health bars over the 3D picture, drawn as the game does.
+use ovr_player::above::Icon;
 use ovr_player::health::{lines, Burst};
 use ovr_player::room::{apart, pairs, Room};
 use std::cell::{Cell, RefCell};
@@ -11,7 +12,8 @@ pub enum Bar<'a> {
     /// A minion, a monster, a building. `lines`: where a dark line stands, in health.
     Plain { frame: Frame, lines: Vec<f64> },
     /// A piece for every hit it takes, and over them how much of its time is left, 0-1; None: it has none, or nobody is told.
-    Ward { left: Option<f64> },
+    /// `sign`: where the sign of one's own hidden ward is, and its radius.
+    Ward { left: Option<f64>, sign: Option<[f64; 3]> },
 }
 /// What is around a bar that isn't a champion's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,6 +171,10 @@ pub fn held(bar: &Bar, k: f64, [x, y]: [f64; 2], high: f64, panels: &[Room]) -> 
 }
 /// A spell over a champion's bar.
 pub struct Chip {
+    /// Whose, and which: Q W E R D F.
+    pub of: (u8, u8),
+    /// Its tooltip is open.
+    pub open: bool,
     pub picture: Option<HtmlImageElement>,
     /// Stands there while there is no picture.
     pub letter: &'static str,
@@ -214,7 +220,7 @@ pub fn plain_size(bar: &Bar, k: f64) -> [f64; 2] {
             let [w, h] = frame.measures().health.map(|v| v * UNIT * k);
             [w.round(), h.round().max(2.)]
         }
-        Bar::Ward { left } => {
+        Bar::Ward { left, .. } => {
             let [w, line, gap, h] = ward(k);
             [w, h + if left.is_some() { line + gap } else { 0. }]
         }
@@ -316,6 +322,20 @@ pub struct Float {
     pub alpha: f64,
     /// A coin stands beside it.
     pub coin: bool,
+}
+/// The sign over one's own hidden ward: a dim disc with a ring near its edge and a light in the middle.
+fn own(c: &Ctx, at: [f64; 2], r: f64) -> Result<(), JsValue> {
+    let disc = |r: f64, colour: &str| -> Result<(), JsValue> {
+        c.begin_path();
+        c.arc(at[0], at[1], r, 0., std::f64::consts::TAU)?;
+        c.set_fill_style_str(colour);
+        c.fill();
+        Ok(())
+    };
+    disc(r, "rgba(190,195,120,0.3)")?;
+    disc(r * 0.42, "rgba(180,195,100,0.35)")?;
+    disc(r * 0.27, "rgba(190,205,105,0.7)")?;
+    ring(c, at, r * 0.8, "rgba(205,212,140,0.4)", r * 0.2)
 }
 /// A coin of that size, its middle there.
 pub fn coin(c: &Ctx, x: f64, y: f64, size: f64) -> Result<(), JsValue> {
@@ -487,13 +507,14 @@ fn plain_room(o: &Over, k: f64) -> Option<Room> {
     };
     Some([x - w / 2. - side, y - above, x + w / 2. + side, y + h + below])
 }
-/// Spells beside each other around a place: as they are when ready; else dark, the part that is left more so, with the seconds.
-fn spells(c: &Ctx, all: &[Chip], [x, y]: [f64; 2], k: f64) -> Result<(), JsValue> {
+/// Spells beside each other around a place, which go to `icons`: as they are when ready; else dark, the part that is left more so, with the seconds.
+fn spells(c: &Ctx, all: &[Chip], [x, y]: [f64; 2], k: f64, icons: &mut Vec<Icon>) -> Result<(), JsValue> {
     use std::f64::consts::{FRAC_PI_2, TAU};
     let (s, step) = (CHIP * k, (CHIP + GAP) * k);
     let mut left = x - (step * all.len() as f64 - GAP * k) / 2.;
     for i in all {
         let (top, mid) = (y - s / 2., [left + s / 2., y]);
+        icons.push(Icon { player: i.of.0, slot: i.of.1, at: mid, half: s / 2. });
         fill(c, DARK, left, top, s, s);
         c.set_global_alpha(if i.dim { 0.4 } else { 1. });
         match &i.picture {
@@ -515,6 +536,11 @@ fn spells(c: &Ctx, all: &[Chip], [x, y]: [f64; 2], k: f64) -> Result<(), JsValue
             c.fill();
             c.restore();
             words(c, &i.says, mid[0], y + 0.5, if i.says.len() > 2 { 9.5 } else { 13. } * k, "#ece9e1")?;
+        }
+        if i.open && !is_aside() {
+            c.set_stroke_style_str("rgba(255,236,180,0.85)");
+            c.set_line_width(1.5);
+            c.stroke_rect(left, top, s, s);
         }
         left += step;
     }
@@ -538,8 +564,8 @@ pub fn stand(c: &Ctx, all: &[Over], k: f64) -> Stand {
     Stand { who, up, before, rooms }
 }
 /// `k`: size, 1 / [`UNIT`] is the size in the game's files; `stand`: of the same bars. Returns how many pairs of champions' bars and words cover each other: where they belong, and as drawn; and
-/// what all bars take.
-pub fn paint(c: &Ctx, all: &[Over], k: f64, Stand { who, up, before, mut rooms }: Stand) -> Result<([u32; 2], Vec<Room>), JsValue> {
+/// what all bars take. The spells over them go to `icons`.
+pub fn paint(c: &Ctx, all: &[Over], k: f64, Stand { who, up, before, mut rooms }: Stand, icons: &mut Vec<Icon>) -> Result<([u32; 2], Vec<Room>), JsValue> {
     c.set_text_align("center");
     c.set_text_baseline("middle");
     // (names and levels belong to their bars)
@@ -557,7 +583,10 @@ pub fn paint(c: &Ctx, all: &[Over], k: f64, Stand { who, up, before, mut rooms }
                     fill(c, "#000000", (place[0] + w * l / all).round(), y, (2. * UNIT * k).round().max(1.), h);
                 }
             }
-            Bar::Ward { left } => {
+            Bar::Ward { left, sign } => {
+                if let Some([x, y, r]) = *sign {
+                    own(c, [x, y], r)?;
+                }
                 let ([w, line, gap, h], [_, tall]) = (ward(k), plain_size(&o.bar, k));
                 let x = (x - w / 2.).round();
                 fill(c, DARK, x - 1., y - 1., w + 2., tall + 2.);
@@ -612,7 +641,7 @@ pub fn paint(c: &Ctx, all: &[Over], k: f64, Stand { who, up, before, mut rooms }
                     None => (0..6).for_each(|i| fill(c, "#59636f", bx + w * i as f64 / 6., my, w / 12., mh)),
                 }
                 let up = if chips.is_empty() { 0. } else { CHIPS * k };
-                spells(c, chips, [x, whole[1] - 1. - CHIP * k / 2.], k)?;
+                spells(c, chips, [x, whole[1] - 1. - CHIP * k / 2.], k, icons)?;
                 words(c, name, x, y - up - 13. * u, 12. * k, "#ece9e1")?;
                 if !control.is_empty() {
                     words(c, control, x, y - up - 13. * u - 15. * k, 13. * k, "#ffd166")?;

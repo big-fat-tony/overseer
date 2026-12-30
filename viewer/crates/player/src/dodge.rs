@@ -231,11 +231,12 @@ pub fn surely_lit(p: &Projectile, at: At, other: Option<At>, t: f64, lit: &Lit) 
     let place = |i: i32| ((on + f64::from(i) * UNSURE / 2.) / long).clamp(0., 1.);
     other.is_none_or(|o| apart(o, at) <= UNSURE) && (-2..=2).map(place).all(|k| lit(t, [0, 1].map(|i| from[i] + k * (to[i] - from[i]))))
 }
-/// Can a shot be seen by a team that saw the caster as it left, or surely sees the ground under it now? `at`: where it is at a time; `other`: as above.
+/// Can a shot be seen by a team that saw the caster as it left and still does, or surely sees the ground under it now? `at`: where it is at a time; `other`: as above.
 pub fn in_sight(r: &Replay, p: &Projectile, at: &dyn Fn(f64) -> At, other: Option<At>, t: f64, lit: &Lit) -> bool {
-    let from = p.t.saturating_sub(300);
-    let caster = r.part(t.max(0.) as Ms).and_then(|x| x.s.champions.get(p.by as usize)).is_some_and(|c| c.seen.iter().any(|s| s.0 as f64 <= t && s.1 > from));
-    if caster { enters(r, p, at, t, lit).is_some() } else { surely_lit(p, at(t), other, t, lit) }
+    // (just then: who saw them a moment before knows of the wind-up, but not whether and where to it flies. And still: in the dark nobody knows whether it
+    // is stopped on its way, as in the picture, which does not have it there either)
+    let sees = |t: f64| r.champion_body(p.by, t).is_some_and(|b| b.c.seen.iter().any(|s| f64::from(s.0) <= t && t < f64::from(s.1)));
+    if sees(p.t.into()) && sees(t) { enters(r, p, at, t, lit).is_some() } else { surely_lit(p, at(t), other, t, lit) }
 }
 /// Any other enemy shot that is about to touch `me`, and in how many milliseconds if they stay where they are. `list`: what was judged beforehand
 /// for `me`, left out here. `straight`: None for whatever is not one. `lit`: with the eyes of the team of `me`.
@@ -356,5 +357,20 @@ mod tests {
         assert!(loose(&r, None, 2, 1100., &|_| None, &|_, _| true).is_none());
         assert!(loose(&r, None, 2, 1100., &half, &|_, _| false).is_none(), "nobody saw who shot it, and it is in the dark");
         assert_eq!(left(&game(vec![dodge(800, 1565, [1000, 0])]), 2, 1100.), None, "the list shows it");
+    }
+    /// The one who shoots at 1000 is seen in this span, and all ground is dark.
+    #[test]
+    fn a_shot_in_the_dark_is_known_only_of_somebody_seen_as_it_left_and_now() {
+        let told = |seen: (Ms, Ms), light: bool| {
+            let mut s = Segment { projectiles: vec![HOOK], champions: vec![Champion { places: Places::new(&[[0, 0]; 301]), ..Default::default() }; 10], ..Default::default() };
+            s.champions[7].seen = vec![seen];
+            let mut r = Replay::default();
+            r.push(&write(&Meta { end: SEGMENT_MS, players: vec![Player::default(); 10], ..Default::default() }, &Tables::default(), None, None, &[s])).unwrap();
+            in_sight(&r, &HOOK, &|t| [t - 1000., 0.], None, 1500., &|_, _| light)
+        };
+        assert_eq!([(0, 1501), (1000, 9000)].map(|s| told(s, false)), [true; 2]);
+        assert_eq!([(0, 1000), (0, 960), (1100, 9000)].map(|s| told(s, false)), [false; 3], "gone just before, or seen only later");
+        assert_eq!([(0, 1001), (900, 1500)].map(|s| told(s, false)), [false; 2], "seen to leave, but gone since");
+        assert_eq!([(0, 960), (0, 1001)].map(|s| told(s, true)), [true; 2], "over ground they see");
     }
 }

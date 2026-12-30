@@ -1,0 +1,5 @@
+kind = "new"
+text = "Point at a spell above a champion's health bar and its tooltip shows. While the mouse rests it stays, however far the champion runs, and its spell has a bright edge. The space bar pauses and leaves it open. Moving the mouse, a click, another key, or your team losing sight of the champion closes it."
+where = "3D replay, the spells above the health bars, also in the pop-out window"
+test = "Point at an enemy's spells while the replay plays, keep the mouse still, and pause with the space bar. Can you read it to the end, and is it clear whose it is? Can you still pull the map and click there?"
+known = "It needs a mouse or a pen, not a finger."

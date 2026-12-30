@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The dodge ring and the step it suggests now know only what your team knows. A skill shot counts while your team sees its champion, or the ground it flies over. The warning from a wind-up no longer goes out at the moment a shot leaves out of sight."
+where = "3D replay, the dodge helpers"
+test = "Follow a player while an enemy throws a skill shot from the fog or from a brush. Does the ring start only once the shot can be seen?"
+known = "It was rare: three moments in 19 games. A ring can now go out early when the champion steps out of sight while the shot flies over dark ground."

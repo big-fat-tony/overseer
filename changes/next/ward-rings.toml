@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The thin rings around your team's hidden wards are a quarter smaller and less bright, as in the game. The first comes when the ward hides, the other two each a second later."
+where = "3D replay, around your team's trinkets and stealth wards"
+test = "Put down a ward and compare: do the rings have the size they have in the game?"
+known = "In the game the rings move slowly inwards, here they lie still. Measured on trinkets; for stealth wards the same is assumed."

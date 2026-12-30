@@ -179,10 +179,11 @@ fn of_cast(f: &Of, c: &Cast, t: f64) -> Vec<What> {
     let flies = a.kind == Kind::Line && (a.speed.is_some() || a.flies);
     if flies {
         let mine = |m: &Projectile| m.by == f.by && m.t + 20 >= c.t && f.spell(&m.spell).is_some_and(|x| !s.root.is_empty() && x.root == s.root);
-        // (once it flies the shot itself tells, and it may be gone; one the replay does not have may have hit somebody)
+        // (once it flies the shot itself tells, and it may be gone; one the replay does not have may have hit somebody. Of a caster out of sight nothing
+        // from when it should leave: whether it did would be told by the warning going out)
         let left = || f.r.shots_since(start - 20., t).any(mine);
         let over = || a.stops != Stops::Never && f.r.dealt(f.by, go, t).any(|h| h.spell.as_deref().and_then(|n| f.spell(n)).is_some_and(|x| x.root == s.root));
-        let (Some(speed), true) = (a.speed.filter(|v| *v > 0.), t < go || !left() && !over()) else { return vec![] };
+        let (Some(speed), true) = (a.speed.filter(|v| *v > 0.), t < go || f.sees(f.by.into(), t) && !left() && !over()) else { return vec![] };
         let one = |g: Ground| match g {
             Ground::Lane { from, to, half } => Some(What::Flies { from, to, half: half as f64, leaves: goes, speed: speed as f64, gains: a.gains }),
             _ => None,
@@ -347,6 +348,23 @@ mod tests {
     fn clock(gains: Option<(f32, f32)>, change: impl Fn(&mut Segment)) -> Option<f64> {
         let (r, timings) = game([0, 0], 300, false, gains, change);
         dodge::loose(r, None, 0, 1049., &|p| crate::straight(r, timings, p), AROUND).map(|x| x.1.round())
+    }
+    /// Player 5 winds up a line at 800 ms that leaves at 1000 ms and is seen until `until`: does the step at 1000 ms and a bit know of it, if the shot is there and if not?
+    #[test]
+    fn a_warning_does_not_tell_whether_an_unseen_shot_left() {
+        let told = |t: f64, until: Ms, leaves: bool| {
+            let (r, timings) = game([0, 0], 300, false, None, |s| {
+                let cast = Cast { by: 5, slot: 0, t: 800, aim: Some([0, 1000]), target: None, stopped: false, spell: "line".into(), windup: 200, total: 200, until: None };
+                s.casts.push(cast);
+                s.champions[5].seen = vec![(0, until)];
+                s.projectiles[0].t = 1000;
+                s.projectiles.retain(|_| leaves);
+            });
+            step(r, timings, 0, t, &|_, _| true, DARK).is_some()
+        };
+        assert_eq!([true, false].map(|leaves| told(949., 900, leaves)), [true; 2], "the wind-up was seen");
+        assert_eq!([true, false].map(|leaves| told(1049., 900, leaves)), [false; 2], "nobody knows whether it left");
+        assert_eq!([true, false].map(|leaves| told(1049., 9000, leaves)), [true; 2], "the caster is in sight");
     }
     #[test]
     fn no_step_out_of_a_thrust_that_is_a_spin() {

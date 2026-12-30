@@ -47,6 +47,7 @@ pub mod small;
 pub mod start;
 pub mod stats;
 mod step_in;
+mod stops;
 pub mod switches;
 pub mod told;
 #[cfg(test)]

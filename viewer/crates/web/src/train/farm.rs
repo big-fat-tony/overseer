@@ -26,8 +26,8 @@ pub struct LastHit {
     helpers: Switches,
     /// Something for `painter` has come.
     came: Rc<Cell<bool>>,
-    /// Hits, gold, levels and deaths the replay knows of.
-    told: [usize; 4],
+    /// Hits, gold, levels, deaths and what the turrets did that the replay knows of.
+    told: [usize; 5],
     pub(super) attacks: Attacks,
 }
 /// So long after the first time it asks again for sounds that did not come, then twice as long each time.
@@ -110,7 +110,7 @@ impl Attacks {
         self.get(r);
         if chosen > 0. {
             let mut all = heard::heard(r, w.installed(), None, since, t);
-            all.retain(|h| h.spell.contains("attack") || h.spell == DEATH);
+            all.retain(|h| h.spell.contains("attack") || h.spell == DEATH || h.spell.starts_with("turret"));
             self.put(r, t, &all, middle, ME as u8, chosen);
         }
     }
@@ -127,14 +127,14 @@ impl LastHit {
         let canvas = add(stage, "canvas", "ovr-over");
         stage.insert_before(&canvas, stage.first_child().as_ref())?;
         let painter = Painter::new(canvas.unchecked_into(), icons.unwrap_or(crate::DDRAGON.into()), false, came.clone())?;
-        Ok(LastHit { round: None, film: Film::default(), painter, helpers: Switches::none(), came, told: [0; 4], attacks: Attacks::new(options) })
+        Ok(LastHit { round: None, film: Film::default(), painter, helpers: Switches::none(), came, told: [0; 5], attacks: Attacks::new(options) })
     }
     /// The replay gets what is new.
     fn tell(&mut self, r: &mut Replay) {
         let Some(g) = &self.round else { return };
         let laners = || std::iter::once(&g.fight.me).chain(&g.fight.foe);
         let last = g.fight.hits.last().map_or(0, |h| h.t as usize);
-        let new = [last + g.fight.hits.len(), g.paid.len(), laners().map(|l| l.levels.len()).sum(), laners().map(|l| l.deaths.len()).sum()];
+        let new = [last + g.fight.hits.len(), g.paid.len(), laners().map(|l| l.levels.len()).sum(), laners().map(|l| l.deaths.len()).sum(), g.fight.turrets.iter().map(|t| t.news()).sum()];
         if new[2..] != self.told[2..] {
             r.take(Section::Tables(farm_film::tables(g)));
         }
@@ -169,7 +169,7 @@ impl App {
         self.sound.prepare(g.shots().iter());
         self.sound.until = 0.;
         self.farm.round = Some(g);
-        self.farm.told = [0; 4];
+        self.farm.told = [0; 5];
         self.farm.attacks.again();
         self.farm.tell(&mut self.replay);
         w.prepare(&self.replay);
@@ -186,7 +186,8 @@ impl App {
             Target { id: m.id, at: m.at(t), half, high }
         };
         let foe = g.fight.foe.as_ref().filter(|f| f.lives()).map(|f| Target { id: FOE, at: f.walk.at, half: 70., high: 170. });
-        w.pointed(&self.camera, self.pointer, g.fight.minions.iter().filter(|m| m.red && m.lives()).map(minion).chain(foe))
+        let turret = g.fight.turret(true).map(|x| Target { id: x.id, at: x.at, half: 110., high: 500. });
+        w.pointed(&self.camera, self.pointer, g.fight.minions.iter().filter(|m| m.red && m.lives()).map(minion).chain(foe).chain(turret))
     }
     /// A right click attacks or walks; with the button held it only walks after the pointer.
     pub(super) fn order_farm(&mut self, first: bool) {
@@ -389,6 +390,8 @@ impl App {
             ("hp", n(g.fight.me.hp)),
             ("me", row(&me).into()),
             ("foe", row(&foe).into()),
+            ("along", row(&[g.fight.me.walk.at, g.fight.foe.as_ref().map_or([0.; 2], |f| f.walk.at)].map(ovr_train::fight::how_far)).into()),
+            ("turrets", g.fight.turrets.iter().map(|t| (t, pixel(t.at))).map(|(t, p)| row(&[t.hp, p[0], p[1], t.target().map_or(-1., f64::from)])).collect::<js_sys::Array>().into()),
             ("minions", minions.into()),
             ("shots", shots.into()),
             ("sounds", row(&self.farm.attacks.noise.stats().map(f64::from)).into()),

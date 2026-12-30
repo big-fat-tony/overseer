@@ -1,9 +1,11 @@
 //! Two waves of minions that fight in the bottom lane, and two champions beside them: who attacks whom, what it takes, and who dies.
 //!
 //! As in the game a minion stays with its target until that is dead or out of reach. It then takes the nearest minion, and a champion only if there is
-//! none; but it turns on a champion who attacks one of its own side's beside it (the wiki's "Minion", "Behavior").
+//! none; but it turns on a champion who attacks one of its own side's beside it (the wiki's "Minion", "Behavior"). At each end stands a turret, see
+//! [`crate::turret`]: the minions attack it when no minion is near.
 use crate::game::{STEP, Walker};
 use crate::stats::{self, APART_MS, Arm, Body, MinionStats, ON_CHAMPIONS, SIEGE_EVERY, STANDS, minion, through};
+use crate::turret::{self, Near, Turret};
 use crate::{At, BODY, ahead, far};
 use ovr_format::{PLAYERS, UnitKind, Who};
 use ovr_scene::Timings;
@@ -11,10 +13,12 @@ use ovr_scene::Timings;
 /// The player, and the enemy: numbers of the replay.
 pub const ME: Who = 0;
 pub const FOE: Who = 5;
-/// The first minion's number: a replay's units have such ones.
-const FIRST: Who = 0x4000_0001;
+/// The first minion's number: a replay's units have such ones. (Those before are the turrets'.)
+const FIRST: Who = 0x4000_0011;
 /// The way of the minions down the bottom lane, from blue to red: the middle of where they walk in the first waves of real games.
-const WAY: [At; 10] = [
+const WAY: [At; 14] = [
+    [7549., 1214.],
+    [8521., 1216.],
     [9500., 1254.],
     [10463., 1320.],
     [11290., 1471.],
@@ -25,13 +29,18 @@ const WAY: [At; 10] = [
     [13592., 4148.],
     [13736., 5036.],
     [13741., 6020.],
+    [13709., 7041.],
+    [13678., 8099.],
 ];
 /// Where on it a round is: units from its start. The place is [`crate::lane::Lane::Bot`]'s.
-const MIDDLE: f64 = 3400.;
-/// Waves come from so far to both sides: out of the picture, and there soon.
+const MIDDLE: f64 = 5351.7;
+/// The first wave comes from so far to both sides: out of the picture, and there soon. The turrets are at 2430.
 const FROM: f64 = 1900.;
-/// A minion that gets so far past the middle is at the other side's turret: it is gone.
-const OUT: f64 = 2050.;
+/// The others from behind the turrets, where nobody looks either; they set out so much sooner, in ms (at 350 units a second).
+const BACK: f64 = 5000.;
+pub const LEAD: u32 = 8855;
+/// A minion that gets so far past the middle, behind the other side's fallen turret, is gone.
+const OUT: f64 = 4000.;
 /// So often a minion looks around.
 const THINK: u32 = 100;
 /// It turns to another target than one it cannot reach after so long, and stays angry at a champion for so long. The wiki says "every few seconds"; assumed.
@@ -85,7 +94,7 @@ pub struct Swing {
     pub landed: bool,
 }
 impl Swing {
-    fn new(on: Who, now: f64, arm: &Arm, away: f64) -> Swing {
+    pub(crate) fn new(on: Who, now: f64, arm: &Arm, away: f64) -> Swing {
         let fires = now + arm.windup;
         Swing { on, begins: now, fires, fired: false, stopped: None, lands: Some(fires + arm.missile.map_or(0., |v| away / v * 1000.)), landed: false }
     }
@@ -292,9 +301,10 @@ pub struct Fight {
     pub minions: Vec<Minion>,
     pub me: Laner,
     pub foe: Option<Laner>,
+    pub turrets: Vec<Turret>,
     missiles: Vec<Missile>,
-    /// Minions still to come: when, which, for red, how often grown.
-    coming: Vec<(u32, UnitKind, bool, u32)>,
+    /// Minions still to come: when, which, for red, how often grown, and from how far.
+    coming: Vec<(u32, UnitKind, bool, u32, f64)>,
     timings: Timings,
     next_id: Who,
     /// What champions did or took.
@@ -303,7 +313,7 @@ pub struct Fight {
 type Open<'a> = &'a dyn Fn(At, At) -> bool;
 impl Fight {
     pub fn new(me: Laner, foe: Option<Laner>, timings: Timings) -> Fight {
-        Fight { now: 0, minions: vec![], me, foe, missiles: vec![], coming: vec![], timings, next_id: FIRST, hits: vec![] }
+        Fight { now: 0, minions: vec![], me, foe, turrets: vec![], missiles: vec![], coming: vec![], timings, next_id: FIRST, hits: vec![] }
     }
     pub fn t(&self) -> f64 {
         self.now.into()
@@ -314,7 +324,7 @@ impl Fight {
             l.grow(level, self.now, &self.timings);
         }
     }
-    /// The next wave of both sides sets out: the third, sixth and so on (`wave` counts from 0) with a siege minion. `grown`: see [`stats::grown`].
+    /// The next wave of both sides sets out, the first from nearer: the third, sixth and so on (`wave` counts from 0) with a siege minion. `grown`: see [`stats::grown`].
     pub fn send(&mut self, wave: u32, grown: u32) {
         use UnitKind::*;
         let mut v = vec![Melee; 3];
@@ -324,7 +334,7 @@ impl Fight {
         v.extend([Caster; 3]);
         for (i, kind) in v.iter().enumerate() {
             for red in [false, true] {
-                self.coming.push((self.now + i as u32 * APART_MS, *kind, red, grown));
+                self.coming.push((self.now + i as u32 * APART_MS, *kind, red, grown, if wave == 0 { FROM } else { BACK }));
             }
         }
     }
@@ -337,6 +347,9 @@ impl Fight {
     fn laner_mut(&mut self, id: Who) -> Option<&mut Laner> {
         if id == ME { Some(&mut self.me) } else { self.foe.as_mut().filter(|f| f.id == id) }
     }
+    pub fn turret(&self, red: bool) -> Option<&Turret> {
+        self.turrets.iter().find(|t| t.red == red && t.stands())
+    }
     /// Those that live, of one side.
     pub fn of(&self, red: bool) -> impl Iterator<Item = &Minion> {
         self.minions.iter().filter(move |m| m.red == red && m.lives())
@@ -347,7 +360,7 @@ impl Fight {
     }
     fn in_reach_of(&self, l: &Laner, at: At) -> Option<Who> {
         let foe = self.foe.iter().filter(|f| l.id == ME && f.lives()).map(|f| f.id);
-        let all = self.of(l.id == ME).map(|m| m.id).chain(foe);
+        let all = self.of(l.id == ME).map(|m| m.id).chain(foe).chain(self.turret(l.id == ME).map(|t| t.id));
         let there = all.filter_map(|w| Some((w, self.whereabouts(w)?))).filter(|(_, (p, wide))| far(*p, l.walk.at) <= l.reach(*wide));
         let away = |x: &(Who, (At, f64))| far(x.1.0, at) - x.1.1;
         there.min_by(|a, b| away(a).total_cmp(&away(b))).map(|x| x.0)
@@ -356,6 +369,9 @@ impl Fight {
     pub fn whereabouts(&self, id: Who) -> Option<(At, f64)> {
         if id < PLAYERS as Who {
             return self.laner(id).filter(|l| l.lives()).map(|l| (l.walk.at, BODY));
+        }
+        if let Some(t) = self.turrets.iter().find(|t| t.id == id) {
+            return t.stands().then_some((t.at, turret::WIDE));
         }
         self.minion(id).filter(|m| m.lives()).map(|m| (m.at(self.t()), m.stats.radius))
     }
@@ -367,6 +383,9 @@ impl Fight {
     pub fn hurt(&mut self, who: Who, (by, shot): (Who, bool), took: f64, deeds: &mut Vec<Deed>) {
         let now = self.now;
         self.hits.push(Took { t: now, by, on: who, much: took, shot });
+        if by < PLAYERS as Who {
+            self.helped(by, who);
+        }
         let Some(l) = self.laner_mut(who).filter(|l| l.lives()) else { return };
         l.hp -= took;
         l.hps.push((now, l.hp.max(0.).ceil() as i32));
@@ -381,6 +400,14 @@ impl Fight {
         }
     }
 
+    /// A champion hurt another: does a turret see it?
+    fn helped(&mut self, by: Who, who: Who) {
+        let (Some((from, wide)), Some((at, _)), now) = (self.whereabouts(by), self.whereabouts(who), self.now) else { return };
+        if let Some(t) = self.turrets.iter_mut().find(|t| t.red == (who == FOE) && far(t.at, at) <= turret::HELPS) {
+            t.help(now, Near { who: by, kind: None, far: far(t.at, from), wide });
+        }
+    }
+
     pub fn step(&mut self, open: Open, deeds: &mut Vec<Deed>) {
         self.now += STEP;
         self.come();
@@ -388,6 +415,7 @@ impl Fight {
         self.laner_acts(ME, open, deeds);
         self.laner_acts(FOE, open, deeds);
         self.minions_act(open, deeds);
+        self.turrets_act();
         if self.now.is_multiple_of(1000) {
             let now = self.now;
             self.minions.retain(|m| m.gone.is_none_or(|g| g.0 + KEPT > now));
@@ -395,14 +423,15 @@ impl Fight {
             for l in std::iter::once(&mut self.me).chain(&mut self.foe) {
                 l.swings.retain(|s| s.begins + f64::from(KEPT) > now.into());
             }
+            self.turrets.iter_mut().for_each(|t| t.swings.retain(|s| s.begins + f64::from(KEPT) > now.into()));
         }
     }
     fn come(&mut self) {
         let now = self.now;
         while let Some(i) = self.coming.iter().position(|c| c.0 <= now) {
-            let (due, kind, red, grown) = self.coming.remove(i);
+            let (due, kind, red, grown, from) = self.coming.remove(i);
             let stats = minion(kind, grown, &self.timings);
-            let at = along(if red { FROM } else { -FROM });
+            let at = along(if red { from } else { -from });
             let id = self.next_id;
             self.next_id += 1;
             let legs = vec![Stretch { t: due, from: at, to: at }];
@@ -429,6 +458,9 @@ impl Fight {
     fn swings_of(&mut self, id: Who) -> Option<&mut Vec<Swing>> {
         if id < PLAYERS as Who {
             return self.laner_mut(id).map(|l| &mut l.swings);
+        }
+        if let Some(i) = self.turrets.iter().position(|t| t.id == id) {
+            return Some(&mut self.turrets[i].swings);
         }
         self.minions.binary_search_by_key(&id, |m| m.id).ok().map(|i| &mut self.minions[i].swings)
     }
@@ -459,6 +491,12 @@ impl Fight {
     fn lands(&mut self, by: Who, on: Who, deeds: &mut Vec<Deed>) {
         let to_champion = on < PLAYERS as Who;
         let armour = self.laner(on).map_or(0., |l| l.body.armour);
+        if let Some(i) = self.turrets.iter().position(|t| t.id == by) {
+            return self.turret_lands(i, on, armour, deeds);
+        }
+        if let Some(i) = self.turrets.iter().position(|t| t.id == on) {
+            return self.on_turret(by, i, deeds);
+        }
         let (ad, share) = match (self.laner(by), self.minion(by)) {
             (Some(l), _) => (l.body.arm.ad, 0.),
             (_, Some(m)) => (m.stats.arm.ad * if to_champion { ON_CHAMPIONS } else { 1. }, m.stats.share),
@@ -473,13 +511,49 @@ impl Fight {
             }
             return;
         }
-        let now = self.now;
         let Ok(i) = self.minions.binary_search_by_key(&on, |m| m.id) else { return };
-        let m = &mut self.minions[i];
-        if !m.lives() {
+        if !self.minions[i].lives() {
             return;
         }
-        let took = ad + share * m.hp;
+        self.minion_loses(i, by, ad + share * self.minions[i].hp, deeds);
+    }
+    /// What a turret's shot does. One of a turret that fell meanwhile does nothing (wiki, "Turret").
+    fn turret_lands(&mut self, i: usize, on: Who, armour: f64, deeds: &mut Vec<Deed>) {
+        let (now, by) = (self.t(), self.turrets[i].id);
+        if !self.turrets[i].stands() {
+            return;
+        }
+        if on < PLAYERS as Who {
+            let took = self.turrets[i].burns(now, armour);
+            deeds.push(Deed::Hit { by, on, took });
+            self.hurt(on, (by, false), took, deeds);
+        } else if let Ok(m) = self.minions.binary_search_by_key(&on, |m| m.id) {
+            let x = &self.minions[m];
+            if x.lives() {
+                self.minion_loses(m, by, x.stats.hp * turret::share(x.kind), deeds);
+            }
+        }
+    }
+    fn on_turret(&mut self, by: Who, i: usize, deeds: &mut Vec<Deed>) {
+        let much = match (self.laner(by), self.minion(by)) {
+            (Some(l), _) => l.body.arm.ad * turret::from_champion(l.body.arm.range),
+            (_, Some(m)) => m.stats.arm.ad * turret::from_minion(m.kind),
+            _ => return,
+        };
+        let (now, t) = (self.now, &mut self.turrets[i]);
+        if !t.stands() {
+            return;
+        }
+        let (on, took) = (t.id, t.hit(now, much));
+        if by < PLAYERS as Who {
+            self.hits.push(Took { t: now, by, on, much: took, shot: false });
+            deeds.push(Deed::Hit { by, on, took });
+        }
+    }
+    fn minion_loses(&mut self, i: usize, by: Who, took: f64, deeds: &mut Vec<Deed>) {
+        let now = self.now;
+        let m = &mut self.minions[i];
+        let on = m.id;
         m.hp -= took;
         m.hps.push((now, m.hp.max(0.).ceil() as i32));
         let fell = m.hp <= 0.;
@@ -562,6 +636,36 @@ impl Fight {
             None => self.lands(by, s.on, deeds),
         }
     }
+    fn turrets_act(&mut self) {
+        let (now, ms) = (self.t(), self.now);
+        for i in 0..self.turrets.len() {
+            let t = &self.turrets[i];
+            if !t.stands() {
+                continue;
+            }
+            if let Some(s) = t.swings.last().copied().filter(|s| s.winds(now)) {
+                let (id, at, missile, there) = (t.id, t.at, t.flies(), self.whereabouts(s.on).is_some());
+                let last = self.turrets[i].swings.last_mut().expect("just seen");
+                if !there {
+                    (last.stopped, last.lands) = (Some(now), None);
+                } else if now >= s.fires {
+                    last.fired = true;
+                    self.off(id, s, at, missile, &mut vec![]);
+                }
+                continue;
+            }
+            let (red, at) = (t.red, t.at);
+            let champion = if red { Some(&self.me) } else { self.foe.as_ref() };
+            let champion = champion.filter(|l| l.lives()).map(|l| Near { who: l.id, kind: None, far: far(at, l.walk.at), wide: BODY });
+            let minions = self.of(!red).map(|m| Near { who: m.id, kind: Some(m.kind), far: far(at, m.at(now)), wide: m.stats.radius });
+            let near: Vec<Near> = minions.chain(champion).collect();
+            let t = &mut self.turrets[i];
+            t.look(ms, &near);
+            if let Some(n) = near.iter().find(|n| Some(n.who) == t.target()) {
+                t.shoot(now, n.far);
+            }
+        }
+    }
     fn minions_act(&mut self, open: Open, deeds: &mut Vec<Deed>) {
         let now = self.t();
         for i in 0..self.minions.len() {
@@ -640,7 +744,9 @@ impl Fight {
         let near = self.of(!m.red).map(|x| (x.id, far(at, x.at(now)))).filter(|x| x.1 <= m.stats.sight).min_by(|a, b| a.1.total_cmp(&b.1));
         let champion = if m.red { Some(&self.me) } else { self.foe.as_ref() };
         let champion = champion.filter(|l| l.lives()).map(|l| (l.id, far(at, l.walk.at))).filter(|x| x.1 <= AGGRO);
-        near.or(champion).map(|x| x.0)
+        // (where a turret comes in this order is not said; under one the waves are seen to go for it, not for the champion beside it)
+        let turret = self.turret(!m.red).filter(|t| far(at, t.at) <= m.stats.sight).map(|t| (t.id, 0.));
+        near.or(turret).or(champion).map(|x| x.0)
     }
     /// Towards `goal`, around whoever stands in the way; None: there is no way now.
     fn around(&self, m: &Minion, at: At, goal: At, open: Open) -> Option<At> {
@@ -713,7 +819,7 @@ pub(crate) mod tests {
     #[test]
     fn the_lane_goes_through_the_middle_of_the_round() {
         assert!(far(along(0.), crate::lane::Lane::Bot.middle()) < 150., "{:?}", along(0.));
-        for s in [-1900., -700., 0., 333., 1900.] {
+        for s in [-4900., -1900., -700., 0., 333., 1900., 4900.] {
             assert!((how_far(along(s)) - s).abs() < 0.01, "{s}");
         }
     }
@@ -867,6 +973,81 @@ pub(crate) mod tests {
         let m = put(&mut f, Melee, true, along(-OUT + 50.), 465.);
         wake(&mut f);
         assert_eq!(run(&mut f, 1000), [Deed::Fell { who: m, by: None }]);
+    }
+    /// The turrets, and the player beside blue's.
+    fn towers() -> Fight {
+        let mut f = Fight::new(ashe([10_300., 1100.]), None, Timings::default());
+        f.turrets = Turret::both(&f.timings);
+        f
+    }
+    fn beside(x: f64) -> At {
+        [turret::AT[0][0] + x, turret::AT[0][1] + 300.]
+    }
+    #[test]
+    fn turrets_stand_beside_the_lane() {
+        let s = turret::AT.map(how_far);
+        assert!((s[0] + 2430.).abs() < 60. && (s[1] - 2430.).abs() < 60., "{s:?}");
+        assert!(turret::AT.iter().zip(s).all(|(t, s)| (100. ..400.).contains(&far(*t, along(s)))));
+        assert!(BACK - 2430. > 2000. && ((BACK - FROM) / 350. * 1000. - f64::from(LEAD)).abs() < 5.);
+    }
+    #[test]
+    fn a_turret_kills_a_caster_in_two_shots_and_a_melee_minion_in_three() {
+        for (kind, shots) in [(Caster, 2), (Melee, 3), (Siege, 8)] {
+            let mut f = towers();
+            let full = minion(kind, 0, &Timings::default()).hp;
+            let m = put(&mut f, kind, true, beside(500.), full);
+            let v = run(&mut f, 12_000);
+            assert_eq!(v, [Deed::Fell { who: m, by: Some(turret::IDS[0]) }]);
+            assert_eq!(f.turrets[0].swings.iter().filter(|s| s.landed).count(), shots);
+        }
+    }
+    #[test]
+    fn the_player_gets_the_last_hit_under_the_turret() {
+        // (two shots leave a tenth of a melee minion: one attack)
+        let mut f = towers();
+        let m = put(&mut f, Melee, true, beside(300.), 465.);
+        while f.minion(m).unwrap().hp > f.me.body.arm.ad {
+            run(&mut f, 5);
+        }
+        f.me.tell(Order::Attack(m), f.t());
+        assert!(run(&mut f, 1000).contains(&Deed::Fell { who: m, by: Some(ME) }));
+    }
+    #[test]
+    fn minions_attack_a_turret_when_nobody_is_near() {
+        let mut f = towers();
+        f.me.walk.at = beside(150.);
+        put(&mut f, Caster, true, beside(400.), 284.);
+        let blue = put(&mut f, Melee, false, beside(200.), 465.);
+        wake(&mut f);
+        run(&mut f, 200);
+        assert_eq!(f.minions[0].target, Some(blue));
+        f.minions[1].gone = Some((200, None));
+        run(&mut f, 3000);
+        assert_eq!(f.minions[0].target, Some(turret::IDS[0]));
+        assert!(f.turrets[0].hp < f.turrets[0].full && f.me.hp == f.me.body.hp);
+    }
+    #[test]
+    fn whoever_attacks_a_champion_under_the_turret_is_shot_at() {
+        let foe = Laner { id: FOE, ..ashe(beside(600.)) };
+        let mut f = towers();
+        f.foe = Some(foe);
+        f.minions.clear();
+        put(&mut f, Siege, true, beside(500.), 835.);
+        run(&mut f, 100);
+        assert_eq!(f.turrets[0].target(), Some(f.minions[0].id));
+        f.foe.as_mut().unwrap().tell(Order::Attack(ME), 100.);
+        let v = run(&mut f, 3000);
+        assert_eq!(f.turrets[0].target(), Some(FOE));
+        assert!(v.iter().any(|d| matches!(d, Deed::Hit { by, on: FOE, .. } if *by == turret::IDS[0])));
+    }
+    #[test]
+    fn a_fallen_turret_lets_them_through() {
+        let mut f = towers();
+        put(&mut f, Melee, true, beside(300.), 465.);
+        wake(&mut f);
+        f.turrets[0].hit(0, 1e6);
+        run(&mut f, 2000);
+        assert!(f.whereabouts(turret::IDS[0]).is_none() && how_far(f.minions[0].at(f.t())) < -2430.);
     }
     #[test]
     fn a_champion_can_die() {

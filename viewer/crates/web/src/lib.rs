@@ -645,6 +645,7 @@ impl App {
         let follow = self.following();
         let cover = self.world.as_ref().filter(|w| w.cover.side() > 0).map_or(&self.flat.0, |w| &w.cover);
         ovr_motion::look_inside(&mut self.replay, cover, follow);
+        ovr_motion::late(&mut self.replay, cover, self.last);
         let loaded = self.replay.loaded();
         let waits = self.clock.tick(real, loaded as f64);
         if self.filled && waits != self.waiting {
@@ -652,6 +653,9 @@ impl App {
             self.panel.note(if waits { "Loading" } else { "" });
         }
         let t = self.clock.t();
+        if let Some(w) = &self.world {
+            ovr_motion::fly_on(&mut self.replay, cover, w.timings(), t);
+        }
         if t != was {
             self.touch();
         }

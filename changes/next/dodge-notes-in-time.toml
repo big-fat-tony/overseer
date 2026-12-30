@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The coach no longer says you could have walked out of a skill shot that your team saw too late or never. Those notes are gone, and the goal \"Walk out of their skill shots\" no longer counts them in this game."
+where = "3D replay, coach notes and the goal"
+test = "Open a game with skill shots out of the fog and read the dodge notes. Did your team see each of those shots, or who cast it, in time?"
+known = "The counts of your earlier games still have such notes in them, so the goal can be picked a little too often. The dodge notes appear once the whole game has loaded."

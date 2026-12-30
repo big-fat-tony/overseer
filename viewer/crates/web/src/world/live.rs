@@ -70,7 +70,10 @@ impl World {
             lit: &|_, _| true,
         };
         let mut stage = ovr_motion::stage(r, t, &how);
-        self.sparks.add(&self.renderer, r, t, &how, None, 0., &|_| vec![], &mut stage);
+        // (whoever plays knows of every turret how it stands: there is no dark here)
+        ovr_motion::platings::broken(r, t, &|n| self.platings.health(r, &self.cover, None, n, t), &mut stage);
+        let broke = |n: usize| self.platings.broke(r, &self.cover, None, n, t, ovr_motion::breaks::LONG);
+        self.sparks.add(&self.renderer, r, t, &how, None, 0., &broke, &mut stage);
         self.show(r, stage, live.shapes, colours, camera, t);
         more || self.renderer.stats().waiting > 0
     }

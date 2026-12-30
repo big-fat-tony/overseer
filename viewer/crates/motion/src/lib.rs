@@ -20,10 +20,12 @@ mod laid;
 pub mod platings;
 mod presses;
 mod real;
+mod late;
 mod realm;
 mod shapes;
 mod spells;
 mod step;
+mod stops;
 #[cfg(test)]
 mod tests;
 pub mod throws;
@@ -32,7 +34,9 @@ pub mod wards;
 
 pub use spells::{ended, missile_at, outside, shown, straight, Flight, Shown};
 pub use eyes::{watchers, Eyes};
+pub use late::late;
 pub use realm::look_inside;
+pub use stops::fly_on;
 pub use step::{step, way, Step};
 
 use ovr_player::format::{Team, Unit, What};

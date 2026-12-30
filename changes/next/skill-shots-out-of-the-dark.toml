@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The path of enemy skill shots, the clock and where to step now go by what your team really sees: a shot out of the fog, a bush or from behind a wall is drawn only from where it flies into sight, and a circle only when you see all of its ground or it hits."
+where = "Replay, Helpers: Path of enemy skill shots"
+test = "Find a shot that came out of a bush or the fog, such as a hook. Does its path begin only where your team can see it, and does the clock start only then?"

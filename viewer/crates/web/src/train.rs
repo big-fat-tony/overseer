@@ -446,7 +446,7 @@ impl App {
             return false;
         }
         match (self.phase, key.as_str()) {
-            (Phase::Playing, "y") if !self.own.on => {
+            (Phase::Playing, k) if !self.own.on && k == self.keys.camera().to_lowercase().to_string() => {
                 self.setup.locked = !self.setup.locked;
                 keep(&self.setup);
             }

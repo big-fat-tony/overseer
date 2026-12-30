@@ -159,12 +159,15 @@ pub struct Replay {
     /// With whose eyes the page looks.
     pub(crate) eyes: Option<Team>,
     pub(crate) besides: crate::realm::Besides,
+    pub(crate) stops: crate::stops::Stops,
     /// No words at all.
     pub(crate) silent: Coach,
     /// Only words for this rank.
     pub(crate) rank: Option<u8>,
     /// What went right and wrong in the player's games before this one, oldest first.
     pub(crate) before: Vec<crate::goal::Tally>,
+    /// Which notes on skill shots do not hold.
+    pub(crate) late: crate::notes::Late,
     /// The user's, whether or not only its words are asked for.
     pub(crate) own_rank: Option<u8>,
     /// They were asked for, but the rank is not known.
@@ -430,7 +433,7 @@ impl Replay {
     }
     pub fn shots(&self, t: f64) -> impl Iterator<Item = ShotNow<'_>> {
         let ms = t.max(0.) as Ms;
-        self.part(ms).into_iter().flat_map(move |p| p.s.projectiles.iter().filter_map(move |s| Some(ShotNow { shot: s, at: fly(s, t)? })))
+        self.part(ms).into_iter().flat_map(move |p| self.projectiles(p).iter().filter_map(move |s| Some(ShotNow { shot: s, at: fly(s, t)? })))
     }
     /// The shots that fly at `t` or did within the last `back` milliseconds, each once.
     pub fn recent_shots(&self, t: f64, back: Ms) -> Vec<&Projectile> {
@@ -439,7 +442,7 @@ impl Replay {
         let mut v: Vec<&Projectile> = vec![];
         for p in [old, ms].into_iter().take(if old / SEGMENT_MS == ms / SEGMENT_MS { 1 } else { 2 }).filter_map(|t| self.part(t)) {
             // (one over the border of two segments is in both; two that fly to the same place at once come from two)
-            for s in p.s.projectiles.iter().filter(|s| s.t <= ms && s.end.is_none_or(|e| e > old) && (s.end.is_some() || fly(s, old.max(s.t) as f64).is_some())) {
+            for s in self.projectiles(p).iter().filter(|s| s.t <= ms && s.end.is_none_or(|e| e > old) && (s.end.is_some() || fly(s, old.max(s.t) as f64).is_some())) {
                 if !v.iter().any(|x| x.t == s.t && x.by == s.by && x.from == s.from && x.to == s.to && x.spell == s.spell) {
                     v.push(s);
                 }
@@ -449,7 +452,7 @@ impl Replay {
     }
     /// What was shot from `since` to `t`, also what is gone by now.
     pub fn shots_since(&self, since: f64, t: f64) -> impl Iterator<Item = &Projectile> {
-        self.part(t.max(0.) as Ms).into_iter().flat_map(move |p| p.s.projectiles.iter().filter(move |s| s.t as f64 >= since && s.t as f64 <= t))
+        self.part(t.max(0.) as Ms).into_iter().flat_map(move |p| self.projectiles(p).iter().filter(move |s| s.t as f64 >= since && s.t as f64 <= t))
     }
     /// Casts of the last `back` milliseconds (at most 3 s), without the parts of spells.
     pub fn casts(&self, t: f64, back: Ms) -> impl Iterator<Item = &Cast> {

@@ -289,7 +289,7 @@ pub struct Panel {
     word_marks: Vec<HtmlElement>,
     to: Option<u8>,
     /// What the words were made for: `Replay::heard`.
-    made: (Option<u8>, Option<u8>, Option<&'static str>),
+    made: ovr_player::rank::Heard,
     /// (what it says, where): the followed player against the one of the same lane.
     lane: (Option<Matchup>, Option<HtmlElement>),
     lanes: Vec<LaneRow>,
@@ -592,7 +592,7 @@ impl Panel {
             count: Words::new(document().create_element("p").expect("p").unchecked_into()),
             next: Words::new(document().create_element("p").expect("p").unchecked_into()),
             did: Words::new(document().create_element("p").expect("p").unchecked_into()),
-            card: None, whose: None, words: None, word_marks: vec![], to: None, made: (None, None, None), lane: (None, None), asks: false, kept: None, list: None, listed: vec![], tools: vec![], chosen: Chosen::default(), jump: None, uses: Uses::default(), times: None, steps: None, goal: None, start: None, current: None, picked: None, all_switch: None, all_notes: false, over_list: false, list_size: [0; 2],
+            card: None, whose: None, words: None, word_marks: vec![], to: None, made: Default::default(), lane: (None, None), asks: false, kept: None, list: None, listed: vec![], tools: vec![], chosen: Chosen::default(), jump: None, uses: Uses::default(), times: None, steps: None, goal: None, start: None, current: None, picked: None, all_switch: None, all_notes: false, over_list: false, list_size: [0; 2],
         }
     }
 

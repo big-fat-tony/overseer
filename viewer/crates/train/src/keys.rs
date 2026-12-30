@@ -145,6 +145,11 @@ impl Keys {
         let longest = there.iter().map(|x| long(&x.1)).max().unwrap_or(0);
         there.iter().filter(|x| long(&x.1) == longest).map(|x| x.0).collect()
     }
+    /// Lets the camera go and catches it again: Y as in the game, or the first of the next that the player has for nothing else.
+    pub fn camera(&self) -> char {
+        let free = |c: &char| !self.0.iter().any(|x| x.1.key == Key::Code(*c as u32) && x.1.with == [false; 3]);
+        ['Y', 'U', 'I', 'O', 'L', 'K'].into_iter().find(free).unwrap_or('Y')
+    }
     /// The keys of it, "D or F"; empty: it has none.
     pub fn of(&self, deed: Deed) -> String {
         let mut all: Vec<String> = vec![];
@@ -173,7 +178,7 @@ impl Keys {
         if !stop.is_empty() {
             all.push(format!("{} stops.", first(&stop)));
         }
-        all.join(" ") + " Y frees the camera, Esc pauses."
+        all.join(" ") + &format!(" {} frees the camera, Esc pauses.", self.camera())
     }
     /// And while dodging. `own`: in a round from a real game.
     pub fn dodging(&self, own: bool) -> String {
@@ -185,7 +190,7 @@ impl Keys {
             f if own || f.is_empty() => String::new(),
             f => format!(" {} is Flash.", first(&f)),
         };
-        format!("Right click walks.{flash}{stop} {}Esc pauses.", if own { "" } else { "Y frees the camera, " })
+        format!("Right click walks.{flash}{stop} {}Esc pauses.", if own { String::new() } else { format!("{} frees the camera, ", self.camera()) })
     }
 }
 /// With a capital letter, as a sentence begins.
@@ -202,9 +207,12 @@ pub struct Hands {
     pub aims: bool,
 }
 impl Hands {
-    /// A key goes down. What is to be done now: nothing while it is only held on.
+    /// A key goes down. What is to be done now: nothing while it is only held on. One that was held before the round began shows what it shows while held.
     pub fn press(&mut self, key: Key, deeds: Vec<Deed>, again: bool) -> Vec<Deed> {
         if again {
+            if deeds.contains(&Range) && !self.down.iter().any(|d| d.0 == key) {
+                self.down.push((key, vec![Range]));
+            }
             return vec![];
         }
         self.release(key);
@@ -295,6 +303,13 @@ mod tests {
         assert_eq!(keys(&[("evtCastAvatarSpell1", "[d]"), ("evtSmartCastAvatarSpell1", "[d]")]).of(Flash), "D", "said once");
     }
     #[test]
+    fn the_camera_has_a_key_of_its_own() {
+        let k = keys(&[("evtPlayerStopPosition", "[y]")]);
+        assert_eq!((Keys::default().camera(), k.camera()), ('Y', 'U'));
+        assert!(k.farming().ends_with("Y stops. U frees the camera, Esc pauses."), "{}", k.farming());
+        assert_eq!(keys(&[("evtPlayerStopPosition", "[Shift][y]")]).camera(), 'Y');
+    }
+    #[test]
     fn a_held_key_does_its_deed_once() {
         let mut h = Hands::default();
         let k = Keys::default();
@@ -313,8 +328,10 @@ mod tests {
         h.aims = true;
         h.let_go();
         assert!(!h.shows_range() && !h.aims);
-        // it is still down when the round goes on: that is no new press
-        assert!(h.press(A, vec![Strike, Range], true).is_empty() && !h.shows_range());
+        // it is still down when the round goes on: that is no new press, but it is held
+        assert!(h.press(A, vec![Strike, Range], true).is_empty() && h.shows_range());
+        h.release(A);
+        assert!(!h.shows_range() && h.press(A, vec![Strike], true).is_empty() && !h.shows_range());
         // its release was never told: the next press counts all the same
         h.press(A, vec![Strike], false);
         assert_eq!(h.press(A, vec![Strike], false), [Strike]);

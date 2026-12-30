@@ -173,7 +173,7 @@ impl Replay {
     /// The last: the same in a few words.
     pub fn goes(&self, follow: Option<u8>, s: &Set, t: Ms) -> (Mark, String, String) {
         let end = self.meta().is_some_and(|m| t + END >= m.end);
-        let of = |t: Ms| count(s.goal, self.coach(follow).moments.iter().filter(|m| end || m.t1 <= t));
+        let of = |t: Ms| count(s.goal, self.coach(follow).moments.iter().enumerate().filter(|(i, m)| (end || m.t1 <= t) && !self.is_late(follow, *i)).map(|x| x.1));
         let n = of(t);
         // (there is nothing to wait for, and no click)
         if !end && of(Ms::MAX) == [0; 2] {

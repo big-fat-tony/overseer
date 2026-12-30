@@ -6,7 +6,45 @@ use ovr_format::*;
 /// ms after the last word
 const QUIET: Ms = 2000;
 
+/// Whose notes, how much of the file was there, how much of the map, and what is seen besides.
+pub type Asked = (u8, Ms, usize, u32);
+/// The notes on skill shots their team did not know of in time. That goes by walls, brush and wards: whoever has those works it out (`ovr_motion::late`).
+#[derive(Default)]
+pub(crate) struct Late {
+    /// Somebody here works it out. Where nobody does, all of them count.
+    asked: bool,
+    of: Option<Asked>,
+    /// By their place among the notes.
+    all: Vec<usize>,
+}
+
 impl Replay {
+    /// Whose notes are to be asked about now; None: the file is not all there, or it is known.
+    pub fn asks_late(&mut self, follow: Option<u8>, map: usize) -> Option<Asked> {
+        self.late.asked = true;
+        let p = self.words_of(follow).filter(|_| self.loaded() >= self.end())?;
+        Some((p, self.loaded(), map, self.sights())).filter(|a| self.late.of != Some(*a))
+    }
+    /// All the notes for one player.
+    pub fn notes_for(&self, p: u8) -> &[Moment] {
+        &self.notes(p).map_or(&self.coach, |n| &n.coach).moments
+    }
+    /// These of them do not hold.
+    pub fn are_late(&mut self, of: Asked, all: Vec<usize>) {
+        self.late = Late { asked: true, of: Some(of), all };
+    }
+    /// Is this a note on a skill shot that does not hold? Also as long as that is being worked out: a note never goes away again.
+    pub(crate) fn is_late(&self, follow: Option<u8>, i: usize) -> bool {
+        let Some(p) = self.words_of(follow) else { return false };
+        match self.late.of {
+            Some(of) if of.0 == p => self.late.all.contains(&i),
+            _ => self.late.asked && self.made(p).is_some_and(|h| !h.dodge.is_empty()) && self.notes_for(p).get(i).is_some_and(crate::dodge::is_note),
+        }
+    }
+    /// Another one whenever `is_late` may say something else.
+    pub(crate) fn late_for(&self) -> Option<Asked> {
+        self.late.of
+    }
     fn notes(&self, player: u8) -> Option<&Notes> {
         self.spoken.of.iter().find(|n| n.player == player)
     }

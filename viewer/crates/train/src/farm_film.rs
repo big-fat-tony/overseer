@@ -4,8 +4,9 @@ use crate::farm::{Event, Farm};
 use crate::fight::{FOE, Laner, ME, Minion, Swing};
 use crate::film::{Track, along, cast, point, shot, turn};
 use crate::game::Past;
+use crate::turret::Turret;
 use ovr_format::{
-    AROUND_MS, Attack, BODY_MS, Cast, Champion, FLOWN_MS, Gold, Hit, Hurt, Leg, Marks, Meta, Ms, PLACE_MS, PLAYERS, Player, PlayerTable, SEGMENT_MS,
+    AROUND_MS, Attack, BODY_MS, Building, BuildingKind, Cast, Champion, FLOWN_MS, Gold, Hit, Hurt, Lane, Leg, Marks, Meta, Ms, PLACE_MS, PLAYERS, Player, PlayerTable, SEGMENT_MS,
     SLOT_ATTACK, Segment, Shown, Steps, Tables, Team, Unit,
 };
 
@@ -22,7 +23,7 @@ pub fn meta(me: (&str, &str), skin: u32, g: &Farm) -> Meta {
 fn laners(g: &Farm) -> impl Iterator<Item = &Laner> {
     std::iter::once(&g.fight.me).chain(&g.fight.foe)
 }
-/// Levels and deaths so far.
+/// Levels, deaths and the turrets so far.
 pub fn tables(g: &Farm) -> Tables {
     let mut players = vec![PlayerTable::default(); PLAYERS];
     for l in laners(g) {
@@ -30,7 +31,7 @@ pub fn tables(g: &Farm) -> Tables {
         p.level = Steps::new(l.levels.iter().map(|x| (x.0, x.1 as i32)));
         p.dead = l.deaths.iter().map(|d| (d.0 as Ms, (d.1 < f64::from(Ms::MAX)).then_some(d.1 as Ms))).collect();
     }
-    Tables { players, ..Default::default() }
+    Tables { players, buildings: g.fight.turrets.iter().map(building).collect(), ..Default::default() }
 }
 /// The gold and the damage that stand over the picture.
 pub fn shown(g: &Farm) -> Shown {
@@ -105,6 +106,28 @@ impl Film {
         Segment { t0, champions, casts, projectiles, units, ..Default::default() }
     }
 }
+fn building(t: &Turret) -> Building {
+    Building {
+        id: t.id,
+        team: if t.red { Team::Red } else { Team::Blue },
+        kind: BuildingKind::Outer,
+        lane: Lane::Bot,
+        at: point(t.at),
+        hp: Steps::new(t.hps.iter().copied()),
+        hp_max: Some(t.full as i32),
+        standing: t.fell.map(|at| (at, false)).into_iter().collect(),
+        target: t.targets.clone(),
+        strikes: Marks::new(lands(&t.swings)),
+        starts: Marks::new(t.swings.iter().map(|s| (s.begins as Ms, s.on))),
+        windups: t.swings.iter().map(|s| if s.stopped.is_none() { t.windup() } else { 0 }).collect(),
+    }
+}
+/// Where a blow will land is written before it does: what flies is drawn on its way there.
+fn lands(all: &[Swing]) -> Vec<(Ms, u32)> {
+    let mut v: Vec<(Ms, u32)> = all.iter().filter_map(|s| Some((s.lands? as Ms, s.on))).collect();
+    v.sort_unstable();
+    v
+}
 fn attack(s: &Swing) -> Attack {
     Attack {
         t: s.begins as Ms,
@@ -123,9 +146,6 @@ fn unit(m: &Minion) -> Unit {
         Leg { t: l.t, speed: m.stats.speed as u16, path, dash: false }
     };
     let ranged = m.stats.arm.missile.is_some();
-    // (where a blow will land is written before it does: what flies is drawn on its way there)
-    let mut lands: Vec<(Ms, u32)> = m.swings.iter().filter_map(|s| Some((s.lands? as Ms, s.on))).collect();
-    lands.sort_unstable();
     Unit {
         id: m.id,
         kind: m.kind,
@@ -138,7 +158,7 @@ fn unit(m: &Minion) -> Unit {
         legs: m.legs.iter().map(leg).collect(),
         hp: Steps::new(m.hps.iter().copied()),
         hp_max: Steps::new([(m.born, m.stats.hp as i32)]),
-        strikes: Marks::new(lands),
+        strikes: Marks::new(lands(&m.swings)),
         starts: Marks::new(m.swings.iter().map(|s| (s.begins as Ms, s.on))),
         slots: vec![SLOT_ATTACK; m.swings.len()],
         windups: m.swings.iter().map(|s| if ranged && s.stopped.is_none() { m.stats.arm.windup as u16 } else { 0 }).collect(),
@@ -216,6 +236,28 @@ mod tests {
         for u in r.unit_bodies(t).filter(|b| b.u.kind == UnitKind::Caster) {
             assert!(!u.swings().is_empty() && u.swings().iter().all(|s| s.start.is_some()), "{:?}", u.swings());
         }
+    }
+    #[test]
+    fn a_turret_is_read_with_its_health_its_target_and_its_shots() {
+        let mut g = round(Mode::Practice(1), &[], 3);
+        let (mut r, mut f) = (replay(&g), Film::default());
+        let id = crate::fight::tests::put(&mut g.fight, UnitKind::Siege, true, [10_900., 1300.], 835.);
+        g.fight.turrets[0].look(0, &[]);
+        f.go_on(&mut g, 3000.);
+        g.fight.turrets[0].hit(3000, 1000.);
+        show(&mut r, &f, &g);
+        let t = &g.fight.turrets[0];
+        let now = r.buildings(3000).find(|b| b.building.id == t.id).unwrap();
+        assert!(now.standing && now.hp == Some(t.hp.ceil() as i32) && t.hp < t.full && now.building.hp_max == Some(t.full as i32) && now.target == Some(id));
+        let swings = r.building_swings(0);
+        assert_eq!(swings.iter().map(|s| (s.start, s.fired, s.target)).collect::<Vec<_>>(), t.swings.iter().map(|s| (Some(s.begins as Ms), Some(s.fires as Ms), s.on)).collect::<Vec<_>>());
+        assert!(swings.len() == 3 && swings[..2].iter().all(|s| s.hit.is_some_and(|h| h < 3000)));
+        g.fight.turrets[0].hit(3100, 1e6);
+        show(&mut r, &f, &g);
+        assert!(!r.buildings(3200).any(|b| b.building.id == turret_id() && b.standing));
+    }
+    fn turret_id() -> Who {
+        crate::turret::IDS[0]
     }
     #[test]
     fn gold_and_damage_stand_over_who_they_are_for() {

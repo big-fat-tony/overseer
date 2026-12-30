@@ -2,12 +2,13 @@
 //! otherwise is missed, and the round says why.
 use crate::aim::Habit;
 use crate::book::Shot;
-use crate::fight::{Deed, FOE, Fight, Laner, ME, Order, along};
+use crate::fight::{Deed, FOE, Fight, LEAD, Laner, ME, Order, along, how_far};
 use crate::game::{Aimed, CLOSE, Mode, Past, STEP, Walker, clear, turned};
 use crate::harass::{Harasser, LEVELS, steps_up, stopped_at};
 use crate::shot::Live;
 use crate::stats::{LEVEL_AT, WAVE_MS, grown, through};
 use crate::tally::{Seen, Why};
+use crate::turret::Turret;
 use crate::{At, BODY, Dice, ahead, far};
 use ovr_format::Who;
 use ovr_scene::Timings;
@@ -18,8 +19,9 @@ pub const HIT_COST: f64 = 14.;
 pub const WAVES: u32 = LEVELS;
 /// It is over so long after the last wave set out, whoever still stands.
 const LAST_MS: u32 = 50_000;
-/// So far from the middle the player gets.
-const ARENA: f64 = 1500.;
+/// So far along the lane the player gets: to behind the own turret, and into the reach of the other. And so far to its sides.
+const LANE: [f64; 2] = [-3100., 2500.];
+const ASIDE: f64 = 1300.;
 /// After a shot that hit no other hits for so long.
 const GRACE: f64 = 1000.;
 const FOE_SPEED: f64 = 335.;
@@ -40,7 +42,7 @@ const NEAR: f64 = 150.;
 /// Why a minion was missed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
-    /// Hit, but not dead: the own minions took the rest.
+    /// Hit, but not dead: the own minions or the turret took the rest.
     Early,
     /// The attack was on its way.
     Late,
@@ -183,8 +185,8 @@ pub struct Farm {
     habit: Habit,
     open: Box<dyn Fn(At, At) -> bool>,
     mode: Mode,
-    middle: At,
-    /// So many waves set out.
+    /// So many waves are on their way, and so many have come.
+    sent: u32,
     waves: u32,
     safe: f64,
     /// When a shot last hit.
@@ -195,14 +197,15 @@ pub struct Farm {
 }
 impl Farm {
     pub fn new(s: Settings, open: Box<dyn Fn(At, At) -> bool>) -> Farm {
-        let middle = clear(along(0.), &*open);
         let at = clear(along(-650.), &*open);
         let level = if let Mode::Practice(l) = s.mode { l.clamp(1, LEVELS) } else { 1 };
         let strong = LEVEL_AT[level as usize - 1];
         let me = Laner::new(ME, s.me, strong, s.speed, at, s.timings);
         let foe = s.shots.first().map(|x| Laner::new(FOE, (x.champion, x.name), strong, FOE_SPEED, along(1100.), s.timings));
+        let mut fight = Fight::new(me, foe, s.timings.clone());
+        fight.turrets = Turret::both(s.timings);
         Farm {
-            fight: Fight::new(me, foe, s.timings.clone()),
+            fight,
             under: vec![],
             past: vec![],
             count: Count::default(),
@@ -211,7 +214,7 @@ impl Farm {
             habit: Habit::default(),
             open,
             mode: s.mode,
-            middle,
+            sent: 0,
             waves: 0,
             safe: 0.,
             shot_at: f64::MIN,
@@ -247,12 +250,16 @@ impl Farm {
         &self.harasser.shots
     }
 
-    fn inside(&self, to: At) -> At {
-        if far(self.middle, to) > ARENA { ahead(self.middle, to, ARENA) } else { to }
+    fn inside(to: At) -> At {
+        let s = how_far(to);
+        let on = along(s.clamp(LANE[0], LANE[1]));
+        // (past an end there is hardly any room to the sides)
+        let wide = if (LANE[0]..=LANE[1]).contains(&s) { ASIDE } else { 200. };
+        if far(on, to) > wide { ahead(on, to, wide) } else { to }
     }
     /// A right click on the ground.
     pub fn go(&mut self, to: At) {
-        self.tell(Order::Go(self.inside(to)));
+        self.tell(Order::Go(Farm::inside(to)));
     }
     /// A right click on somebody.
     pub fn attack(&mut self, who: Who) {
@@ -269,7 +276,7 @@ impl Farm {
     }
     /// Walks there and attacks whoever comes into reach.
     pub fn sweep(&mut self, to: At) {
-        self.tell(Order::Sweep(self.inside(to)));
+        self.tell(Order::Sweep(Farm::inside(to)));
     }
     pub fn stop(&mut self) {
         self.tell(Order::Stand);
@@ -321,14 +328,22 @@ impl Farm {
             events.push(Event::Over);
         }
     }
+    /// Strength of the `n`-th wave, from 0.
+    fn strength(&self, n: u32) -> u32 {
+        if let Mode::Practice(l) = self.mode { l.clamp(1, LEVELS) } else { (n + 1).clamp(1, LEVELS) }
+    }
     fn wave(&mut self, events: &mut Vec<Event>) {
+        let ends = |n: u32| self.mode == Mode::Survive && n == WAVES;
+        // (they walk for a while before they are where the first one began)
+        if !ends(self.sent) && (self.sent == 0 || self.fight.now + LEAD >= self.sent * WAVE_MS) {
+            self.fight.send(self.sent, grown(self.strength(self.sent) - 1));
+            self.sent += 1;
+        }
         if self.fight.now < self.waves * WAVE_MS || self.mode == Mode::Survive && self.waves == WAVES {
             return;
         }
-        let n = self.waves;
         self.waves += 1;
         let level = self.level();
-        self.fight.send(n, grown(level - 1));
         self.fight.grow(LEVEL_AT[level as usize - 1]);
         let now = self.fight.now;
         std::iter::once(&mut self.fight.me).chain(&mut self.fight.foe).filter(|l| l.lives()).for_each(|l| l.heal(HEALS, now));
@@ -436,7 +451,7 @@ impl Farm {
     fn foe_returns(&mut self, now: f64) {
         if let Some(f) = self.fight.foe.as_mut().filter(|f| f.dead.is_some_and(|d| now >= d.1)) {
             f.dead = None;
-            let at = along(1900.);
+            let at = along(2900.);
             (f.walk.at, f.walk.to) = (at, at);
             f.heal(f64::MAX, now as u32);
         }
@@ -468,7 +483,7 @@ impl Farm {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::fight::{how_far, tests::put};
+    use crate::fight::tests::put;
     use crate::shot::tests::named;
     use ovr_format::UnitKind::*;
 
@@ -488,7 +503,8 @@ pub(crate) mod tests {
     /// Without waves and shots, the player at [`at`]'s middle.
     fn quiet() -> Farm {
         let mut g = round(Mode::Practice(1), &[], 1);
-        g.waves = 1000;
+        (g.sent, g.waves) = (1000, 1000);
+        g.fight.turrets.clear();
         g.fight.me.walk = Walker { at: at(0.), to: at(0.), speed: 350. };
         g
     }
@@ -631,7 +647,7 @@ pub(crate) mod tests {
         assert_eq!(n(|e| matches!(e, Event::Wave(_))), WAVES);
         assert_eq!((n(|e| matches!(e, Event::LastHit { .. })), n(|e| matches!(e, Event::Missed(_)))), (g.count.last_hits, g.count.missed()));
         // (four waves of six and two of seven)
-        assert!((34..=38).contains(&g.count.possible()) && g.count.last_hits * 2 > g.count.possible(), "{:?}", g.count);
+        assert!((34..=38).contains(&g.count.possible()) && g.count.last_hits * 2 >= g.count.possible(), "{:?}", g.count);
         assert_eq!(g.count.hits(), 0, "nobody harasses");
     }
     #[test]
@@ -639,7 +655,7 @@ pub(crate) mod tests {
         assert_eq!(coins(&[Event::Missed(Late), Event::LastHit { gold: 20. }, Event::Struck, Event::FoeDied, Event::LastHit { gold: 14. }]), 2);
         assert_eq!(coins(&CAUSES.map(Event::Missed)), 0);
         let mut g = round(Mode::Practice(1), &[], 4);
-        let v = plays(&mut g, 60, 220.);
+        let v = plays(&mut g, 90, 220.);
         assert!(g.count.last_hits > 0 && g.count.missed() > 0, "{:?}", g.count);
         assert_eq!(coins(&v) as u32, g.count.last_hits);
     }
@@ -648,11 +664,11 @@ pub(crate) mod tests {
         let mut g = round(Mode::Practice(1), &[], 4);
         // until somebody can be hit
         while g.fight.in_reach(g.fight.me.walk.at).is_none() {
-            g.sweep(g.fight.minions.iter().find(|m| m.red).map_or(g.middle, |m| m.at(g.now())));
+            g.sweep(g.fight.minions.iter().find(|m| m.red).map_or(along(0.), |m| m.at(g.now())));
             g.go_on(40.);
         }
         let far_off = g.fight.minions.iter().rfind(|m| m.red && m.lives()).unwrap().id;
-        g.strike(g.middle, Some(far_off));
+        g.strike(along(0.), Some(far_off));
         assert_eq!(g.fight.me.order, Order::Attack(far_off), "the one the cursor is on, however far");
         let red: Vec<At> = g.fight.minions.iter().filter(|m| m.red && m.lives()).map(|m| m.at(g.now())).collect();
         for at in red {
@@ -667,9 +683,30 @@ pub(crate) mod tests {
             g.go_on(16.);
         }
         assert!(g.fight.me.swings.len() <= swings + 1, "{:?}", g.fight.me.swings);
-        g.fight.me.walk.at = ahead(g.middle, [0., 0.], ARENA);
-        g.strike(g.middle, None);
-        assert_eq!(g.fight.me.order, Order::Sweep(g.middle), "nobody in reach");
+        g.fight.me.walk.at = along(-3000.);
+        g.strike(along(0.), None);
+        assert_eq!(g.fight.me.order, Order::Sweep(along(0.)), "nobody in reach");
+    }
+    #[test]
+    fn the_player_can_go_behind_the_own_turret_but_not_around_the_other() {
+        let s = |s: f64| how_far(Farm::inside(along(s)));
+        assert_eq!([-5000., -2900., 0., 2400., 4000.].map(|x| (s(x) / 10.).round() * 10.), [-3300., -2900., 0., 2400., 2700.]);
+        let g = round(Mode::Practice(1), &[], 1);
+        let own = g.fight.turrets[0].at;
+        assert!(how_far(Farm::inside([own[0] - 500., own[1]])) < how_far(own) - 400.);
+        let p = Farm::inside([9000., 9000.]);
+        assert!(far(p, along(how_far(p))) < ASIDE + 1., "nor into the jungle");
+    }
+    #[test]
+    fn waves_come_every_half_minute_from_behind_the_turrets() {
+        let mut g = round(Mode::Practice(1), &[], 1);
+        let mut from = vec![];
+        for ms in [100., 21_100., 30_000., 10_800.] {
+            g.go_on(ms);
+            from.push(g.fight.minions.last().filter(|m| m.born + 200 > g.fight.now).map(|m| how_far(m.legs[0].from).round()));
+        }
+        assert_eq!(from, [Some(1900.), Some(5000.), Some(5000.), None]);
+        assert_eq!(g.waves, 3);
     }
     #[test]
     fn who_steps_aside_gets_out_of_most_shots() {

@@ -8,6 +8,9 @@ pub fn rank_of(tier: &str) -> Option<u8> {
     TIERS.iter().position(|t| t.contains(&tier.to_lowercase().as_str())).map(|i| i as u8)
 }
 
+/// See [`Replay::heard`].
+pub type Heard = (Option<u8>, Option<u8>, Option<&'static str>, Option<crate::notes::Asked>);
+
 impl Replay {
     /// None: everything.
     pub fn only_for(&mut self, rank: Option<u8>) {
@@ -31,7 +34,8 @@ impl Replay {
     /// All the notes of this game are for higher ranks: the list is empty, and this says why.
     pub fn no_notes(&self, follow: Option<u8>) -> Option<&'static str> {
         let n = self.coach(follow).moments.len();
-        let none = self.ranked(follow).is_some() && n > 0 && !(0..n).any(|i| self.hears(follow, i));
+        let there: Vec<usize> = (0..n).filter(|i| !self.is_late(follow, *i)).collect();
+        let none = self.ranked(follow).is_some() && !there.is_empty() && !there.iter().any(|i| self.hears(follow, *i));
         none.then_some("No notes for your rank in this game.")
     }
     /// Which words are for which rank, as the file says it
@@ -47,16 +51,16 @@ impl Replay {
         let to = self.spoken_to(follow)?;
         Some((self.rank?, self.ranks.of.iter().find(|r| r.player == to)?))
     }
-    /// The words differ only with this: whose they are, the rank they are for, and why it is all of them.
-    pub fn heard(&self, follow: Option<u8>) -> (Option<u8>, Option<u8>, Option<&'static str>) {
-        (self.spoken_to(follow), self.ranked(follow).map(|r| r.0), self.all_because(follow))
+    /// The words differ only with this: whose they are, the rank they are for, why it is all of them, and what is known of which notes hold.
+    pub fn heard(&self, follow: Option<u8>) -> Heard {
+        (self.spoken_to(follow), self.ranked(follow).map(|r| r.0), self.all_because(follow), self.late_for())
     }
     pub(crate) fn plan(&self, follow: Option<u8>) -> &[Advice] {
         self.ranked(follow).and_then(|(rank, r)| r.plan(rank)).unwrap_or(&self.coach(follow).plan)
     }
-    /// Is this moment of the list for the rank that is set?
+    /// Is this moment of the list for the rank that is set? One on a skill shot nobody knew of in time is for nobody.
     pub fn hears(&self, follow: Option<u8>, moment: usize) -> bool {
-        self.ranked(follow).is_none_or(|(rank, r)| r.moments.get(moment).is_none_or(|m| *m <= rank))
+        !self.is_late(follow, moment) && self.ranked(follow).is_none_or(|(rank, r)| r.moments.get(moment).is_none_or(|m| *m <= rank))
     }
     pub(crate) fn for_them(&self, follow: Option<u8>, draw: usize) -> bool {
         self.ranked(follow).is_none_or(|(rank, r)| r.draws.get(draw).is_none_or(|m| *m <= rank))

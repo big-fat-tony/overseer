@@ -20,6 +20,140 @@ pub fn at(h: &Helpers, t: f64) -> impl Iterator<Item = &Dodge> {
 pub fn next(h: &Helpers, t: f64) -> Option<(&Dodge, f64)> {
     at(h, t).map(|d| (d, d.t1 as f64 - t)).filter(|x| x.1 > 0.).min_by(|a, b| a.1.total_cmp(&b.1))
 }
+/// One of the list, as far as the team it comes at knows of it at a moment.
+#[derive(Clone, Debug)]
+pub struct Known<'a> {
+    pub d: &'a Dodge,
+    /// Since when.
+    pub since: f64,
+    /// What they know of its ground: of a shot out of the dark only from where it flew into sight.
+    pub lanes: Vec<Lane>,
+    /// All of it: only then can they tell when it is there.
+    pub whole: bool,
+}
+impl Known<'_> {
+    /// In how many milliseconds it is there.
+    pub fn left(&self, t: f64) -> Option<f64> {
+        Some(self.d.t1 as f64 - t).filter(|ms| self.whole && *ms > 0.)
+    }
+    /// Is it over, and does the word on how it went hold? Whether a step out of it was there was judged from `Dodge::t` on, for that team knew of it later there
+    /// is no saying. (That there was none stays true.)
+    pub fn over(&self, t: f64) -> bool {
+        self.whole && self.d.t1 as f64 <= t && (self.since <= self.d.t as f64 + IN_TIME || !matches!(self.d.way, Way::Walk | Way::Spot))
+    }
+}
+/// So much later than the list says, in milliseconds, is as good as then.
+const IN_TIME: f64 = 100.;
+/// Those of the list their team knows of at `t`. The list itself goes by how near it was, and knows nothing of brush, walls and wards: whoever draws, says or
+/// counts anything of it does so from here. `lit`: with the eyes of the team of `h`.
+///
+/// They know of it if they see its champion (until it goes off), saw them as it went off, or: of a shot, once it flew over ground they see; of any other,
+/// once they see all of its ground, or it hit.
+pub fn known<'a>(r: &'a Replay, h: &'a Helpers, t: f64, lit: &Lit) -> Vec<Known<'a>> {
+    at(h, t).filter_map(|d| one_known(r, h.me, d, t, lit)).collect()
+}
+/// The same of one of them; None: nothing.
+fn one_known<'a>(r: &'a Replay, me: Option<u8>, d: &'a Dodge, t: f64, lit: &Lit) -> Option<Known<'a>> {
+    let all = lanes(r, me, d, t);
+    let each: Vec<_> = d.shapes.iter().zip(&all).map(|(s, l)| lane_known(r, me, d, *s, l, t, lit)).collect();
+    let whole = each.iter().all(Option::is_some);
+    let seen: Vec<_> = each.into_iter().flatten().collect();
+    // (whole only since the last of them)
+    let since = seen.iter().map(|x| x.0).reduce(f64::max)?;
+    Some(Known { d, since, lanes: seen.into_iter().map(|x| x.1).collect(), whole })
+}
+/// Is this one of the coach's notes on skill shots?
+pub(crate) fn is_note(m: &Moment) -> bool {
+    ["dodge", "dodge_spots"].contains(&m.tool.as_str())
+}
+/// The notes on skill shots that do not hold, by their place in `notes`: what the list has of the same moment was not `over` for their team at its end,
+/// by the same rule as in the picture. One of which the list has nothing stays.
+pub fn not_in_time(r: &Replay, h: &Helpers, notes: &[Moment], lit: &Lit) -> Vec<usize> {
+    let holds = |d: &Dodge| one_known(r, h.me, d, d.t1.into(), lit).is_some_and(|k| k.over(d.t1.into()));
+    let late = |m: &Moment| h.dodge.iter().filter(|d| (d.t, d.t1) == (m.t, m.t1)).any(|d| !holds(d));
+    notes.iter().enumerate().filter(|(_, m)| is_note(m) && late(m)).map(|x| x.0).collect()
+}
+/// Is this champion in sight of the other team?
+fn seen(r: &Replay, by: u8, t: f64) -> bool {
+    r.champion_body(by, t).is_some_and(|b| b.c.seen.iter().any(|s| f64::from(s.0) <= t && t < f64::from(s.1)))
+}
+/// Since when the other team knows of one piece of the ground of `d`, and of how much of it.
+fn lane_known(r: &Replay, me: Option<u8>, d: &Dodge, (from, to, half): (Point, Point, u16), lane: &Lane, t: f64, lit: &Lit) -> Option<(f64, Lane)> {
+    let start = d.t as f64;
+    let flies = carrier(r, d, from, to, t);
+    let by = d.by.or(flies.map(|p| p.by));
+    // when it goes off
+    let off = match flies {
+        Some(p) => p.t.into(),
+        None => by.zip(d.slot).and_then(|(b, s)| goes_off(r, d, b, s)).unwrap_or(start),
+    };
+    let from_them = flies.is_none_or(|p| own_start(r, p));
+    if from_them && by.is_some_and(|b| seen(r, b, t.min(off))) {
+        return Some((start, *lane));
+    }
+    if t < off {
+        return None;
+    }
+    let looks = |step: usize| std::iter::once(off).chain((off as usize / step + 1..).map(move |x| (x * step) as f64).take_while(move |x| *x < t)).chain([t]);
+    // (whom it hit knows of it)
+    let hit = (d.way != Way::Dodged && t >= d.t1 as f64).then_some(d.t1 as f64);
+    let Some(p) = flies else {
+        let ground = ground((from, to, half));
+        return looks(GLANCE).find(|x| ground.iter().all(|g| lit(*x, *g))).or(hit).map(|x| (x.max(start), *lane));
+    };
+    let place = |x: f64| on_the_way(r, me, d, p, half, x);
+    // (nor before it is there to be seen: the picture has it where the replay does)
+    let there = |x: f64| crate::replay::fly(p, x).is_some_and(|f| lit(x, f));
+    let x = looks(LOOK).find(|x| there(*x) && surely_lit(p, place(*x), None, *x, lit)).or(hit)?;
+    // (from there on, however far back the list has it)
+    let (a, b) = (place(x), to.map(f64::from));
+    // (whom it hit stops it there, as in `lanes`)
+    let until = if d.way == Way::Dodged { t } else { t.min(d.t1.into()) };
+    let now = place(until.min(p.end.map_or(t, f64::from)));
+    let come = (apart(a, now) / apart(a, b).max(1.)).clamp(0., 1.);
+    Some((x.max(start), Lane { from: a, to: b, half: half.into(), come, flies: true }))
+}
+/// When the last cast of `d` goes off. (Some hit before the replay says so.)
+fn goes_off(r: &Replay, d: &Dodge, by: u8, slot: u8) -> Option<f64> {
+    let its = r.casts(d.t1.into(), 3000).filter(|c| (c.by, c.slot) == (by, slot) && !c.stopped).max_by_key(|c| c.t)?;
+    Some((f64::from(its.t) + f64::from(its.windup)).min(d.t1.into()))
+}
+/// Places all over a piece of ground, up to its edge.
+fn ground((from, to, half): (Point, Point, u16)) -> Vec<At> {
+    let (a, b, half) = (from.map(f64::from), to.map(f64::from), f64::from(half));
+    let l = Lane { from: a, to: b, half, come: 0., flies: false };
+    let Some((e, long)) = l.way() else {
+        let ring = (0..8).map(|i| (f64::from(i) * std::f64::consts::FRAC_PI_4).sin_cos()).map(|(s, c)| [a[0] + s * half, a[1] + c * half]);
+        return ring.chain([a]).collect();
+    };
+    let n = (long / 100.).ceil().max(1.) as usize;
+    let along = (0..=n).map(|k| long * k as f64 / n as f64);
+    along.flat_map(|x| [-1., 0., 1.].map(|s| [a[0] + x * e[0] + s * half * e[1], a[1] + x * e[1] - s * half * e[0]])).collect()
+}
+/// What flies along that piece of the ground of `d`: the last that left, for the same champion may have shot the same way just before. Unlike [`shot`] also one
+/// the list has only from where it thinks it came near.
+fn carrier<'a>(r: &'a Replay, d: &Dodge, from: Point, to: Point, t: f64) -> Option<&'a Projectile> {
+    let on = |p: &Projectile| {
+        let l = Lane { from: p.from.map(f64::from), to: p.to.map(f64::from), half: NEAR, come: 0., flies: true };
+        crate::replay::far(p.to, to) <= NEAR && (crate::replay::far(p.from, from) <= NEAR || l.holds(from.map(f64::from), 0.))
+    };
+    let all = [t, d.t1 as f64].into_iter().filter_map(|t| r.part(t.max(0.) as Ms)).flat_map(|p| r.projectiles(p));
+    all.filter(|p| d.by.is_none_or(|b| b == p.by) && p.t <= d.t1 + 50 && p.t + FLOWN_MS > d.t && on(p)).max_by_key(|p| p.t)
+}
+/// So far off its way, in units, the list may have the place of a shot.
+const NEAR: f64 = 5.;
+/// Where `p` is at `t`, so that it is level with whom it came at when the list says it is there.
+fn on_the_way(r: &Replay, me: Option<u8>, d: &Dodge, p: &Projectile, half: u16, t: f64) -> At {
+    let long = crate::replay::far(p.from, p.to).max(1.);
+    let flown = |t: f64| p.speed as f64 * (t - p.t as f64).max(0.) / 1000.;
+    let there = flown(d.t1 as f64);
+    let stood = me.and_then(|m| r.whereabouts(m as Who, d.t1 as f64)).filter(|_| there > 1.);
+    let k = stood.and_then(|s| reach(p.from, p.to, half.into(), s)).map_or(1., |(a, b)| there.clamp(a.max(1.), b.max(1.)) / there);
+    let on = (k * flown(t) / long).clamp(0., 1.);
+    [0, 1].map(|i| f64::from(p.from[i]) + on * f64::from(i32::from(p.to[i]) - i32::from(p.from[i])))
+}
+/// Milliseconds from one look at a piece of ground to the next.
+const GLANCE: usize = 100;
 /// A piece of the ground a spell takes: everything within `half` of the way.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lane {
@@ -121,7 +255,7 @@ fn shot<'a>(r: &'a Replay, d: &Dodge, from: Point, to: Point, t: f64) -> Option<
     [t, d.t1 as f64]
         .into_iter()
         .filter_map(|t| r.part(t.max(0.) as Ms))
-        .flat_map(|p| &p.s.projectiles)
+        .flat_map(|p| r.projectiles(p))
         .find(|p| d.by.is_none_or(|b| b == p.by) && p.t <= d.t1 + 50 && p.t + FLOWN_MS > d.t && same(p.from, from) && same(p.to, to))
 }
 /// What flies along a piece of the ground of `d`, whom it hit at `me` at `t1`, and its speed from there to them, units a second. None: nothing flies, all
@@ -253,8 +387,8 @@ pub fn loose<'a>(r: &'a Replay, list: Option<&Helpers>, me: u8, t: f64, straight
 }
 
 /// Whose spells the list shows at `t`, and on which key: the drawing of spells leaves their ground to it.
-pub fn taken(r: &Replay, h: &Helpers, t: f64) -> Vec<(u8, u8)> {
-    at(h, t).filter_map(|d| whose(r, d)).collect()
+pub fn taken(r: &Replay, h: &Helpers, t: f64, lit: &Lit) -> Vec<(u8, u8)> {
+    known(r, h, t, lit).iter().filter_map(|k| whose(r, k.d)).collect()
 }
 /// Was this of the coach's drawings made from the same list? Then the helper shows it instead.
 pub(crate) fn drawn_twice(d: &Draw) -> bool {
@@ -314,7 +448,7 @@ mod tests {
         assert!(l(900.).flies && l(900.).come == 0. && l(1500.).come == 0.5 && l(2500.).come == 0.565);
         assert_eq!((at(h, 799.).count(), at(h, 2564.).count(), at(h, 2565.).count()), (0, 1, 0));
         assert_eq!((next(h, 1000.).unwrap().1, next(h, 1565.).is_none()), (565., true));
-        assert_eq!((taken(&r, h, 1000.), taken(&r, h, 5000.)), (vec![(7, 0)], vec![]));
+        assert_eq!((taken(&r, h, 1100., &|_, _| true), taken(&r, h, 5000., &|_, _| true)), (vec![(7, 0)], vec![]));
         assert_eq!(r.draws(None, 5).count(), 1);
     }
     #[test]
@@ -357,6 +491,75 @@ mod tests {
         assert!(loose(&r, None, 2, 1100., &|_| None, &|_, _| true).is_none());
         assert!(loose(&r, None, 2, 1100., &half, &|_, _| false).is_none(), "nobody saw who shot it, and it is in the dark");
         assert_eq!(left(&game(vec![dodge(800, 1565, [1000, 0])]), 2, 1100.), None, "the list shows it");
+    }
+    /// What is known of the hook, or of a circle of 100 around who it comes at, that hits at 1565: since when, from where on, all of it.
+    fn told(seen: (Ms, Ms), round: bool, way: Way, t: f64, lit: &Lit) -> Option<(f64, f64, bool)> {
+        let mut d = Dodge { way, ..dodge(800, 1565, [1000, 0]) };
+        if round {
+            (d.shapes, d.slot) = (vec![([700, 0], [700, 0], 100)], Some(1));
+        }
+        let (r, h) = shoots(d, seen);
+        let k = known(&r, &h, t, lit);
+        k.first().map(|k| (k.since, k.lanes[0].from[0], k.over(t)))
+    }
+    /// The hook, whose champion is seen in this span, and the list with `d` alone.
+    fn shoots(d: Dodge, seen: (Ms, Ms)) -> (Replay, Helpers) {
+        let stands = |i: u8| Champion {
+            places: Places::new(&[if i == 7 { [0, 0] } else if i == 2 { [700, 0] } else { [9000, 9000] }; 301]),
+            seen: if i == 7 { vec![seen] } else { vec![] },
+            ..Default::default()
+        };
+        let s = Segment { champions: (0..10).map(stands).collect(), projectiles: vec![HOOK], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&Meta { end: SEGMENT_MS, players: vec![Player::default(); 10], ..Default::default() }, &Tables::default(), None, None, &[s])).unwrap();
+        (r, Helpers { me: Some(2), dodge: vec![d], ..Default::default() })
+    }
+    #[test]
+    fn the_list_is_known_of_whom_they_see_or_saw_shoot() {
+        let hook = |seen, t| told(seen, false, Way::Walk, t, &|_, _| false);
+        assert_eq!(hook((0, 900), 850.), Some((800., 0., false)), "they wind up");
+        assert_eq!([hook((0, 900), 950.), hook((0, 900), 1500.)], [None; 2], "gone before it leaves");
+        assert_eq!(hook((900, 1001), 1500.), Some((800., 0., false)), "seen as it left");
+        assert_eq!([hook((0, 0), 900.), hook((0, 0), 1500.)], [None; 2]);
+        assert_eq!(hook((0, 1001), 1600.), Some((800., 0., true)), "over: a word on it");
+        // (whom it hit knows that much)
+        let hit = |way| told((0, 0), false, way, 1600., &|_, _| false).map(|k| (k.0, k.2));
+        assert_eq!([hit(Way::No), hit(Way::Walk), hit(Way::Dodged)], [Some((1565., true)), Some((1565., false)), None]);
+    }
+    /// Which of three notes stand, all on one shot: could walk out, no way out, and one of another tool; the list has the shot as `way`.
+    fn stand(seen: (Ms, Ms), way: Way, t1: Ms, light: f64) -> [bool; 3] {
+        let note = |tool: &str| Moment { t: 800, t1, name: String::new(), detail: String::new(), ask: None, mark: Mark::Bad, tool: tool.into() };
+        let notes = ["dodge", "dodge_spots", "review"].map(note);
+        let (r, h) = shoots(Dodge { way, ..dodge(800, 1565, [1000, 0]) }, seen);
+        let late = not_in_time(&r, &h, &notes, &|_, at| at[0] > light);
+        [0, 1, 2].map(|i| !late.contains(&i))
+    }
+    #[test]
+    fn a_note_stands_only_on_a_shot_they_knew_of_in_time() {
+        assert_eq!(stand((0, 1001), Way::Walk, 1565, 9000.), [true; 3], "they saw who shot it");
+        assert_eq!(stand((0, 0), Way::Walk, 1565, 200.), [false, false, true], "it flew into sight, but later than the list says");
+        assert_eq!(stand((0, 0), Way::No, 1565, 200.), [true; 3], "that there was no way out stays true");
+        assert_eq!([Way::Walk, Way::Dodged].map(|w| stand((0, 0), w, 1565, 9000.)), [[false, false, true]; 2], "nobody ever saw it");
+        assert_eq!(stand((0, 0), Way::No, 1565, 9000.), [true; 3], "but it hit, and there was no way out");
+        assert_eq!(stand((0, 0), Way::Walk, 1600, 9000.), [true; 3], "the list has nothing of that moment");
+    }
+    #[test]
+    fn a_shot_out_of_the_dark_is_known_from_where_it_flies_into_sight() {
+        let light = |_: f64, at: [f64; 2]| at[0] > 200.;
+        let hook = |way, t| told((0, 0), false, way, t, &light);
+        assert_eq!(hook(Way::Walk, 1200.), None);
+        // all within 100 units of it is in the light from 1325 on, for it flies 1000 units a second
+        let (since, from, _) = hook(Way::Walk, 1500.).unwrap();
+        assert!((1300. ..1330.).contains(&since) && (from - (since - 1000.)).abs() < 1., "{since} {from}");
+        assert!(!hook(Way::Walk, 1600.).unwrap().2, "the list thought they knew earlier: nothing on a step");
+        assert!(hook(Way::No, 1600.).unwrap().2 && hook(Way::Dodged, 1600.).unwrap().2);
+    }
+    #[test]
+    fn a_circle_out_of_the_dark_is_known_when_all_of_it_is_seen_or_it_hit() {
+        let round = |way, t, x: f64| told((0, 0), true, way, t, &move |_, at| at[0] < x).map(|k| k.0);
+        assert_eq!(round(Way::Walk, 1500., 900.), Some(800.));
+        assert_eq!(round(Way::Walk, 1500., 750.), None, "a part of it is dark");
+        assert_eq!((round(Way::Walk, 1600., 750.), round(Way::Dodged, 1600., 750.)), (Some(1565.), None));
     }
     /// The one who shoots at 1000 is seen in this span, and all ground is dark.
     #[test]

@@ -1070,8 +1070,13 @@ fn stopped(f: &Of, x: &Flight, of: &Spell, t: f64) -> Option<(f64, f64)> {
         let (at, body) = (h.t as f64, wide(h.to));
         let way = x.area.flown(((at - x.go) / 1000.) as f32)? as f64;
         if mine && !f.sees(h.to, at) {
-            // (that it is gone is seen, but not at whom; `Of::met` is stricter on purpose, see there)
-            return (way <= far(x.from, x.to)).then_some((at, way));
+            // (that it is gone is seen where they see the ground, but not at whom; `Of::met` is stricter on purpose, see there. Elsewhere it flies on for them,
+            // until they would see it and it is not there: as `fly_on` has it)
+            let flown = |t: f64| x.area.flown(((t - x.go) / 1000.) as f32).map(f64::from);
+            let lit = |t: &f64| f.view.is_none_or(|v| v == side(f.by)) || flown(*t).is_some_and(|w| (f.lit)(*t, ahead(x.from, x.to, w)));
+            let looks = ((at / GLANCE) as usize + 1..).map(|i| i as f64 * GLANCE).take_while(|s| *s <= t);
+            let gone = if lit(&at) { at } else { looks.into_iter().find(lit)? - 1. };
+            return flown(gone).filter(|w| *w <= far(x.from, x.to)).map(|w| (gone, w));
         }
         let p = f.r.place_of(h.to, at).filter(|_| mine)?;
         let close = x.off(at, p, body).is_some_and(|o| o.abs() <= NEAR);

@@ -2,7 +2,7 @@
 //! here, and the drawing of spells leaves it out (`taken`); of any other shot that is about to hit, only the clock.
 use super::{Helper, Now, Paper};
 use ovr_player::calm::Rank;
-use ovr_player::dodge::{self, Lane, AFTER};
+use ovr_player::dodge::{self, Known, Lane, AFTER};
 use ovr_player::format::{Dodge, Way};
 use ovr_scene::stage::{Drawn, Shape};
 use std::f32::consts::PI;
@@ -105,16 +105,25 @@ fn left(d: &Dodge, t: f64) -> f32 {
     (1. - (t - d.t1 as f64) / AFTER).clamp(0., 1.) as f32
 }
 
+/// Does the team of the player see this place then?
+fn lit<'a>(n: &'a Now) -> impl Fn(f64, [f64; 2]) -> bool + 'a {
+    move |t, at| n.me.is_some_and(|me| (n.lit)(ovr_player::more::team_of(me), t, at))
+}
+/// What was judged beforehand, as far as their team knows of it now: nothing else of the list is drawn or said.
+fn known<'a>(n: &'a Now) -> Vec<Known<'a>> {
+    n.made().map_or(vec![], |h| dodge::known(n.replay, h, n.t, &lit(n)))
+}
 /// Whose spells' ground is drawn here at this moment.
 pub fn taken(n: &Now) -> Vec<(u8, u8)> {
-    n.made().filter(|_| n.on.on(PATH)).map_or(vec![], |h| dodge::taken(n.replay, h, n.t))
+    n.made().filter(|_| n.on.on(PATH)).map_or(vec![], |h| dodge::taken(n.replay, h, n.t, &lit(n)))
 }
 /// Milliseconds until the next one is there, and how much of the ring that is.
-fn clock(n: &Now) -> Option<(f64, f32)> {
+fn clock(n: &Now, known: &[Known]) -> Option<(f64, f32)> {
     let me = n.me?;
-    let listed = n.made().and_then(|h| dodge::next(h, n.t)).map(|(d, ms)| (ms, (ms / (d.t1 - d.t).max(1) as f64) as f32));
+    let listed = known.iter().filter_map(|k| Some((k.left(n.t)?, k.d))).min_by(|a, b| a.0.total_cmp(&b.0));
+    let listed = listed.map(|(ms, d)| (ms, (ms / (d.t1 - d.t).max(1) as f64) as f32));
     let straight = |p: &ovr_player::format::Projectile| ovr_motion::straight(n.replay, n.timings, p).filter(|_| n.replay.helpers().is_some_and(|h| dodge::sound(h, &p.spell)));
-    let other = dodge::loose(n.replay, n.made(), me, n.t, &straight, &|t, at| (n.lit)(ovr_player::more::team_of(me), t, at)).map(|(_, ms)| (ms, (ms / FULL).min(1.) as f32));
+    let other = dodge::loose(n.replay, n.made(), me, n.t, &straight, &lit(n)).map(|(_, ms)| (ms, (ms / FULL).min(1.) as f32));
     listed.into_iter().chain(other).min_by(|a, b| a.0.total_cmp(&b.0))
 }
 fn place(n: &Now) -> Option<[f64; 2]> {
@@ -124,19 +133,19 @@ fn place(n: &Now) -> Option<[f64; 2]> {
 
 pub fn shapes(n: &Now, out: &mut Vec<Drawn>) {
     let mut pen = Pen(out);
+    let known = known(n);
     if n.on.on(PATH) {
-        for d in n.made().into_iter().flat_map(|h| dodge::at(h, n.t)) {
-            let all = dodge::lanes(n.replay, n.me, d, n.t);
+        for Known { d, lanes: all, .. } in &known {
             // (a fan lies over itself)
             let fill = 1. / (all.len().max(1) as f32).sqrt();
-            for l in &all {
+            for l in all {
                 pen.lane(l, fill, left(d, n.t));
             }
-            for [a, b] in dodge::outline(&all) {
+            for [a, b] in dodge::outline(all) {
                 pen.band(flat(a), flat(b), EDGE.max(n.px as f32), ORANGE, 0.9 * left(d, n.t));
             }
         }
-        if let Some(((_, share), at)) = clock(n).zip(place(n)) {
+        if let Some(((_, share), at)) = clock(n, &known).zip(place(n)) {
             pen.ring(flat(at), CLOCK, 14., 1., ORANGE, 0.25);
             pen.ring(flat(at), CLOCK, 14., share, ORANGE, 0.95);
         }
@@ -150,7 +159,7 @@ pub fn shapes(n: &Now, out: &mut Vec<Drawn>) {
             return;
         }
         // (once it is over: the one that was last)
-        let over = n.made().into_iter().flat_map(|h| dodge::at(h, n.t)).filter(|d| d.t1 as f64 <= n.t && matches!(d.way, Way::Walk | Way::Spot));
+        let over = known.iter().filter(|k| k.over(n.t)).map(|k| k.d).filter(|d| matches!(d.way, Way::Walk | Way::Spot));
         if let Some((d, to)) = over.max_by_key(|d| d.t1).and_then(|d| Some((d, d.to?))) {
             // (and where they stood)
             pen.ring(d.from.map(f32::from), BODY, 4f32.max(1.5 * n.px as f32), 1., WHITE, 0.6 * left(d, n.t));
@@ -161,7 +170,8 @@ pub fn shapes(n: &Now, out: &mut Vec<Drawn>) {
 pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
     let Some([x, y]) = place(n).and_then(|at| (p.pixel)(at, 0.)) else { return Ok(()) };
     let mut y = y + 62. * p.k;
-    if let Some((ms, _)) = clock(n).filter(|_| n.on.on(PATH)) {
+    let known = known(n);
+    if let Some((ms, _)) = clock(n, &known).filter(|_| n.on.on(PATH)) {
         p.say(Rank::Dodge, format!("{:.1}", ms / 1000.), [x, y], 19., "#ff9a5c");
         y += 22. * p.k;
     }
@@ -175,7 +185,7 @@ pub fn write(n: &Now, p: &Paper) -> Result<(), JsValue> {
         p.say(Rank::Dodge, word, [x, y], 17., colour);
         return Ok(());
     }
-    let over = n.made().filter(|_| n.on.on(WORD)).into_iter().flat_map(|h| dodge::at(h, n.t)).filter(|d| d.t1 as f64 <= n.t).max_by_key(|d| d.t1);
+    let over = known.iter().filter(|k| n.on.on(WORD) && k.over(n.t)).map(|k| k.d).max_by_key(|d| d.t1);
     if let Some(d) = over {
         let (word, colour) = match d.way {
             Way::Dodged => ("Dodged", "#33c98a"),

@@ -37,7 +37,7 @@ impl Replay {
         let all = &self.coach(follow).moments;
         let tally = |step: usize| {
             // ("Plan followed" and "Plan not followed": a rough rule, and so many that they drown the rest)
-            let on = || all.iter().enumerate().filter(move |(i, m)| of.get(*i).is_some_and(|s| usize::from(*s) == step) && !m.name.starts_with("Plan "));
+            let on = || all.iter().enumerate().filter(move |(i, m)| !self.is_late(follow, *i) && of.get(*i).is_some_and(|s| usize::from(*s) == step) && !m.name.starts_with("Plan "));
             let n = |mark: Mark| on().filter(|(_, m)| m.mark == mark).count();
             let (good, bad) = (n(Mark::Good), n(Mark::Bad));
             Start { step, newest: bad < FEW || bad < good, good, bad, first: on().filter(|(_, m)| m.mark == Mark::Bad).min_by_key(|(_, m)| m.t).map(|(i, _)| i) }

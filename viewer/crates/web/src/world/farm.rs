@@ -1,12 +1,17 @@
 //! The picture of last hitting: the trainer's own, with the replay's health bars and numbers over it.
 use super::live::Live;
 use super::*;
+use crate::over::Chip;
+use ovr_train::fight::FOE;
+use ovr_train::harass::Spell;
 
 /// What stands over the picture.
 pub struct Over<'a> {
     pub painter: &'a mut Painter,
     pub helpers: &'a Switches,
     pub floor: Option<&'a ovr_map::Floor>,
+    /// The enemy's spells, over its bar; none: they are not to be shown.
+    pub spells: &'a [Spell],
 }
 /// Somebody the pointer can be on.
 pub struct Target {
@@ -15,6 +20,19 @@ pub struct Target {
     /// Half as wide as it looks, and how high, in map units.
     pub half: f64,
     pub high: f64,
+}
+/// One that is not learned is dim and has no time. `icons`: Data Dragon's version; empty: there are no pictures.
+fn chip(s: &Spell, painter: &Painter, icons: &str) -> Chip {
+    let there = !icons.is_empty() && !s.icon.is_empty();
+    Chip {
+        of: (FOE as u8, s.slot),
+        open: false,
+        picture: if there { painter.pictures.get(&format!("{}/{icons}/img/spell/{}.png", painter.icons, s.icon)) } else { None },
+        letter: ["Q", "W", "E", "R"][usize::from(s.slot).min(3)],
+        says: if s.rank > 0 && s.left > 0. { format!("{:.0}", (s.left / 1000.).ceil()) } else { String::new() },
+        dim: s.rank == 0,
+        part: s.part,
+    }
 }
 impl World {
     /// How fast everybody attacks, by the pack.
@@ -27,6 +45,8 @@ impl World {
         let ratio = window().device_pixel_ratio();
         over.painter.fit(ratio);
         let size = (f64::from(over.painter.canvas.client_width()), f64::from(over.painter.canvas.client_height()), ratio);
+        let icons = r.meta().map_or("", |m| &m.icons);
+        let chips = |painter: &Painter, who: u8| if Who::from(who) == FOE { over.spells.iter().map(|s| chip(s, painter, icons)).collect() } else { vec![] };
         let numbers = Numbers {
             gold: Whose::Own,
             damage: Whose::Own,
@@ -37,7 +57,7 @@ impl World {
             panels: &[],
             floor: over.floor,
             resource: &|_| Resource::default(),
-            chips: None,
+            chips: Some(&chips),
         };
         // (the game counts nobody's mana, so there is no line for it, not even that it isn't known)
         let mut champions = r.champions(t);

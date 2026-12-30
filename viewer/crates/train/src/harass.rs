@@ -4,18 +4,19 @@ use crate::aim::{Habit, way};
 use crate::book::Shot;
 use crate::fight::{Fight, Laner, ME, Order, along, how_far};
 use crate::game::{Aimed, thrown};
+use crate::spells::{cooldown, icon, ranks};
 use crate::turret::safe;
 use crate::{At, BODY, Dice, ahead, far};
 use ovr_format::{PLAYERS, UnitKind, Who};
 use ovr_scene::Stops;
 
-/// Harder from one to the next.
+/// How difficult it is: harder from one to the next. Not the level of a champion, that comes with experience.
 pub const LEVELS: u32 = 6;
-/// What a level is like.
+/// What a difficulty is like. It changes neither what a spell does nor how long it takes to come back.
 #[derive(Clone, Copy, Debug)]
 pub struct Nerves {
-    /// Milliseconds between two shots, and between two walks up to attack.
-    pub shot: f64,
+    /// So many milliseconds a spell that is ready is forgotten, at most; and between two walks up to attack.
+    pub forgets: f64,
     pub trade: f64,
     /// So often a shot waits until the player steps up.
     pub waits: f64,
@@ -25,12 +26,14 @@ pub struct Nerves {
 pub fn nerves(level: u32) -> Nerves {
     let i = level.clamp(1, LEVELS) as usize - 1;
     Nerves {
-        shot: [9000., 7600., 6400., 5400., 4500., 3700.][i],
+        forgets: [8000., 6000., 4000., 2500., 1200., 0.][i],
         trade: [20_000., 17_000., 14_000., 11_500., 9500., 8000.][i],
         waits: [0., 0.25, 0.4, 0.55, 0.7, 0.8][i],
         aims: [1, 2, 3, 4, 6, 8][i],
     }
 }
+/// Between two different spells it takes so long at least. Assumed.
+const BETWEEN: f64 = 1500.;
 /// A shot that waits for the player waits no longer than this.
 const PATIENCE: f64 = 4000.;
 /// Walks up for an attack for no longer than this.
@@ -78,8 +81,22 @@ fn may(f: &Fight, foe: &Laner, (p, wide): (At, f64)) -> bool {
     f.turrets.iter().all(|t| t.red || safe(t, from))
 }
 
+/// A spell of the enemy's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spell {
+    pub slot: u8,
+    /// Data Dragon's picture; empty: there is none.
+    pub icon: &'static str,
+    /// 0: not learned.
+    pub rank: u32,
+    /// Milliseconds until it can be cast; and how much of the whole time that is, 0 to 1.
+    pub left: f64,
+    pub part: f64,
+}
 pub struct Harasser {
     pub shots: Vec<Shot>,
+    /// When each can be cast again, and for how long it could not.
+    ready: Vec<(f64, f64)>,
     next_shot: f64,
     /// This one waits for the player to step up, until then.
     waits: Option<f64>,
@@ -93,7 +110,16 @@ pub struct Harasser {
 }
 impl Harasser {
     pub fn new(shots: Vec<Shot>) -> Harasser {
-        Harasser { shots, next_shot: PEACE, waits: None, next_trade: PEACE + 3000., trades: None, spot: along(1500.), turns: 0., side: 0. }
+        Harasser { ready: vec![(0., 0.); shots.len()], shots, next_shot: PEACE, waits: None, next_trade: PEACE + 3000., trades: None, spot: along(1500.), turns: 0., side: 0. }
+    }
+    /// Each of its spells that can be thrown here, as it is at that level.
+    pub fn spells(&self, champion: &str, level: u32, now: f64) -> Vec<Spell> {
+        let ranks = ranks(champion, &self.shots, level);
+        let one = |((s, rank), (at, long)): ((&Shot, u32), &(f64, f64))| {
+            let left = (at - now).max(0.);
+            Spell { slot: s.slot, icon: icon(s), rank, left, part: if left > 0. { left / long } else { 0. } }
+        };
+        self.shots.iter().zip(ranks).zip(&self.ready).map(one).collect()
     }
     /// Nothing for some time.
     pub fn rests(&mut self, until: f64) {
@@ -101,20 +127,24 @@ impl Harasser {
         self.next_trade = self.next_trade.max(until + 2000.);
         self.trades = None;
     }
-    /// What it does in this step. A shot that it throws comes back; its walk is told to `f`.
-    pub(crate) fn acts(&mut self, f: &mut Fight, level: u32, habit: &Habit, dice: &mut Dice, open: &dyn Fn(At, At) -> bool) -> Option<Aimed> {
+    /// What it does in this step. A shot that it throws comes back, with its rank; its walk is told to `f`.
+    pub(crate) fn acts(&mut self, f: &mut Fight, difficulty: u32, habit: &Habit, dice: &mut Dice, open: &dyn Fn(At, At) -> bool) -> Option<(Aimed, u32)> {
         let now = f.t();
         let foe = f.foe.as_ref().filter(|l| l.lives() && now >= l.busy)?;
         if foe.winds(now) {
             return None;
         }
-        let n = nerves(level);
-        if let Some(x) = self.throws(f, foe, n, habit, dice, open) {
-            self.next_shot = now + n.shot * dice.between(0.75, 1.25);
+        let n = nerves(difficulty);
+        if let Some((x, i, rank)) = self.throws(f, foe, n, habit, dice, open) {
+            let long = cooldown(&self.shots[i], rank);
+            // (it runs from the end of the cast on, as in the game)
+            self.ready[i] = (now + self.shots[i].cast + long, long);
+            let first = self.ready.iter().zip(ranks(foe.champion, &self.shots, foe.level)).filter(|r| r.1 > 0).map(|r| r.0.0).fold(f64::MAX, f64::min);
+            self.next_shot = first.max(now + BETWEEN) + n.forgets * dice.roll();
             (self.waits, self.trades) = (None, None);
             // (not both at once)
             self.next_trade = self.next_trade.max(now + 1500.);
-            return Some(x);
+            return Some((x, rank));
         }
         let order = self.walks(f, foe, n, dice, open);
         let foe = f.foe.as_mut().expect("just seen");
@@ -123,22 +153,28 @@ impl Harasser {
         }
         None
     }
-    fn throws(&mut self, f: &Fight, foe: &Laner, n: Nerves, habit: &Habit, dice: &mut Dice, open: &dyn Fn(At, At) -> bool) -> Option<Aimed> {
+    fn throws(&mut self, f: &Fight, foe: &Laner, n: Nerves, habit: &Habit, dice: &mut Dice, open: &dyn Fn(At, At) -> bool) -> Option<(Aimed, usize, u32)> {
         let now = f.t();
-        if now < self.next_shot || self.shots.is_empty() || !f.me.lives() {
+        if now < self.next_shot || !f.me.lives() {
+            return None;
+        }
+        let ranks = ranks(foe.champion, &self.shots, foe.level);
+        let ready: Vec<usize> = (0..self.shots.len()).filter(|i| ranks[*i] > 0 && now >= self.ready[*i].0).collect();
+        if ready.is_empty() {
             return None;
         }
         let until = *self.waits.get_or_insert_with(|| if dice.roll() < n.waits { now + PATIENCE } else { now });
         if now < until && !steps_up(f) {
             return None;
         }
-        let shot = &self.shots[dice.pick(self.shots.len())];
+        let i = ready[dice.pick(ready.len())];
+        let shot = &self.shots[i];
         let (from, me) = (foe.walk.at, f.me.walk);
         if far(from, me.at) > shot.range() * 0.95 || !free(f, shot, from, me.at) {
             return None;
         }
         let how = way(n.aims, habit, dice);
-        thrown(shot, now, from, &me, (n.aims, how), habit, dice, open)
+        thrown(shot, now, from, &me, (n.aims, how), habit, dice, open).map(|a| (a, i, ranks[i]))
     }
     fn walks(&mut self, f: &Fight, foe: &Laner, n: Nerves, dice: &mut Dice, open: &dyn Fn(At, At) -> bool) -> Order {
         let (now, at, me) = (f.t(), foe.walk.at, f.me.walk.at);
@@ -194,10 +230,10 @@ mod tests {
     use ovr_scene::{Area, Timings};
 
     #[test]
-    fn every_level_is_harder() {
+    fn every_difficulty_is_harder() {
         assert!((1..LEVELS).all(|l| {
             let (a, b) = (nerves(l), nerves(l + 1));
-            b.shot < a.shot && b.trade < a.trade && b.waits > a.waits && b.aims > a.aims
+            b.forgets < a.forgets && b.trade < a.trade && b.waits > a.waits && b.aims > a.aims
         }));
     }
     #[test]
@@ -239,12 +275,12 @@ mod tests {
         assert!(how_far(f.foe.as_ref().unwrap().walk.at) < -1000., "but comes as near as it can");
     }
     /// So many shots and attacks at a player who stands beside the lane for a minute.
-    fn harassed(level: u32) -> (usize, usize) {
+    fn harassed(difficulty: u32) -> (usize, usize) {
         let foe = Laner::new(FOE, ("Lux", "Lux"), 1, 335., along(900.), &Timings::default());
         let mut f = Fight::new(ashe(along(-500.)), Some(foe), Timings::default());
         let (mut h, mut dice, mut n, mut v) = (Harasser::new(vec![named("ball")]), Dice::new(3), 0, vec![]);
         for _ in 0..12_000 {
-            if h.acts(&mut f, level, &Habit::default(), &mut dice, &|_, _| true).is_some() {
+            if h.acts(&mut f, difficulty, &Habit::default(), &mut dice, &|_, _| true).is_some() {
                 n += 1;
                 let now = f.t();
                 f.foe.as_mut().unwrap().busy = now + 250.;
@@ -255,9 +291,33 @@ mod tests {
         (n, f.hits.iter().filter(|x| x.by == FOE).count())
     }
     #[test]
-    fn harasses_more_at_higher_levels() {
+    fn no_spell_comes_before_its_cooldown_or_its_level() {
+        let shots = vec![named("ball"), Shot { slot: 3, ..named("flash") }];
+        let foe = Laner::new(FOE, ("Lux", "Lux"), 1, 335., along(500.), &Timings::default());
+        let mut f = Fight::new(ashe(along(-300.)), Some(foe), Timings::default());
+        let (mut h, mut dice, mut v, mut cast) = (Harasser::new(shots), Dice::new(3), vec![], vec![]);
+        for i in 0..24_000 {
+            if i == 12_000 {
+                f.foe.as_mut().unwrap().level = 6;
+            }
+            if let Some((x, _)) = h.acts(&mut f, LEVELS, &Habit::default(), &mut dice, &|_, _| true) {
+                cast.push((f.t(), x.live.shot.slot));
+                let s = h.spells("Lux", 6, f.t()).into_iter().find(|s| s.slot == x.live.shot.slot).unwrap();
+                assert!(s.rank == 1 && s.part >= 1. && s.left > 10_000.);
+            }
+            f.step(&|_, _| true, &mut v);
+            f.me.hp = 600.;
+        }
+        let of = |slot: u8| cast.iter().filter(|c| c.1 == slot).map(|c| c.0).collect::<Vec<f64>>();
+        assert!(of(0).len() >= 5 && !of(3).is_empty(), "{cast:?}");
+        assert!([0, 3].iter().all(|s| of(*s).windows(2).all(|w| w[1] - w[0] >= 10_000.)) && of(3)[0] >= 60_000.);
+        assert_eq!(h.spells("Lux", 1, f.t()).iter().map(|s| s.rank).collect::<Vec<_>>(), [1, 0]);
+    }
+    #[test]
+    fn harasses_more_when_it_is_more_difficult() {
         let (a, b) = (harassed(1), harassed(LEVELS));
-        assert!(a.0 >= 2 && b.0 >= a.0 * 3 / 2, "{a:?} {b:?}");
+        // (its cooldown is the same)
+        assert!(a.0 >= 2 && b.0 >= a.0, "{a:?} {b:?}");
         assert!(a.1 >= 1 && b.1 > a.1, "{a:?} {b:?}");
     }
 }

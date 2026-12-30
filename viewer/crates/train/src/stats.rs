@@ -94,85 +94,90 @@ fn arm_of(name: &str, usual: Arm, t: &Timings) -> Arm {
     Arm { windup: f64::from(s.cast) * 1000., period: f64::from(s.total) * 1000., missile: s.missile.map(f64::from).filter(|v| *v > 0.), ..usual }
 }
 
-/// Of a champion: health, armour, AD, and what each level adds; attack range.
+/// Of a champion: health, armour, AD, and what each level adds; attack range; magic resist in the same way; by how many percent a level makes its attacks faster.
 struct Base {
     hp: [f64; 2],
     armour: [f64; 2],
     ad: [f64; 2],
     range: f64,
+    resist: [f64; 2],
+    faster: f64,
 }
-type Row = (&'static str, [f64; 2], [f64; 2], [f64; 2], f64);
+type Row = (&'static str, [f64; 2], [f64; 2], [f64; 2], f64, [f64; 2], f64);
 /// Everybody one can play, and who comes to the bottom lane to harass.
 #[allow(clippy::approx_constant)] // (3.14 is Vel'Koz's, not pi)
 const ROWS: [Row; 38] = [
-    ("Ahri", [590., 104.], [21., 4.2], [53., 3.], 550.),
-    ("Ashe", [610., 101.], [26., 4.6], [59., 3.], 600.),
-    ("Bard", [630., 103.], [32., 4.7], [52., 3.], 500.),
-    ("Blitzcrank", [600., 109.], [37., 4.7], [62., 3.5], 125.),
-    ("Brand", [570., 105.], [24., 4.2], [57., 3.], 550.),
-    ("Braum", [610., 112.], [35., 5.], [55., 3.2], 125.),
-    ("Caitlyn", [580., 107.], [27., 4.7], [62., 3.8], 650.),
-    ("Ezreal", [600., 102.], [24., 4.2], [60., 3.75], 550.),
-    ("Jhin", [655., 107.], [24., 4.7], [61., 4.4], 550.),
-    ("Jinx", [610., 105.], [26., 4.2], [59., 3.], 525.),
-    ("Kaisa", [640., 102.], [25., 4.2], [59., 2.6], 525.),
-    ("Kalista", [560., 114.], [24., 5.2], [57., 4.75], 525.),
-    ("Karma", [630., 109.], [28., 5.], [49., 3.], 525.),
-    ("KogMaw", [635., 99.], [24., 4.45], [61., 3.1], 500.),
-    ("Leona", [646., 101.], [38., 4.8], [60., 3.], 125.),
-    ("Lucian", [641., 100.], [28., 4.2], [60., 2.9], 500.),
-    ("Lux", [580., 99.], [21., 5.2], [54., 3.3], 550.),
-    ("MissFortune", [625., 100.], [25., 4.], [55., 2.4], 550.),
-    ("Morgana", [630., 104.], [25., 4.2], [56., 3.5], 450.),
-    ("Nami", [560., 88.], [29., 5.2], [54., 3.1], 550.),
-    ("Nautilus", [646., 100.], [39., 4.95], [58., 3.3], 175.),
-    ("Neeko", [610., 104.], [21., 5.2], [48., 2.5], 550.),
-    ("Rakan", [610., 99.], [30., 4.9], [62., 3.5], 300.),
-    ("Renata", [545., 94.], [27., 4.7], [49., 3.], 550.),
-    ("Senna", [530., 89.], [25., 4.], [50., 0.], 600.),
-    ("Seraphine", [570., 95.], [26., 4.2], [50., 3.], 525.),
-    ("Sivir", [600., 104.], [30., 4.], [60., 2.5], 500.),
-    ("TahmKench", [640., 103.], [39., 4.7], [56., 3.2], 175.),
-    ("Thresh", [620., 120.], [33., 0.], [54., 2.2], 450.),
-    ("Tristana", [640., 102.], [30., 4.], [60., 3.4], 550.),
-    ("Varus", [600., 105.], [24., 4.], [59., 3.4], 575.),
-    ("Vayne", [580., 98.], [23., 4.6], [60., 2.35], 550.),
-    ("Velkoz", [590., 102.], [22., 4.7], [55., 3.14], 525.),
-    ("Xayah", [630., 107.], [25., 4.2], [60., 3.], 525.),
-    ("Xerath", [575., 106.], [22., 4.7], [55., 3.], 525.),
-    ("Zeri", [600., 110.], [24., 4.2], [56., 2.], 550.),
-    ("Ziggs", [606., 106.], [21., 4.7], [55., 3.1], 550.),
-    ("Zyra", [574., 93.], [29., 4.2], [53., 3.2], 575.),
+    ("Ahri", [590., 104.], [21., 4.2], [53., 3.], 550., [30., 1.3], 2.2),
+    ("Ashe", [610., 101.], [26., 4.6], [59., 3.], 600., [33., 1.1], 3.),
+    ("Bard", [630., 103.], [32., 4.7], [52., 3.], 500., [30., 1.3], 2.),
+    ("Blitzcrank", [600., 109.], [37., 4.7], [62., 3.5], 125., [32., 2.05], 1.13),
+    ("Brand", [570., 105.], [24., 4.2], [57., 3.], 550., [30., 1.3], 2.),
+    ("Braum", [610., 112.], [35., 5.], [55., 3.2], 125., [32., 2.05], 3.5),
+    ("Caitlyn", [580., 107.], [27., 4.7], [62., 3.8], 650., [33., 1.1], 4.),
+    ("Ezreal", [600., 102.], [24., 4.2], [60., 3.75], 550., [33., 1.1], 2.5),
+    ("Jhin", [655., 107.], [24., 4.7], [61., 4.4], 550., [33., 1.1], 0.),
+    ("Jinx", [610., 105.], [26., 4.2], [59., 3.], 525., [33., 1.1], 1.),
+    ("Kaisa", [640., 102.], [25., 4.2], [59., 2.6], 525., [33., 1.1], 1.8),
+    ("Kalista", [560., 114.], [24., 5.2], [57., 4.75], 525., [33., 1.1], 4.5),
+    ("Karma", [630., 109.], [28., 5.], [49., 3.], 525., [30., 1.3], 2.3),
+    ("KogMaw", [635., 99.], [24., 4.45], [61., 3.1], 500., [33., 1.1], 2.65),
+    ("Leona", [646., 101.], [38., 4.8], [60., 3.], 125., [32., 2.05], 2.9),
+    ("Lucian", [641., 100.], [28., 4.2], [60., 2.9], 500., [33., 1.1], 2.5),
+    ("Lux", [580., 99.], [21., 5.2], [54., 3.3], 550., [30., 1.3], 3.),
+    ("MissFortune", [625., 100.], [25., 4.], [55., 2.4], 550., [33., 1.1], 3.),
+    ("Morgana", [630., 104.], [25., 4.2], [56., 3.5], 450., [30., 1.3], 1.53),
+    ("Nami", [560., 88.], [29., 5.2], [54., 3.1], 550., [30., 1.3], 2.61),
+    ("Nautilus", [646., 100.], [39., 4.95], [58., 3.3], 175., [32., 2.05], 1.),
+    ("Neeko", [610., 104.], [21., 5.2], [48., 2.5], 550., [30., 1.3], 3.5),
+    ("Rakan", [610., 99.], [30., 4.9], [62., 3.5], 300., [32., 2.05], 3.),
+    ("Renata", [545., 94.], [27., 4.7], [49., 3.], 550., [30., 1.3], 2.11),
+    ("Senna", [530., 89.], [25., 4.], [50., 0.], 600., [33., 1.1], 2.6),
+    ("Seraphine", [570., 95.], [26., 4.2], [50., 3.], 525., [30., 1.3], 2.),
+    ("Sivir", [600., 104.], [30., 4.], [60., 2.5], 500., [33., 1.1], 1.6),
+    ("TahmKench", [640., 103.], [39., 4.7], [56., 3.2], 175., [32., 2.05], 2.5),
+    ("Thresh", [620., 120.], [33., 0.], [54., 2.2], 450., [30., 1.55], 3.5),
+    ("Tristana", [640., 102.], [30., 4.], [60., 3.4], 550., [33., 1.1], 1.5),
+    ("Varus", [600., 105.], [24., 4.], [59., 3.4], 575., [33., 1.1], 3.5),
+    ("Vayne", [580., 98.], [23., 4.6], [60., 2.35], 550., [33., 1.1], 2.8),
+    ("Velkoz", [590., 102.], [22., 4.7], [55., 3.14], 525., [30., 1.3], 1.59),
+    ("Xayah", [630., 107.], [25., 4.2], [60., 3.], 525., [33., 1.1], 3.9),
+    ("Xerath", [575., 106.], [22., 4.7], [55., 3.], 525., [30., 1.3], 1.36),
+    ("Zeri", [600., 110.], [24., 4.2], [56., 2.], 550., [33., 1.1], 2.),
+    ("Ziggs", [606., 106.], [21., 4.7], [55., 3.1], 550., [30., 1.3], 2.),
+    ("Zyra", [574., 93.], [29., 4.2], [53., 3.2], 575., [30., 1.3], 2.11),
 ];
 fn base(champion: &str) -> Option<Base> {
-    ROWS.iter().find(|r| r.0 == champion).map(|r| Base { hp: r.1, armour: r.2, ad: r.3, range: r.4 })
+    ROWS.iter().find(|r| r.0 == champion).map(|r| Base { hp: r.1, armour: r.2, ad: r.3, range: r.4, resist: r.5, faster: r.6 })
 }
 /// Whether the numbers of this champion are here.
 pub fn known(champion: &str) -> bool {
     base(champion).is_some()
 }
 /// Doran's Blade: AD and health (Data Dragon 16.24). Everybody here begins with it, and there are no runes.
-const BLADE: [f64; 2] = [10., 80.];
-/// What champions have at each of the first waves: the middle one of all bottom laners in real games of 16.24, when that wave is fought.
-pub const LEVEL_AT: [u32; 6] = [1, 1, 2, 2, 3, 3];
+pub const BLADE: [f64; 2] = [10., 80.];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Body {
     pub arm: Arm,
     pub hp: f64,
     pub armour: f64,
+    pub resist: f64,
 }
 /// A champion at that level.
 pub fn champion(id: &str, level: u32, t: &Timings) -> Body {
-    let b = base(id).unwrap_or(Base { hp: [600., 102.], armour: [25., 4.5], ad: [59., 3.], range: 550. });
+    let b = base(id).unwrap_or(Base { hp: [600., 102.], armour: [25., 4.5], ad: [59., 3.], range: 550., resist: [30., 1.3], faster: 3. });
     // (each level adds a little more than the one before; wiki, "Champion statistic")
     let n = f64::from(level.max(1) - 1);
     let at = |x: [f64; 2]| x[0] + x[1] * n * (0.7025 + 0.0175 * n);
     // (without a pack: a usual one of a marksman, made up)
     let usual = Arm { windup: 300., period: 1540., missile: (b.range > MELEE).then_some(2000.), range: b.range, ad: at(b.ad) + BLADE[0] };
-    Body { arm: arm_of(&id.to_lowercase(), usual, t), hp: at(b.hp) + BLADE[1], armour: at(b.armour) }
+    let arm = arm_of(&id.to_lowercase(), usual, t);
+    // (a share of the speed it begins with; the windup gets as much shorter. Wiki, "Attack speed")
+    let faster = 1. + at([0., b.faster]) / 100.;
+    let arm = Arm { windup: arm.windup / faster, period: arm.period / faster, ..arm };
+    Body { arm, resist: at(b.resist), hp: at(b.hp) + BLADE[1], armour: at(b.armour) }
 }
-/// What is left of a blow (wiki, "Armor").
+/// What is left of a blow, or of a spell with magic resist (wiki, "Armor", "Magic resistance").
 pub fn through(armour: f64) -> f64 {
     100. / (100. + armour.max(0.))
 }
@@ -210,6 +215,8 @@ mod tests {
         let ad = |l| champion("Ashe", l, &Timings::default()).arm.ad;
         assert_eq!(ad(1), 69.);
         assert!((ad(2) - 69. - 3. * 0.72).abs() < 1e-9 && ad(3) > ad(2));
+        let [a, b] = [1, 6].map(|l| champion("Ashe", l, &Timings::default()));
+        assert!(b.arm.period < a.arm.period && b.arm.windup / b.arm.period - a.arm.windup / a.arm.period < 1e-9 && b.resist > a.resist);
     }
     #[test]
     fn the_pack_says_how_fast() {

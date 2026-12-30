@@ -5,6 +5,8 @@
 //! [`crate::turret`]: the minions attack it when no minion is near.
 use crate::game::{STEP, Walker};
 use crate::stats::{self, APART_MS, Arm, Body, MinionStats, ON_CHAMPIONS, SIEGE_EVERY, STANDS, minion, through};
+use crate::spells::Kind;
+use crate::xp;
 use crate::turret::{self, Near, Turret};
 use crate::{At, BODY, ahead, far};
 use ovr_format::{PLAYERS, UnitKind, Who};
@@ -176,6 +178,7 @@ pub struct Laner {
     pub champion: &'static str,
     pub name: &'static str,
     pub level: u32,
+    pub xp: f64,
     pub body: Body,
     pub walk: Walker,
     pub hp: f64,
@@ -189,6 +192,8 @@ pub struct Laner {
     pub dead: Option<(f64, f64)>,
     /// Since when it has which level, and every death so far.
     pub levels: Vec<(u32, u32)>,
+    /// And its full health then.
+    pub fulls: Vec<(u32, i32)>,
     pub deaths: Vec<(f64, f64)>,
 }
 impl Laner {
@@ -199,6 +204,7 @@ impl Laner {
             champion,
             name,
             level,
+            xp: xp::needs(level),
             body,
             walk: Walker { at, to: at, speed },
             hp: body.hp,
@@ -209,6 +215,7 @@ impl Laner {
             busy: 0.,
             dead: None,
             levels: vec![(0, level)],
+            fulls: vec![(0, body.hp as i32)],
             deaths: vec![],
         }
     }
@@ -220,6 +227,7 @@ impl Laner {
         let was = self.body.hp;
         (self.level, self.body) = (level, stats::champion(self.champion, level, t));
         self.levels.push((now, level));
+        self.fulls.push((now, self.body.hp as i32));
         self.heal(self.body.hp - was, now);
     }
     pub fn heal(&mut self, by: f64, now: u32) {
@@ -285,14 +293,14 @@ pub enum Deed {
     Died { who: Who },
 }
 
-/// Damage of one hit. `shot`: of a skill shot, not of an attack.
+/// Damage of one hit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Took {
     pub t: u32,
     pub by: Who,
     pub on: Who,
     pub much: f64,
-    pub shot: bool,
+    pub kind: Kind,
 }
 
 pub struct Fight {
@@ -318,10 +326,13 @@ impl Fight {
     pub fn t(&self) -> f64 {
         self.now.into()
     }
-    /// Both champions are at that level from now on.
-    pub fn grow(&mut self, level: u32) {
-        for l in std::iter::once(&mut self.me).chain(&mut self.foe) {
-            l.grow(level, self.now, &self.timings);
+    /// Somebody died there, killed by `by`: the champion of the other side gets the experience if they did it, or were near.
+    fn teaches(&mut self, red: bool, at: At, by: Who, (much, near): (f64, f64)) {
+        let now = self.now;
+        let Some(l) = (if red { Some(&mut self.me) } else { self.foe.as_mut() }) else { return };
+        if by == l.id || l.lives() && far(l.walk.at, at) <= near {
+            l.xp += much;
+            l.grow(xp::level(l.xp), now, &self.timings);
         }
     }
     /// The next wave of both sides sets out, the first from nearer: the third, sixth and so on (`wave` counts from 0) with a siege minion. `grown`: see [`stats::grown`].
@@ -380,9 +391,9 @@ impl Fight {
         self.coming.is_empty() && self.of(true).next().is_none()
     }
     /// A champion loses health.
-    pub fn hurt(&mut self, who: Who, (by, shot): (Who, bool), took: f64, deeds: &mut Vec<Deed>) {
+    pub fn hurt(&mut self, who: Who, (by, kind): (Who, Kind), took: f64, deeds: &mut Vec<Deed>) {
         let now = self.now;
-        self.hits.push(Took { t: now, by, on: who, much: took, shot });
+        self.hits.push(Took { t: now, by, on: who, much: took, kind });
         if by < PLAYERS as Who {
             self.helped(by, who);
         }
@@ -396,6 +407,8 @@ impl Fight {
             if let Some(s) = l.swings.last_mut().filter(|s| s.winds(now.into())) {
                 (s.stopped, s.lands) = (Some(now.into()), None);
             }
+            let (at, level) = (l.walk.at, l.level);
+            self.teaches(who == FOE, at, by, (xp::of_champion(level), xp::NEAR_CHAMPION));
             deeds.push(Deed::Died { who });
         }
     }
@@ -505,7 +518,7 @@ impl Fight {
         if to_champion {
             let took = ad * through(armour);
             deeds.push(Deed::Hit { by, on, took });
-            self.hurt(on, (by, false), took, deeds);
+            self.hurt(on, (by, Kind::Physical), took, deeds);
             if by < PLAYERS as Who {
                 self.call(by, on);
             }
@@ -526,7 +539,7 @@ impl Fight {
         if on < PLAYERS as Who {
             let took = self.turrets[i].burns(now, armour);
             deeds.push(Deed::Hit { by, on, took });
-            self.hurt(on, (by, false), took, deeds);
+            self.hurt(on, (by, Kind::Physical), took, deeds);
         } else if let Ok(m) = self.minions.binary_search_by_key(&on, |m| m.id) {
             let x = &self.minions[m];
             if x.lives() {
@@ -546,14 +559,14 @@ impl Fight {
         }
         let (on, took) = (t.id, t.hit(now, much));
         if by < PLAYERS as Who {
-            self.hits.push(Took { t: now, by, on, much: took, shot: false });
+            self.hits.push(Took { t: now, by, on, much: took, kind: Kind::Physical });
             deeds.push(Deed::Hit { by, on, took });
         }
     }
     fn minion_loses(&mut self, i: usize, by: Who, took: f64, deeds: &mut Vec<Deed>) {
         let now = self.now;
         let m = &mut self.minions[i];
-        let on = m.id;
+        let (on, red, kind, at) = (m.id, m.red, m.kind, m.at(now.into()));
         m.hp -= took;
         m.hps.push((now, m.hp.max(0.).ceil() as i32));
         let fell = m.hp <= 0.;
@@ -565,10 +578,11 @@ impl Fight {
             }
         }
         if by < PLAYERS as Who {
-            self.hits.push(Took { t: now, by, on, much: took, shot: false });
+            self.hits.push(Took { t: now, by, on, much: took, kind: Kind::Physical });
             deeds.push(Deed::Hit { by, on, took });
         }
         if fell {
+            self.teaches(red, at, by, (xp::of_minion(kind), xp::NEAR));
             deeds.push(Deed::Fell { who: on, by: Some(by) });
         }
     }
@@ -974,6 +988,28 @@ pub(crate) mod tests {
         wake(&mut f);
         assert_eq!(run(&mut f, 1000), [Deed::Fell { who: m, by: None }]);
     }
+    #[test]
+    fn experience_for_who_is_near_or_kills() {
+        let gets = |away: f64, by: Who| {
+            let mut f = Fight::new(ashe([1000., 1000.]), Some(Laner { id: FOE, ..ashe([1000., 1000.]) }), Timings::default());
+            put(&mut f, Caster, true, [1000. + away, 1000.], 60.);
+            f.minion_loses(0, by, 100., &mut vec![]);
+            assert_eq!(f.foe.unwrap().xp, 0., "not for its own");
+            f.me.xp
+        };
+        assert_eq!([gets(1400., 1), gets(1600., 1), gets(1600., ME)], [31., 0., 31.]);
+    }
+    #[test]
+    fn a_new_level_makes_stronger_at_once() {
+        let mut f = Fight::new(ashe([1000., 1000.]), Some(Laner { id: FOE, ..ashe([1200., 1000.]) }), Timings::default());
+        let was = f.me.body;
+        f.me.hp = 300.;
+        f.me.xp = 279.;
+        f.hurt(FOE, (ME, Kind::Physical), 9000., &mut vec![]);
+        assert_eq!((f.me.level, f.me.xp, f.me.levels.len()), (2, 279. + 42., 2));
+        assert!(f.me.body.arm.ad > was.arm.ad && (f.me.hp - 300. - (f.me.body.hp - was.hp)).abs() < 1e-9);
+        assert_eq!(f.me.fulls, [(0, was.hp as i32), (0, f.me.body.hp as i32)]);
+    }
     /// The turrets, and the player beside blue's.
     fn towers() -> Fight {
         let mut f = Fight::new(ashe([10_300., 1100.]), None, Timings::default());
@@ -1053,7 +1089,7 @@ pub(crate) mod tests {
     fn a_champion_can_die() {
         let mut f = alone();
         let mut v = vec![];
-        f.hurt(ME, (FOE, true), 5000., &mut v);
+        f.hurt(ME, (FOE, Kind::Magic), 5000., &mut v);
         assert_eq!((v, f.me.lives(), f.me.hps.last()), (vec![Deed::Died { who: ME }], false, Some(&(0, 0))));
         assert!(f.whereabouts(ME).is_none());
     }

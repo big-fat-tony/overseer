@@ -125,7 +125,9 @@ pub fn harasses(champion: &str) -> bool {
 /// The shots of this one, or of anybody who harasses.
 pub fn one(shots: &[Shot], who: Option<&str>, seed: u64) -> Vec<Shot> {
     let all: Vec<&str> = names(shots).into_iter().filter(|n| harasses(n)).collect();
-    let thrown = || (!all.is_empty()).then(|| all[Dice::new(seed).pick(all.len())]);
+    // (not one who can do nothing before the ultimate, unless chosen)
+    let early: Vec<&str> = all.iter().copied().filter(|n| crate::spells::early(&shots_of(&[n], shots))).collect();
+    let thrown = || (!early.is_empty()).then(|| early[Dice::new(seed).pick(early.len())]);
     let who = who.and_then(|w| all.iter().copied().find(|n| *n == w)).or_else(thrown);
     who.map_or(vec![], |w| shots_of(&[w], shots))
 }

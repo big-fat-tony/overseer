@@ -119,6 +119,8 @@ struct App {
     /// (words, good, until)
     said: Option<(String, bool, f64)>,
     own: Own,
+    /// The pack's, of what abilities do.
+    numbers: Option<Rc<ovr_scene::numbers::Numbers>>,
     farm: LastHit,
     sound: Sound,
 }
@@ -317,6 +319,7 @@ impl App {
                 self.set(|s| s.sound = of.parse().unwrap_or(s.sound));
                 self.sound.sample(LOUD[self.setup.sound].0);
             }
+            "cooldowns" => self.set(|s| s.cooldowns = !s.cooldowns),
             "ways" => self.set(|s| s.ways = !s.ways),
             "locked" => self.set(|s| s.locked = !s.locked),
             "foe" => self.set(|s| {
@@ -924,6 +927,7 @@ impl Trainer {
             dirty: false,
             clicks: vec![],
             said: None,
+            numbers: None,
             own: Own::new(&options),
             farm,
             runs: option(&options, "runs").and_then(|f| f.dyn_into().ok()),
@@ -992,7 +996,7 @@ impl Trainer {
         });
     }
     fn get_world(&self, url: Option<String>, version: Option<String>, only_webgl: bool) {
-        let app = Rc::downgrade(&self.app);
+        let (app, pack) = (Rc::downgrade(&self.app), url.clone());
         wasm_bindgen_futures::spawn_local(async move {
             let put = |c: &web_sys::HtmlCanvasElement| {
                 let stage = app.upgrade()?.borrow().stage.clone();
@@ -1014,8 +1018,12 @@ impl Trainer {
             match made {
                 Ok(w) if !a.root.is_connected() => world::park(w),
                 Ok(w) => {
+                    let patch = w.patch().to_string();
                     a.world = Some(w);
                     a.lay_out();
+                    if let Some(pack) = pack {
+                        get_numbers(Rc::downgrade(&app), pack, patch);
+                    }
                 }
                 Err(e) => {
                     log(&format!("no 3D picture: {e}").into());
@@ -1163,4 +1171,18 @@ impl Trainer {
             })
         });
     }
+}
+/// What the abilities do, for the enemy who harasses. Without them a hit takes a made-up number.
+fn get_numbers(app: std::rc::Weak<RefCell<App>>, pack: String, patch: String) {
+    wasm_bindgen_futures::spawn_local(async move {
+        match (load::numbers_of(pack, patch).await, app.upgrade()) {
+            (Ok(n), Some(app)) => {
+                let (n, mut a) = (Rc::new(n), app.borrow_mut());
+                a.farm.round.iter_mut().for_each(|g| g.numbers = Some(n.clone()));
+                a.numbers = Some(n);
+            }
+            (Err(e), _) => log(&format!("no numbers of abilities: {e}").into()),
+            _ => {}
+        }
+    });
 }

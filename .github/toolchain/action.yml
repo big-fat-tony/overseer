@@ -1,0 +1,30 @@
+name: Rust
+description: Installs the Rust that src-tauri/rust-toolchain.toml names. toolchain.sh says how.
+runs:
+  using: composite
+  steps:
+    # From rust-lang.org it takes 11 to 15 s, less than from the cache. The cache is for when that trickles.
+    - id: quick
+      shell: bash
+      working-directory: src-tauri
+      run: if bash ../.github/toolchain.sh quick; then echo "through=yes" >> "$GITHUB_OUTPUT"; fi
+    - uses: actions/cache/restore@v4
+      id: cache
+      if: steps.quick.outputs.through != 'yes'
+      continue-on-error: true
+      env:
+        # (the cache can trickle too: it gives up a piece after a minute, not after ten)
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
+      with:
+        # (both as in caches.yml, which saves it)
+        path: ~/.rustup/toolchains/nightly-*
+        key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src-tauri/rust-toolchain.toml') }}
+    - if: steps.quick.outputs.through != 'yes'
+      shell: bash
+      working-directory: src-tauri
+      env:
+        WHOLE: ${{ steps.cache.outputs.cache-hit }}
+      run: bash ../.github/toolchain.sh
+    - shell: bash
+      working-directory: src-tauri
+      run: rustc -vV

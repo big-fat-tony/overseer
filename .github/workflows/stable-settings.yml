@@ -29,9 +29,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        working-directory: src-tauri
-        shell: bash
-        run: bash ../.github/toolchain.sh
+        uses: ./.github/toolchain
 
       # (made by caches.yml, as for release.yml. The Tauri in it is the patched one of the nightlies: the original is another crate to cargo, and
       # is compiled here)

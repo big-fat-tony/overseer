@@ -95,12 +95,7 @@ jobs:
       # Installs the channel and components pinned in src-tauri/rust-toolchain.toml
       # (nightly, needed for Cargo bindeps). No hard-coded channel here.
       - name: Install Rust toolchain
-        working-directory: src-tauri
-        shell: bash
-        run: |
-          bash ../.github/toolchain.sh
-          rustc --version
-          cargo --version
+        uses: ./.github/toolchain
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -134,9 +129,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        working-directory: src-tauri
-        shell: bash
-        run: bash ../.github/toolchain.sh
+        uses: ./.github/toolchain
 
       - uses: Swatinem/rust-cache@v2
         with:

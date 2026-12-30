@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "In the last hit game, A attacks the enemy nearest to your cursor, and your attack range shows while you hold it. Both trainer games use your own League keys for this, for stop and for Flash."
+where = "Dodge trainer. The start screen names your keys"
+test = "Put the cursor beside a minion that is not the nearest to you and press A. Is that the one you attack? Hold A: is the circle there until you let go? Are the keys on the start screen yours?"

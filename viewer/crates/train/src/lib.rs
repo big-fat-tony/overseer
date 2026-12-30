@@ -2,6 +2,7 @@
 //!
 //! [`book`] has the skill shots, [`shot`] says where one is and whom it hits, [`aim`] is how the enemies aim, [`game`] is one round, [`tally`] is what
 //! to learn from it, [`setup`] what the player chose, [`lane`] where and against whom, [`skins`] in which look, [`rounds`] what was played so far, [`heard`] says which sounds begin, and [`film`] writes the round down as a piece of a replay, so that the replay viewer can draw it.
+//! [`keys`] says which key does what, as the player has it in the game.
 //! [`moment`] is the other kind of round: the shots that hit the player in a real game, once more.
 //!
 //! [`farm`] is last hitting in the bottom lane: [`stats`] has the numbers of minions and champions, [`fight`] lets the waves fight, [`harass`] is the
@@ -14,6 +15,7 @@ pub mod fight;
 pub mod film;
 pub mod game;
 pub mod harass;
+pub mod keys;
 pub mod pointer;
 pub mod heard;
 pub mod lane;

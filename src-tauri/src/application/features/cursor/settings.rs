@@ -4,6 +4,7 @@
 //! reading. Everything else in them (chat, keys, sound) is passed over. A missing or unknown file
 //! or value is no trouble: it is left out.
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -82,6 +83,30 @@ fn find_for_trainer(cfg: &str, persisted: &str) -> ForTrainer {
         },
         cursor_scale: part("General", "CursorScale"),
     }
+}
+
+/// What the trainer has a key for; it reads the same list.
+const KEYS: &str = include_str!("../../../../../viewer/crates/train/contract/keys.txt");
+
+/// The keys of those few, as the game writes them; which key does anything else is not read.
+/// `config`: League's folder `Config`.
+pub fn keys_for_trainer(config: &Path) -> BTreeMap<String, String> {
+    find_keys(
+        &text(&config.join("input.ini")),
+        &text(&config.join("PersistedSettings.json")),
+    )
+}
+
+fn find_keys(ini: &str, persisted: &str) -> BTreeMap<String, String> {
+    let persisted = serde_json::from_str(persisted).unwrap_or_default();
+    let names = KEYS.lines().filter_map(|l| Some(l.split_once(' ')?.1));
+    names
+        .filter_map(|name| {
+            let value = in_cfg(ini, "GameEvents", name)
+                .or_else(|| in_persisted(&persisted, "Input.ini", "GameEvents", name))?;
+            Some((name.to_string(), value.trim().to_string()))
+        })
+        .collect()
 }
 
 pub(super) fn text(file: &Path) -> String {
@@ -216,5 +241,26 @@ mod tests {
         }
         assert_eq!(find("[HUD]\nMinimapScale=NaN\nGlobalScale=-1", ""), []);
         assert_eq!(read(Path::new("/nowhere/at/all")), []);
+    }
+
+    #[test]
+    fn the_trainers_keys_and_no_other() {
+        let ini = "[GameEvents]\r\nevtPlayerAttackMoveClick=[a]\r\nevtShowCharacterMenu=[a]\r\nevtPlayerStopPosition=\r\nevtCastSpell1=[q]\r\n[Other]\r\nevtPlayerAttackMove=[x]\r\n";
+        let persisted = r#"{"files":[{"name":"Input.ini","sections":[{"name":"GameEvents","settings":[
+            {"name":"evtShowCharacterMenu","value":"[c]"},{"name":"evtPlayerHoldPosition","value":"[Shift][Button 5],[s]"},{"name":"evtChatHistory","value":"[z]"}]}]}]}"#;
+        let is = |all: &[(&str, &str)]| {
+            all.iter()
+                .map(|(n, v)| (n.to_string(), v.to_string()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let all = [
+            ("evtPlayerAttackMoveClick", "[a]"),
+            ("evtPlayerHoldPosition", "[Shift][Button 5],[s]"),
+            ("evtPlayerStopPosition", ""),
+            ("evtShowCharacterMenu", "[a]"),
+        ];
+        assert_eq!(find_keys(ini, persisted), is(&all));
+        assert!(find_keys("", "{}").is_empty());
+        assert!(keys_for_trainer(Path::new("/nowhere/at/all")).is_empty());
     }
 }

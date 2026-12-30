@@ -1,6 +1,7 @@
 //! What the dodge trainer takes over from the game's settings on this computer: how large its picture
 //! and its cursor are, and how loud it is. League's files are only read.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -23,6 +24,8 @@ pub struct GameScreen {
     volume: Option<f64>,
     /// How large it draws its cursor, as its settings count that.
     cursor: Option<f64>,
+    /// The keys the trainer has too: what the game calls it, and its value there.
+    keys: BTreeMap<String, String>,
 }
 
 fn screen(config: &Path) -> Option<GameScreen> {
@@ -35,6 +38,7 @@ fn screen(config: &Path) -> Option<GameScreen> {
         windowed: all.window_mode == Some(1),
         volume: all.volume,
         cursor: all.cursor_scale,
+        keys: settings::keys_for_trainer(config),
     })
 }
 
@@ -95,6 +99,7 @@ mod tests {
                 windowed,
                 volume: None,
                 cursor: None,
+                keys: BTreeMap::new(),
             })
         };
         assert_eq!(

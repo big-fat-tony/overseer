@@ -1,6 +1,6 @@
 //! Last hitting while somebody harasses (`ovr_train::farm`): its picture, its orders and the words around it.
 use super::*;
-use crate::helpers::Switches;
+use crate::helpers::{ranges, Switches};
 use crate::noise::Noise;
 use crate::paint::Painter;
 use crate::world::farm::{Over, Target};
@@ -9,14 +9,13 @@ use ovr_motion::heard::{self, Heard, DEATH};
 use ovr_player::format::{UnitKind, Who};
 use ovr_train::farm::{coins, Event, Farm, HIT_COST, WAVES};
 use ovr_train::farm_film::{self, Film};
-use ovr_train::fight::{FOE, ME};
+use ovr_train::fight::{FOE, ME, Order};
 use ovr_train::harass;
 use ovr_train::heard::heard_farm;
 use ovr_train::lane::harasses;
 use ovr_train::setup::volume;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 
-pub const KEYS: &str = "Right click walks and attacks. A attacks what is near on the way. S stops, Y frees the camera, Esc pauses.";
 pub const ABOUT: &str = "Two waves meet in the bottom lane. Get the last hits while one enemy harasses you.";
 
 pub struct LastHit {
@@ -204,13 +203,16 @@ impl App {
             self.clicks.push((g.now(), at));
         }
     }
-    pub(super) fn key_farm(&mut self, key: &str) {
-        let at = self.under(self.pointer);
-        let Some(g) = &mut self.farm.round else { return };
-        match (key, at) {
-            ("s", _) => g.stop(),
-            ("a", Some(at)) => g.sweep(at),
-            _ => return,
+    pub(super) fn stop_farm(&mut self) {
+        self.farm.round.iter_mut().for_each(|g| g.stop());
+    }
+    /// Attacks who is nearest to the cursor, or walks there and attacks on the way.
+    pub(super) fn strike(&mut self) {
+        let (at, on) = (self.under(self.pointer), self.pointed());
+        let (Some(g), Some(at)) = (&mut self.farm.round, at) else { return };
+        g.strike(at, on);
+        if matches!(g.fight.me.order, Order::Sweep(_)) {
+            self.clicks.push((g.now(), at));
         }
         self.held = None;
     }
@@ -277,6 +279,10 @@ impl App {
         }
         if let Some((at, wide)) = on.and_then(|w| g.fight.whereabouts(w)) {
             shapes.push(ring(at, wide + 20., [1., 0.35, 0.37, 0.8]));
+        }
+        if self.hands.shows_range() && g.fight.me.lives() {
+            // (from the middle to the edge of whom it hits: the game measures from edge to edge, <https://wiki.leagueoflegends.com/en-us/Range>)
+            shapes.push(ranges::own(g.me_shown(), g.fight.me.reach(0.), w.pixel_wide(&self.camera)));
         }
         let live = Live { bare: &bare, shapes, book: &self.book };
         let over = Over { painter: &mut self.farm.painter, helpers: &self.farm.helpers, floor: self.floor.as_deref() };
@@ -365,6 +371,10 @@ impl App {
         let (c, me) = (&g.count, pixel(g.fight.me.walk.at));
         let foe = g.fight.foe.as_ref().filter(|f| f.lives()).map_or([-1.; 2], |f| pixel(f.walk.at));
         crate::object(&[
+            ("range", self.hands.shows_range().into()),
+            ("order", n(match g.fight.me.order { Order::Attack(w) => w.into(), Order::Go(_) => -1., Order::Sweep(_) => -2., Order::Stand => -3. })),
+            ("swings", n(g.fight.me.swings.iter().filter(|s| s.stopped.is_none()).count() as f64)),
+            ("swingOn", n(g.fight.me.swings.last().map_or(-1., |s| s.on.into()))),
             ("coins", n(self.sound.coins_began().into())),
             ("dodged", n(c.shots_dodged.into())),
             ("t", n(g.now())),

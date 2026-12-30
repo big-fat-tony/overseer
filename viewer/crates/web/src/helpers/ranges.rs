@@ -46,6 +46,10 @@ fn circle(c: &Circle, colour: [f32; 3], strong: f64, px: f64) -> Drawn {
     let glow = [mix(60., 110.), mix(0.24, 0.36)];
     ring(c.at, c.radius, mix(5., 9.).max(mix(1.6, 2.6) * px), glow, 1., colour, mix(0.5, 0.95) * c.shown)
 }
+/// The player's own, as `range-own`. `radius`: how far they reach.
+pub fn own(at: [f64; 2], radius: f64, px: f64) -> Drawn {
+    circle(&Circle { who: 0, at, radius, shown: 1., inside: 0. }, BLUE, 1., px)
+}
 /// `share` of a line around a place, clockwise from north. `glow`: how far it goes inside, and how strong it is.
 fn ring(at: [f64; 2], radius: f64, wide: f64, [glow, deep]: [f64; 2], share: f64, [r, g, b]: [f32; 3], alpha: f64) -> Drawn {
     let (turn, angle) = (share as f32 * PI, share as f32 * PI);

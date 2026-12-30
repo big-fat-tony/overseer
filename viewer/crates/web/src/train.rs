@@ -2,10 +2,11 @@
 //!
 //! ```js
 //! // as for Viewer; `volume` and `cursor`: how loud the game is (0 to 1) and its `CursorScale`
+//! // `keys`: the player's own, `{ evtPlayerAttackMoveClick: "[a]", ... }` as in the game's settings (`ovr_train::keys`)
 //! // `skins(number of a champion)`: a promise of its skins, as the app's skins page has them
 //! // `chroma("ashe", 24)`: a promise that the pack has the file of this chroma, or why not, as words
 //! // `sounds(["ashe", "flash"])`: a promise of the files of these sounds that are in the pack, as `Viewer.setSounds` takes them
-//! const t = new Trainer(element, { assets, pack, map, volume, cursor, skins, chroma, sounds })
+//! const t = new Trainer(element, { assets, pack, map, volume, cursor, keys, skins, chroma, sounds })
 //! t.destroy()
 //! ```
 use crate::book::Book;
@@ -22,6 +23,7 @@ use ovr_train::film::{self, Film, FIRST_FOE};
 use ovr_train::game::{Event, Game, FLASH_AGAIN, LEVELS, LIVES};
 use ovr_train::rounds::{Round, Rounds, TREND};
 use ovr_train::heard::heard;
+use ovr_train::keys::{Deed, Hands, Key, Keys, With};
 use ovr_train::lane::LANES;
 use ovr_train::setup::{Setup, LOUD, SPEEDS};
 use ovr_train::{shot, At};
@@ -105,6 +107,9 @@ struct App {
     pointer: [f64; 2],
     /// Its right button is down, and when the last order went out.
     held: Option<f64>,
+    /// Which key does what, and which are down.
+    keys: Keys,
+    hands: Hands,
     centre: bool,
     frame: f64,
     /// The picture has to be made again though nothing goes on.
@@ -132,7 +137,7 @@ struct Hud {
     hurt: HtmlElement,
 }
 impl Hud {
-    fn new(stage: &Element) -> Hud {
+    fn new(stage: &Element, flash_key: &str) -> Hud {
         let hurt = add(stage, "div", "ovr-train-hurt");
         let all = add(stage, "div", "ovr-train-hud");
         let top = add(&all, "div", "ovr-top");
@@ -149,7 +154,7 @@ impl Hud {
         let low = add(&all, "div", "ovr-train-low");
         let flash = add(&low, "span", "ovr-key ovr-train-flash");
         text(&flash, "i", "", "Flash");
-        text(&flash, "u", "", "D F");
+        text(&flash, "u", "", flash_key);
         let flash_in = Words::new(add(&flash, "b", ""));
         let keys = Words::new(add(&low, "span", "ovr-train-keys"));
         Hud { all, level, time, points, dodged, lives, row, say, flash, flash_in, keys, hurt }
@@ -237,6 +242,7 @@ impl App {
         }
         self.phase = p;
         self.held = None;
+        self.hands.let_go();
         // (what still sounds when a round is over may end)
         match p {
             Phase::Coming | Phase::Playing => self.sound.wake(),
@@ -391,6 +397,45 @@ impl App {
             self.clicks.push((g.now(), at));
         }
     }
+    /// A key or a button of the mouse goes down and is for something here. `again`: it is only held on.
+    fn press(&mut self, key: Key, with: With, again: bool) -> bool {
+        if self.phase != Phase::Playing {
+            return false;
+        }
+        let farming = self.farming();
+        let mut deeds = self.keys.deeds(key, with);
+        deeds.retain(|d| match d {
+            Deed::Stop => true,
+            Deed::Flash => !farming && !self.own.on,
+            _ => farming,
+        });
+        let some = !deeds.is_empty();
+        for d in self.hands.press(key, deeds, again) {
+            self.hands.aims = d == Deed::Aim || (d == Deed::Range && self.hands.aims);
+            match d {
+                Deed::Strike => self.strike(),
+                Deed::Stop => self.stop(),
+                Deed::Flash => {
+                    let to = self.under(self.pointer);
+                    if let (Some(g), Some(to)) = (&mut self.game, to) {
+                        g.flash(to);
+                    }
+                }
+                Deed::Aim | Deed::Range => {}
+            }
+        }
+        some
+    }
+    fn stop(&mut self) {
+        self.held = None;
+        if self.farming() {
+            self.stop_farm()
+        } else if self.own.on {
+            self.drill().into_iter().for_each(|d| d.stop())
+        } else {
+            self.game.iter_mut().for_each(|g| g.stop())
+        }
+    }
     fn key(&mut self, key: &str, down: bool) -> bool {
         let key = key.to_lowercase();
         if key == " " && self.phase == Phase::Playing {
@@ -401,21 +446,6 @@ impl App {
             return false;
         }
         match (self.phase, key.as_str()) {
-            (Phase::Playing, "s" | "a" | "d" | "f") if self.farming() => self.key_farm(&key),
-            (Phase::Playing, "s") if self.own.on => {
-                self.held = None;
-                self.drill().into_iter().for_each(|d| d.stop())
-            }
-            (Phase::Playing, "s") => self.game.iter_mut().for_each(|g| {
-                self.held = None;
-                g.stop()
-            }),
-            (Phase::Playing, "d" | "f") if !self.own.on => {
-                let to = self.under(self.pointer);
-                if let (Some(g), Some(to)) = (&mut self.game, to) {
-                    g.flash(to);
-                }
-            }
             (Phase::Playing, "y") if !self.own.on => {
                 self.setup.locked = !self.setup.locked;
                 keep(&self.setup);
@@ -576,7 +606,7 @@ impl App {
         // (lives and Flash are none of a real game's)
         class(&self.root, "own", self.own.on);
         class(&self.root, "farm", self.farming());
-        self.hud.keys.set(if self.farming() { farm::KEYS } else if self.own.on { "Right click walks. S stops, Esc pauses." } else { "Right click walks. S stops, Y frees the camera, Esc pauses." });
+        self.hud.keys.set(&self.key_words());
         class(&self.hud.hurt, "on", false);
         if !on {
             let _ = self.root.focus();
@@ -605,6 +635,9 @@ impl App {
             Phase::Playing => {}
         }
     }
+    fn key_words(&self) -> String {
+        if self.farming() { self.keys.farming() } else { self.keys.dodging(self.own.on) }
+    }
     fn say_why_silent(&self, p: &Element) {
         let why = self.sound.why_silent(LOUD[self.setup.sound].0);
         if !why.is_empty() {
@@ -625,6 +658,7 @@ impl App {
             let e = line("Sound");
             LOUD.iter().enumerate().for_each(|(i, x)| pick(&e, &format!("sound {i}"), x.1, s.sound == i));
             self.say_why_silent(&e);
+            text(&line("Keys"), "span", "ovr-train-foes", &self.key_words());
         };
         let e = line("Game");
         pick(&e, "dodge", "Dodge", !self.farming());
@@ -822,6 +856,16 @@ fn ground(l: &shot::Live, alpha: f64) -> Drawn {
     Drawn { shape: Shape::Band { from: l.from.map(|v| v as f32), to: l.to.map(|v| v as f32), half: l.shot.size() as f32 }, colour, glows: false, lit: 0. }
 }
 
+/// Those the page hands over (`keys`): the game's name of each, and its value there.
+fn keys(options: &JsValue) -> Keys {
+    let all = option(options, "keys");
+    let value = |n: &str| Some((n.to_string(), option(all.as_ref()?, n)?.as_string()?));
+    Keys::read(&Keys::names().filter_map(value).collect())
+}
+fn with(e: &MouseEvent) -> With {
+    [e.shift_key(), e.ctrl_key(), e.alt_key()]
+}
+
 type Next = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
 #[wasm_bindgen]
 pub struct Trainer {
@@ -841,7 +885,8 @@ impl Trainer {
         let root = add(&host, "div", "ovr ovr-slim ovr-train");
         root.set_tab_index(-1);
         let stage = add(&root, "div", "ovr-stage");
-        let hud = Hud::new(&stage);
+        let keys = keys(&options);
+        let hud = Hud::new(&stage, &keys.of(Deed::Flash).replace(" or ", " "));
         let panel = add(&stage, "div", "ovr-train-panel");
         let named = Rc::new(Cell::new(false));
         let sound = Sound::new(&options, &stage, named.clone());
@@ -872,6 +917,8 @@ impl Trainer {
             camera: Camera3::default(),
             pointer: [0.; 2],
             held: None,
+            keys,
+            hands: Hands::default(),
             centre: false,
             frame: now(),
             dirty: false,
@@ -1041,12 +1088,34 @@ impl Trainer {
                 if a.phase == Phase::Playing {
                     a.sound.wake();
                 }
-                if e.button() == 2 && a.phase == Phase::Playing {
+                // (it may be bound to something else with Shift)
+                if e.button() == 2 && a.phase == Phase::Playing && a.keys.deeds(Key::Button(2), with(&e)).is_empty() {
+                    a.hands.aims = false;
                     let _ = a.stage.set_pointer_capture(e.pointer_id());
                     a.order(true);
                 }
             })
         });
+        // (each button has one of these, also while another is down)
+        for (name, down) in [("mousedown", true), ("mouseup", false)] {
+            let f = act.clone();
+            l.on(&stage, name, move |e: MouseEvent| {
+                f(&mut |a| {
+                    let key = Key::Button(e.button());
+                    if !down {
+                        a.hands.release(key);
+                    } else if a.phase == Phase::Playing && e.button() == 0 && std::mem::take(&mut a.hands.aims) {
+                        a.strike();
+                    } else {
+                        a.press(key, with(&e), false);
+                    }
+                    // (4 and 5 would leave the page)
+                    if e.button() > 2 {
+                        e.prevent_default();
+                    }
+                })
+            });
+        }
         let (f, p) = (act.clone(), place);
         l.on(&stage, "pointermove", move |e: PointerEvent| f(&mut |a| a.pointer = p(&e)));
         for name in ["pointerup", "pointercancel"] {
@@ -1068,10 +1137,16 @@ impl Trainer {
             let f = act.clone();
             l.on(&window(), name, move |e: KeyboardEvent| {
                 let on_button = e.target().and_then(|t| t.dyn_into::<Element>().ok()).is_some_and(|t| ["BUTTON", "SELECT", "INPUT"].contains(&t.tag_name().as_str()));
-                if e.ctrl_key() || e.meta_key() || e.alt_key() || e.repeat() {
-                    return;
-                }
+                let key = Key::of(e.key_code(), &e.code(), &e.key());
                 f(&mut |a| {
+                    if !down {
+                        a.hands.release(key);
+                    } else if e.key() != "Escape" && !e.meta_key() && a.press(key, [e.shift_key(), e.ctrl_key(), e.alt_key()], e.repeat()) {
+                        return e.prevent_default();
+                    }
+                    if e.ctrl_key() || e.meta_key() || e.alt_key() || e.repeat() {
+                        return;
+                    }
                     // (on a button enter and space press the button)
                     if !(on_button && a.phase != Phase::Playing && matches!(e.key().as_str(), "Enter" | " ")) && a.key(&e.key(), down) {
                         e.prevent_default();

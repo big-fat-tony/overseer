@@ -29,7 +29,7 @@ export function viewerState() {
     return invoke("viewer_state");
 }
 
-/** How large the game's picture and cursor are and how loud it is: { width, height, windowed, volume, cursor }, or null when League is not found. */
+/** How large the game's picture and cursor are and how loud it is: { width, height, windowed, volume, cursor, keys }, or null when League is not found. */
 export function dodgeScreen() {
     return invoke("dodge_screen");
 }

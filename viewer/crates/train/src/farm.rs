@@ -258,7 +258,16 @@ impl Farm {
     pub fn attack(&mut self, who: Who) {
         self.tell(Order::Attack(who));
     }
-    /// Attack-move.
+    /// Attack-move with the cursor there, or `on` somebody: whom it is on, however far; else of all in reach the one nearest to the cursor; with nobody
+    /// in reach it goes there and attacks on the way. So the game does it with "Attack move on cursor", which looks around the cursor "within or near
+    /// attack range" (<https://wiki.leagueoflegends.com/en-us/Basic_attack#Attack-move>). How near is not said there: in reach is taken for it.
+    pub fn strike(&mut self, cursor: At, on: Option<Who>) {
+        match on.or_else(|| self.fight.in_reach(cursor)) {
+            Some(who) => self.attack(who),
+            None => self.sweep(cursor),
+        }
+    }
+    /// Walks there and attacks whoever comes into reach.
     pub fn sweep(&mut self, to: At) {
         self.tell(Order::Sweep(self.inside(to)));
     }
@@ -633,6 +642,34 @@ pub(crate) mod tests {
         let v = plays(&mut g, 60, 220.);
         assert!(g.count.last_hits > 0 && g.count.missed() > 0, "{:?}", g.count);
         assert_eq!(coins(&v) as u32, g.count.last_hits);
+    }
+    #[test]
+    fn an_attack_move_takes_who_is_nearest_to_the_cursor() {
+        let mut g = round(Mode::Practice(1), &[], 4);
+        // until somebody can be hit
+        while g.fight.in_reach(g.fight.me.walk.at).is_none() {
+            g.sweep(g.fight.minions.iter().find(|m| m.red).map_or(g.middle, |m| m.at(g.now())));
+            g.go_on(40.);
+        }
+        let far_off = g.fight.minions.iter().rfind(|m| m.red && m.lives()).unwrap().id;
+        g.strike(g.middle, Some(far_off));
+        assert_eq!(g.fight.me.order, Order::Attack(far_off), "the one the cursor is on, however far");
+        let red: Vec<At> = g.fight.minions.iter().filter(|m| m.red && m.lives()).map(|m| m.at(g.now())).collect();
+        for at in red {
+            g.strike(at, None);
+            assert_eq!(g.fight.me.order, Order::Attack(g.fight.in_reach(at).unwrap()));
+        }
+        // the same key again and again while the arm goes up: one attack
+        let at = g.fight.me.walk.at;
+        let swings = g.fight.me.swings.len();
+        for _ in 0..6 {
+            g.strike(at, None);
+            g.go_on(16.);
+        }
+        assert!(g.fight.me.swings.len() <= swings + 1, "{:?}", g.fight.me.swings);
+        g.fight.me.walk.at = ahead(g.middle, [0., 0.], ARENA);
+        g.strike(g.middle, None);
+        assert_eq!(g.fight.me.order, Order::Sweep(g.middle), "nobody in reach");
     }
     #[test]
     fn who_steps_aside_gets_out_of_most_shots() {

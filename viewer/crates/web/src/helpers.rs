@@ -9,7 +9,7 @@ mod fight;
 mod looks;
 mod more;
 pub mod mouse;
-mod ranges;
+pub mod ranges;
 mod told;
 pub mod under;
 mod wave;

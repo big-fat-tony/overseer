@@ -341,6 +341,17 @@ impl Fight {
     pub fn of(&self, red: bool) -> impl Iterator<Item = &Minion> {
         self.minions.iter().filter(move |m| m.red == red && m.lives())
     }
+    /// Whom the player can attack from where they are, the one nearest to `at`.
+    pub fn in_reach(&self, at: At) -> Option<Who> {
+        self.in_reach_of(&self.me, at)
+    }
+    fn in_reach_of(&self, l: &Laner, at: At) -> Option<Who> {
+        let foe = self.foe.iter().filter(|f| l.id == ME && f.lives()).map(|f| f.id);
+        let all = self.of(l.id == ME).map(|m| m.id).chain(foe);
+        let there = all.filter_map(|w| Some((w, self.whereabouts(w)?))).filter(|(_, (p, wide))| far(*p, l.walk.at) <= l.reach(*wide));
+        let away = |x: &(Who, (At, f64))| far(x.1.0, at) - x.1.1;
+        there.min_by(|a, b| away(a).total_cmp(&away(b))).map(|x| x.0)
+    }
     /// Where somebody alive is, and how wide.
     pub fn whereabouts(&self, id: Who) -> Option<(At, f64)> {
         if id < PLAYERS as Who {
@@ -520,11 +531,7 @@ impl Fight {
         let (at, order) = (l.walk.at, l.order);
         let on = match order {
             Order::Attack(w) => Some(w),
-            Order::Sweep(_) => {
-                let away = |m: &&Minion| far(m.at(now), at) - m.stats.radius;
-                let near = self.of(id == ME).min_by(|a, b| away(a).total_cmp(&away(b)));
-                near.filter(|m| far(m.at(now), at) <= l.reach(m.stats.radius)).map(|m| m.id)
-            }
+            Order::Sweep(_) => self.in_reach_of(l, at),
             _ => None,
         };
         let there = on.and_then(|w| Some((w, self.whereabouts(w)?)));
@@ -814,6 +821,18 @@ pub(crate) mod tests {
         f.me.tell(Order::Sweep([3000., 1000.]), 0.);
         run(&mut f, 1500);
         assert_eq!(f.me.swings.iter().map(|s| s.on).collect::<Vec<_>>(), [near]);
+    }
+    #[test]
+    fn the_nearest_to_the_cursor_that_is_in_reach() {
+        let foe = Laner { id: FOE, ..ashe([1500., 1400.]) };
+        let mut f = Fight::new(ashe([1000., 1000.]), Some(foe), Timings::default());
+        let beside = put(&mut f, Melee, true, [1150., 1000.], 465.);
+        let low = put(&mut f, Caster, true, [1500., 1000.], 20.);
+        put(&mut f, Caster, true, [1900., 1000.], 284.);
+        put(&mut f, Melee, false, [1520., 1000.], 465.);
+        assert_eq!([[1100., 900.], [1480., 990.], [1950., 1000.], [1500., 1390.]].map(|at| f.in_reach(at)), [Some(beside), Some(low), Some(low), Some(FOE)]);
+        f.me.walk.at = [0., 0.];
+        assert_eq!(f.in_reach([1500., 1000.]), None);
     }
     #[test]
     fn who_attacks_a_champion_has_the_minions_on_them() {

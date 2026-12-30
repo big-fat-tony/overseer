@@ -44,7 +44,7 @@
             const list = ownGames(games, heads).map((g) => ({ url: at(`games/${g.gameId}`), title: g.title }))
             if (gone) return
             mouse = mouseKeeper(dodgeMouse)
-            trainer = new made.Trainer(host, { ...viewerOptions(files, at), volume: game?.volume, cursor: game?.cursor, skins: wadSwapSkins, chroma: dodgeChroma, sounds: viewerSounds, games: list, runs: mouse.runs })
+            trainer = new made.Trainer(host, { ...viewerOptions(files, at), volume: game?.volume, cursor: game?.cursor, keys: game?.keys, skins: wadSwapSkins, chroma: dodgeChroma, sounds: viewerSounds, games: list, runs: mouse.runs })
         } catch (e) {
             trouble = `The trainer could not start: ${e}`
         }

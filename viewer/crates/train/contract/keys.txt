@@ -1,0 +1,9 @@
+strike evtPlayerAttackMoveClick
+aim evtPlayerAttackMove
+stop evtPlayerStopPosition
+stop evtPlayerHoldPosition
+range evtShowCharacterMenu
+flash evtCastAvatarSpell1
+flash evtCastAvatarSpell2
+flash evtSmartCastAvatarSpell1
+flash evtSmartCastAvatarSpell2

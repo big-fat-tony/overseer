@@ -52,6 +52,10 @@ impl World {
         let p = self.renderer.project(&self.eye(camera), [x, self.renderer.ground(x, z), z])?;
         Some(p.map(|v| f64::from(v) / window().device_pixel_ratio()))
     }
+    /// How much of the ground one pixel of the page is.
+    pub fn pixel_wide(&self, camera: &Camera3) -> f64 {
+        pixel_size(&self.eye(camera), f64::from(self.canvas.client_height()))
+    }
     /// Who is under the pointer: of several the one whose middle is nearest to it.
     pub fn pointed(&self, camera: &Camera3, p: [f64; 2], all: impl Iterator<Item = Target>) -> Option<Who> {
         let eye = self.eye(camera);

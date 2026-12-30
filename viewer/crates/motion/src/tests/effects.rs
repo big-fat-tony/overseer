@@ -256,6 +256,32 @@ fn a_hit_can_show_only_once_after_each_cast() {
     // (nor is it the hit if that one is missing)
     assert_eq!(shown(true, &hurt[1..]), [0; 3]);
 }
+/// He presses at 1.0 s and at 1.7 s, each time with a volley of shots, and hurts the same one with all of them.
+#[test]
+fn a_volley_shows_one_hit_and_the_next_one_another() {
+    let shown = |hurt: &[(Ms, &str)], shots: bool| {
+        let dealt = hurt.iter().map(|(t, n)| Dealt { t: *t, to: 5, spell: Some(n.to_string()) }).collect();
+        let (r, mut k) = changed(Area::default(), None, None, dealt, |s| {
+            let again = Cast { t: 1700, ..s.casts[0].clone() };
+            s.casts.push(again);
+            let shot = |t| Projectile { by: 0, slot: 0, t, from: [0, 0], to: [0, 700], speed: 2600, end: Some(t + 270), spell: "SMis".into() };
+            s.projectiles = if shots { vec![shot(1000), shot(1700)] } else { vec![] };
+        });
+        k.characters[0].spells.iter_mut().filter(|s| s.name == "s").for_each(|s| s.root = "s".into());
+        k.characters[0].spells.extend(["smis", "sother"].map(|n| Spell { name: n.into(), root: "s".into(), slot: Some(0), ..Default::default() }));
+        let mut e = on_spell(On::Hits);
+        e.uses.iter_mut().for_each(|u| u.goes = false);
+        ages(&r, &k, &e, None, 1950.).len()
+    };
+    let volleys = [(1555, "SMis"), (1560, "SMis"), (1870, "SMis"), (1900, "SMis")];
+    assert_eq!((shown(&volleys, true), shown(&volleys[2..], true)), (2, 1));
+    // (what burns on from the first press is no new hit)
+    assert_eq!(shown(&volleys, false), 1);
+    // (the last one of the first volley, after the second press)
+    assert_eq!(shown(&[(1560, "SMis"), (1720, "SMis")], true), 1);
+    // (what is no part of it, an attack just before, is not its hit; another part of it is one more)
+    assert_eq!((shown(&[(1560, "Attack"), (1594, "SMis")], true), shown(&[(1560, "SMis"), (1594, "SOther")], true)), (1, 2));
+}
 #[test]
 fn a_hit_on_a_minion_out_of_sight_does_not_show() {
     let e = on_spell(On::Hits);
@@ -883,4 +909,29 @@ fn a_hit_has_the_look_of_what_was_pressed() {
     };
     // (of another ability it is not)
     assert_eq!(["whole", "other"].map(there), [1, 0]);
+}
+/// Thrown at 1.0 s to where it is at 1.5 s: 750 at 1500 a second.
+#[test]
+fn what_is_flung_bursts_as_it_comes_down() {
+    let area = Area { kind: Kind::Circle, range: vec![950.], radius: vec![225.], ..Default::default() };
+    let shown_to = |view, seen: (Ms, Ms), to: Point, t| {
+        let (r, mut k) = changed(area.clone(), Some([0, 750]), None, vec![], |s| {
+            s.casts[0].spell = "SyndraWCast".into();
+            // (the replay has it twice)
+            s.casts.push(Cast { t: 1067, ..s.casts[0].clone() });
+            s.units[0].seen = [vec![seen], vec![seen]];
+            s.units[0].legs = vec![Leg { t: 100, speed: 0, path: vec![[0, 0]], dash: false }, Leg { t: 1000, speed: 1500, path: vec![[0, 0], to], dash: true }];
+        });
+        k.characters[0].spells.iter_mut().filter(|s| s.name == "s").for_each(|s| s.name = "syndrawcast".into());
+        let mut e = on_spell(On::Lands);
+        e.uses = vec![Use { what: name_hash("syndrawcast"), goes: false, ..e.uses[0].clone() }];
+        ages(&r, &k, &e, view, t).iter().map(|x| x.1).collect::<Vec<_>>()
+    };
+    let shown = |to, t| shown_to(None, (0, 0), to, t);
+    assert_eq!([1450., 1600.].map(|t| shown([0, 750], t)), [vec![], vec![0.1]]);
+    // (nothing went there, or something else was knocked close by: nobody knows when)
+    assert_eq!(shown([0, 700], 1600.), Vec::<f32>::new());
+    assert_eq!([1100., 1300., 1600.].map(|t| shown([600, 0], t)), [const { Vec::<f32>::new() }; 3]);
+    // (nor who does not see it all the way)
+    assert_eq!([(0, 9000), (0, 1300)].map(|seen| shown_to(Some(Team::Blue), seen, [0, 750], 1600.).len()), [1, 0]);
 }

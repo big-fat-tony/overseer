@@ -22,7 +22,7 @@ pub struct Cover {
 /// How many squares deep the face of a wall is still seen.
 const FACE: u32 = 3;
 /// So near to somebody in the brush its blades are as open as they get, and so far away they are closed again. Measured in the game's pictures.
-const BLADES: [f32; 2] = [150., 300.];
+const BLADES: [f32; 2] = [200., 300.];
 
 /// How open the brush is at a place because of one who stands in it.
 fn open(w: &Watcher, at: [f32; 2]) -> f32 {
@@ -272,7 +272,8 @@ mod tests {
         };
         assert_eq!(open([325., 325.], [225., 325.]), 0, "beside it");
         assert_eq!(open([225., 25.], [225., 125.]), 255);
-        assert!((1..255).contains(&open([225., 25.], [225., 225.])), "less and less");
+        assert!((1..255).contains(&open([225., 25.], [225., 275.])), "less and less");
+        assert_eq!([open([225., 25.], [225., 175.]), open([225., 25.], [225., 375.])], [255, 0], "as wide as in the game");
     }
     #[test]
     fn what_is_not_seen_is_dark_and_the_north_is_on_top() {

@@ -1,0 +1,5 @@
+kind = "new"
+text = "Syndra's W lands: what she throws, a sphere, minion or monster, bursts where it comes down and on whom it hits, as in the game. The spheres of her R fly as dark balls, no longer as white streaks."
+where = "3D replay"
+test = "In a game with Syndra jump to her second press of W: does it burst as the thrown one comes down, not at the press? And at an R, do dark balls fly at the one she hits?"
+known = "It needs the new looks, which come with the update. About 1 in 25 throws shows no burst (11 of 264 in recorded games), and none does if your team didn't see it fly. Her E still flies as white streaks."

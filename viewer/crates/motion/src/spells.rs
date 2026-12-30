@@ -11,7 +11,7 @@ use crate::course::{bow, on_bow};
 use crate::fog::{known_place, seen};
 use crate::{far, Options};
 use ovr_player::dodge::{seen_from, surely_lit, Straight};
-use ovr_player::format::{Cast, Dealt, Ms, Projectile, Team, Who, AROUND_MS, FLOWN_MS, PLAYERS, SEGMENT_MS, SLOT_OTHER};
+use ovr_player::format::{Cast, Dealt, Leg, Ms, Projectile, Team, Who, AROUND_MS, FLOWN_MS, PLAYERS, SEGMENT_MS, SLOT_OTHER};
 use ovr_player::Replay;
 use ovr_scene::stage::{Area as Lies, Drawn, Shape, Stage};
 use ovr_scene::{ranked, Area, Course, Kind, Spell, Stops, Timing};
@@ -474,6 +474,25 @@ impl<'a> Of<'a> {
         let hits = there + a.delay.unwrap_or(0.) as f64 * 1000.;
         Some((radius, there, Landing { at, way: [0., 1.], begins: c.t.into(), hits }))
     }
+    /// When what `c` flings is there, a sphere, a minion or a monster: the replay has its way, and the game's data no time. None: `c` flings nothing, or
+    /// the replay has no such way, or the team did not see that thing leave and arrive: then the moment would tell of it.
+    fn flung(&self, c: &Cast) -> Option<f64> {
+        let aim = c.aim.filter(|_| flings(c))?.map(f64::from);
+        let to_aim = |l: &&Leg| l.dash && l.t + 50 >= c.t && l.t <= c.t + FLUNG && l.path.last().is_some_and(|p| far(p.map(f64::from), aim) < FLUNG_BY);
+        let long = |l: &Leg| l.path.windows(2).map(|w| far(w[0].map(f64::from), w[1].map(f64::from))).sum::<f64>();
+        let there = |l: &Leg| f64::from(l.t) + long(l) / f64::from(l.speed.max(1)) * 1000.;
+        [c.t, c.t + FLUNG].iter().find_map(|t| {
+            self.r.units(f64::from(*t)).find_map(|u| {
+                let l = u.unit.legs.iter().find(to_aim)?;
+                Some(there(l)).filter(|end| self.sees(u.unit.id, l.t.into()) && self.sees(u.unit.id, *end))
+            })
+        })
+    }
+    /// Whether the replay has the same throw a moment before `c`, or beside it, as for each one it hits.
+    fn flung_already(&self, c: &Cast) -> bool {
+        let same = |n: &&Cast| n.by == c.by && n.spell == c.spell && n.aim == c.aim && n.t + FLUNG >= c.t;
+        self.r.casts(c.t.into(), BACK).find(same).is_some_and(|n| !std::ptr::eq(n, c))
+    }
     /// Where a cast lands, for who saw it cast or sees its ground.
     pub fn landed(&self, o: &Options, c: &Cast, t: f64) -> Option<Landing> {
         let seen = |x: &Landing| crate::fog::seen(self.r, o, self.by.into(), x.begins.min(t));
@@ -737,6 +756,15 @@ fn streaks(a: &Area) -> bool {
 /// (Pantheon's R is seen too, but he comes down short of the aim, on the line from where he was: that would tell it.
 /// Nor Lux' E: once in 22 the game did not show it where we see the light, and nobody knows why.)
 const PLAIN: [&str; 4] = ["swainw", "sorakaq", "missfortunescattershot", "lilliae"];
+/// Whether a cast flings something that lay there or was picked up: Syndra's W, pressed again.
+fn flings(c: &Cast) -> bool {
+    c.spell.eq_ignore_ascii_case("syndrawcast")
+}
+/// So many milliseconds after its cast that way begins at the latest, and so close to the aim it ends: one thing and never two in 2590 of 2626 throws in
+/// the games with her; what else was knocked about there ended 47 units off or more. The first damage comes 0.09 s after its end (the middle of 786
+/// throws; 0.02 to 0.17 for nine of ten).
+const FLUNG: Ms = 300;
+const FLUNG_BY: f64 = 10.;
 /// Where only the speed says when it is there, the game may show it so many milliseconds later (48 to 91 with 550 of Lux' E).
 const RECKONED: f64 = 100.;
 /// So far around its middle, in units, all of it has to be lit; further if it is larger.
@@ -1033,7 +1061,10 @@ fn bursts(f: &Of, a: &Area, c: &Cast, x: &Projectile, rank: usize) -> Option<(Ve
     }
 }
 /// When the area `g` of `c` hits, and whether something flies there that is not among the replay's projectiles.
-fn lands(f: &Of, a: &Area, g: &Ground, shots: &[(&Projectile, f32)], go: f64) -> (f64, bool) {
+fn lands(f: &Of, a: &Area, c: &Cast, g: &Ground, shots: &[(&Projectile, f32)], go: f64) -> (f64, bool) {
+    if let Some(there) = f.flung(c) {
+        return (there, false);
+    }
     let (mut hits, mut flies) = (go, false);
     if let (Ground::Round { at, .. }, Kind::Circle, Some(from)) = (g, a.kind, f.place(go)) {
         let lands = shots.iter().filter(|s| far(s.0.to.map(f64::from), *at) < 200.).filter_map(|s| s.0.end).max();
@@ -1244,7 +1275,7 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
     let mut all = if struck { vec![] } else { grounds(f, a, c, rank, t, go) };
     all.retain(|g| !anywhere(g));
     if let Some(g) = all.first() {
-        let (hits, flies) = lands(f, a, g, &shots, go);
+        let (hits, flies) = lands(f, a, c, g, &shots, go);
         let hits = real(&inside, hits).unwrap_or(hits);
         // (one that came sooner: then that was it)
         let hits = inside.first().map_or(hits, |h| h.t.min(hits));
@@ -1595,7 +1626,7 @@ pub fn shown<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<Shown<'a>> 
     if let Some(x) = flight(&f, a, c, rank) {
         return Some(Shown::Flies(x));
     }
-    Some(Shown::At(lands(&f, a, grounds(&f, a, c, rank, go, go).first()?, &shots, go).0))
+    Some(Shown::At(lands(&f, a, c, grounds(&f, a, c, rank, go, go).first()?, &shots, go).0))
 }
 /// What a cast throws onto its area, if the replay has no shot of it and the data says that it flies: from where to where, when it leaves, and when it
 /// is there. The same as [`cast`] lets its streak fly.
@@ -1609,7 +1640,7 @@ pub(crate) fn thrown(r: &Replay, o: &Options, c: &Cast) -> Option<(At, At, f64, 
     }
     let go = f.goes(a, c);
     let ground = grounds(&f, a, c, rank(&f, c, go), go, go).into_iter().next()?;
-    let (hits, flies) = lands(&f, a, &ground, &[], go);
+    let (hits, flies) = lands(&f, a, c, &ground, &[], go);
     let Ground::Round { at, .. } = ground else { return None };
     flies.then_some((f.place(go)?, at, go, hits - a.delay.unwrap_or(0.) as f64 * 1000.))
 }
@@ -1632,7 +1663,8 @@ pub fn landing(r: &Replay, o: &Options, c: &Cast, t: f64) -> Option<Landing> {
     let f = Of { r, known: o.timings.of(&r.meta()?.players.get(c.by as usize)?.champion.to_lowercase()), by: c.by, view: o.view, lit: o.lit };
     let s = f.spell(&c.spell)?;
     let a = f.form(s, c);
-    if broken(c, t) || f.waits(a) {
+    // (nor anything at a wrong moment, or twice)
+    if broken(c, t) || f.waits(a) || flings(c) && (f.flung(c).is_none() || f.flung_already(c)) {
         return None;
     }
     // (whether it is thrown at all is not known before it is)
@@ -1675,7 +1707,7 @@ pub fn landing(r: &Replay, o: &Options, c: &Cast, t: f64) -> Option<Landing> {
         let (hits, way) = stopped(&f, &x, s, t).filter(|_| !a.radius.is_empty())?;
         return lies(&Ground::Round { at: ahead(x.from, x.to, way), radius: 0. }, hits, hits);
     }
-    let (hits, _) = lands(&f, a, grounds(&f, a, c, rank, go, go).first()?, &shots, go);
+    let (hits, _) = lands(&f, a, c, grounds(&f, a, c, rank, go, go).first()?, &shots, go);
     // (it goes with him until it hits)
     let all = grounds(&f, a, c, rank, t.min(hits), go);
     if a.lasts.is_none() || !toggles(&f, c) {

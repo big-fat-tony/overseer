@@ -30,6 +30,20 @@ fn adds(d: &Drawn) -> f32 {
 pub fn on_ground(s: &Shape) -> bool {
     matches!(s, Shape::Disc { .. } | Shape::Ring { .. } | Shape::Fan { .. } | Shape::Band { .. } | Shape::Piece { .. })
 }
+/// Under everything the map has, in the bed of the river too.
+const DEEP: f32 = -300.;
+/// So far from the edge of the map that nobody looks out under it.
+const INSIDE: f32 = 1500.;
+/// As dark as earth in the shade.
+const EARTH: [f32; 4] = [0.06, 0.07, 0.12, 1.];
+/// The ground of the map has holes under what stands on it, and the feet of some turrets do not cover them all: there the sky shone through. Now this is
+/// under it.
+pub fn floor(g: &Ground, out: &mut Vec<Corner>) {
+    let [a, b] = [0, 1].map(|i| (g.low[i] + INSIDE, g.low[i] + [g.width, g.height][i] as f32 * g.cell - INSIDE));
+    if a.0 < a.1 && b.0 < b.1 {
+        grid(1, 1, |x, z| Corner { at: [a.0 + (a.1 - a.0) * x, DEEP, b.0 + (b.1 - b.0) * z], edge: [0.; 2], colour: EARTH, kind: [0.; 4] }, out);
+    }
+}
 /// A grid of (n + 1) x (m + 1) corners to triangles.
 fn grid(n: usize, m: usize, corner: impl Fn(f32, f32) -> Corner, out: &mut Vec<Corner>) {
     let c = |i: usize, j: usize| corner(i as f32 / n as f32, j as f32 / m as f32);
@@ -138,6 +152,17 @@ mod tests {
         let mut out = vec![];
         add(&Drawn { shape, colour: [1.; 4], glows: false, lit: 0. }, &g, &View::new(&crate::eye::usual([100., 0., 100.]), (100, 100)), &mut out);
         out
+    }
+    #[test]
+    fn the_floor_is_under_the_map_and_not_beyond_it() {
+        let floor = |width: u32| {
+            let mut v = vec![];
+            super::floor(&Ground { low: [0.; 2], cell: 100., width, height: width, heights: vec![-250.; (width * width) as usize], cells: vec![] }, &mut v);
+            v
+        };
+        let v = floor(100);
+        assert!(v.len() == 6 && v.iter().all(|c| c.at[1] < -250. && [c.at[0], c.at[2]].iter().all(|p| (1000. ..=9000.).contains(p))));
+        assert!(floor(3).is_empty(), "a small ground has none");
     }
     #[test]
     fn a_disc_lies_on_the_slope() {

@@ -54,7 +54,7 @@ struct CoatOut {
     var c = mixed(t, s, i.colour, bits, i.more);
     if i.rim.w > 0.0 {
         let glancing = 1.0 - clamp(dot(normalize(i.normal), normalize(g.eye.xyz - i.at)), 0.0, 1.0);
-        // (what the number of the files does is not known: this is as wide as the game shows it on Olaf, whose number is 0.1)
+        // (what the number of the files does is not known: of three widths this one looked nearest to the game on Olaf, whose number is 0.1; nobody has measured how bright it is)
         c = vec4f(c.rgb + i.rim.rgb * glancing, c.a);
     }
     let adds = (bits & 1u) != 0u;

@@ -1,0 +1,5 @@
+kind = "new"
+text = "Fiddlesticks' Q is the game's black crow with its red trail, and his W begins with the red shreds that fly from him to everyone he drains."
+where = "3D replay, spells"
+test = "Watch a game with Fiddlesticks in his usual skin and jump to a Q: does a black crow fly to whom he frightens?"
+known = "What he drains while W lasts isn't drawn yet. The shreds end in a hard edge for a moment. Only in games prepared by nightly 98 or later."

@@ -21,6 +21,8 @@ const TOP: f64 = 420.;
 const AFTER: Ms = 1500;
 /// Damage of one spell on one body closer together than this is one hit: burning, or a beam.
 const AGAIN: Ms = 700;
+/// The hits of one press of Zeri's Q lie at most 0.2 s apart, those of two presses 0.35 s at least.
+const VOLLEY: Ms = 300;
 /// So long before the blow of an attack lands its swing is seen.
 const SWING: f64 = 120.;
 /// What is worn may be seen so many milliseconds after it is gone.
@@ -900,8 +902,14 @@ fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), str
         let root = root_of(name);
         // the last cast of the whole ability, whichever part of it that was
         let last = r.casts(d.t.into(), BACK).filter(|c| c.by == h && root.is_some() && root_of(&c.spell) == root).max_by_key(|c| c.t);
+        // Is it of another press than `b`, one that sends shots? (the last ones of a volley may land after the next press; and one that the
+        // team did not see is told by nothing)
+        let anew = |b: &Dealt| {
+            let sent = |c: &Cast| r.recent_shots(d.t.into(), AFTER).iter().any(|m| m.by == h && m.t + 50 >= c.t && root_of(&m.spell) == root);
+            d.t - b.t >= VOLLEY && last.is_some_and(|c| b.t < c.t && c.t <= d.t && seen(r, o, h.into(), c.t.into()) && sent(c))
+        };
         // (once for hits that follow each other; one that the team did not see showed nothing)
-        if all[..i].iter().any(|b| b.to == d.to && b.spell == d.spell && d.t - b.t < AGAIN && seen(r, o, b.to, b.t.into())) {
+        if all[..i].iter().any(|b| b.to == d.to && b.spell == d.spell && d.t - b.t < AGAIN && !anew(b) && seen(r, o, b.to, b.t.into())) {
             continue;
         }
         let by = r.casts(d.t.into(), BACK).filter(|c| c.by == h && [Some(name.as_str()), root].iter().flatten().any(|n| n.eq_ignore_ascii_case(&c.spell)));

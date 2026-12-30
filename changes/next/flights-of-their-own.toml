@@ -1,0 +1,5 @@
+kind = "new"
+text = "Many more spells look like in the game while they fly, among them Katarina E, Master Yi Q, Kled Q, Soraka W, Thresh's lantern, Viego W, Xayah Q, Rengar E, Cassiopeia W, Ekko W, Kindred Q, Vi E and the passives of Lucian, Samira, Lulu, Ahri and Mel."
+where = "3D replay, spells"
+test = "In a game with Master Yi or Kled in the usual skin jump to a Q: do coloured pieces fly instead of plain streaks?"
+known = "Judged by eye, a few moments each. Some stay plain because the streak is easier to see, such as Zed W and Katarina R. Vladimir E's bolts are dark and hard to see; they get their streak back. Only in games prepared by nightly 98 or later."

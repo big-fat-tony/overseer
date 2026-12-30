@@ -98,6 +98,7 @@ pub struct World {
     pub cover: Cover,
     /// What a team knows of the turrets.
     pub platings: ovr_motion::platings::Counter,
+    crystals: ovr_motion::crystals::Memory,
     eyes: ovr_motion::Eyes,
     /// What the ground's darkness was last worked out for: tenth of a second, team, how much of the game was there.
     dark: Option<(i64, Team, bool, Ms)>,
@@ -178,7 +179,7 @@ impl World {
         timings.characters.sort_by(|a, b| a.name.cmp(&b.name));
         let renderer = card.await?;
         let index = there.as_ref().map_or_else(Rc::default, Pack::index);
-        let mut w = World { sparks: crate::sparks::Sparks::new(there.as_ref().map(Pack::address)), canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), eyes: Default::default(), dark: None, small: None, platings: Default::default(), camps: Default::default(), things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, version, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), chromas: Rc::default(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default(), champions: RefCell::default() };
+        let mut w = World { sparks: crate::sparks::Sparks::new(there.as_ref().map(Pack::address)), canvas, renderer, index, installed: timings.clone(), timings, another: false, patch: None, numbers: Rc::default(), own_map: land.is_none(), own: HashMap::new(), cover: Cover::default(), eyes: Default::default(), dark: None, small: None, platings: Default::default(), crystals: Default::default(), camps: Default::default(), things: vec![], unit_bars: RefCell::default(), places: Places::default(), steps: Default::default(), loading: false, pack: there, version, only_webgl, games: Default::default(), fresh: true, failed: HashSet::new(), chromas: Rc::default(), lost, stage: Stage::default(), ms: [0.; 2], covered: Default::default(), champions: RefCell::default() };
         let (land, file) = match land {
             Some((x, file)) => (x.land, Some((file, [x.vertices, x.indices]))),
             None => (Land { terrain: ovr_own::rift::terrain(), finer: vec![] }, None),
@@ -371,6 +372,8 @@ impl World {
             let broke = |n: usize| self.platings.broke(r, cover, view, n, t, ovr_motion::breaks::LONG);
             self.sparks.add(&self.renderer, r, t, &how, numbers.me, busy, &broke, &mut stage);
         }
+        // (after the splinters: what is only remembered does not burst)
+        let more = self.crystals.remembered(r, t, &how, cover, &mut stage) || more;
         let mut ground = Ground::default();
         let draws = numbers.me.filter(|_| numbers.helpers.on(helpers::MARKS)).into_iter().flat_map(|me| r.draws(Some(me), t as Ms));
         ground.at(Rank::Danger).extend(draws.filter_map(|d| coach_shape(d, coach_is_red(r, numbers.me, numbers.colours))));
@@ -387,7 +390,9 @@ impl World {
         }
         self.stand_in(numbers.colours, r, t, &mut stage);
         if let Some(ours) = ours {
-            ovr_motion::brush::see_through(&mut stage.actors, &self.cover, ours, |id| ovr_motion::brush::team(r, id, t), || ovr_motion::watchers(r, &self.cover, ours, t));
+            ovr_motion::brush::see_through(&mut stage.actors, &self.cover, ours, |id| ovr_motion::brush::team(r, id, t), || {
+                ovr_motion::brush::opens(r, &self.cover, ours, t, ovr_motion::watchers(r, &self.cover, ours, t))
+            });
         }
         let decided = now();
         self.renderer.draw(&stage, &eye);
@@ -559,6 +564,7 @@ impl World {
         self.dark = Some((-1, Team::Neutral, false, 0));
         self.eyes.forget();
         self.platings.forget();
+        self.crystals.forget();
         self.camps.forget();
         self.places.clear();
     }
@@ -570,8 +576,8 @@ impl World {
     pub fn jumped(&mut self) {
         self.places.clear();
     }
-    /// The ground that the chosen team doesn't see gets dark, and the brush its own stand in opens; reckoned ten times a second. With both teams' eyes
-    /// nothing is dark, and the brush opens for the team of `me`.
+    /// The ground that the chosen team doesn't see gets dark, and the brush opens around its own and the enemies it sees; reckoned ten times
+    /// a second. With both teams' eyes nothing is dark, and the brush opens for the team of `me`.
     fn darken(&mut self, r: &Replay, t: f64, sight: Sight, me: Option<u8>) {
         let chosen = sight.team();
         let now = chosen.or(me.map(player_team)).map(|team| ((t / 100.).floor() as i64, team, chosen.is_some(), r.loaded()));
@@ -590,7 +596,8 @@ impl World {
         // (the same for the small map)
         let before = self.small.take();
         self.small = seen.as_ref().and_then(|s| Dark::new(before, &self.cover.shade(s, DARK), self.cover.side(), self.cover.place()).ok());
-        self.renderer.set_vision(seen.as_deref(), shown.as_deref(), Some(&self.cover.soft(&self.cover.opened(&watchers))));
+        let opens = ovr_motion::brush::opens(r, &self.cover, team, t, watchers);
+        self.renderer.set_vision(seen.as_deref(), shown.as_deref(), Some(&self.cover.soft(&self.cover.opened(&opens))));
     }
     /// What the chosen team doesn't see, for the small map.
     pub fn dark(&self) -> Option<&Dark> {

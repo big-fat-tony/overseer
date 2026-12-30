@@ -745,6 +745,9 @@ impl Renderer {
 
         let (batches, edges, wearers) = self.stand(stage, &v, &mut stats);
         let mut corners = vec![];
+        if self.land.is_some() {
+            shapes::floor(&self.ground, &mut corners);
+        }
         stage.shapes.iter().filter(|d| shapes::on_ground(&d.shape)).for_each(|d| shapes::add(d, &self.ground, &v, &mut corners));
         let low = corners.len() as u32;
         stage.shapes.iter().filter(|d| !shapes::on_ground(&d.shape)).for_each(|d| shapes::add(d, &self.ground, &v, &mut corners));

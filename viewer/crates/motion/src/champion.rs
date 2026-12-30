@@ -1,7 +1,7 @@
 //! The ten champions.
 use crate::clips::{moment, Clips, Gait, Gaits, Stand};
 use crate::{blended, mixed, turned, Options, BLEND, BLEND_QUICK};
-use ovr_player::format::{Attack, Cast, Ms, Team, PLACE_MS, PLAYERS, SLOT_OTHER};
+use ovr_player::format::{Attack, Cast, Ms, Team, Who, PLACE_MS, PLAYERS, SLOT_OTHER};
 use ovr_player::{ChampionBody, Replay};
 use ovr_scene::name_hash;
 use ovr_scene::stage::{Act, Actor, Stage};
@@ -188,11 +188,33 @@ fn has(b: &ChampionBody, buff: &str, t: f64) -> bool {
 fn body(b: &ChampionBody, name: &str, t: f64) -> Option<&'static str> {
     BODIES.iter().find(|x| x.0 == name && has(b, x.1, t)).map(|x| x.2)
 }
-/// Is the ball of champion `h` out on the map?
-fn ball_is_out(r: &Replay, h: u8, t: f64) -> bool {
+/// Farther than this from the friend who has it, in units, the ball comes back to her: with this 97 of 100 seconds of which it is said that a friend has it
+/// are right, and 94 of 100 in which one has it are found (29 games, held against what the game says of who has it).
+const LEASH: f64 = 1350.;
+/// So often it is looked whether they were that far apart, in milliseconds.
+const APART: Ms = 250;
+/// Does the friend `to` still have the ball at `t` that champion `h` sent there at `since`? (Falls one of the two it lies on the ground.) `view`: how far
+/// apart they are counts only while that team sees both: else that she has it again would tell where the one out of sight went.
+pub(crate) fn has_ball(r: &Replay, view: Option<Team>, h: u8, to: Who, since: Ms, t: f64) -> bool {
+    let fell = |w: u8| r.champion_body(w, t).is_some_and(|b| b.dead.iter().any(|d| d.0 >= since && f64::from(d.0) <= t));
+    let known = |t: f64| r.visible_to(view, to, t) && r.visible_to(view, h.into(), t);
+    let near = |t: f64| !known(t) || r.place_of(to, t).zip(r.place_of(h.into(), t)).is_none_or(|(a, b)| crate::far(a, b) <= LEASH);
+    to < PLAYERS as Who && to != Who::from(h) && !fell(h) && !fell(to as u8) && (since / APART + 1..=t as Ms / APART).all(|k| near(f64::from(k * APART)))
+}
+/// Does a friend have the ball of champion `h`? The last of her Q and E that `view` saw sent it there.
+fn friend_has_ball(r: &Replay, view: Option<Team>, h: u8, t: f64) -> bool {
+    let sends = |c: &Cast| {
+        c.by == h && r.visible_to(view, h.into(), c.t.into()) && (c.slot == 0 || c.slot == 2) && !c.stopped && f64::from(c.t) + f64::from(c.windup) <= t
+    };
+    r.last_cast(t, sends).filter(|c| c.slot == 2).is_some_and(|c| c.target.is_some_and(|w| has_ball(r, view, h, w, c.t, t)))
+}
+/// Is the ball of champion `h` out on the map, or with a friend?
+pub(crate) fn ball_is_out(r: &Replay, view: Option<Team>, h: u8, t: f64) -> bool {
     let flies = |s: &str| BALL_FLIES.iter().any(|x| s.eq_ignore_ascii_case(x));
     let lies = |n: &Option<String>| n.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(BALL_LIES));
-    r.units(t).any(|u| u.unit.owner == Some(h) && lies(&u.unit.name)) || r.shots(t).any(|s| s.shot.by == h && flies(&s.shot.spell))
+    r.units(t).any(|u| u.unit.owner == Some(h) && lies(&u.unit.name))
+        || r.shots(t).any(|s| s.shot.by == h && flies(&s.shot.spell))
+        || friend_has_ball(r, view, h, t)
 }
 
 fn clips<'a>(o: &Options<'a>, name: &str, file: &str, b: &ChampionBody, t: f64) -> Clips<'a> {
@@ -435,7 +457,7 @@ pub fn champions(r: &Replay, t: f64, o: &Options, acts: bool, s: &mut Stage) {
             alpha: if stealth { 0.45 } else { 1. },
             tint: if frozen.is_some() { [1., 0.85, 0.4] } else { [1.; 3] },
             outline: (o.follow == Some(h as u8)).then_some([1., 0.85, 0.4]),
-            parts: if name == "orianna" && ball_is_out(r, h as u8, t) { BALL.map(|b| (name_hash(b), false)).to_vec() } else { vec![] },
+            parts: if name == "orianna" && ball_is_out(r, o.view, h as u8, t) { BALL.map(|b| (name_hash(b), false)).to_vec() } else { vec![] },
             speed: Some(b.walked(t).1 as f32),
             // (a body lies in the light of its place)
             seen: !matches!(now.doing, Doing::Dead(_)),

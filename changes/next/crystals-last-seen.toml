@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The crystals around an enemy turret stay in the picture in the dark, as your team saw them last. If they burst while nobody sees it, they are gone once your team looks there again."
+where = "3D replay, turrets"
+test = "Follow a player who walks up to an enemy turret with crystals and leaves again. Do the crystals stay as the turret goes dark?"
+known = "How far they had grown is that of the last look, to half a second. After a jump they can take about a second to come."

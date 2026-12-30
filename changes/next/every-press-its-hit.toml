@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Evelynn's Q, Nunu's E and Urgot's W show a hit for every press. Before, a second press soon after the first often hit without a look."
+where = "3D replay"
+test = "In a game with Evelynn watch a fight where Q hits the same champion twice in a row: does each press show its pink burst?"
+known = "Zeri's Q has the same fix, but in the pictures compared so far her hit can't be seen, before or after. Urgot's hits were only counted, not looked at."

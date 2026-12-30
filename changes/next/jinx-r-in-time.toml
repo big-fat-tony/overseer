@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Jinx's R arrives on time across the map: like in the game, her rocket gets faster on its way. Before, it could still be thousands of units away when the damage came."
+where = "3D replay"
+test = "Jump to a Jinx R that hits somebody far away: does the rocket arrive as the health drops?"
+known = "How fast it gets is measured from recorded games, not read from the game's files. It speeds up gradually instead of all at once, so on its way it can be up to 0.05 seconds early. It still flies on past whom it hits, without its explosion. It needs the new data, which come with the update."

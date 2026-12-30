@@ -165,6 +165,33 @@ fn what_he_put_down_is_not_told_to_those_who_do_not_see_it() {
     let red = Some(Team::Red);
     assert_eq!([r(None, vec![]), r(Some(Team::Blue), vec![]), r(red, vec![(1000, 9000)]), r(red, vec![])], [true, true, true, false]);
 }
+/// She gives her ball to a friend 1000 away at 1.0 s and lets it burst at 2.0 s; red sees her all the time, and the friend or not. Where that ground is.
+#[test]
+fn what_a_friend_out_of_sight_has_is_told_nowhere() {
+    let grounds = |view, friend: Vec<(Ms, Ms)>| {
+        let mut seen = vec![vec![(0, 30_000)], friend].into_iter();
+        let champions = (0..6).map(|h| Champion { places: Places::new(&vec![[0, h * 1000]; N + 1]), seen: seen.next().unwrap_or_default(), ..Default::default() });
+        let gives = Cast { target: Some(1), aim: None, ..north("Throws", 2, 1000, 0) };
+        let segment = Segment { t0: 0, champions: champions.collect(), casts: vec![gives, north("S", 0, 2000, 250)], ..Default::default() };
+        let players = (0..6).map(|h| Player { champion: if h == 0 { "a" } else { "b" }.into(), ..Default::default() }).collect();
+        let tables = Tables { players: vec![PlayerTable::default(); 6], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
+        let pet = ovr_scene::Pet { name: "ball".into(), alone: true, carriers: vec!["throws".into()], ..Default::default() };
+        let area = Area { kind: Kind::Around, radius: vec![300.], pet: Some(pet), ..Default::default() };
+        let mut throws = of_s("throws", Area::default());
+        throws.root = "throws".into();
+        let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", area), throws], ..Default::default() }];
+        let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        let round = |d: &Drawn| if let Shape::Disc { at, radius: 300., .. } = d.shape { Some(at) } else { None };
+        let mut all: Vec<_> = stage(&r, 2300., &o).shapes.iter().filter_map(round).collect();
+        all.dedup();
+        all
+    };
+    let (red, there) = (Some(Team::Red), vec![[0., 1000.]]);
+    assert_eq!([grounds(None, vec![]), grounds(red, vec![(0, 9000)]), grounds(red, vec![])], [there.clone(), there, vec![]]);
+}
 /// A thing of nobody's or red's stands at `at` from 2.0 s on, when blue has lost sight of it: does the stage have it, and all that is in the stage.
 fn in_the_dark(kind: UnitKind, team: Team, at: Point, view: Option<Team>, seen: Ms) -> (bool, String) {
     let to = Leg { t: 2000, speed: 0, path: vec![at], dash: false };

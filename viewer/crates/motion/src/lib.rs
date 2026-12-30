@@ -10,7 +10,7 @@ pub mod camps;
 pub mod clips;
 mod course;
 mod crowd;
-mod crystals;
+pub mod crystals;
 pub mod effects;
 pub mod heard;
 pub mod eye;

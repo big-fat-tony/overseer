@@ -1,8 +1,9 @@
 //! Grounds that do not just lie where a spell was cast: with its caster and the way he looks, where he walked, around his ball or his shadows, in a
 //! bow, and what he lets go of after holding it.
+use crate::champion::has_ball;
 use crate::far;
 use crate::spells::{ahead, has_shape, way, At, Ground, Of, BACK};
-use ovr_player::format::{Cast, Ms, PLACE_MS, PLAYERS, SLOT_OTHER};
+use ovr_player::format::{Cast, Ms, Who, PLACE_MS, PLAYERS, SLOT_OTHER};
 use ovr_scene::{Area, Bend, Course, Kind, Spell};
 
 /// No spell is held for longer, in milliseconds.
@@ -85,14 +86,16 @@ impl<'a> Of<'a> {
         if lies.is_none() && !unseen.is_empty() {
             return vec![];
         }
-        let friend = || {
-            let sends = |c: &&Cast| {
-                pet.carriers.iter().filter_map(|x| self.spell(x)).any(|x| self.spell(&c.spell).is_some_and(|s| !s.root.is_empty() && s.root == x.root))
-            };
-            let to = self.long_casts(t).into_iter().filter(|c| c.t as f64 <= t && !c.stopped).rfind(sends)?.target?;
-            self.r.place_of(to, t).filter(|_| self.sees(to, t) && to < PLAYERS as u32 && (to < 5) == (self.by < 5))
-        };
-        lies.or_else(friend).or_else(|| self.place(t)).map(|p| (p, radius)).into_iter().collect()
+        let sends =
+            |c: &&Cast| pet.carriers.iter().filter_map(|x| self.spell(x)).any(|x| self.spell(&c.spell).is_some_and(|s| !s.root.is_empty() && s.root == x.root));
+        let sent = || self.long_casts(t).into_iter().filter(|c| c.t as f64 <= t && !c.stopped).rfind(sends);
+        let ours = |w: &Who| (*w < 5) == (self.by < 5);
+        let friend = sent().filter(|_| lies.is_none()).and_then(|c| c.target.filter(ours).filter(|w| has_ball(self.r, self.view, self.by, *w, c.t, t)));
+        if let Some(to) = friend {
+            // (out of sight with them: nothing is told, and it is not around the caster)
+            return self.r.place_of(to, t).filter(|_| self.sees(to, t)).map(|p| (p, radius)).into_iter().collect();
+        }
+        lies.or_else(|| self.place(t)).map(|p| (p, radius)).into_iter().collect()
     }
     /// The ground the caster of `c` walked over and that is still there: a piece for every way between two blinks.
     pub fn trail(&self, a: &Area, c: &Cast, t: f64) -> Vec<Ground> {

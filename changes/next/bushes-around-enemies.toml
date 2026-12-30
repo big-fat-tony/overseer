@@ -1,0 +1,5 @@
+kind = "better"
+text = "A bush now also opens around enemy champions and minions that your team sees in it, as in the game, and there they can be seen through, also where none of your team stands in the bush. Around everybody the grass is fully open a little further out."
+where = "3D replay, bushes"
+test = "Watch a trade in which an enemy stands in a bush in your lane. Do you find the enemy as well as in the game, and does the rest of the bush stay closed?"
+known = "For enemies this rests on a few moments of two or three fights in one game on low graphics, and one short stretch does not fit. For minions it is mostly assumed. An enemy your team does not see opens nothing, also when both teams are shown."

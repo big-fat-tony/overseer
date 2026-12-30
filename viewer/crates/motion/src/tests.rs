@@ -256,6 +256,27 @@ fn her_body_goes_without_the_ball_that_lies_elsewhere() {
     assert_eq!((hidden("Orianna", 1, 2010.), hidden("Test", 0, 2010.)), (0, 0), "somebody else's ball, and somebody without one");
 }
 #[test]
+fn her_body_goes_without_the_ball_that_a_friend_has() {
+    // (sent there with her E at 2.0 s, and away again with her Q at 5.0 s)
+    let to = |view: Option<Team>, friend_seen: bool, target: u32, away: i16, t: f64| {
+        let cast = |slot, t, target| Cast { by: 0, slot, t, aim: None, target, stopped: false, spell: "s".into(), windup: 250, total: 250, until: None };
+        let seen = |yes| if yes { vec![(0, 30_000)] } else { vec![] };
+        let champions = [(0, true), (away, friend_seen)].map(|x| Champion { places: Places::new(&vec![[x.0, 0]; N + 1]), seen: seen(x.1), ..Default::default() }).to_vec();
+        let part = Segment { t0: 0, champions, casts: vec![cast(2, 2000, Some(target)), cast(0, 5000, None)], ..Default::default() };
+        let players = ["Orianna", "Test"].map(|c| Player { champion: c.into(), ..Default::default() }).to_vec();
+        let tables = Tables { players: vec![PlayerTable::default(); 2], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[part])).unwrap();
+        crate::champion::ball_is_out(&r, view, 0, t)
+    };
+    let hidden = |target, away, t| to(None, false, target, away, t);
+    assert_eq!([2200., 2300., 5200., 5300.].map(|t| hidden(1, 900, t)), [false, true, true, false]);
+    // (too far from her it comes back; on herself it is hers)
+    assert_eq!([hidden(1, 1400, 2400.), hidden(0, 900, 2400.)], [false, false]);
+    // (it would tell the other team where that friend is, if they do not see them)
+    assert_eq!([true, false].map(|seen| to(Some(Team::Red), seen, 1, 1400, 2400.)), [false, true]);
+}
+#[test]
 fn dies_stays_and_comes_back() {
     with(|at| {
         let a = |t| who(&at(t), 0).clone();

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "When Orianna sends her ball to a friend with E, she no longer carries a second one herself. It is back on her once the friend walks too far away or she calls it back."
+where = "3D replay"
+test = "In a game with Orianna jump to an E on a friend: does she walk without the ball until it comes back?"
+known = "The ball isn't drawn on the friend yet, only the circle around that friend. The replay doesn't record when it comes back by itself, so that is worked out from how far apart they are. With an enemy Orianna, if your team can't see that friend, she can walk without the ball longer than in the game."

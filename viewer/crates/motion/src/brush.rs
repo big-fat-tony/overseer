@@ -16,9 +16,27 @@ pub fn team(r: &Replay, id: Who, t: f64) -> Option<Team> {
     r.unit_body(id, t).map(|b| b.u).filter(|u| matches!(u.kind, Melee | Caster | Siege | Super)).map(|u| u.team)
 }
 
-/// Lets those of `actors` be seen through who stand in brush and have a `team`. `ours`: whose eyes these are. Of the others only who stands where our own
-/// opened the brush, for behind solid blades nobody would find them. `eyes`: who sees for `ours`; asked only if one of the others is in the brush.
-pub fn see_through(actors: &mut [Actor], cover: &Cover, ours: Team, team: impl Fn(Who) -> Option<Team>, eyes: impl Fn() -> Vec<Watcher>) {
+/// Enemy champions and minions in the brush that `ours` sees at `t`: the game opens the blades around them too. Nobody unseen is among them, whatever is shown:
+/// the open grass would tell where they are.
+fn found(r: &Replay, cover: &Cover, ours: Team, t: f64) -> Vec<Watcher> {
+    let champions = r.champions(t).into_iter().filter(|c| !c.dead).map(|c| (Who::from(c.player), c.at));
+    let units = r.units(t).map(|u| (u.unit.id, u.at));
+    let there = |(id, at): (Who, [f64; 2])| {
+        let at = at.map(|v| v as f32);
+        let other = cover.deep(at, None) > 0. && team(r, id, t).is_some_and(|x| x != ours) && r.visible_to(Some(ours), id, t);
+        other.then_some(Watcher { at, range: 0., over_walls: false })
+    };
+    champions.chain(units).filter_map(there).collect()
+}
+/// Around whom the brush is open for `ours` at `t`: `eyes`, who sees for it then, and whom it sees.
+pub fn opens(r: &Replay, cover: &Cover, ours: Team, t: f64, mut eyes: Vec<Watcher>) -> Vec<Watcher> {
+    eyes.extend(found(r, cover, ours, t));
+    eyes
+}
+
+/// Lets those of `actors` be seen through who stand in brush and have a `team`. `ours`: whose eyes these are. Of the others only who stands where the brush
+/// is open, for behind solid blades nobody would find them. `opens`: around whom it is; asked only if one of the others is in the brush.
+pub fn see_through(actors: &mut [Actor], cover: &Cover, ours: Team, team: impl Fn(Who) -> Option<Team>, opens: impl Fn() -> Vec<Watcher>) {
     let mut near = None;
     for a in actors {
         // (the place first: nearly nobody is in the brush)
@@ -28,7 +46,7 @@ pub fn see_through(actors: &mut [Actor], cover: &Cover, ours: Team, team: impl F
         }
         let Some(whose) = team(a.id) else { continue };
         if whose != ours {
-            deep = cover.deep(a.at, Some(near.get_or_insert_with(&eyes)));
+            deep = cover.deep(a.at, Some(near.get_or_insert_with(&opens)));
         }
         // (who hides anyway is not more solid for it)
         a.alpha = a.alpha.min(1. - deep * (1. - IN_BRUSH));
@@ -65,6 +83,27 @@ mod tests {
         assert_eq!(look(vec![one(7, deep, 1.), one(8, [225., 825.], 1.)], &[[225., 325.]]), [IN_BRUSH, 1.], "one is near, one far");
         let edge = look(vec![one(0, [500., 225.], 1.)], &[])[0];
         assert!(edge > IN_BRUSH + 0.1 && edge < 0.9, "{edge}");
+    }
+    #[test]
+    fn it_opens_around_enemies_only_while_they_are_seen() {
+        use ovr_player::format::*;
+        // the west is brush, up to 500
+        let cells = (0..400).map(|i| if i % 20 < 10 { 2 } else { 0 }).collect();
+        let cover = Cover::new(&Ground { low: [0.; 2], cell: 50., width: 20, height: 20, heights: vec![0.; 400], cells });
+        let unit = |i: Who, kind, team, x: i16| {
+            let legs = vec![Leg { t: 0, speed: 0, path: vec![[x, 200]], dash: false }];
+            Unit { id: 0x4000_0001 + i, kind, team, name: None, owner: None, born: 0, gone: None, killer: None, legs, hp: Steps::default(), hp_max: Steps::default(), strikes: Marks::default(), starts: Marks::default(), slots: vec![], windups: vec![], walked: 0, seen: [vec![(1000, 2000)], vec![(1000, 2000)]] }
+        };
+        use {Team::*, UnitKind::*};
+        let units = vec![unit(0, Melee, Red, 200), unit(1, Melee, Red, 800), unit(2, Melee, Blue, 100), unit(3, WardTrinket, Red, 150), unit(4, Monster, Neutral, 50)];
+        let stands = |z: i16, seen| Champion { places: Places::new(&vec![[300, z]; (SEGMENT_MS / PLACE_MS) as usize + 1]), seen, ..Default::default() };
+        let champions = (0..10).map(|p| stands(p * 50, if p == 7 { vec![(1500, 3000)] } else { vec![] })).collect();
+        let mut r = Replay::default();
+        r.push(&write(&Meta { end: SEGMENT_MS, ..Default::default() }, &Tables::default(), None, None, &[Segment { champions, units, ..Default::default() }])).unwrap();
+        let at = |ours, t| found(&r, &cover, ours, t).iter().map(|w| w.at).collect::<Vec<_>>();
+        let (minion, champion) = ([200., 200.], [300., 350.]);
+        assert_eq!([500., 1200., 1700., 2500., 3500.].map(|t| at(Blue, t)), [vec![], vec![minion], vec![champion, minion], vec![champion], vec![]]);
+        assert_eq!(at(Red, 1200.), [[100., 200.]], "for the others it is their enemies");
     }
     #[test]
     fn minions_too_but_no_wards_and_no_monsters() {

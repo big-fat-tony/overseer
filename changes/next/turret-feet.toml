@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "No light blue slivers at the foot of a turret any more."
+where = "3D replay, turrets"
+test = "Look at the foot of the outer turrets in the middle lane, right at the start of a game or after they have fallen. Is it dark stone all around?"
+known = "The ground of the map has holes there, and the sky shone through. Now it is dark under them."

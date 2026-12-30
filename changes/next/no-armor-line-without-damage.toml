@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The line \"Before armor\" or \"Before magic resist\" no longer stands under an ability that does no such damage, as with Yuumi's E and Vayne's R."
+where = "Replay, 3D view, the pointer over an ability"
+test = "Point at Vayne's R or Yuumi's E: is the line gone, and is it still there for an ability that does damage?"

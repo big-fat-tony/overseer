@@ -126,7 +126,17 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
                 // (from the one who threw it to whom it holds, as long as both are in sight)
                 let place = |w: Who| r.place_of(w, t.min(end)).filter(|_| there(w));
                 let ends = f.holds_on(m, t.min(end)).and_then(|w| Some((place(h.into())?, place(w)?)));
-                let one = |(a, b)| Shot { by: h.into(), slot: m.slot, spell, files: files.clone(), start: m.t.into(), end, from: on(o, a, CHEST), at: on(o, b, CHEST), hits: None };
+                let one = |(a, b)| Shot {
+                    by: h.into(),
+                    slot: m.slot,
+                    spell,
+                    files: files.clone(),
+                    start: m.t.into(),
+                    end,
+                    from: on(o, a, CHEST),
+                    at: on(o, b, CHEST),
+                    hits: None,
+                };
                 out.extend(ends.map(one));
                 continue;
             }
@@ -487,9 +497,14 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Optio
         if all[..i].iter().any(|(y, g)| y.name == x.name && g.is_none_or(|g| g > x.since)) {
             continue;
         }
-        let Some(by) = x.by.filter(|b| *b < PLAYERS as Who) else { continue };
-        let what = name_hash(x.name);
-        let Some((name, e)) = files(r, by as u8).and_then(|f| f.into_iter().find_map(|f| Some((file(&f)?, f)))).map(|(e, f)| (f, e)) else { continue };
+        let (what, by) = (name_hash(x.name), x.by.filter(|b| *b < PLAYERS as Who));
+        let own = by
+            .and_then(|b| files(r, b as u8))
+            .and_then(|f| f.into_iter().find_map(|f| Some((file(&f)?, f))))
+            .filter(|(e, _)| !e.of(what, On::Marks).is_empty());
+        // (Ignite and runes belong to no champion, and show whether or not anybody knows who gave them)
+        let Some((e, name)) = own.or_else(|| Some((file(SHARED)?, SHARED.into()))) else { continue };
+        let by = by.unwrap_or(h.into());
         let slot = r.meta().and_then(|m| o.timings.of(&m.players.get(by as usize)?.champion.to_lowercase())?.spell(x.name)?.slot);
         for u in e.of(what, On::Marks) {
             let look = &e.effects[u.effect as usize];

@@ -23,7 +23,7 @@ pub use assumed::*;
 pub use bounce::*;
 pub use breakdown::*;
 pub use fight::*;
-pub use file::{inputs_of, packed, stored, unpacked, with, with_aims, with_assumed, with_bounces, with_breakdown, with_fights, with_followed, with_helpers, with_inputs, with_lasting, with_structures, with_orders, with_own, with_purses, with_ranges, with_ranks, with_rest, with_soldiers, with_spoken, with_stats, with_told, write, Error, Reader, Section, MAGIC, VERSION};
+pub use file::{inputs_of, packed, stored, unpacked, with, with_aims, with_assumed, with_bounces, with_breakdown, with_fights, with_followed, with_helpers, with_inputs, with_lasting, with_structures, with_orders, with_own, with_purses, with_ranges, with_ranks, with_rest, with_soldiers, with_spoken, with_stats, with_more_stats, with_told, write, Error, Reader, Section, MAGIC, VERSION};
 pub use lasting::*;
 pub use orders::*;
 pub use control::*;

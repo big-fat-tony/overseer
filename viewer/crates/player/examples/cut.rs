@@ -144,6 +144,10 @@ fn cut(s: &Section, t: Ms) -> Option<Section> {
             [&mut x.ability_power, &mut x.attack_base, &mut x.attack_bonus, &mut x.armor, &mut x.magic_resist, &mut x.haste, &mut x.lethality, &mut x.crit_chance].into_iter().flatten().for_each(|s| steps(s, t));
             Section::Stats(x)
         }
+        Section::MoreStats(mut x) => {
+            [&mut x.crit_damage, &mut x.attack_speed, &mut x.attack_times].into_iter().flatten().for_each(|s| steps(s, t));
+            Section::MoreStats(x)
+        }
         Section::Own(mut x) => {
             spans(&mut x.on, t, |e| (e.t, &mut e.t1));
             x.on.iter_mut().for_each(|e| e.said.retain(|s| s.t <= t));

@@ -45,9 +45,23 @@ fn lines(s: &str, holes: bool) -> Vec<String> {
     out.into_iter().map(whole).filter(|l| !l.is_empty() && !blank(l) && !l.contains("{{")).collect()
 }
 
-/// What the numbers in an ability's words are before, by the kinds of damage in them. None: only true damage, or none at all.
+/// Does it do damage of this kind? (The same marks also stand around attack damage or mana that somebody gets, and around damage that somebody takes less of.)
+fn deals(words: &str, mark: &str) -> bool {
+    let (begin, end) = (format!("<{mark}>"), format!("</{mark}>"));
+    let mut before = "";
+    words.split(&begin).any(|w| {
+        let less = before.trim_end().rsplit(' ').next().is_some_and(|w| w.to_lowercase().starts_with("reduc"));
+        let first = before.is_empty() && std::ptr::eq(w.as_ptr(), words.as_ptr());
+        before = w;
+        let said = w.split(&end).next().unwrap_or("").split('<').enumerate().map(|(k, w)| if k == 0 { w } else { w.split_once('>').map_or("", |w| w.1) }).collect::<String>().to_lowercase();
+        let said = said.trim().trim_end_matches('.');
+        !first && !less && !["attack damage", "mana"].iter().any(|k| said.ends_with(k))
+    })
+}
+
+/// What the numbers in an ability's words are before, by the kinds of damage it does. None: only true damage, or none at all, as with a shield, a heal or more attack damage.
 pub fn less_by(words: &str) -> Option<&'static str> {
-    match (words.contains("<physicalDamage>"), words.contains("<magicDamage>")) {
+    match (deals(words, "physicalDamage"), deals(words, "magicDamage")) {
         (true, true) => Some("Before armor, magic resist and what runes add"),
         (true, false) => Some("Before armor and what runes add"),
         (false, true) => Some("Before magic resist and what runes add"),
@@ -127,6 +141,13 @@ mod tests {
         assert_eq!(of(&["magicDamage", "trueDamage"]), Some("Before magic resist and what runes add"));
         assert_eq!(of(&["magicDamage", "physicalDamage"]), Some("Before armor, magic resist and what runes add"));
         assert_eq!((of(&["trueDamage"]), of(&["healing"])), (None, None));
+    }
+    #[test]
+    fn what_is_no_damage_is_before_nothing() {
+        for w in ["gets <physicalDamage>30 Attack Damage</physicalDamage>", "gives <magicDamage>40 (<b>30</b> + 10% AP) Mana</magicDamage>", "reducing <magicDamage>magic damage</magicDamage> taken", "<shield>80 Shield</shield>", "<healing>50 Health</healing>"] {
+            assert_eq!(less_by(w), None, "{w}");
+        }
+        assert_eq!(less_by("gets <physicalDamage>30 Attack Damage</physicalDamage> and does <magicDamage>40</magicDamage>"), Some("Before magic resist and what runes add"));
     }
     #[test]
     fn numbers() {

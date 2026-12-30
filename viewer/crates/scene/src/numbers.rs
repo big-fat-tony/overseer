@@ -108,10 +108,83 @@ impl Line {
         self.by.iter().try_fold(self.base, |sum, b| Some(sum + b.2 * stat(b.0, b.1)?))
     }
 }
+/// The same where a stat is multiplied by a stat.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Said {
+    Line(Line),
+    Times(Box<Said>, Box<Said>),
+    Sum(Vec<Said>),
+    /// So long before ability haste.
+    Waits(Box<Said>),
+}
+impl Said {
+    pub(crate) fn times(self, x: f64) -> Said {
+        match self {
+            Said::Line(l) => Said::Line(l.times(x)),
+            Said::Times(a, b) => Said::Times(Box::new(a.times(x)), b),
+            Said::Sum(v) => Said::Sum(v.into_iter().map(|s| s.times(x)).collect()),
+            Said::Waits(s) => Said::Waits(Box::new(s.times(x))),
+        }
+    }
+    pub fn value(&self, stat: &impl Fn(Stat, Share) -> Option<f64>) -> Option<f64> {
+        Some(match self {
+            Said::Line(l) => l.value(stat)?,
+            Said::Times(a, b) => a.value(stat)? * b.value(stat)?,
+            Said::Sum(v) => v.iter().try_fold(0., |sum, s| Some(sum + s.value(stat)?))?,
+            Said::Waits(s) => s.value(stat)? * 100. / (100. + stat(Stat::Haste, Share::All)?),
+        })
+    }
+}
 fn nth(v: &[f32], n: usize) -> Option<f64> {
     v.get(n.max(1) - 1).or(v.last()).map(|x| f64::from(*x))
 }
 impl Part {
+    /// What a waiting time is multiplied by: less with ability haste. Written so that a viewer that does not know it finds no plain sum in it, and says nothing.
+    pub fn less_with_haste() -> Part {
+        let haste = |by| Part::Of(Stat::Haste, Share::Base, Box::new(by));
+        haste(haste(Part::Is(1.)))
+    }
+    /// None: there is no short way to say it.
+    pub fn said(&self, rank: usize, level: usize) -> Option<Said> {
+        if let Some(l) = self.line(rank, level) {
+            return Some(Said::Line(l));
+        }
+        let of = |p: &Part| p.said(rank, level);
+        let plain = |s: &Said| matches!(s, Said::Line(l) if l.plain() && !l.percent).then(|| s.value(&|_, _| None)).flatten();
+        Some(match self {
+            // (the haste may stand first or last, or by itself)
+            p if *p == Part::less_with_haste() => Said::Waits(Box::new(Said::Line(Line::is(1.)))),
+            Part::Of(stat, share, by) => Said::Times(Box::new(Said::Line(Line { by: vec![(*stat, *share, 1.)], ..Default::default() })), Box::new(of(by)?)),
+            Part::Sum(v) => {
+                let (mut line, mut more) = (Line::default(), vec![]);
+                for s in v.iter().map(of) {
+                    match s? {
+                        Said::Line(l) => line = line.and(l),
+                        Said::Sum(v) => v.into_iter().for_each(|s| match s {
+                            Said::Line(l) => line = std::mem::take(&mut line).and(l),
+                            s => more.push(s),
+                        }),
+                        s => more.push(s),
+                    }
+                }
+                if line != Line::default() {
+                    more.insert(0, Said::Line(line));
+                }
+                if more.len() == 1 { more.pop()? } else { Said::Sum(more) }
+            }
+            Part::Times(a, b) if **b == Part::less_with_haste() => Said::Waits(Box::new(of(a)?)),
+            Part::Times(a, b) if **a == Part::less_with_haste() => Said::Waits(Box::new(of(b)?)),
+            Part::Times(a, b) => {
+                let (a, b) = (of(a)?, of(b)?);
+                match (plain(&a), plain(&b)) {
+                    (Some(x), _) => b.times(x),
+                    (_, Some(x)) => a.times(x),
+                    _ => Said::Times(Box::new(a), Box::new(b)),
+                }
+            }
+            _ => return None,
+        })
+    }
     /// None: it is no plain sum, so there is no short way to say it.
     pub fn line(&self, rank: usize, level: usize) -> Option<Line> {
         let of = |p: &Part| p.line(rank, level);
@@ -136,6 +209,19 @@ impl Part {
             }
             Part::Percent(p) => Line { percent: true, ..of(p)?.times(100.) },
         })
+    }
+}
+/// Stands among an ability's formulas if its numbers may be said, but no hits prove them. An older viewer does not ask for this name, and says formulas only.
+const WORKED_OUT: &str = "~";
+impl Abilities {
+    pub fn worked_out(&self, slot: usize) -> bool {
+        at(&self.of[slot], WORKED_OUT).is_some()
+    }
+    pub fn set_worked_out(&mut self, slot: usize) {
+        let (of, name) = (&mut self.of[slot], crate::name_hash(WORKED_OUT));
+        if let Err(i) = of.binary_search_by_key(&name, |x| x.0) {
+            of.insert(i, (name, Part::Is(1.)));
+        }
     }
 }
 impl Numbers {
@@ -195,6 +281,20 @@ mod tests {
         let l = Times(Box::new(Is(2.)), Box::new(shot())).line(3, 1).unwrap();
         assert_eq!((l.base, l.by[0].2), (60., 1.));
         assert_eq!(Times(Box::new(shot()), Box::new(shot())).line(1, 1), None, "a stat times a stat is no sum");
+    }
+    #[test]
+    fn a_stat_times_a_stat() {
+        let s = Times(Box::new(shot()), Box::new(Sum(vec![Is(1.), Of(Stat::CritChance, Share::All, Box::new(Is(0.5)))]))).said(1, 1).unwrap();
+        assert_eq!(s.value(&|s, _| Some(if s == Stat::CritChance { 1. } else { 100. })), Some(90.));
+        assert_eq!(s.value(&|s, _| (s != Stat::CritChance).then_some(1.)), None);
+    }
+    #[test]
+    fn a_wait_is_shorter_with_haste_and_no_plain_sum_for_an_older_viewer() {
+        let p = Times(Box::new(Is(30.)), Box::new(Part::less_with_haste()));
+        assert_eq!((p.said(1, 1).unwrap().value(&|_, _| Some(50.)), p.line(1, 1)), (Some(20.), None));
+        let turned = Times(Box::new(Part::less_with_haste()), Box::new(Is(30.)));
+        assert_eq!(turned.said(1, 1), p.said(1, 1));
+        assert_eq!(Part::less_with_haste().said(1, 1).unwrap().value(&|_, _| Some(100.)), Some(0.5));
     }
     #[test]
     fn what_has_a_limit_only_if_it_is_a_number() {

@@ -1,0 +1,5 @@
+kind = "better"
+text = "Tooltips of abilities in the 3D replay say how sure a number is that your stats change. Damage without a mark is proven on real hits: 303 of 692 abilities. \"~\" means worked out from League's formula, not proven: 223. Critical strikes count now, and 47 more abilities have their long text."
+where = "Replay, 3D view, the pointer over an ability"
+test = "In a game with Miss Fortune, point at her Q and her E: does the Q have its number without a mark, and the E one with \"~\" and a line that says what it means?"
+known = "70 abilities show only the formula, 46 of them because real hits don't fit it. 77 have nothing to work out, and 19 only the short text. Heals and shields were never compared, so they have \"~\". An unknown number takes its sentence away; the tooltip says so."

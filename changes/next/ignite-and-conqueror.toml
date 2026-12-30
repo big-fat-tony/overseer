@@ -1,0 +1,5 @@
+kind = "new"
+text = "Ignite burns on whoever it was cast on, for as long as it lasts, and Conqueror with all its charges shows its beam of light and then a soft glow at the feet."
+where = "3D replay"
+test = "Jump to a fight with Ignite in it: is the target on fire? Then look at somebody with Conqueror as they reach all charges: golden light from above?"
+known = "Conqueror shows only in games prepared by this nightly or later; Ignite in those prepared by nightly 98 or later. Each team sees it only on champions it sees."

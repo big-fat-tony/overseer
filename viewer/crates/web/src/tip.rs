@@ -317,9 +317,15 @@ fn spell(p: u8, k: usize, r: &Replay, t: Ms, team: Option<Team>, book: &Book) ->
     });
     match counted {
         Some(said) => {
-            whole(&said).into_iter().for_each(|l| x.say(l));
-            if let Some(l) = less_by(&said) {
+            whole(&said.words).into_iter().for_each(|l| x.say(l));
+            if let Some(l) = less_by(&said.words) {
                 x.muted(l);
+            }
+            if said.worked_out {
+                x.muted("~ worked out from League's formula, not proven on real hits");
+            }
+            if said.missing {
+                x.muted("Left out: what has a number that is not known here");
             }
         }
         None => plain(&words(&d, &["description"]).unwrap_or_default()).into_iter().for_each(|l| x.say(l)),
@@ -338,6 +344,10 @@ fn stat(k: &Known, pool: [Option<i32>; 2], s: Stat, of: Share) -> Option<f64> {
         (Stat::Haste, Share::All) => k.haste,
         (Stat::Lethality, Share::All) => k.lethality,
         (Stat::CritChance, Share::All) => k.crit_chance,
+        (Stat::CritDamage, Share::All) => k.crit_damage,
+        (Stat::AttackSpeed, Share::Bonus) => k.attack_speed,
+        // (no champion has any by itself)
+        (Stat::AbilityPower, Share::Bonus) => k.ability_power,
         (Stat::Health, Share::All) => pool[0].map(f64::from),
         (Stat::Mana, Share::All) => pool[1].map(f64::from),
         // (what came on top of the champion's own: not told apart)

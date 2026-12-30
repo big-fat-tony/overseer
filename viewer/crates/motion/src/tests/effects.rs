@@ -756,6 +756,12 @@ fn a_shield_is_worn_as_long_as_it_lasts_and_only_where_it_is_seen() {
     assert_eq!([3900., 4500., 5500., 6200., 6600.].map(|t| at(t, None)), [vec![], worn(false), worn(false), worn(true), vec![]]);
     // (blue saw who gave it, but not where they are now)
     assert_eq!([4500., 5500.].map(|t| at(t, Some(Team::Blue))), [vec![(there, 600., false)], vec![]]);
+    // what belongs to no champion is on both: nobody has to know who gave it
+    let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
+    let (mut s, none) = (stage(&r, 4500., &o), Effects { uses: vec![], ..e.clone() });
+    let file = |n: &str| if n == SHARED { Some(&e) } else { Some(&none) };
+    effects(&r, 4500., &o, &Looks { file: &file, me: None, others: 1. }, &mut s);
+    assert_eq!(s.effects.iter().map(|p| (p.at[0], p.file.as_str())).collect::<Vec<_>>(), [(600., SHARED), (700., SHARED)]);
 }
 /// Briar's R from 0, 0 north at 1.2 s, 1000 a second, marks champion 5, who stands 500 north, at 1.7 s; blue sees them until `seen`.
 #[test]

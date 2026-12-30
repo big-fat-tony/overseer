@@ -4,7 +4,8 @@ use crate::aim::{Habit, way};
 use crate::book::Shot;
 use crate::fight::{Fight, Laner, ME, Order, along, how_far};
 use crate::game::{Aimed, thrown};
-use crate::{At, BODY, Dice, far};
+use crate::turret::safe;
+use crate::{At, BODY, Dice, ahead, far};
 use ovr_format::{PLAYERS, UnitKind, Who};
 use ovr_scene::Stops;
 
@@ -67,7 +68,14 @@ pub fn stopped_at(f: &Fight, shot: &Shot, at: At) -> bool {
 }
 fn free(f: &Fight, shot: &Shot, from: At, to: At) -> bool {
     let long = far(from, to);
-    shot.round() || shot.area.stops != Stops::AtFirst || (0..(long / 40.) as u32).all(|i| !stopped_at(f, shot, crate::ahead(from, to, f64::from(i) * 40.)))
+    shot.round() || shot.area.stops != Stops::AtFirst || (0..(long / 40.) as u32).all(|i| !stopped_at(f, shot, ahead(from, to, f64::from(i) * 40.)))
+}
+
+/// Attacking somebody so wide who is there keeps it out of the reach of the player's turret.
+fn may(f: &Fight, foe: &Laner, (p, wide): (At, f64)) -> bool {
+    let reach = foe.reach(wide);
+    let from = if far(p, foe.walk.at) <= reach { foe.walk.at } else { ahead(p, foe.walk.at, reach) };
+    f.turrets.iter().all(|t| t.red || safe(t, from))
 }
 
 pub struct Harasser {
@@ -136,7 +144,7 @@ impl Harasser {
         let (now, at, me) = (f.t(), foe.walk.at, f.me.walk.at);
         let away = far(at, me);
         if let Some((until, had)) = self.trades {
-            if now < until && foe.swings.iter().filter(|s| s.fired).count() <= had && f.me.lives() {
+            if now < until && foe.swings.iter().filter(|s| s.fired).count() <= had && f.me.lives() && may(f, foe, (me, BODY)) {
                 return Order::Attack(ME);
             }
             self.trades = None;
@@ -144,14 +152,14 @@ impl Harasser {
             // (back at once)
             self.turns = 0.;
         }
-        if now >= self.next_trade && f.me.lives() && away < foe.reach(BODY) + 0.6 * WALKS_UP * foe.walk.speed / 1000. {
+        if now >= self.next_trade && f.me.lives() && may(f, foe, (me, BODY)) && away < foe.reach(BODY) + 0.6 * WALKS_UP * foe.walk.speed / 1000. {
             self.trades = Some((now + WALKS_UP, foe.swings.iter().filter(|s| s.fired).count()));
             return Order::Attack(ME);
         }
         // (its own last hits, where it stands; more than that only where its side has fewer, so that the waves stay about where they are)
         let more = f.of(false).count() as i32 - f.of(true).count() as i32;
         let most = if more >= PUSHED { f64::MAX } else { foe.body.arm.ad };
-        let near = |m: &&crate::fight::Minion| more >= 1 && m.hp <= most && far(m.at(now), at) <= foe.reach(m.stats.radius) + 60.;
+        let near = |m: &&crate::fight::Minion| more >= 1 && m.hp <= most && far(m.at(now), at) <= foe.reach(m.stats.radius) + 60. && may(f, foe, (m.at(now), m.stats.radius));
         let mine = if foe.rests(now) == 0. { f.of(false).filter(near).min_by(|a, b| a.hp.total_cmp(&b.hp)) } else { None };
         if let Some(m) = mine {
             return Order::Attack(m.id);
@@ -163,10 +171,13 @@ impl Harasser {
             let off = (least * 0.72).clamp(620., 860.);
             let front = f.of(true).filter(|m| m.kind != UnitKind::Caster).map(|m| how_far(m.at(now))).fold(f64::MAX, f64::min);
             let front = if front == f64::MAX { 700. } else { front + BEHIND };
-            let s = (how_far(me) + off).max(front).min(1700.);
+            let s = (how_far(me) + off).max(front).min(2900.);
+            // (up the lane until the player's turret does not reach it)
+            let clear = |s: &f64| f.turrets.iter().all(|t| t.red || safe(t, along(*s)) && safe(t, along(*s - 60.)));
+            let s = (0..).map(|i| s + 40. * f64::from(i)).find(clear).unwrap_or(s);
             let (p, q) = (along(s), along(s + 10.));
             let beside = [p[0] + (q[1] - p[1]) / 10. * self.side, p[1] - (q[0] - p[0]) / 10. * self.side];
-            self.spot = if open(beside, beside) { beside } else { p };
+            self.spot = if open(beside, beside) && f.turrets.iter().all(|t| t.red || safe(t, beside)) { beside } else { p };
         }
         if far(at, self.spot) < 5. { Order::Stand } else { Order::Go(self.spot) }
     }
@@ -212,6 +223,20 @@ mod tests {
         let hook = Shot { area: Area { stops: Stops::AtFirst, ..hook.area.clone() }, ..hook };
         assert!(!free(&f, &hook, [0., 0.], [900., 0.]) && free(&f, &hook, [0., 0.], [0., 900.]));
         assert!(free(&f, &named("ball"), [0., 0.], [900., 0.]), "others go through");
+    }
+    #[test]
+    fn stays_out_of_the_reach_of_the_players_turret() {
+        let foe = Laner::new(FOE, ("Lux", "Lux"), 1, 335., along(-900.), &Timings::default());
+        let mut f = Fight::new(ashe(along(-2700.)), Some(foe), Timings::default());
+        f.turrets = crate::turret::Turret::both();
+        put(&mut f, UnitKind::Siege, true, along(-1700.), 1e9);
+        let (mut h, mut dice, mut v) = (Harasser::new(vec![named("ball")]), Dice::new(3), vec![]);
+        for _ in 0..12_000 {
+            h.acts(&mut f, LEVELS, &Habit::default(), &mut dice, &|_, _| true);
+            f.step(&|_, _| true, &mut v);
+            assert!(safe(&f.turrets[0], f.foe.as_ref().unwrap().walk.at));
+        }
+        assert!(how_far(f.foe.as_ref().unwrap().walk.at) < -1000., "but comes as near as it can");
     }
     /// So many shots and attacks at a player who stands beside the lane for a minute.
     fn harassed(level: u32) -> (usize, usize) {

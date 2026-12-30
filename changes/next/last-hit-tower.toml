@@ -1,0 +1,5 @@
+kind = "new"
+text = "Last hitting has both outer turrets now, and you can walk back behind yours. They shoot, have health and platings, and help whoever is attacked under them, with the numbers of real games. When the enemy pushes, you last hit under your turret."
+where = "Dodge trainer, Last hit"
+test = "Let the enemy push the wave to your turret and stand behind it. Can you take the last hits there as in the game: a melee minion after two shots, a caster with one hit before and one after? Does the turret turn on the enemy when they attack you under it?"
+known = "No gold for platings, no crystals around the turrets. The key that frees the camera is now another one if you have Y for something else."

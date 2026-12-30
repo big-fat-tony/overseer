@@ -19,6 +19,9 @@ pub const ON_CHAMPIONS: f64 = 0.6;
 /// Half as wide as the minions stand (wiki: "pathing radius").
 pub const STANDS: f64 = 35.74;
 
+/// Who reaches no farther fights by hand (the longest of those here has 175).
+pub const MELEE: f64 = 300.;
+
 /// How somebody attacks. Milliseconds, and units a second.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Arm {
@@ -166,7 +169,7 @@ pub fn champion(id: &str, level: u32, t: &Timings) -> Body {
     let n = f64::from(level.max(1) - 1);
     let at = |x: [f64; 2]| x[0] + x[1] * n * (0.7025 + 0.0175 * n);
     // (without a pack: a usual one of a marksman, made up)
-    let usual = Arm { windup: 300., period: 1540., missile: (b.range > 300.).then_some(2000.), range: b.range, ad: at(b.ad) + BLADE[0] };
+    let usual = Arm { windup: 300., period: 1540., missile: (b.range > MELEE).then_some(2000.), range: b.range, ad: at(b.ad) + BLADE[0] };
     Body { arm: arm_of(&id.to_lowercase(), usual, t), hp: at(b.hp) + BLADE[1], armour: at(b.armour) }
 }
 /// What is left of a blow (wiki, "Armor").

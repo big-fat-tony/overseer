@@ -1,8 +1,10 @@
-//! The enemy of a last-hitting round: stays behind its minions, takes a last hit itself, walks up to attack the player, and throws its skill shots.
-//! The better ones wait until the player steps up for a minion. Every shot is one to get out of, as in the dodge trainer.
+//! The enemy of a last-hitting round. It throws its skill shots, takes last hits, walks up to attack the player, and else keeps just out of their reach
+//! behind its own minions. The better ones do it at the right moment: when the player steps up for a minion or has just attacked, not among the player's
+//! minions, less when they are weak or have no spell, more when they have a level more. Every shot is one to get out of, as in the dodge trainer.
+//! What it does when is made up here, no game says it.
 use crate::aim::{Habit, way};
 use crate::book::Shot;
-use crate::fight::{Fight, Laner, ME, Order, along, how_far};
+use crate::fight::{Fight, Laner, ME, Minion, Order, along, how_far};
 use crate::game::{Aimed, thrown};
 use crate::spells::{cooldown, icon, ranks};
 use crate::turret::safe;
@@ -22,6 +24,12 @@ pub struct Nerves {
     pub waits: f64,
     /// The dodge trainer's level that aims and leaves time like this. Not its hardest: the eyes are on the minions here.
     pub aims: u32,
+    /// The share of last hits that it goes for.
+    pub farms: f64,
+    /// So many of the player's minions may be near where it walks up to attack: they would all turn on it.
+    pub dares: usize,
+    /// With less than this share of its health it stays away.
+    pub careful: f64,
 }
 pub fn nerves(level: u32) -> Nerves {
     let i = level.clamp(1, LEVELS) as usize - 1;
@@ -30,6 +38,9 @@ pub fn nerves(level: u32) -> Nerves {
         trade: [20_000., 17_000., 14_000., 11_500., 9500., 8000.][i],
         waits: [0., 0.25, 0.4, 0.55, 0.7, 0.8][i],
         aims: [1, 2, 3, 4, 6, 8][i],
+        farms: [0.35, 0.45, 0.55, 0.65, 0.8, 0.95][i],
+        dares: [6, 5, 4, 3, 2, 1][i],
+        careful: [0.1, 0.15, 0.2, 0.25, 0.3, 0.35][i],
     }
 }
 /// Between two different spells it takes so long at least. Assumed.
@@ -46,6 +57,54 @@ const BEHIND: f64 = 180.;
 const PUSHED: i32 = 3;
 /// A minion with so many attacks left to it is one to step up for.
 const SOON: f64 = 1.6;
+
+/// A minion this near to a champion turns on whoever attacks them (wiki, "Minion": it hears the call from farther, and goes for who is in this reach).
+const CALLED: f64 = 500.;
+/// It keeps so far out of the reach of the player's attacks.
+const APART: f64 = 40.;
+/// And so much farther while it is careful.
+const FARTHER: f64 = 220.;
+/// The player's next attack takes at least this long: a moment to walk up.
+const SPENT: f64 = 500.;
+/// So long after it got a level more than the player it presses.
+const PRESSES: f64 = 10_000.;
+/// For a last hit it walks this far beyond its reach.
+const FETCHES: f64 = 200.;
+
+/// What its side's minions will have left of that one at `at`, going on as they do.
+fn left_at(f: &Fight, m: &Minion, at: f64) -> f64 {
+    let blows = |x: &Minion| {
+        let Some(lands) = x.swings.last().filter(|s| s.on == m.id && s.stopped.is_none()).and_then(|s| s.lands) else { return 0. };
+        let first = if lands > f.t() { lands } else { lands + x.stats.arm.period };
+        if first > at { 0. } else { (((at - first) / x.stats.arm.period).floor() + 1.) * (x.stats.arm.ad + x.stats.share * m.hp) }
+    };
+    m.hp - f.of(!m.red).map(blows).sum::<f64>()
+}
+/// Whether an attack that is told now takes the last of that minion; `far_off`: how far from its middle to that of who attacks.
+fn falls_to(f: &Fight, foe: &Laner, m: &Minion, far_off: f64) -> bool {
+    let arm = &foe.body.arm;
+    let walks = (far_off - foe.reach(m.stats.radius)).max(0.) / foe.walk.speed * 1000.;
+    let takes = walks + arm.windup + arm.missile.map_or(0., |v| far_off / v * 1000.);
+    let left = left_at(f, m, f.t() + takes);
+    m.hp <= arm.ad || left > 0. && left <= arm.ad
+}
+/// A moment to attack the player: they step up for a minion, or have just attacked.
+fn opening(f: &Fight) -> bool {
+    steps_up(f) || f.me.rests(f.t()) > SPENT
+}
+/// So many of the player's minions would turn on who attacks the player from there.
+fn called(f: &Fight, at: At) -> usize {
+    f.of(false).filter(|m| far(m.at(f.t()), at) < CALLED).count()
+}
+/// Its lead is new: it has more levels than the player, and got the last one just now.
+fn presses(f: &Fight, foe: &Laner) -> bool {
+    foe.level > f.me.level && foe.levels.last().is_some_and(|l| f.t() < f64::from(l.0) + PRESSES)
+}
+/// It better stays away: it has little health left, or no spell and many more minions against it.
+fn weak(f: &Fight, foe: &Laner, n: &Nerves, spell: bool) -> bool {
+    let minions = |red: bool| f.of(red).filter(|m| far(m.at(f.t()), foe.walk.at) < 900.).count() as i32;
+    foe.hp < n.careful * foe.body.hp || !spell && minions(false) - minions(true) >= PUSHED
+}
 
 /// Whether the player is stepping up for a last hit: in the windup, or on the way to a minion that is nearly ready.
 pub fn steps_up(f: &Fight) -> bool {
@@ -74,11 +133,14 @@ fn free(f: &Fight, shot: &Shot, from: At, to: At) -> bool {
     shot.round() || shot.area.stops != Stops::AtFirst || (0..(long / 40.) as u32).all(|i| !stopped_at(f, shot, ahead(from, to, f64::from(i) * 40.)))
 }
 
-/// Attacking somebody so wide who is there keeps it out of the reach of the player's turret.
-fn may(f: &Fight, foe: &Laner, (p, wide): (At, f64)) -> bool {
+/// From where it attacks somebody so wide who is there.
+fn attacks_from(foe: &Laner, (p, wide): (At, f64)) -> At {
     let reach = foe.reach(wide);
-    let from = if far(p, foe.walk.at) <= reach { foe.walk.at } else { ahead(p, foe.walk.at, reach) };
-    f.turrets.iter().all(|t| t.red || safe(t, from))
+    if far(p, foe.walk.at) <= reach { foe.walk.at } else { ahead(p, foe.walk.at, reach) }
+}
+/// The player's turret does not reach it there.
+fn may(f: &Fight, foe: &Laner, on: (At, f64)) -> bool {
+    f.turrets.iter().all(|t| t.red || safe(t, attacks_from(foe, on)))
 }
 
 /// A spell of the enemy's.
@@ -107,10 +169,12 @@ pub struct Harasser {
     spot: At,
     turns: f64,
     side: f64,
+    /// The minions that were nearly dead, and whether it goes for them.
+    goes_for: Vec<(Who, bool)>,
 }
 impl Harasser {
     pub fn new(shots: Vec<Shot>) -> Harasser {
-        Harasser { ready: vec![(0., 0.); shots.len()], shots, next_shot: PEACE, waits: None, next_trade: PEACE + 3000., trades: None, spot: along(1500.), turns: 0., side: 0. }
+        Harasser { ready: vec![(0., 0.); shots.len()], shots, next_shot: PEACE, waits: None, next_trade: PEACE + 3000., trades: None, spot: along(1500.), turns: 0., side: 0., goes_for: vec![] }
     }
     /// Each of its spells that can be thrown here, as it is at that level.
     pub fn spells(&self, champion: &str, level: u32, now: f64) -> Vec<Spell> {
@@ -176,6 +240,18 @@ impl Harasser {
         let how = way(n.aims, habit, dice);
         thrown(shot, now, from, &me, (n.aims, how), habit, dice, open).map(|a| (a, i, ranks[i]))
     }
+    /// Whether it goes for that one: thrown once for each.
+    fn fetches(&mut self, who: Who, farms: f64, dice: &mut Dice) -> bool {
+        if let Some(g) = self.goes_for.iter().find(|g| g.0 == who) {
+            return g.1;
+        }
+        let goes = dice.roll() < farms;
+        if self.goes_for.len() > 40 {
+            self.goes_for.remove(0);
+        }
+        self.goes_for.push((who, goes));
+        goes
+    }
     fn walks(&mut self, f: &Fight, foe: &Laner, n: Nerves, dice: &mut Dice, open: &dyn Fn(At, At) -> bool) -> Order {
         let (now, at, me) = (f.t(), foe.walk.at, f.me.walk.at);
         let away = far(at, me);
@@ -188,25 +264,48 @@ impl Harasser {
             // (back at once)
             self.turns = 0.;
         }
-        if now >= self.next_trade && f.me.lives() && may(f, foe, (me, BODY)) && away < foe.reach(BODY) + 0.6 * WALKS_UP * foe.walk.speed / 1000. {
+        let ranks = ranks(foe.champion, &self.shots, foe.level);
+        let spell = self.ready.iter().zip(ranks).any(|(r, rank)| rank > 0 && now >= r.0);
+        let (weak, presses) = (weak(f, foe, &n, spell), presses(f, foe) && n.waits > 0.);
+        // (pressing it comes twice as often and among more minions; the longer it had to wait for a moment, the less it needs one)
+        let due = self.next_trade - if presses { n.trade / 2. } else { 0. };
+        let moment = opening(f) || now > due + n.waits * n.trade;
+        let few = called(f, attacks_from(foe, (me, BODY))) <= n.dares + 2 * usize::from(presses);
+        let near = away < foe.reach(BODY) + 0.6 * WALKS_UP * foe.walk.speed / 1000.;
+        if now >= due && f.me.lives() && !weak && moment && few && near && may(f, foe, (me, BODY)) {
             self.trades = Some((now + WALKS_UP, foe.swings.iter().filter(|s| s.fired).count()));
             return Order::Attack(ME);
         }
-        // (its own last hits, where it stands; more than that only where its side has fewer, so that the waves stay about where they are)
+        // (more than last hits only where its side has fewer, so that the waves stay about where they are)
         let more = f.of(false).count() as i32 - f.of(true).count() as i32;
-        let most = if more >= PUSHED { f64::MAX } else { foe.body.arm.ad };
-        let near = |m: &&crate::fight::Minion| more >= 1 && m.hp <= most && far(m.at(now), at) <= foe.reach(m.stats.radius) + 60. && may(f, foe, (m.at(now), m.stats.radius));
-        let mine = if foe.rests(now) == 0. { f.of(false).filter(near).min_by(|a, b| a.hp.total_cmp(&b.hp)) } else { None };
-        if let Some(m) = mine {
-            return Order::Attack(m.id);
+        if foe.rests(now) == 0. {
+            // (not into the player's reach for it while it is weak)
+            let fine = |p: (At, f64)| may(f, foe, p) && !(weak && f.me.lives() && far(attacks_from(foe, p), me) < f.me.reach(BODY));
+            let near = |m: &&Minion| far(m.at(now), at) <= foe.reach(m.stats.radius) + FETCHES && fine((m.at(now), m.stats.radius));
+            let last = f.of(false).filter(near).filter(|m| falls_to(f, foe, m, far(m.at(now), at))).min_by(|a, b| a.hp.total_cmp(&b.hp));
+            let goes = last.filter(|m| self.fetches(m.id, n.farms, dice)).map(|m| m.id);
+            let push = || f.of(false).filter(near).filter(|m| far(m.at(now), at) <= foe.reach(m.stats.radius) + 60.).min_by(|a, b| a.hp.total_cmp(&b.hp)).map(|m| m.id);
+            if let Some(m) = goes.or_else(|| if more >= PUSHED { push() } else { None }) {
+                return Order::Attack(m);
+            }
         }
         if now >= self.turns {
             self.turns = now + dice.between(900., 2000.);
             self.side = dice.between(-260., 260.);
             let least = self.shots.iter().map(Shot::range).fold(f64::MAX, f64::min).min(1200.);
-            let off = (least * 0.72).clamp(620., 860.);
+            // (just out of the reach of the player's attacks, and as near as its shots need)
+            let edge = f.me.reach(BODY) + APART;
+            let off = (least * 0.72).clamp(620., 860.).max(edge) + if weak { FARTHER } else { 0. };
             let front = f.of(true).filter(|m| m.kind != UnitKind::Caster).map(|m| how_far(m.at(now))).fold(f64::MAX, f64::min);
             let front = if front == f64::MAX { 700. } else { front + BEHIND };
+            // (where its next wave is still far away it waits before the player's minions, not back at that wave)
+            let theirs = f.of(false).map(|m| how_far(m.at(now))).fold(f64::MIN, f64::max);
+            let front = match theirs > f64::MIN {
+                true => front.min(theirs + foe.reach(0.)),
+                // (nobody is in the lane but the two)
+                false if f.of(true).next().is_none() => f64::MIN,
+                false => front,
+            };
             let s = (how_far(me) + off).max(front).min(2900.);
             // (up the lane until the player's turret does not reach it)
             let clear = |s: &f64| f.turrets.iter().all(|t| t.red || safe(t, along(*s)) && safe(t, along(*s - 60.)));
@@ -223,7 +322,7 @@ impl Harasser {
 mod tests {
     use super::*;
     use crate::fight::{
-        FOE,
+        Deed, FOE, Swing,
         tests::{alone, ashe, put},
     };
     use crate::shot::tests::named;
@@ -233,7 +332,7 @@ mod tests {
     fn every_difficulty_is_harder() {
         assert!((1..LEVELS).all(|l| {
             let (a, b) = (nerves(l), nerves(l + 1));
-            b.forgets < a.forgets && b.trade < a.trade && b.waits > a.waits && b.aims > a.aims
+            b.forgets < a.forgets && b.trade < a.trade && b.waits > a.waits && b.aims > a.aims && b.farms > a.farms && b.dares < a.dares && b.careful > a.careful
         }));
     }
     #[test]
@@ -250,6 +349,130 @@ mod tests {
         assert!(steps_up(&f));
         f.minions[0].hp = 280.;
         assert!(!steps_up(&f), "that one lives much longer");
+    }
+    /// Ashe there, and an enemy up the lane that has no shot and may attack from now on.
+    fn lane(me: f64, foe: f64) -> (Fight, Harasser) {
+        let foe = Laner::new(FOE, ("Lux", "Lux"), 1, 335., along(foe), &Timings::default());
+        let mut h = Harasser::new(vec![]);
+        h.next_trade = 0.;
+        (Fight::new(ashe(along(me)), Some(foe), Timings::default()), h)
+    }
+    /// What it does next.
+    fn does(f: &mut Fight, h: &mut Harasser, difficulty: u32) -> Order {
+        h.acts(f, difficulty, &Habit::default(), &mut Dice::new(1), &|_, _| true);
+        f.foe.as_ref().unwrap().order
+    }
+    fn just_attacked(f: &mut Fight) {
+        let m = put(f, UnitKind::Siege, true, f.me.walk.at, 1e9);
+        f.me.tell(Order::Attack(m), f.t());
+        let mut v = vec![];
+        (0..100).for_each(|_| f.step(&|_, _| true, &mut v));
+        f.minions.clear();
+        f.me.tell(Order::Stand, f.t());
+        assert!(f.me.rests(f.t()) > SPENT && !steps_up(f));
+    }
+    #[test]
+    fn takes_a_last_hit_when_its_attack_is_enough() {
+        let goes = |hp: f64| {
+            let (mut f, mut h) = lane(-3000., 500.);
+            let m = put(&mut f, UnitKind::Caster, false, along(0.), hp);
+            does(&mut f, &mut h, LEVELS) == Order::Attack(m)
+        };
+        assert_eq!([goes(50.), goes(200.)], [true, false]);
+    }
+    #[test]
+    fn reckons_with_what_its_minions_do() {
+        let (mut f, _) = lane(-3000., 500.);
+        let mine = put(&mut f, UnitKind::Melee, false, along(0.), 90.);
+        put(&mut f, UnitKind::Melee, true, along(100.), 400.);
+        let (foe, period) = (f.foe.as_ref().unwrap(), f.minions[1].stats.arm.period);
+        let ad = foe.body.arm.ad;
+        assert!(ad < 90. && !falls_to(&f, foe, f.minion(mine).unwrap(), 500.));
+        let mut blow = Swing::new(mine, 0., &f.minions[1].stats.arm, 0.);
+        blow.lands = Some(100.);
+        f.minions[1].swings.push(blow);
+        let (m, one) = (f.minion(mine).unwrap(), f.minions[1].stats.arm.ad + f.minions[1].stats.share * 90.);
+        assert_eq!([50., 200., 200. + period].map(|t| ((90. - left_at(&f, m, t)) / one).round()), [0., 1., 2.]);
+        f.minions[0].hp = ad + 5.;
+        assert!(falls_to(&f, f.foe.as_ref().unwrap(), &f.minions[0], 500.), "the blow takes the rest");
+    }
+    #[test]
+    fn goes_for_as_many_last_hits_as_its_difficulty_says() {
+        let share = |difficulty| {
+            let (mut h, mut dice) = (Harasser::new(vec![]), Dice::new(5));
+            let farms = nerves(difficulty).farms;
+            let goes = (0..400).filter(|i| h.fetches(*i, farms, &mut dice) && h.fetches(*i, farms, &mut dice)).count();
+            assert!(h.goes_for.len() < 50);
+            (goes as f64 / 400. - farms).abs()
+        };
+        assert!([1, 3, LEVELS].iter().all(|l| share(*l) < 0.07), "decided once for each");
+    }
+    #[test]
+    fn stands_just_out_of_the_players_reach() {
+        for difficulty in [1, LEVELS] {
+            let (mut f, mut h) = lane(-300., 900.);
+            h.next_trade = 1e9;
+            does(&mut f, &mut h, difficulty);
+            let away = far(h.spot, f.me.walk.at) - f.me.reach(BODY);
+            assert!((0. ..250.).contains(&away), "{away}");
+        }
+    }
+    #[test]
+    fn attacks_when_the_player_has_just_attacked() {
+        let (mut f, mut h) = lane(-300., 500.);
+        assert_ne!(does(&mut f, &mut h, LEVELS), Order::Attack(ME), "the player could answer");
+        just_attacked(&mut f);
+        assert_eq!(does(&mut f, &mut h, LEVELS), Order::Attack(ME));
+        let (mut f, mut h) = lane(-300., 500.);
+        h.next_trade = -1e5;
+        assert_eq!(does(&mut f, &mut h, LEVELS), Order::Attack(ME), "it does not wait for ever");
+    }
+    #[test]
+    fn does_not_attack_among_the_players_minions() {
+        let attacks = |minions: usize, difficulty: u32| {
+            let (mut f, mut h) = lane(-300., 500.);
+            h.next_trade = -1e5;
+            // (as many of its own, else it would be weak)
+            for _ in 0..minions {
+                put(&mut f, UnitKind::Melee, false, along(200.), 400.);
+                put(&mut f, UnitKind::Melee, true, along(400.), 400.);
+            }
+            does(&mut f, &mut h, difficulty) == Order::Attack(ME)
+        };
+        assert_eq!([attacks(1, LEVELS), attacks(3, LEVELS), attacks(3, 1)], [true, false, true], "the easy one does");
+    }
+    #[test]
+    fn stays_away_when_it_is_weak() {
+        let (mut f, mut h) = lane(-300., 500.);
+        h.next_trade = -1e5;
+        f.foe.as_mut().unwrap().hp = 100.;
+        assert_ne!(does(&mut f, &mut h, LEVELS), Order::Attack(ME));
+        assert!(far(h.spot, f.me.walk.at) > f.me.reach(BODY) + FARTHER);
+        let m = put(&mut f, UnitKind::Caster, false, along(-300.), 30.);
+        assert_ne!(does(&mut f, &mut h, LEVELS), Order::Attack(m), "not in the player's reach");
+        // (no spell, and many more minions against it)
+        let (mut f, _) = lane(-300., 500.);
+        for _ in 0..PUSHED {
+            put(&mut f, UnitKind::Melee, false, along(200.), 400.);
+        }
+        let foe = f.foe.as_ref().unwrap();
+        assert_eq!([true, false].map(|spell| weak(&f, foe, &nerves(LEVELS), spell)), [false, true]);
+    }
+    #[test]
+    fn presses_after_a_level_that_the_player_has_not() {
+        let (mut f, mut h) = lane(-300., 500.);
+        just_attacked(&mut f);
+        // (too early by a third of the usual pause)
+        h.next_trade = f.t() + nerves(LEVELS).trade / 3.;
+        assert_ne!(does(&mut f, &mut h, LEVELS), Order::Attack(ME));
+        let now = f.now;
+        let foe = f.foe.as_mut().unwrap();
+        foe.level = 2;
+        foe.levels.push((now, 2));
+        assert_eq!(does(&mut f, &mut h, LEVELS), Order::Attack(ME));
+        assert!(presses(&f, f.foe.as_ref().unwrap()));
+        f.me.level = 2;
+        assert!(!presses(&f, f.foe.as_ref().unwrap()), "the player has it too");
     }
     #[test]
     fn minions_stop_some_shots() {
@@ -274,10 +497,12 @@ mod tests {
         }
         assert!(how_far(f.foe.as_ref().unwrap().walk.at) < -1000., "but comes as near as it can");
     }
-    /// So many shots and attacks at a player who stands beside the lane for a minute.
+    /// So many shots and attacks at a player who attacks a minion for a minute.
     fn harassed(difficulty: u32) -> (usize, usize) {
         let foe = Laner::new(FOE, ("Lux", "Lux"), 1, 335., along(900.), &Timings::default());
         let mut f = Fight::new(ashe(along(-500.)), Some(foe), Timings::default());
+        let m = put(&mut f, UnitKind::Siege, true, along(0.), 1e9);
+        f.me.tell(Order::Attack(m), 0.);
         let (mut h, mut dice, mut n, mut v) = (Harasser::new(vec![named("ball")]), Dice::new(3), 0, vec![]);
         for _ in 0..12_000 {
             if h.acts(&mut f, difficulty, &Habit::default(), &mut dice, &|_, _| true).is_some() {
@@ -288,7 +513,7 @@ mod tests {
             f.step(&|_, _| true, &mut v);
             f.me.hp = 600.;
         }
-        (n, f.hits.iter().filter(|x| x.by == FOE).count())
+        (n, v.iter().filter(|d| matches!(d, Deed::Hit { by: FOE, on: ME, .. })).count())
     }
     #[test]
     fn no_spell_comes_before_its_cooldown_or_its_level() {

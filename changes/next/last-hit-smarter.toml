@@ -1,0 +1,5 @@
+kind = "new"
+text = "The enemy in the last hit game plays smarter. They take last hits, stay just out of your reach, and walk up when you step up for a minion or have just attacked. They stay back when they are weak and press when they are a level ahead."
+where = "Dodge trainer, Last hit"
+test = "Play difficulty 2 and then 6. Does the enemy on 6 feel like a player: do they punish you when you attack a minion, and leave you alone when they have little health?"
+known = "They do not freeze or shove waves on purpose, and never use flash or heal."

@@ -2,11 +2,10 @@
     // Skins: choose any champion from a dropdown to see and set its skins; the champions with a
     // skin set are listed above it.
     // `?champion=MissFortune` opens that champion (the champion pool links here).
-    import { onDestroy, onMount } from "svelte"
+    import { onMount } from "svelte"
     import { page } from "$app/stores"
     import { open } from "@tauri-apps/plugin-dialog"
-    import { listChampions, wadSwapLeagueFolder, wadSwapNotPutBack } from "$lib/commands.js"
-    import { IN_GAMES, notPutBackLine } from "$lib/skins/inGames.js"
+    import { listChampions, wadSwapLeagueFolder } from "$lib/commands.js"
     import { useFeatureSettings } from "$lib/features/useFeatureSettings.js"
     import { tileUrl, championKey } from "$lib/championArt.js"
     import PageHead from "$lib/components/PageHead.svelte"
@@ -14,13 +13,6 @@
     import { Shirt, Pencil, X, Search, ChevronDown, TriangleAlert } from "@lucide/svelte"
 
     const { settings, loaded, saveSetting } = useFeatureSettings("WadSwap")
-
-    /** This many of League's files could not be put back. */
-    let left = 0
-    const look = () => wadSwapNotPutBack().then((n) => (left = n), () => {})
-    look()
-    const timer = setInterval(look, 3000)
-    onDestroy(() => clearInterval(timer))
 
     let delay = 5000
     $: if ($loaded) delay = $settings.swapDelayMs ?? 5000
@@ -124,20 +116,10 @@
 </script>
 
 <div class="page">
-    <PageHead icon={Shirt} title="Skins" />
-
-    {#if !IN_GAMES}
-        <div class="notice warn">
-            <TriangleAlert size={16} aria-hidden="true" />
-            <span>Changing skins in real games is switched off for now: League's protection has reported the changed files and warns of an account ban.</span>
-        </div>
-    {/if}
-    {#if left}
-        <div class="notice error" role="alert"><TriangleAlert size={16} aria-hidden="true" /><span>{notPutBackLine(left)}</span></div>
-    {/if}
+    <PageHead icon={Shirt} title="Skins" feature="WadSwap"
+              sub="Puts your chosen skin into the game's files for each game, and the game's own files back once the match has loaded." />
 
     {#if $loaded}
-        {#if IN_GAMES}
         <section class="section">
             <div class="section-head">
                 <h3>Champions</h3>
@@ -243,10 +225,8 @@
             </div>
         </section>
 
-        {/if}
-
-        <details class="advanced" open={!IN_GAMES}>
-            <summary>{IN_GAMES ? "Advanced" : "League folder"}</summary>
+        <details class="advanced">
+            <summary>Advanced</summary>
             <div class="field">
                 <span class="field-label">League folder</span>
                 <div class="field-row">
@@ -264,13 +244,13 @@
                     <span class="field-help">{gameDir ? "Set by hand." : "Found by itself"} from Riot's launcher, the usual install places or a search for the app. Set it only if your League install isn't found.</span>
                 {/if}
             </div>
-            {#if IN_GAMES}<div class="field slider">
+            <div class="field slider">
                 <label for="swap-delay">Swap back after loading</label>
                 <input id="swap-delay" type="range" min="0" max="30000" step="500"
                        bind:value={delay} on:change={() => saveSetting("swapDelayMs", delay)} />
                 <span class="value num">{(delay / 1000).toFixed(1)} s</span>
                 <span class="field-help">How long after the loading screen ends the game's own files go back on disk.</span>
-            </div>{/if}
+            </div>
         </details>
     {/if}
 </div>

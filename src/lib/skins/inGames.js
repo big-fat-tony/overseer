@@ -1,6 +1,4 @@
-/** Whether skins go into real games: the same as `IN_GAMES` in the app (wad_swap/swap.rs), which decides. */
-export const IN_GAMES = false
-
+// Left over from 141 and not used any more: can be deleted, together with its test.
 /** What to do about League's files that Overseer could not put back; "" when all are. */
 export function notPutBackLine(/** @type {number} */ n) {
     if (!n) return ""

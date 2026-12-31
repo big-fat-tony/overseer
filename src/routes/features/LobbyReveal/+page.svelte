@@ -4,6 +4,7 @@
     import { openUrl } from "@tauri-apps/plugin-opener"
     import { lobbyRevealCurrent, lobbyRevealRefresh, listChampions, enableFeature, champSelectCurrent, supportPillarLists, hudMatchup } from "$lib/commands.js"
     import ChampSelectBoard from "$lib/components/champSelect/ChampSelectBoard.svelte"
+    import GameSkin from "$lib/components/champSelect/GameSkin.svelte"
     import MatchupBoard from "$lib/components/champSelect/MatchupBoard.svelte"
     import LoadingScreenSettings from "$lib/components/champSelect/LoadingScreenSettings.svelte"
     import { features } from "$lib/stores/features.js"
@@ -90,6 +91,7 @@
     }
 
     $: on = $features.find((/** @type {any} */ f) => f.id === "LobbyReveal")?.enabled
+    $: skinsOn = $features.find((/** @type {any} */ f) => f.id === "WadSwap")?.enabled
     $: players = [...(lobby?.players ?? [])].sort((a, b) => slotOrder(a) - slotOrder(b))
     $: riotIds = players.map((/** @type {any} */ p) => `${p.gameName}#${p.tagLine}`)
     $: opgg = lobby?.region
@@ -158,6 +160,7 @@
 
     <ChampSelectBoard {board} players={lobby?.players ?? []} {champions} {pillarLists}>
         <PickPreview {champions} />
+        {#if skinsOn}<GameSkin {board} {champions} />{/if}
         <SupportOverride />
     </ChampSelectBoard>
 

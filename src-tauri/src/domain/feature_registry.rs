@@ -35,7 +35,6 @@ use crate::application::features::review::service::ReviewService;
 use crate::application::features::rune_picker::feature::RunePickerFeature;
 use crate::application::features::wad_swap::feature::WadSwapFeature;
 use crate::application::features::wad_swap::service::WadSwapService;
-use crate::application::features::wad_swap::swap::IN_GAMES;
 use crate::application::features::youtube::feature::YouTubeFeature;
 use crate::application::features::youtube::service::YouTubeService;
 
@@ -209,13 +208,10 @@ impl FeatureRegistry {
             )),
         );
 
-        // (switched off: nobody can turn it on, whatever the settings say)
-        if IN_GAMES {
-            map.insert(
-                FeatureId::WadSwap,
-                Arc::new(WadSwapFeature::new(league_pub.clone(), wad_swap)),
-            );
-        }
+        map.insert(
+            FeatureId::WadSwap,
+            Arc::new(WadSwapFeature::new(league_pub.clone(), wad_swap)),
+        );
 
         Self { map }
     }

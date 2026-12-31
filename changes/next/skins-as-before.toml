@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Changing skins in real games works again exactly as before 141: your chosen skins go in for each game, and League's own files go back 5 seconds after the match has loaded. The switch, the delay and the skin choice in champion select are back too."
+where = "Skins, Champion select"
+test = "Open Skins. Is the switch there, and are your chosen skins still set? If the switch is off, turn it on once: 141 may have forgotten it."
+known = "As before, a file that League holds open may not go back after loading; then run the repair in the Riot client. League's protection has reported the changed files and warns of an account ban."

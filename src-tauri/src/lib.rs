@@ -38,7 +38,7 @@ use crate::application::review_commands::*;
 use crate::application::support_pillar_commands::*;
 use crate::application::tauri_commands::*;
 use crate::application::wad_swap_commands::{
-    wad_swap_league_folder, wad_swap_not_put_back, wad_swap_skins,
+    wad_swap_game_skin, wad_swap_league_folder, wad_swap_set_game_skin, wad_swap_skins,
 };
 use crate::application::youtube_commands::*;
 use crate::domain::feature_manager::FeatureManager;
@@ -249,13 +249,7 @@ fn setup_services(
     let wad_swap = WadSwapService::new(
         app.path().app_data_dir()?.join("wad-swap.json"),
         lcu_api.clone(),
-        {
-            let store = store.clone();
-            move || store.get("feature.WadSwap.gameDir")
-        },
     );
-    // League's own files go back at every start, whatever the settings say
-    tauri::async_runtime::spawn(wad_swap.clone().put_originals_back());
 
     // Off until its switch on the Game Recorder page is on; the Recorder itself may be off.
     let mouse = MouseService::new(
@@ -367,7 +361,8 @@ pub fn run(context: tauri::Context, version: Version) {
             list_champions,
             wad_swap_skins,
             wad_swap_league_folder,
-            wad_swap_not_put_back,
+            wad_swap_game_skin,
+            wad_swap_set_game_skin,
             save_rune_page,
             list_rune_pages,
             delete_rune_page,

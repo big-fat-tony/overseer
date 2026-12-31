@@ -721,7 +721,7 @@ fn replay_skin_in() {
     let gear = env_u32("RS_GEAR", 0);
     let fd = final_dir();
     let sw = swapper();
-    assert!(!sw.is_swapped_in().unwrap(), "an earlier swap is still in");
+    assert!(sw.swap_out().unwrap(), "an earlier swap is still in");
     if env_u32("RS_LIST", 0) == 1 {
         println!(
             "skins of {champion}: {:?}",
@@ -816,6 +816,5 @@ fn replay_skin_in() {
 #[ignore = "changes the game's WADs (restorably): run by hand"]
 fn replay_skin_out() {
     let sw = swapper();
-    let left = sw.put_back(&super::service::game_running).unwrap();
-    println!("all originals back: {} {left:?}", left.nothing());
+    println!("all originals back: {}", sw.swap_out().unwrap());
 }

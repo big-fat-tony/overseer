@@ -65,6 +65,11 @@ impl RecorderStatus {
         self.state.lock().unwrap().room = warning;
     }
 
+    /// What went wrong in the game that is still recorded. It stands where the outcome comes.
+    pub fn trouble(&self, what: &str) {
+        self.state.lock().unwrap().last_message = Some(format!("still being played. {what}"));
+    }
+
     pub fn off(&self) {
         self.room(None);
         self.set_state("off", None);

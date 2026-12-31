@@ -1039,6 +1039,15 @@ impl YouTubeService {
                 info,
             });
         }
+        // a video without details is not a game's when another has them: the recorder died in that
+        // game, and could not finish this one
+        let known: Vec<i64> = (rows.iter())
+            .filter(|r| r.has_summary)
+            .filter_map(|r| r.info.game_id)
+            .collect();
+        for r in rows.iter_mut().filter(|r| !r.has_summary) {
+            r.info.game_id.take_if(|id| known.contains(id));
+        }
         // uploads whose file has since moved or been deleted
         let mine: Vec<&UploadEntry> = book.mine().collect();
         for e in mine.into_iter().rev() {
@@ -1552,7 +1561,13 @@ impl YouTubeService {
         let Some(e) = entry().filter(|e| e.unsure) else {
             return Ok(None);
         };
-        let list = upload::latest(&self.http, &token).await?;
+        let mut list = upload::latest(&self.http, &token).await?;
+        // another recording's: two of one game (the recorder died in it) have the same title
+        let others: Vec<String> = (self.book.lock_or_recover().entries.iter())
+            .filter(|o| o.path != e.path)
+            .filter_map(|o| o.video_id.clone())
+            .collect();
+        list.retain(|(id, ..)| !others.contains(id));
         let since = e.opened_at.unwrap_or(e.queued_at);
         match retry::same_video(&list, e.title.as_deref().unwrap_or(""), since) {
             Some(id) => Ok(Some(id)),

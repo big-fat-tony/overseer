@@ -15,8 +15,8 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::sync::watch;
 
+use crate::adapters::outbound::processes::game_running;
 use crate::application::features::replays::decode::{quiet, stop};
-use crate::application::features::wad_swap::service::game_running;
 use crate::application::replay_viewer::ViewerFiles;
 
 /// It answers in a few milliseconds; whoever waits longer than this has clicked on.

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "To see whether League is running, Overseer now asks Windows for the plain list of programs. Until now it tried to open every program for that about once a second, the game too. It never changed anything in them."
+where = "Everywhere, in the background"
+test = "Start League after Overseer, and close it again. Does Overseer notice both as fast as before, and do recordings begin as always?"
+known = "The skin changer still opens programs as before when it needs to know whether the game runs or where League is. The League client is still opened too, to learn its folder. New in overseer.log: the recorder's lines."

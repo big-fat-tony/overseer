@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "If the recorder crashes in a game, Overseer notices at once, and if it hangs, within about three minutes. It records the rest in a second video and says how many minutes you have. And the recorder no longer crashes unseen after every game; your videos were whole."
+where = "Game Recorder, Status"
+test = "Play a recorded game as always. Does \"Last game\" under Game Recorder say the same as before, and does the video play to its end?"
+known = "Tried with made-up crashes only, not on Windows. A few seconds are missing between two videos, and after three new tries it gives up. From a review, only the longer video opens, and only it is uploaded by itself."

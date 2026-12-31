@@ -1,8 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
-
+use crate::adapters::outbound::processes::{self, Listed};
 use crate::domain::ports::{LockfileData, LockfilePort};
 
 /// Set to anything: overseer leaves the League client alone, as if none ran. For trying out a build
@@ -33,26 +32,8 @@ impl LeagueLockfileProvider {
         }
 
         // 2. Scan processes
-        let mut sys = System::new_with_specifics(
-            RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
-        );
-
-        sys.refresh_processes(ProcessesToUpdate::All, true);
-
-        for proc_ in sys.processes().values() {
-            let name = proc_.name().to_string_lossy();
-            // LeagueClientUx.exe on Windows, LeagueClientUx on macOS
-            if name.starts_with("LeagueClientUx") {
-                if let Some(exe) = proc_.exe() {
-                    // next to the client on Windows; on macOS in Contents/LoL, a few folders up
-                    for dir in exe.ancestors().skip(1).take(6) {
-                        let lf = dir.join("lockfile");
-                        if lf.exists() {
-                            return Ok(lf);
-                        }
-                    }
-                }
-            }
+        if let Some(lf) = beside_client(&processes::list(), processes::path_of) {
+            return Ok(lf);
         }
 
         // 3. Fallbacks
@@ -74,6 +55,16 @@ impl LeagueLockfileProvider {
     }
 }
 
+/// The lockfile where the running client is. None too when Windows does not say where that is.
+fn beside_client(running: &[Listed], path_of: impl Fn(u32) -> Option<PathBuf>) -> Option<PathBuf> {
+    let client = running.iter().filter(|p| p.is(processes::CLIENT));
+    client.filter_map(|p| path_of(p.id)).find_map(|exe| {
+        // next to the client on Windows; on macOS in Contents/LoL, a few folders up
+        let mut near = exe.ancestors().skip(1).take(6);
+        near.find_map(|dir| Some(dir.join("lockfile")).filter(|lf| lf.exists()))
+    })
+}
+
 impl LockfilePort for LeagueLockfileProvider {
     fn read_lockfile(&self) -> anyhow::Result<LockfileData> {
         league_allowed()?;
@@ -89,5 +80,34 @@ impl LockfilePort for LeagueLockfileProvider {
         let password = parts.next().unwrap_or("").to_string();
 
         Ok(LockfileData { port, password })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_client_is_asked_where_it_is() {
+        let league = std::env::temp_dir().join(format!("ovr-lockfile-{}", std::process::id()));
+        std::fs::create_dir_all(league.join("a/b")).unwrap();
+        std::fs::write(league.join("lockfile"), "").unwrap();
+        let running = [(1, "League of Legends.exe"), (2, processes::CLIENT)].map(|(id, name)| {
+            let name = name.into();
+            let parent = 0;
+            Listed { id, parent, name }
+        });
+        let asked = |id| {
+            assert_eq!(id, 2, "the game is not opened");
+            Some(league.join("a/b/client"))
+        };
+        assert_eq!(
+            beside_client(&running, asked),
+            Some(league.join("lockfile"))
+        );
+        // refused, or not running: the known folders are next
+        assert_eq!(beside_client(&running, |_| None), None);
+        assert_eq!(beside_client(&running[..1], asked), None);
+        std::fs::remove_dir_all(league).unwrap();
     }
 }

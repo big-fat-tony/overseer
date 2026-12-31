@@ -333,13 +333,37 @@ fn version() -> &'static Version {
     VERSION.get().expect("run() sets it before all else")
 }
 
-fn is_from_wad_swap(target: &str) -> bool {
-    target.contains("::features::wad_swap::")
+/// What stays in Overseer's log file (`overseer.log` in its log folder, begun anew once it is over a
+/// megabyte): the messages of the recorder, of its process and of the skins. None names a player.
+fn kept_in_file(target: &str) -> bool {
+    let part = target.split_once("::features::").map(|(_, part)| part);
+    let recorder = ["session", "session::obs", "keeper", "worker"];
+    target.starts_with("ipc_link")
+        || part.is_some_and(|p| match p.split_once("::") {
+            Some(("recorder", part)) => recorder.contains(&part),
+            Some(("wad_swap", _)) => true,
+            _ => false,
+        })
+}
+
+/// The user's own folder is often named after them, so messages say `~` for it.
+fn without_home(message: &str, home: &str) -> String {
+    if home.len() < 4 {
+        return message.into();
+    }
+    // (as `{:?}` writes it, as it is, and with the other slashes)
+    let forms = [
+        home.replace('\\', "\\\\"),
+        home.into(),
+        home.replace('\\', "/"),
+    ];
+    (forms.iter()).fold(message.into(), |said: String, form| said.replace(form, "~"))
 }
 
 pub fn run(context: tauri::Context, version: Version) {
     let _ = VERSION.set(version);
     let (league_pub, ingame_pub) = init_core();
+    let home = dirs::home_dir().unwrap_or_default().display().to_string();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -352,10 +376,15 @@ pub fn run(context: tauri::Context, version: Version) {
                     Target::new(TargetKind::LogDir {
                         file_name: Some("overseer".into()),
                     })
-                    .filter(|line| is_from_wad_swap(line.target())),
+                    .filter(|line| kept_in_file(line.target())),
                 ])
                 .max_file_size(1_000_000)
-                .timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal)
+                .format(move |out, message, line| {
+                    let at = chrono::Local::now().format("[%Y-%m-%d][%H:%M:%S]");
+                    let said = without_home(&message.to_string(), &home);
+                    let (target, level) = (line.target(), line.level());
+                    out.finish(format_args!("{at}[{level}][{target}] {said}"))
+                })
                 .level(log::LevelFilter::Info)
                 .build(),
         )
@@ -539,13 +568,37 @@ pub fn run(context: tauri::Context, version: Version) {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn only_wad_swap_writes_into_the_log_file() {
-        assert!(super::is_from_wad_swap(
-            "overseer_lib::application::features::wad_swap::service"
-        ));
-        assert!(!super::is_from_wad_swap(
-            "overseer_lib::application::features::recorder::session"
-        ));
+    fn only_the_recorder_and_the_skins_write_into_the_log_file() {
+        use super::kept_in_file;
+        let at = |module: &str| {
+            let here = module_path!().trim_end_matches("::tests");
+            format!("{here}::application::features::{module}")
+        };
+        let kept = [
+            &at("recorder::session"),
+            &at("recorder::session::obs"),
+            &at("wad_swap::service"),
+            &at("wad_swap::swap"),
+            &at("wad_swap::skins::builder"),
+            "ipc_link",
+        ];
+        assert!(kept.iter().all(|t| kept_in_file(t)));
+        let others = [&at("recorder::replay"), &at("youtube::service"), "webview"];
+        assert!(!others.iter().any(|t| kept_in_file(t)));
+    }
+
+    #[test]
+    fn the_log_does_not_say_whose_computer_it_is() {
+        let home = r"C:\Users\Ann";
+        for said in [
+            r"no C:\Users\Ann\a.mp4",
+            "no C:/Users/Ann/a.mp4",
+            r#"no "C:\\Users\\Ann\\a.mp4""#,
+        ] {
+            let kept = super::without_home(said, home);
+            assert!(!kept.contains("Ann") && kept.contains('~'), "{kept}");
+        }
+        assert_eq!(super::without_home("a/b", "/"), "a/b");
     }
 
     /// Nightlies are built with a patched Tauri (`.github/boxed-tauri.sh`). With another version of it somebody has to look first

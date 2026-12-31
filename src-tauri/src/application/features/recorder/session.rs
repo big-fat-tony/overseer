@@ -5,22 +5,27 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use tokio::time::sleep;
 
 use super::chapters::{self, Roster};
+use super::child::Child;
 use super::config::RecorderConfig;
 use super::game_info;
+use super::keeper::{Keeper, Part};
+use super::parts::{self, Saved};
 use super::replay;
 use super::room;
 use super::status::RecorderStatus;
+use super::worker::{Outside, Worker};
 use crate::adapters::outbound::drive_room;
 use crate::adapters::outbound::ffmpeg_chapter_writer::embed_chapters;
 use crate::adapters::outbound::game_window;
 use crate::adapters::outbound::live_client_api::LiveClientApi;
+use crate::application::features::youtube::{probe, retry};
 use crate::domain::ports::LcuApiPort;
 
 /// How often it looks whether the next recording fits on its drive.
@@ -38,7 +43,8 @@ impl StopSignal {
     }
 }
 
-use super::chapters::LEAD_SECS as CHAPTER_LEAD_SECS;
+/// Closing the file of a long game takes a few seconds.
+const STOP_LIMIT: Duration = Duration::from_secs(60);
 
 /// The game in progress, from the League client.
 pub(crate) struct CurrentGame {
@@ -132,23 +138,26 @@ pub async fn run(
                 match result {
                     None => {}
                     Some(result) => match result {
-                        Ok((path, message)) => {
-                            log::info!("recorder: {message}");
-                            status.finished(Some(&path), message);
+                        Ok((saved, message)) => {
+                            log::info!("recorder: {}", without_folder(&message, &cfg.folder));
+                            // (one file: YouTube takes it by itself, and "Show" opens it)
+                            let longest = parts::longest(&saved).map(|s| s.path.as_path());
+                            status.finished(longest, message);
                             if cfg.download_replay {
                                 let queue_id = game.as_ref().map(|g| g.queue_id);
                                 let game_id = game.as_ref().and_then(|g| g.game_id);
                                 tauri::async_runtime::spawn(fetch_replay(
                                     lcu.clone(),
-                                    path,
+                                    saved.into_iter().map(|s| s.path).collect(),
                                     game_id,
                                     queue_id,
                                 ));
                             }
                         }
                         Err(e) => {
-                            log::error!("recorder: {e:#}");
-                            status.finished(None, format!("Recording failed: {e:#}"));
+                            let why = format!("{e:#}");
+                            log::error!("recorder: {}", without_folder(&why, &cfg.folder));
+                            status.finished(None, format!("Recording failed: {why}"));
                         }
                     },
                 }
@@ -179,23 +188,36 @@ async fn look_for_room(config: &Mutex<RecorderConfig>, status: &RecorderStatus) 
     status.room(warning);
 }
 
-/// Download the replay of the game just recorded at `video` and link it to the recording.
+/// For the log, which has file names only: a folder may hold a name.
+fn without_folder(message: &str, folder: &Path) -> String {
+    let folder = folder.display().to_string();
+    match folder.is_empty() {
+        true => message.into(),
+        false => message.replace(&folder, "…"),
+    }
+}
+
+fn name_of(file: &Path) -> std::borrow::Cow<'_, str> {
+    file.file_name().unwrap_or_default().to_string_lossy()
+}
+
+/// Download the replay of the game just recorded in `videos` and link it to each of them.
 /// Runs in the background: the replay is ready a minute or two after the game.
 async fn fetch_replay(
     lcu: Arc<dyn LcuApiPort>,
-    video: PathBuf,
+    videos: Vec<PathBuf>,
     game_id: Option<i64>,
     queue_id: Option<i64>,
 ) {
+    let Some((video, others)) = videos.split_first() else {
+        return;
+    };
     let game_id = match game_id {
         Some(id) => id,
         None => match replay::game_id_now(lcu.as_ref()).await {
             Some(id) => id,
             None => {
-                log::warn!(
-                    "replay: no game id for {}; not downloading",
-                    video.display()
-                );
+                log::warn!("replay: no game id for {}; not downloading", name_of(video));
                 return;
             }
         },
@@ -204,15 +226,55 @@ async fn fetch_replay(
     match replay::fetch_and_link(
         lcu.as_ref(),
         &replay::REQUESTS,
-        &video,
+        video,
         game_id,
         queue_id,
         replay::Timing::default(),
     )
     .await
     {
-        Ok(rofl) => log::info!("replay: saved {}", rofl.display()),
+        Ok(rofl) => {
+            log::info!("replay: saved {}", name_of(&rofl));
+            for video in others {
+                if let Err(e) = replay::link(video, game_id, &rofl) {
+                    log::warn!("replay: {e:#}");
+                }
+            }
+        }
         Err(e) => log::warn!("replay: {e:#}"),
+    }
+}
+
+/// The recorder's process and its file.
+struct Watched {
+    child: Arc<OnceLock<Child>>,
+    path: PathBuf,
+}
+
+impl Outside for Watched {
+    fn gone(&self) -> bool {
+        self.child.get().is_some_and(Child::gone)
+    }
+
+    /// (not what the folder lists: Windows updates that only once the file is closed)
+    fn size(&self) -> Option<u64> {
+        std::fs::metadata(&self.path).ok().map(|f| f.len())
+    }
+
+    fn file_closed(&self) -> bool {
+        whole_within(&self.path, 5)
+    }
+
+    fn kill(&self) -> bool {
+        match self.child.get().map(Child::end) {
+            Some(Ok(())) => log::warn!("recorder: its process was ended from outside"),
+            Some(Err(e)) => {
+                log::error!("recorder: {e:#}");
+                return false;
+            }
+            None => return false,
+        }
+        true
     }
 }
 
@@ -224,7 +286,7 @@ async fn record_game(
     stop: &StopSignal,
     queue_id: Option<i64>,
     game_id: Option<i64>,
-) -> Result<(PathBuf, String)> {
+) -> Result<(Vec<Saved>, String)> {
     let (width, height) = wait_for_window_size(stop).await?;
     let mut players = live.player_list().await.unwrap_or_default();
     let mut roster = Roster::new(me, &players);
@@ -240,22 +302,36 @@ async fn record_game(
         chrono::Local::now().format("%Y-%m-%d_%H-%M"),
         sanitize(champion)
     );
-    let path = unique_path(&cfg.folder, &name);
+    let path = unique_path(&cfg.folder, &name, &[]);
 
     let (out_w, out_h) = cfg.output_size(width, height);
-    let settings = obs::settings(cfg, (width, height), (out_w, out_h), &path);
+    let begin = |path: &Path| {
+        let settings = obs::settings(cfg, (width, height), (out_w, out_h), path);
+        let child = Arc::new(OnceLock::new());
+        let (path, its) = (path.to_path_buf(), child.clone());
+        let outside = Watched {
+            child,
+            path: path.clone(),
+        };
+        Worker::spawn(move || obs::start(settings, path, its), outside)
+    };
     log::info!(
         "recorder: {width}x{height} -> {out_w}x{out_h} @ {} fps, CQP {}, {}",
         cfg.fps,
         cfg.cqp(),
-        path.display()
+        name_of(&path)
     );
 
     // "recording" from here, so closing overseer waits for this game to be saved
     status.recording(&path);
-    let recorder = tokio::task::spawn_blocking(move || obs::start(settings)).await??;
-    let started = Instant::now();
-    let started_at = chrono::Local::now().to_rfc3339();
+    let mut first = begin(&path);
+    let (first, started) =
+        tokio::task::spawn_blocking(move || first.begun().map(|at| (first, at))).await??;
+    log::info!("recorder: records");
+    let mut keeper = Keeper::new(first, path, |parts: &[Part]| {
+        let path = unique_path(&cfg.folder, &name, parts);
+        (begin(&path), path)
+    });
     // the game clock read during the loading screen means nothing, so it is sampled all game
     // and the offset worked out at the end
     let mut clock: Vec<(f64, f64)> = Vec::new();
@@ -292,37 +368,102 @@ async fn record_game(
                 break;
             }
         }
+        keeper.look(started.elapsed().as_secs_f64(), window_missing == 0);
+        if let Some(file) = keeper.file() {
+            status.recording(file);
+        }
+        if let Some(what) = keeper.trouble() {
+            status.trouble(&what);
+        }
     }
 
     let duration = started.elapsed().as_secs_f64();
-    status.saving(&path);
-    tokio::task::spawn_blocking(move || obs::stop(recorder)).await?;
-
-    if !path.exists() {
-        bail!("the recorder wrote no file at {}", path.display());
+    if let Some(file) = keeper.file() {
+        status.saving(file);
+    }
+    let (mut files, recorder) = keeper.finish(duration);
+    log::info!("recorder: stops after {duration:.0} s");
+    if let Some(recorder) = recorder {
+        let stopped = tokio::task::spawn_blocking(move || recorder.stop(STOP_LIMIT)).await?;
+        if let (Err(e), Some(last)) = (stopped, files.last_mut()) {
+            log::error!("recorder: died before it was stopped: {e:#}");
+            last.lost = Some(format!("{e:#}"));
+        }
     }
 
-    // game time at the start of the video (negative: the video starts during loading)
-    let offset = game_info::clock_offset(&clock).unwrap_or(0.0);
-    let chapters = chapters::build(&events, &roster, offset, duration, CHAPTER_LEAD_SECS);
-    let count = chapters.len();
-    let mut info = game_info::build(me, &players, &events, &chapters, &started_at, duration);
-    info.game_start_s = game_info::clock_offset(&clock).map(|o| -o);
-    info.queue_id = queue_id;
-    info.game_id = game_id;
-    if let Err(e) = game_info::write(&path, &info) {
-        log::warn!("recorder: could not write the game summary: {e:#}");
+    let game = parts::Game {
+        me,
+        players: &players,
+        events: &events,
+        roster: &roster,
+        clock: &clock,
+        queue_id,
+        game_id,
+    };
+    let (mut saved, mut broken) = (Vec::new(), Vec::new());
+    let stops = files.iter().filter(|p| p.lost.is_some()).count();
+    let mut whole = Vec::new();
+    for part in &files {
+        match length_of(part, duration).await? {
+            Some(length) => whole.push((part, length)),
+            None if files.len() == 1 && !part.path.exists() => {
+                bail!("the recorder wrote no file at {}", part.path.display())
+            }
+            None => broken.push(part.path.clone()),
+        }
     }
-    let meta = chapters::to_ffmetadata(&chapters, duration);
-    let video = path.clone();
-    let message =
-        match tokio::task::spawn_blocking(move || embed_chapters(&video, &meta, drive_room::free))
-            .await?
-        {
-            Ok(()) => format!("Saved {} with {count} chapters", path.display()),
-            Err(e) => format!("Saved {} without chapters: {e:#}", path.display()),
-        };
-    Ok((path, message))
+    // the longest last: where one video of a game is wanted, the newest file is taken
+    whole.sort_by(|a, b| a.1.total_cmp(&b.1));
+    for (part, length) in whole {
+        status.saving(&part.path);
+        let (info, chapters) = game.of(part, length);
+        if let Err(e) = game_info::write(&part.path, &info) {
+            log::warn!("recorder: could not write the game summary: {e:#}");
+        }
+        let meta = chapters::to_ffmetadata(&chapters, length);
+        let video = part.path.clone();
+        let embedded =
+            tokio::task::spawn_blocking(move || embed_chapters(&video, &meta, drive_room::free))
+                .await?;
+        saved.push(Saved {
+            path: part.path.clone(),
+            length,
+            chapters: embedded.map(|()| chapters.len()),
+        });
+    }
+    let message = parts::message(&saved, &broken, duration, stops);
+    if saved.is_empty() {
+        bail!(message);
+    }
+    Ok((saved, message))
+}
+
+/// How long the video is. None: it can't be played.
+async fn length_of(part: &Part, end: f64) -> Result<Option<f64>> {
+    let path = part.path.clone();
+    if part.lost.is_none() {
+        return Ok(path.exists().then_some(end - part.from));
+    }
+    // the program that writes the file is another one, and closes it when the recorder is gone
+    let known = part.seen - part.from;
+    let look = move || {
+        whole_within(&path, 10).then(|| {
+            let probed = probe::probe(&path).map(|(length, _)| length);
+            probed.filter(|l| *l > 0.0).unwrap_or(known)
+        })
+    };
+    Ok(tokio::task::spawn_blocking(look).await?)
+}
+
+/// Waits up to so many seconds until the video can be played.
+fn whole_within(path: &Path, seconds: u32) -> bool {
+    let whole = || std::fs::File::open(path).and_then(|mut f| retry::playable(&mut f));
+    (0..=seconds * 4).any(|look| {
+        if look > 0 {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        whole().unwrap_or(false)
+    })
 }
 
 async fn wait_for_window_size(stop: &StopSignal) -> Result<(u32, u32)> {
@@ -341,7 +482,8 @@ async fn wait_for_window_size(stop: &StopSignal) -> Result<(u32, u32)> {
 /// libobs, which records the game window: Windows only.
 #[cfg(windows)]
 mod obs {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, OnceLock};
 
     use anyhow::{anyhow, bail, Result};
     use libobs_recorder::settings::{
@@ -349,7 +491,9 @@ mod obs {
     };
     use libobs_recorder::Recorder as ObsRecorder;
 
-    use super::RecorderConfig;
+    use super::super::child::Child;
+    use super::super::worker::{self, Process, Steps};
+    use super::{whole_within, RecorderConfig};
     use crate::adapters::outbound::game_window::{WINDOW_CLASS, WINDOW_PROCESS, WINDOW_TITLE};
 
     pub fn settings(
@@ -374,7 +518,11 @@ mod obs {
         settings
     }
 
-    pub fn start(settings: RecorderSettings) -> Result<ObsRecorder> {
+    pub fn start(
+        settings: RecorderSettings,
+        path: PathBuf,
+        child: Arc<OnceLock<Child>>,
+    ) -> Result<Obs> {
         let exe = std::env::current_exe()?
             .parent()
             .ok_or_else(|| anyhow!("overseer.exe has no folder"))?
@@ -387,8 +535,12 @@ mod obs {
             );
         }
 
+        let its = child.get_or_init(|| Child::before(&exe));
         let mut rec = ObsRecorder::new_with_paths(Some(&exe), None, None, None)
             .map_err(|e| anyhow!("starting the recorder process: {e}"))?;
+        if its.found().is_none() {
+            log::warn!("recorder: its process was not found, so it ends by itself");
+        }
         if let Err(e) = rec.configure(&settings) {
             let _ = rec.shutdown();
             bail!("configuring the recorder: {e}");
@@ -403,16 +555,47 @@ mod obs {
             let _ = rec.shutdown();
             bail!("starting the recording: {e}");
         }
-        Ok(rec)
+        Ok(Obs { rec, path, child })
     }
 
-    pub fn stop(mut rec: ObsRecorder) {
-        if let Err(e) = rec.stop_recording() {
-            log::error!("recorder: stop_recording failed: {e}");
+    pub struct Obs {
+        rec: ObsRecorder,
+        path: PathBuf,
+        child: Arc<OnceLock<Child>>,
+    }
+
+    impl Process for Obs {
+        fn is_recording(&mut self) -> Result<bool> {
+            self.rec.is_recording().map_err(|e| anyhow!("{e}"))
         }
-        if let Err(e) = rec.shutdown() {
-            // the recorder process often exits before answering the final Exit (EOF): harmless
-            log::info!("recorder: shutdown: {e}");
+
+        fn stop(self) -> Result<()> {
+            worker::stop(self)
+        }
+    }
+
+    impl Steps for Obs {
+        fn stop_recording(&mut self) -> Result<()> {
+            self.rec.stop_recording().map_err(|e| anyhow!("{e}"))
+        }
+
+        fn let_go(&mut self) -> Result<()> {
+            self.rec.release_capture().map_err(|e| anyhow!("{e}"))
+        }
+
+        fn file_closed(&self) -> bool {
+            whole_within(&self.path, 5)
+        }
+
+        fn end(&self) -> Result<()> {
+            match self.child.get() {
+                Some(child) => child.end(),
+                None => bail!("its process is not known"),
+            }
+        }
+
+        fn shut_down(self) -> Result<()> {
+            self.rec.shutdown().map_err(|e| anyhow!("{e}"))
         }
     }
 }
@@ -420,24 +603,34 @@ mod obs {
 /// Elsewhere there is no libobs: starting a recording fails with a message saying so.
 #[cfg(not(windows))]
 mod obs {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, OnceLock};
 
     use anyhow::{bail, Result};
 
+    use super::super::child::Child;
+    use super::super::worker::Process;
     use super::RecorderConfig;
 
     pub struct Settings;
-    pub struct Recorder;
+    pub enum Recorder {}
 
     pub fn settings(_: &RecorderConfig, _: (u32, u32), _: (u32, u32), _: &Path) -> Settings {
         Settings
     }
 
-    pub fn start(_: Settings) -> Result<Recorder> {
+    pub fn start(_: Settings, _: PathBuf, _: Arc<OnceLock<Child>>) -> Result<Recorder> {
         bail!("recording is only supported on Windows")
     }
 
-    pub fn stop(_: Recorder) {}
+    impl Process for Recorder {
+        fn is_recording(&mut self) -> Result<bool> {
+            match *self {}
+        }
+        fn stop(self) -> Result<()> {
+            match self {}
+        }
+    }
 }
 
 fn sanitize(name: &str) -> String {
@@ -446,10 +639,11 @@ fn sanitize(name: &str) -> String {
         .collect()
 }
 
-fn unique_path(folder: &Path, name: &str) -> PathBuf {
+/// A name no file has, and none of the game's own that may not be on the drive yet.
+fn unique_path(folder: &Path, name: &str, parts: &[Part]) -> PathBuf {
     let mut path = folder.join(format!("{name}.mp4"));
     let mut n = 2;
-    while path.exists() {
+    while path.exists() || parts.iter().any(|p| p.path == path) {
         path = folder.join(format!("{name} ({n}).mp4"));
         n += 1;
     }

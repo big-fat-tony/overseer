@@ -25,6 +25,7 @@ use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Manager, State, UriSchemeContext, UriSchemeResponder, Wry};
 use tauri_plugin_store::Store;
 
+use crate::adapters::outbound::processes::game_running;
 use crate::application::features::cursor;
 use crate::application::features::recorder::config::RecorderConfig;
 use crate::application::features::recorder::room::{spare, Spare};
@@ -38,7 +39,6 @@ use crate::application::features::replays::file_server::{self, Access, Passwords
 use crate::application::features::replays::service::{
     complete_replay_version, Fetch, ReplayService,
 };
-use crate::application::features::wad_swap::service::game_running;
 use crate::domain::match_stats_store::MatchStatsStore;
 
 pub const SCHEME: &str = "viewer";

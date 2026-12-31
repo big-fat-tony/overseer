@@ -147,11 +147,12 @@ impl Turret {
         self.swings.last().copied().filter(|s| s.winds(now))
     }
     /// Whom the shot is for that it is about to let go is gone. One that was not seen to leave yet never does; else it flies to where they fell, and hurts nobody.
+    /// (Not one at a champion: it is not drawn on without a hit, and the replay would take the hit of the next one, when they are back, for its own.)
     pub fn lost(&mut self, now: f64) {
         let seen = self.seen;
         if let Some(s) = self.swings.last_mut().filter(|s| s.winds(now)) {
             s.lands = None;
-            s.fired = now >= s.begins + seen;
+            s.fired = now >= s.begins + seen && s.on >= PLAYERS as Who;
             s.stopped = (!s.fired).then_some(now);
         }
     }
@@ -335,14 +336,16 @@ mod tests {
     }
     #[test]
     fn a_shot_that_was_seen_to_leave_does() {
-        let after = |ms: f64| {
+        let after = |ms: f64, on: Near| {
             let mut t = Turret { seen: 100., ..blues() };
-            t.look(0, &[near(20, Some(Melee), 300.)]);
+            t.look(0, &[on]);
             t.shoot(1000., 300.);
             t.lost(1000. + ms);
             (t.swings[0].fired, t.swings[0].stopped, t.swings[0].lands)
         };
-        assert_eq!([after(95.), after(100.)], [(false, Some(1095.), None), (true, None, None)]);
+        let minion = near(20, Some(Melee), 300.);
+        assert_eq!([after(95., minion), after(100., minion)], [(false, Some(1095.), None), (true, None, None)]);
+        assert_eq!(after(100., near(0, None, 300.)), (false, Some(1100.), None), "a champion comes back");
         let falls = |ms: u32| {
             let mut t = Turret { seen: 100., ..blues() };
             t.look(0, &[near(20, Some(Melee), 300.)]);

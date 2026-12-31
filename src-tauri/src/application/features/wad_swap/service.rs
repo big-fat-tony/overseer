@@ -1362,12 +1362,18 @@ mod tests {
             let mut all: Vec<_> = [final_dir.clone(), final_dir.join("Champions")]
                 .iter()
                 .flat_map(|d| std::fs::read_dir(d).unwrap().flatten())
-                .map(|f| (f.path(), f.metadata().unwrap().modified().unwrap()))
+                // (a folder has no time here: Windows lists it late, from before its files came)
+                .map(|f| {
+                    let file = std::fs::read(f.path()).ok();
+                    let at = std::fs::metadata(f.path()).unwrap().modified().unwrap();
+                    (f.path(), file.map(|what| (what, at)))
+                })
                 .collect();
             all.sort();
             all
         };
         let before = files();
+        assert_eq!(before.iter().filter(|(_, file)| file.is_some()).count(), 2);
         let league = serde_json::json!(dir.join("League"));
         let state = dir.join("data/wad-swap.json");
         let service = WadSwapService::new(state, Arc::new(NoClient), move || Some(league.clone()));

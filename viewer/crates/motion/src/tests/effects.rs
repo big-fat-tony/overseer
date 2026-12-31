@@ -1285,6 +1285,57 @@ fn a_shield_is_worn_as_long_as_it_lasts_and_only_where_it_is_seen() {
     effects(&r, 4500., &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
     assert!(s.effects.is_empty());
 }
+/// Champion 6 has an item's look on from 4 to 6 s; blue does not see them after 5 s.
+#[test]
+fn what_an_item_does_is_worn_and_only_where_it_is_seen() {
+    let mut on = vec![vec![]; 10];
+    on[6] = vec![Worn { t: 4000, lasts: 2000, name: 0, by: Some(6), counts: vec![] }];
+    let champion = |i: usize| Champion { places: Places::new(&vec![[i as i16 * 100, 0]; N + 1]), seen: vec![(0, 5000)], ..Default::default() };
+    let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
+    let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+    let file = write(&meta, &tables, None, None, &[Segment { champions: (0..10).map(champion).collect(), ..Default::default() }]);
+    let mut r = Replay::default();
+    r.push(&with_gear(file, &Gear { names: vec!["hourglass".into()], on, ..Default::default() })).unwrap();
+    r.finish().unwrap();
+    let (timings, index, mut e) = (timings(), Index::default(), looks());
+    e.uses = vec![Use { what: name_hash("hourglass"), on: On::Marks, effect: 0, start: 0., goes: false, at: [0.; 3] }];
+    let at = |t: f64, view| {
+        let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+        let mut s = stage(&r, t, &o);
+        effects(&r, t, &o, &Looks { file: &|n| (n == SHARED).then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| (p.worn, p.over.is_some())).collect::<Vec<_>>()
+    };
+    assert_eq!([3900., 4500., 6200., 6600.].map(|t| at(t, None)), [vec![], vec![(Some(6), false)], vec![(Some(6), true)], vec![]]);
+    assert_eq!([4500., 5500.].map(|t| at(t, Some(Team::Blue)).len()), [1, 0]);
+}
+/// Champion 5 hits champion 6 at 4 and 5 s, which a rune counts, and at 6 s it goes off; what it counts on champion 7 runs out at 6 s. Blue sees only 6.
+#[test]
+fn a_rune_counts_its_hits_and_bursts_only_if_it_goes_off() {
+    let mut on = vec![vec![]; 10];
+    let hits = |by| Worn { t: 4000, lasts: 2000, name: 0, by: Some(by), counts: vec![(0, 1), (1000, 2)] };
+    (on[6], on[7]) = (vec![hits(5)], vec![hits(8)]);
+    on[5] = vec![Worn { t: 6010, lasts: 1, name: 1, by: Some(5), counts: vec![] }];
+    let champion = |i: usize| Champion { places: Places::new(&vec![[i as i16 * 100, 0]; N + 1]), seen: if i == 6 { vec![(0, 29_000)] } else { vec![] }, ..Default::default() };
+    let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
+    let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+    let file = write(&meta, &tables, None, None, &[Segment { champions: (0..10).map(champion).collect(), ..Default::default() }]);
+    let mut r = Replay::default();
+    r.push(&with_gear(file, &Gear { names: vec!["presstheattackstack".into(), "presstheattack/goes off".into()], on, ..Default::default() })).unwrap();
+    r.finish().unwrap();
+    let (timings, index, mut e) = (timings(), Index::default(), looks());
+    let look = |what: &str, on, effect| Use { what: name_hash(what), on, effect, start: 0., goes: false, at: [0.; 3] };
+    e.effects = vec![e.effects[0].clone(); 3];
+    e.uses = vec![look("presstheattackstack", On::Marks, 0), look("presstheattackstack#2", On::Marks, 1), look("presstheattackstack", On::Hits, 2)];
+    e.uses.sort_by_key(|u| (u.what, u.on));
+    let at = |t: f64, view| {
+        let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+        let mut s = stage(&r, t, &o);
+        effects(&r, t, &o, &Looks { file: &|n| (n == SHARED).then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().filter(|p| p.over.is_none()).map(|p| (p.worn.unwrap(), p.effect)).collect::<Vec<_>>()
+    };
+    assert_eq!([4500., 5500., 6100.].map(|t| at(t, None)), [vec![(6, 0), (7, 0)], vec![(6, 1), (7, 1)], vec![(6, 2)]]);
+    assert_eq!([4500., 6100.].map(|t| at(t, Some(Team::Blue))), [vec![(6, 0)], vec![(6, 2)]], "whoever has the rune is not seen");
+}
 /// Champions 6 and 7 carry the blue buff from 4 to 6 s, champion 7 Baron's as well; blue sees champion 6 until 5 s, and champion 7 never.
 #[test]
 fn the_ring_of_a_buff_lies_there_as_long_as_it_is_carried_and_only_where_that_is_seen() {

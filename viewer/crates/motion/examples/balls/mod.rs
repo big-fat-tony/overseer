@@ -28,10 +28,10 @@ pub fn control() -> bool {
     static CONTROL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *CONTROL.get_or_init(|| std::env::var("BALLS").is_ok())
 }
-/// Does `team` know of this hit at `t` by the balls?
+/// Does `team` know of this hit at `t`: it saw her as it hurt, or by the balls?
 pub fn known(r: &Replay, team: Team, by: u8, d: &Dealt, t: Ms) -> bool {
     let sees = |w: Who, t: Ms| r.visible_to(Some(team), w, t.into());
-    !control() && sees(d.to, d.t) && carriers(r, by, d).iter().any(|(w, since)| sees(by.into(), *since) && sees((*w).into(), t))
+    !control() && sees(d.to, d.t) && (sees(by.into(), d.t) || carriers(r, by, d).iter().any(|(w, since)| sees(by.into(), *since) && sees((*w).into(), t)))
 }
 /// Shortly after each hit that one of the teams does not see all of.
 pub fn moments(r: &Replay, parts: &[Segment]) -> Vec<Ms> {

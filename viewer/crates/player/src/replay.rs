@@ -146,6 +146,9 @@ pub struct Replay {
     /// How many to count on, for the marksmen.
     pub(crate) assumed: Assumed,
     pub(crate) lasting: Lasting,
+    pub(crate) gear: Gear,
+    /// How large each player is, in thousandths, at each change.
+    pub(crate) sizes: Vec<Rows>,
     pub(crate) stats: Option<crate::stats::Rows<8>>,
     pub(crate) more_stats: Option<crate::stats::Rows<3>>,
     /// The nexuses, and the health of each at each change.
@@ -236,6 +239,10 @@ impl Replay {
             Section::Lasting(x) => {
                 self.as_recorded();
                 self.lasting = x;
+            }
+            Section::Gear(mut x) => {
+                self.sizes = std::mem::take(&mut x.size).iter().map(Steps::rows).collect();
+                self.gear = x;
             }
             Section::Stats(x) => self.stats = Some((&x).into()),
             Section::MoreStats(x) => self.more_stats = Some((&x).into()),
@@ -493,6 +500,11 @@ impl Replay {
     pub fn structures(&self, t: Ms) -> impl Iterator<Item = BuildingNow<'_>> {
         self.buildings(t).chain(self.nexuses.iter().map(move |(b, hp)| building_now(b, hp, t)))
     }
+    /// A building by its number, a nexus too: the one that blows and shots call it by. (Games made before data number 7 have other numbers for the inhibitors and
+    /// the nexuses, which no blow has.)
+    pub fn building(&self, who: Who) -> Option<&Building> {
+        self.tables.iter().flat_map(|x| &x.t.buildings).chain(self.nexuses.iter().map(|n| &n.0)).find(|b| b.id == who)
+    }
     /// Whether this inhibitor or nexus can be attacked, which everybody knows: what stands before it has fallen. Not known: no.
     pub fn is_open(&self, who: Who, t: Ms) -> bool {
         let of = self.open.iter().find(|o| o.0 == who).map_or(&[][..], |o| &o.1);
@@ -581,7 +593,7 @@ impl Replay {
             Some(on_legs(&u.legs, u.gone.map_or(t, |g| t.min(g as f64))))
         };
         // (what died just before a segment began may be in the one before only)
-        of(t).or_else(|| of(t - 1000.)).or_else(|| self.tables()?.buildings.iter().find(|b| b.id == who).map(|b| b.at.map(f64::from)))
+        of(t).or_else(|| of(t - 1000.)).or_else(|| self.building(who).map(|b| b.at.map(f64::from)))
     }
     /// Which kill in a row the one at `t` is for `h`: 2 a double kill.
     pub fn streak(&self, h: u8, t: Ms) -> Option<u8> {

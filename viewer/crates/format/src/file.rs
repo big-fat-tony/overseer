@@ -4,6 +4,7 @@ use crate::assumed::Assumed;
 use crate::bounce::Bounces;
 use crate::breakdown::{Breakdown, Inputs};
 use crate::fight::*;
+use crate::gear::Gear;
 use crate::lasting::Lasting;
 use crate::orders::Orders;
 use crate::own::Own;
@@ -49,6 +50,7 @@ const ORDERS: u8 = 24;
 const STRUCTURES: u8 = 25;
 const STATS: u8 = 26;
 const MORE_STATS: u8 = 27;
+const GEAR: u8 = 28;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Section {
@@ -78,6 +80,7 @@ pub enum Section {
     Structures(Structures),
     Stats(Stats),
     MoreStats(MoreStats),
+    Gear(Gear),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,6 +225,7 @@ pub fn with(mut file: Vec<u8>, s: &Section) -> Vec<u8> {
         Section::Structures(x) => section(f, STRUCTURES, x),
         Section::Stats(x) => section(f, STATS, x),
         Section::MoreStats(x) => section(f, MORE_STATS, x),
+        Section::Gear(x) => section(f, GEAR, x),
     }
     file
 }
@@ -342,6 +346,12 @@ pub fn with_more_stats(mut file: Vec<u8>, s: &MoreStats) -> Vec<u8> {
     file
 }
 
+/// `file` with what items and runes do at its end.
+pub fn with_gear(mut file: Vec<u8>, g: &Gear) -> Vec<u8> {
+    section(&mut file, GEAR, g);
+    file
+}
+
 /// `file` with the effects that last at its end.
 pub fn with_lasting(mut file: Vec<u8>, l: &Lasting) -> Vec<u8> {
     section(&mut file, LASTING, l);
@@ -437,6 +447,7 @@ impl Reader {
                 STRUCTURES => Some(Section::Structures(open(kind, d, plain)?)),
                 MORE_STATS => Some(Section::MoreStats(open(kind, d, plain)?)),
                 STATS => Some(Section::Stats(open(kind, d, plain)?)),
+                GEAR => Some(Section::Gear(open(kind, d, plain)?)),
                 INPUTS => Some(Section::Inputs(open(kind, d, plain)?)),
                 SOLDIERS => Some(Section::Soldiers(open(kind, d, plain)?)),
                 FIGHTS => Some(Section::Fights(open(kind, d, plain)?)),
@@ -469,6 +480,7 @@ fn open<T: DeserializeOwned>(kind: u8, d: &[u8], plain: usize) -> Result<T, Erro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gear::{Used, Worn};
     use crate::{Aim, Marks, Notes, Offer, Offers, Outcome, Places, Ricochet, Second, Steps, Ultimate, Went};
 
     fn game() -> (Meta, Tables, Coach, Vec<Segment>) {
@@ -895,6 +907,17 @@ mod tests {
         r.push(&with_bounces(write(&m, &t, None, None, &s), &b));
         all(&mut r, &mut got);
         assert_eq!(got.last(), Some(&Section::Bounces(b)));
+    }
+    #[test]
+    fn what_items_and_runes_do_comes_back_as_it_was() {
+        let (m, t, _, s) = game();
+        let on = vec![vec![Worn { t: 5, lasts: 9, name: 0, by: Some(3), counts: vec![(0, 2), (4, 3)] }], vec![]];
+        let uses = vec![Used { t: 7, by: 1, name: 0, target: Some(0x4000_0001), aim: Some([-5, 9]) }];
+        let g = Gear { names: vec!["hourglass".into()], on, uses, size: vec![Steps::new([(0, 1000), (900, 1200)])] };
+        let (mut r, mut got) = (Reader::default(), vec![]);
+        r.push(&with_gear(write(&m, &t, None, None, &s), &g));
+        all(&mut r, &mut got);
+        assert_eq!(got.last(), Some(&Section::Gear(g)));
     }
     #[test]
     fn skips_kinds_it_does_not_know() {

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "With the League models, the glow of Pantheon's Q stab now comes when he lets go of the key. Before, it began while he still held it."
+where = "3D replay"
+test = "Watch a Pantheon tap his Q in slow motion: does the glow start with his swing, and does nothing show while he still holds the key?"
+known = "For about one stab in 450 the replay doesn't say when he let go. That one shows only its hit."

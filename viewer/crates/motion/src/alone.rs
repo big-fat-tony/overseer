@@ -9,7 +9,8 @@ use std::collections::HashSet;
 pub struct Needed {
     files: HashSet<&'static str>,
     read: HashSet<u32>,
-    lasting: usize,
+    /// How many names of what lasts, and of items and runes, were read.
+    lasting: (usize, usize),
 }
 impl Needed {
     /// Those of a whole game.
@@ -29,10 +30,10 @@ impl Needed {
         for (_, names) in r.spells().filter(|(i, _)| self.read.insert(*i)) {
             names.for_each(&mut put);
         }
-        let lasting = r.lasting_names();
-        if lasting.len() != self.lasting {
-            self.lasting = lasting.len();
-            lasting.iter().for_each(|n| put(n));
+        let (lasting, gear) = (r.lasting_names(), r.gear_names());
+        if (lasting.len(), gear.len()) != self.lasting {
+            self.lasting = (lasting.len(), gear.len());
+            lasting.iter().chain(gear).for_each(|n| put(n));
         }
     }
 }
@@ -58,5 +59,8 @@ mod tests {
         r.take(Section::Lasting(Lasting { names: vec!["conquerorenrage".into()], on: vec![] }));
         n.tend(&r);
         assert_eq!(n.files().collect::<Vec<_>>(), ["spell_smite", "spell_heal", "rune_conqueror"]);
+        r.take(Section::Gear(Gear { names: vec!["zhonyasringshield".into()], ..Default::default() }));
+        n.tend(&r);
+        assert!(n.files().any(|f| f == "item_stasis"));
     }
 }

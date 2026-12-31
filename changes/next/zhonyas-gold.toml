@@ -1,0 +1,5 @@
+kind = "new"
+text = "Whoever uses Zhonya's Hourglass turns to gold and stands still, as in the game. The gold fades in the last moment before they can move again."
+where = "3D replay"
+test = "Go to a moment where somebody uses Zhonya's Hourglass: are they gold until just before they move?"
+known = "Shows in games Overseer has prepared lately, without making them again. How the gold fades at the end was compared with one example from the game."

@@ -132,6 +132,16 @@ fn cut(s: &Section, t: Ms) -> Option<Section> {
             x.on.iter_mut().for_each(|v| spans(v, t, |e| (e.t, &mut e.t1)));
             Section::Lasting(x)
         }
+        Section::Gear(mut x) => {
+            for v in &mut x.on {
+                v.retain(|e| e.t <= t);
+                v.iter_mut().filter(|e| e.t + e.lasts > t).for_each(|e| e.lasts = t - e.t + SEGMENT_MS);
+                v.iter_mut().for_each(|e| e.counts.retain(|c| e.t + c.0 <= t));
+            }
+            x.uses.retain(|u| u.t <= t);
+            x.size.iter_mut().for_each(|s| steps(s, t));
+            Section::Gear(x)
+        }
         Section::Structures(mut x) => {
             for b in &mut x.nexuses {
                 steps(&mut b.hp, t);

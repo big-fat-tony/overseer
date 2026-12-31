@@ -449,9 +449,20 @@ fn a_press_during_a_dash_has_a_look_of_its_own() {
     let (both, one) = (e(&["S", "S#spin"]), e(&["S"]));
     // (his leap goes from 1200 to 1800)
     leaps_and_casts(vec![], [1190, 1300, 1800].map(|t| north("S", 0, t, 0)).to_vec(), vec![], |r, _| {
-        let what = |e: &Effects| r.casts(2000., 3000).map(|c| crate::presses::what(r, e, c, On::Casts)).collect::<Vec<_>>();
+        let what = |e: &Effects| r.casts(2000., 3000).map(|c| crate::presses::what(r, e, c, On::Casts, 2000)).collect::<Vec<_>>();
         assert_eq!(what(&both), [id("S"), id("S#spin"), id("S")]);
         assert_eq!(what(&one), [id("S"); 3]);
+    });
+}
+/// Pressed at 1.1 s, and the champion leaps from 1.2 s on: until then nobody knows that it is a leap.
+#[test]
+fn a_leap_is_known_once_it_begins() {
+    use ovr_scene::effects::{Effects, On, Use};
+    let id = ovr_scene::name_hash;
+    let e = Effects { uses: vec![Use { what: id("S#leap"), on: On::Hits, effect: 0, start: 0., goes: false, at: [0.; 3] }], ..Default::default() };
+    leaps_and_casts(vec![], vec![north("S", 0, 1100, 0)], vec![], |r, _| {
+        let what = |by| r.casts(2000., 3000).map(|c| crate::presses::what(r, &e, c, On::Hits, by)).collect::<Vec<_>>();
+        assert_eq!([1150, 1199, 1200, 1900].map(what), [[id("S")], [id("S")], [id("S#leap")], [id("S#leap")]]);
     });
 }
 #[test]
@@ -1130,6 +1141,28 @@ fn a_pack_without_a_sides_body_in_the_other_colour_shows_the_other_sides() {
     for own in ["unit/sru_orderminionmelee", "unit/sru_orderminionmelee_14", "unit/turret_3", "unit/turret", "champion/jinx_1", "unit/turretovergrowth_2"] {
         assert_eq!(in_its_place(own), None, "{own}");
     }
+}
+#[test]
+fn a_shot_at_an_inhibitor_or_a_nexus_flies_to_where_the_file_says_it_stands() {
+    let (timings, index) = (timings(), Index::default());
+    const CRYSTAL: Who = 0x4000_0071;
+    const CORE: Who = 0x4000_0072;
+    let at = |target| {
+        let mut r = game_of(
+            |t| {
+                let one = Building { id: CRYSTAL, kind: BuildingKind::Crystal, at: [0, 3400], ..t.buildings[0].clone() };
+                t.buildings.push(one);
+            },
+            |u| (u.kind, u.strikes, u.starts, u.windups) = (UnitKind::Caster, Marks::new([(4200, target)]), Marks::new([(3000, target)]), vec![350]),
+        );
+        let core = Building { id: CORE, kind: BuildingKind::Core, at: [0, 3500], ..r.tables().unwrap().buildings[0].clone() };
+        r.push(&ovr_player::format::with_structures(vec![], &Structures { nexuses: vec![core], open: vec![] })).unwrap();
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        let flies = crate::effects::shots(&r, 4000., &o, &|_| true).into_iter().any(|s| s.by == 0x4000_1000);
+        (flies, r.place_of(target, 4000.))
+    };
+    assert_eq!([at(CRYSTAL), at(CORE)], [(true, Some([0., 3400.])), (true, Some([0., 3500.]))]);
+    assert_eq!(at(0x4000_0fff), (false, None), "and nothing flies to what nobody knows");
 }
 #[test]
 fn who_is_seen_and_what_only_stands_there() {

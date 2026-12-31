@@ -10,7 +10,7 @@ pub const SHARED: &str = "shared";
 /// for who plays against the blue team or in the red one.
 pub const OTHER: &str = "/other";
 /// The file, and the game's names, in small letters, of what flies, is cast or lasts there. One of them in a game, and the file is needed.
-pub const ALONE: [(&str, &[&str]); 15] = [
+pub const ALONE: [(&str, &[&str]); 17] = [
     ("spell_smite", &["summonersmite"]),
     // ("teleport" is where one ends, and no name of the game's)
     ("spell_teleport", &["teleport", "summonerteleport", "s12_summonerteleportupgrade"]),
@@ -27,6 +27,8 @@ pub const ALONE: [(&str, &[&str]); 15] = [
     ("rune_firststrike", &["firststrike_mis1", "firststrike_mis2"]),
     ("rune_glacial", &["perks_glacialaugment_mis"]),
     ("rune_darkharvest", &["ksdarkharvestpickupmis"]),
+    ("rune_presstheattack", &["presstheattackstack", "presstheattackstack#2", "presstheattackselfbuff"]),
+    ("item_stasis", &["zhonyasringshield"]),
 ];
 /// The file in which the look of this lies, by the hash of its name, if it belongs to no champion.
 pub fn home(what: u32) -> &'static str {

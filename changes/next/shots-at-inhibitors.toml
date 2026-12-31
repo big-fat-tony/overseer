@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The shots that minions fire at an inhibitor or a nexus are now shown. Before, nothing flew, and some of the minions just stood there."
+where = "3D replay"
+test = "Pause while casters attack an inhibitor. Are their shots in the air?"
+known = "Only in games made with this version. Games that are there already show it once they are made again."

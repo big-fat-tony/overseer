@@ -4,7 +4,8 @@
 //! Fails if one of them is a file of the game, was made from one, or is a replay or a decoded one: by its ending, by how it begins, and for
 //! programs and archives without compression by what lies inside.
 //!
-//! `repo` also refuses numbers of real matches, in the current files only (what is staged on top of the last commit): see `matches`.
+//! `repo` also refuses numbers of real matches, in the current files only (what is staged on top of the last commit): see `matches`;
+//! and numbers of units out of decoded games in code outside of tests: see `units`. With BASE it names those in tests that BASE lacks.
 use anyhow::{bail, ensure, Context, Result};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -144,6 +145,83 @@ fn numbers(name: &str, b: &[u8]) -> Vec<String> {
     bad
 }
 
+/// Made up by us: the trainer's own units. File, and what is above `UNITS`.
+const OURS: [(&str, u32); 4] =
+    [("viewer/crates/player/src/twins.rs", 0x3000), ("viewer/crates/train/src/fight.rs", 0x11), ("viewer/crates/train/src/turret.rs", 1), ("viewer/crates/train/src/turret.rs", 2)];
+/// Where a game begins to count its units; the number itself tells nothing about a game.
+const UNITS: u64 = 0x4000_0000;
+/// The files in which numbers of units are looked for.
+const CODE: [&str; 15] = ["rs", "ts", "js", "mjs", "svelte", "wgsl", "json", "toml", "md", "py", "sh", "html", "yml", "yaml", "txt"];
+
+/// The numbers of units in this text: line (from 1), and what is above `UNITS`. Also in decimal, with `_` anywhere and with a type behind.
+fn units(text: &str) -> Vec<(usize, u32)> {
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let of = |word: &str| {
+        let plain = word.replace('_', "").to_lowercase();
+        let digits = plain.split(['u', 'i']).next()?;
+        let n = digits.strip_prefix("0x").map_or_else(|| digits.parse().ok(), |h| u64::from_str_radix(h, 16).ok())?;
+        n.checked_sub(UNITS).filter(|n| (1..=0xffff).contains(n)).map(|n| n as u32)
+    };
+    let words = |(i, l): (usize, &str)| l.split(|c| !part(c)).filter_map(of).map(|n| (i + 1, n)).collect::<Vec<_>>();
+    text.lines().enumerate().flat_map(words).collect()
+}
+/// The same text with blanks for comments, strings and characters, so that only real braces count.
+fn bare(text: &str) -> Vec<u8> {
+    let (b, mut out, mut at) = (text.as_bytes(), text.as_bytes().to_vec(), 0);
+    while at < b.len() {
+        let rest = &b[at..];
+        let until = |end: &[u8], from: usize| rest[from..].windows(end.len()).position(|w| w == end).map_or(rest.len(), |p| from + p + end.len());
+        let quoted = |q: u8| {
+            let mut i = 1;
+            while i < rest.len() && rest[i] != q {
+                i += 1 + usize::from(rest[i] == b'\\');
+            }
+            (i + 1).min(rest.len())
+        };
+        let hashes = if rest[0] == b'r' { rest[1..].iter().take_while(|c| **c == b'#').count() } else { 0 };
+        let long = match rest[0] {
+            b'/' if rest.starts_with(b"//") => until(b"\n", 0) - 1,
+            b'/' if rest.starts_with(b"/*") => until(b"*/", 2),
+            b'r' if rest.get(1 + hashes) == Some(&b'"') => until(&[&b"\""[..], &b"#".repeat(hashes)].concat(), 2 + hashes),
+            b'"' => quoted(b'"'),
+            // (not the name of a lifetime)
+            b'\'' if rest.get(1) == Some(&b'\\') || rest.iter().skip(2).take(3).any(|c| *c == b'\'') && !rest[1..].iter().take(2).all(|c| c.is_ascii_alphanumeric()) => quoted(b'\''),
+            _ => 0,
+        };
+        out[at..at + long].iter_mut().filter(|c| **c != b'\n').for_each(|c| *c = b' ');
+        at += long.max(1);
+    }
+    out
+}
+/// Whether a line (from 1) of this Rust file is only there for tests.
+fn tested(text: &str) -> Vec<std::ops::RangeInclusive<usize>> {
+    let b = bare(text);
+    let line = |at: usize| 1 + b[..at.min(b.len())].iter().filter(|c| **c == b'\n').count();
+    let begins = |at: &usize| [&b"#[cfg(test)]"[..], b"#[cfg(all(test", b"#[test]"].iter().any(|m| b[*at..].starts_with(m));
+    let block = |at: usize| {
+        let mut deep = 0;
+        let end = b[at..].iter().position(|c| {
+            deep += i32::from(*c == b'{') - i32::from(*c == b'}');
+            deep == 0 && matches!(c, b'}' | b';')
+        });
+        line(at)..=line(at + end.unwrap_or(b.len()))
+    };
+    (0..b.len()).filter(begins).map(block).collect()
+}
+/// The numbers of units in a current file: whether it stands in a test, line, what is above `UNITS`.
+fn unit_numbers(name: &str, b: &[u8]) -> Vec<(bool, usize, u32)> {
+    let end = name.rsplit_once('.').map_or("", |n| n.1);
+    let Some(text) = std::str::from_utf8(b).ok().filter(|_| CODE.contains(&end)) else { return vec![] };
+    let mut found = units(text);
+    found.retain(|(_, n)| !OURS.contains(&(name, *n)));
+    if found.is_empty() {
+        return vec![];
+    }
+    let whole = name.split('/').any(|p| ["tests", "tests.rs", "test", "__tests__", "fixtures", "examples", "benches"].contains(&p)) || name.contains(".test.") || name.contains(".spec.");
+    let own = if end == "rs" && !whole { tested(text) } else { vec![] };
+    found.into_iter().map(|(l, n)| (whole || own.iter().any(|o| o.contains(&l)), l, n)).collect()
+}
+
 fn git(args: &[&str]) -> Result<Vec<u8>> {
     let o = Command::new("git").args(args).stderr(Stdio::inherit()).output().context("git")?;
     ensure!(o.status.success(), "git {} failed", args.join(" "));
@@ -173,13 +251,29 @@ fn repo(base: Option<&str>) -> Result<(usize, Vec<String>)> {
         n += 1;
         bad.extend(wrong(name, b).map(|w| format!("{name} ({}): {w}", &id[..10])));
     })?;
+    let mut tests = vec![];
     // the current files, all of them, whatever BASE is; under every name: above, git names files with the same content only once
     let tree = String::from_utf8_lossy(&git(&["ls-tree", "-r", "-z", staged.trim()])?).into_owned();
     let now: Vec<(&str, &str)> = tree.split('\0').filter_map(|l| l.split_once('\t')).filter_map(|(head, name)| Some((head.split(' ').nth(2)?, name))).collect();
     blobs(&now, |id, name, b| {
         bad.extend(wrong(name, b).map(|w| format!("{name} ({}): {w}", &id[..10])));
         bad.extend(numbers(name, b));
+        for (test, line, n) in unit_numbers(name, b) {
+            match test {
+                true => tests.push((format!("{name}: line {line}"), n)),
+                false => bad.push(format!("{name}: the number of a unit out of a game in line {line}")),
+            }
+        }
     })?;
+    if let Some(base) = base {
+        let tree = String::from_utf8_lossy(&git(&["ls-tree", "-r", "-z", base])?).into_owned();
+        let then: Vec<(&str, &str)> = tree.split('\0').filter_map(|l| l.split_once('\t')).filter_map(|(head, name)| Some((head.split(' ').nth(2)?, name))).collect();
+        let mut known = vec![];
+        blobs(&then, |_, name, b| known.extend(unit_numbers(name, b).iter().map(|u| u.2)))?;
+        for (at, _) in tests.iter().filter(|t| !known.contains(&t.1)) {
+            println!("{at}: a number of a unit that is new in the tests: made up?");
+        }
+    }
     bad.sort();
     bad.dedup();
     Ok((n, bad))
@@ -263,7 +357,7 @@ fn main() -> Result<()> {
     };
     bad.iter().for_each(|b| eprintln!("{b}"));
     ensure!(bad.is_empty(), "{} findings in {n} files: this must not be published", bad.len());
-    println!("{n} files, none from the game, no replay and no match number");
+    println!("{n} files, none from the game, no replay, no match number and no unit out of a game");
     Ok(())
 }
 
@@ -344,6 +438,19 @@ mod tests {
         assert_eq!(matches("b.json", text.as_bytes(), &ok), [3, 4]);
         assert_eq!(numbers(&format!("runs/{REAL}.json"), b"").len(), 1);
         assert!(!numbers("a.json", text.as_bytes())[0].contains(&number));
+    }
+    #[test]
+    fn finds_units_of_a_game_in_code_but_not_in_tests() {
+        let made = |n: u32| UNITS + u64::from(n);
+        for word in ["0x4000_0abc", "0x40000ABC", "0x4000_0abcu32", "0x4000_0abc_u64", &made(0xabc).to_string()] {
+            assert_eq!(units(&format!("\nlet a = [{word}];")), [(2, 0xabc)], "{word}");
+        }
+        assert!(units("0x4000_0000 1073741824 0x4001_0000 0x5000_0abc x0x40000abc 1.5 0x140000abc").is_empty());
+        let code = "const A: u32 = 0x4000_0abc; // }\n#[cfg(test)]\nmod tests {\n    fn f<'a>() { let b = ('{', \"}\\\"}\", r#\"}\"#); }\n    const B: u32 = 0x4000_0abd;\n}\nconst C: u32 = 0x4000_0abe;";
+        assert_eq!(unit_numbers("a/b.rs", code.as_bytes()), [(false, 1, 0xabc), (true, 5, 0xabd), (false, 7, 0xabe)]);
+        assert!(unit_numbers("a/tests/b.rs", code.as_bytes()).iter().all(|u| u.0));
+        assert!(unit_numbers("a/b.png", code.as_bytes()).is_empty());
+        assert!(unit_numbers(OURS[1].0, b"0x4000_0011").is_empty());
     }
     #[test]
     fn lets_the_viewer_itself_through() {

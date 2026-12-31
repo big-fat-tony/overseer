@@ -564,6 +564,56 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Lets nobody else move or replace the file meanwhile, as other programs may do.
+    #[cfg(windows)]
+    fn open_alone(file: &Path) -> std::io::Result<std::fs::File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        const OTHERS_MAY_READ: u32 = 1;
+        let mut open = std::fs::OpenOptions::new();
+        open.read(true).share_mode(OTHERS_MAY_READ).open(file)
+    }
+
+    /// The viewer opens a game, reads it and closes it (`replay_viewer.rs`): the new file may come
+    /// in the middle of that.
+    #[test]
+    fn a_game_that_is_being_read_is_replaced_or_stays_as_it_was() {
+        use std::io::Read;
+        type Open = fn(&Path) -> std::io::Result<std::fs::File>;
+        let ways: &[Open] = &[
+            |file| std::fs::File::open(file),
+            #[cfg(windows)]
+            open_alone,
+        ];
+        let dir = std::env::temp_dir().join(format!("overseer-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (new, old) = (dir.join("new.ovr"), dir.join("1.ovr"));
+        let before = game().0;
+        let after = ovr_format::with(before.clone(), &Section::Ranks(Default::default()));
+        for open in ways {
+            std::fs::write(&old, &before).unwrap();
+            std::fs::write(&new, &after).unwrap();
+            let mut reading = open(&old).unwrap();
+            let mut read = vec![0; 8];
+            reading.read_exact(&mut read).unwrap();
+
+            let swapped = swap(&new, &old);
+            let there = if swapped.is_ok() { &after } else { &before };
+            assert!(std::fs::read(&old).unwrap() == *there, "{swapped:?}");
+            assert_eq!(opens(&old, true), Ok(()), "{swapped:?}");
+            // who was reading gets to the end of the game they began with
+            reading.read_to_end(&mut read).unwrap();
+            assert!(read == before, "{swapped:?}");
+
+            // nobody reads any longer: the next try works
+            drop(reading);
+            std::fs::write(&new, &after).unwrap();
+            assert_eq!(swap(&new, &old), Ok(()));
+            assert!(std::fs::read(&old).unwrap() == after);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     struct Fake {
         folder: PathBuf,
         new: Vec<(i64, PathBuf)>,
@@ -714,6 +764,83 @@ mod tests {
         d.one(&tool, 1, Path::new("1"), Why::Older).await;
         assert_eq!(std::fs::read(&file).unwrap(), new);
         assert_eq!((d.next(&tool), d.state(1)), (Next::Nothing, None));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The decoder says that all went well, but its file is no good: tried once, also after a new start.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_older_game_stays_when_the_new_file_is_cut_off_or_has_less_in_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("overseer-less-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tool = dir.join("ovr");
+        std::fs::write(&tool, "#!/bin/sh\ncp \"${0%/*}/made\" \"$4/$2.ovr\"\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let text = r#"{"viewer":"a","training":"b","data":2}"#;
+        std::fs::write(dir.join("programs.json"), text).unwrap();
+        let less = game().0;
+        let old = ovr_format::with(less.clone(), &Section::Ranks(Default::default()));
+        for id in [1, 2, 3] {
+            std::fs::write(dir.join(format!("{id}.ovr")), &old).unwrap();
+        }
+        let start = || {
+            Decoder::new(Box::new(Fake {
+                folder: dir.clone(),
+                new: [3, 2, 1].map(|id| (id, id.to_string().into())).to_vec(),
+                playing: Arc::default(),
+                full: Arc::default(),
+            }))
+        };
+        // (cut off in a part that the old one doesn't have: what the old one has is all there)
+        let more = ovr_format::with(old.clone(), &Section::Aims(Default::default()));
+        for (id, bad) in [(3, &less[..]), (2, &more[..more.len() - 1]), (1, b"")] {
+            let (d, replay) = (start(), PathBuf::from(id.to_string()));
+            assert_eq!(d.next(&tool), Next::Game(id, replay.clone(), Why::Older));
+            std::fs::write(dir.join("made"), bad).unwrap();
+            d.one(&tool, id, &replay, Why::Older).await;
+            assert!(std::fs::read(d.file(id)).unwrap() == old, "{id} is another");
+            assert_eq!(opens(&d.file(id), true), Ok(()));
+        }
+        assert_eq!(start().next(&tool), Next::Nothing, "not over and over");
+        let left = std::fs::read_dir(&dir).unwrap().flatten();
+        assert_eq!(left.filter(|f| f.path().is_dir()).count(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Overseer ends when the new file is in its place and the list doesn't say so yet.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn switched_off_before_it_is_noted_a_game_is_made_once_more_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("overseer-noted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tool = dir.join("ovr");
+        std::fs::write(&tool, "#!/bin/sh\ncp \"${0%/*}/made\" \"$4/1.ovr\"\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let text = r#"{"viewer":"a","training":"b","data":2}"#;
+        std::fs::write(dir.join("programs.json"), text).unwrap();
+        let (file, new) = (dir.join("1.ovr"), game().0);
+        for f in [&file, &dir.join("made")] {
+            std::fs::write(f, &new).unwrap();
+        }
+        // (the list was being written)
+        std::fs::write(dir.join("made.json.new"), "{\"1\":{\"da").unwrap();
+        let start = || {
+            Decoder::new(Box::new(Fake {
+                folder: dir.clone(),
+                new: vec![(1, "1".into())],
+                playing: Arc::default(),
+                full: Arc::default(),
+            }))
+        };
+        let d = start();
+        assert_eq!(d.next(&tool), Next::Game(1, "1".into(), Why::Older));
+        d.one(&tool, 1, Path::new("1"), Why::Older).await;
+        assert!(std::fs::read(&file).unwrap() == new);
+        assert_eq!(start().next(&tool), Next::Nothing);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

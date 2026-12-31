@@ -33,6 +33,7 @@ fn write_again(all: &[Section]) -> Vec<u8> {
             Section::Purses(x) => with_purses(f, x),
             Section::Stats(x) => with_stats(f, x),
             Section::MoreStats(x) => with_more_stats(f, x),
+            Section::Gear(x) => with_gear(f, x),
             Section::Breakdown(x) => with_breakdown(f, x),
             Section::Inputs(x) => with_inputs(f, x),
             Section::Ranks(x) => with_ranks(f, x),

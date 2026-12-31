@@ -717,7 +717,10 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, (h, ours): (u8, bool), file: &dyn F
     let Some(a) = s.actors.iter().find(|a| a.id == h as Who) else { return };
     let (sin, cos) = a.turn.sin_cos();
     let floor = a.height.unwrap_or_else(|| (o.ground)(a.at[0], a.at[1]));
-    let all = r.lasted(o.view, h, t.max(0.) as Ms, WORN);
+    let mut all = r.lasted(o.view, h, t.max(0.) as Ms, WORN);
+    let gear = r.geared(o.view, h, t.max(0.) as Ms, WORN);
+    let first = all.len();
+    all.extend(gear.iter().map(|g| (g.what.clone(), g.gone)));
     // (a bond goes from whoever gave it, as long as they are drawn too)
     let givers: Vec<(Who, [f32; 3])> = s.actors.iter().filter(|a| a.id != h as Who).map(|a| (a.id, on(o, a.at.map(f64::from), CHEST))).collect();
     let giver = |by: Who| givers.iter().find(|g| g.0 == by).map(|g| g.1);
@@ -732,6 +735,14 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, (h, ours): (u8, bool), file: &dyn F
         let piled = by.and_then(|b| piles(r, o, b as u8, h, x, gone.map_or(t, |g| f64::from(g) - SAME_BLOW)));
         let (what, since) = piled.map_or((plain, x.since), |(n, at)| (name_hash(&format!("{}#{n}", x.name)), at));
         let own = by.and_then(|b| files(r, b as u8)).and_then(|f| f.into_iter().find_map(|f| Some((file(&f)?, f))));
+        // (what an item or a rune piles up the replay counts itself)
+        let counted = i.checked_sub(first).map(|i| gear[i].many).filter(|m| m.0 > 1).map(|(n, at)| (name_hash(&format!("{}#{n}", x.name)), at));
+        let (what, since) = counted.filter(|c| nobodys(file, c.0, |e| !e.of(c.0, On::Marks).is_empty()).is_some()).unwrap_or((what, since));
+        if let Some(gone) = gone.filter(|g| went_off(r, h, x, *g)) {
+            if let Some((file, e)) = nobodys(file, plain, |e| !e.of(plain, On::Hits).is_empty()) {
+                bursts((h, plain, gone), t, (file, e), (a.at, floor), strength(h.into()), &mut new);
+            }
+        }
         if let (Some((e, name)), Some(by), Some(gone)) = (&own, by, *gone) {
             spent(r, t, o, (by, h, x.name, what, gone), (name, e), (a.at, floor), strength(by), &mut new);
         }
@@ -956,11 +967,26 @@ fn spent(
     strength: f32,
     out: &mut Vec<Played>,
 ) {
-    let uses = e.of(what, On::Hits);
     let end = f64::from(gone);
-    if uses.is_empty() || blows(r, o, by as u8, |to, _| to == Who::from(h), name, end - SAME_BLOW, end + SAME_BLOW).is_empty() {
+    if e.of(what, On::Hits).is_empty() || blows(r, o, by as u8, |to, _| to == Who::from(h), name, end - SAME_BLOW, end + SAME_BLOW).is_empty() {
         return;
     }
+    bursts((h, what, gone), t, (file, e), (at, floor), strength, out);
+}
+/// What a rune has piled up on somebody, and what whoever has the rune gets as it goes off. What only runs out gives them nothing.
+const GOES_OFF: (&str, &str) = ("presstheattackstack", "presstheattack/goes off");
+/// Whether what was gone from champion `h` then went off. (Whose it is counts, whether or not anybody sees them: its burst is on `h`.)
+fn went_off(r: &Replay, h: u8, x: &ovr_player::Lasts, gone: Ms) -> bool {
+    let whose = || r.geared(None, h, gone, 1).into_iter().find(|g| g.what.name == x.name && g.what.since == x.since)?.what.by;
+    let gets = |by: Who| {
+        let of = r.geared(None, u8::try_from(by).ok()?, gone + SAME_BLOW as Ms, 2 * SAME_BLOW as Ms);
+        of.iter().any(|g| g.what.name == GOES_OFF.1 && f64::from(g.what.since.abs_diff(gone)) <= SAME_BLOW).then_some(())
+    };
+    x.name == GOES_OFF.0 && whose().and_then(gets).is_some()
+}
+/// The burst of what was on champion `h` until then, where they stand.
+fn bursts((h, what, gone): (u8, u32, Ms), t: f64, (file, e): (&str, &Effects), (at, floor): ([f32; 2], f32), strength: f32, out: &mut Vec<Played>) {
+    let (uses, end) = (e.of(what, On::Hits), f64::from(gone));
     let age = ((t - end) / 1000.) as f32;
     let at = [at[0], floor + CHEST as f32, at[1]];
     out.extend(uses.iter().filter(|u| age >= 0. && age < e.effects[u.effect as usize].lasts).map(|u| Played {
@@ -1056,7 +1082,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
         .filter(|(_, n)| n.is_some_and(|n| !e.of(n, On::Casts).is_empty()));
     for (c, part) in held.filter(|c| c.by == h && c.slot < SLOT_OTHER).map(|c| (c, None)).chain(parts) {
         let what = name_hash(&c.spell);
-        let looks = part.unwrap_or_else(|| presses::what(r, e, c, On::Casts));
+        let looks = part.unwrap_or_else(|| presses::what(r, e, c, On::Casts, t as Ms));
         // (what is there only while it goes on, which the other team can see otherwise)
         let during = name_and(looks, WHILE);
         let foe = if ours { &[][..] } else { e.of(name_and(during, FOE), On::Casts) };
@@ -1213,7 +1239,7 @@ fn grounds(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), (known, our
         let uses = [On::Lands, On::Marks].map(|on| {
             // (some look otherwise to the other team)
             let foe = if ours { &[][..] } else { e.of(name_hash(&format!("{}{FOE}", c.spell.to_lowercase())), on) };
-            Some(foe).filter(|f| !f.is_empty()).unwrap_or_else(|| e.of(presses::what(r, e, c, on), on))
+            Some(foe).filter(|f| !f.is_empty()).unwrap_or_else(|| e.of(presses::what(r, e, c, on, t as Ms), on))
         });
         let then = e.of(name_and(what, THEN), On::Lands);
         if uses.iter().all(|u| u.is_empty()) && then.is_empty() {
@@ -1606,7 +1632,7 @@ fn struck<'a>(
     }
     let looks = |c: &Cast| {
         let root = of.and_then(|x| x.spell(&c.spell)).map(|s| s.root.as_str()).filter(|r| !r.is_empty());
-        [Some(presses::what(r, e, c, On::Hits)), root.map(name_hash)].into_iter().flatten().find(|w| !e.of(*w, On::Hits).is_empty())
+        [Some(presses::what(r, e, c, On::Hits, t as Ms)), root.map(name_hash)].into_iter().flatten().find(|w| !e.of(*w, On::Hits).is_empty())
     };
     let casts: Vec<(&Cast, u32)> = recent(r, h, t).filter_map(|c| Some((c, looks(c)?))).collect();
     let blows = found.len();
@@ -1728,7 +1754,7 @@ fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), str
         }
         let by = r.casts(d.t.into(), BACK).filter(|c| c.by == h && [Some(name.as_str()), root].iter().flatten().any(|n| n.eq_ignore_ascii_case(&c.spell)));
         let cast = by.max_by_key(|c| c.t);
-        let kind = cast.map(|c| presses::what(r, e, c, On::Hits));
+        let kind = cast.map(|c| presses::what(r, e, c, On::Hits, d.t));
         // (last by what was pressed: Jhin's R has its look there, and neither at the shot nor at the whole ability)
         let names = [kind, Some(name_hash(name)), root.map(name_hash), last.map(|c| name_hash(&c.spell))];
         let uses = names.into_iter().flatten().map(|n| e.of(n, On::Hits)).find(|u| !u.is_empty());

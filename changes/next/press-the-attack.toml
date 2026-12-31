@@ -1,0 +1,5 @@
+kind = "new"
+text = "Press the Attack shows as in the game: small stars around the target, one turning gold with each hit, a burst on the third, and a gold mark over the head of whoever has the rune while the bonus lasts."
+where = "3D replay"
+test = "Look at a champion with Press the Attack hitting an enemy champion three times: do two stars turn gold, then the burst, then the mark over their own head?"
+known = "Games you already have are made again in the background, never during a game, and show it only after that."

@@ -230,8 +230,7 @@ impl Replay {
         if let Some(u) = self.unit_body(who, t) {
             return Some(u.at(t));
         }
-        let b = self.tables()?.buildings.iter().find(|b| b.id == who)?;
-        Some(b.at.map(f64::from))
+        self.building(who).map(|b| b.at.map(f64::from))
     }
     /// A building's shots: when each hit, and whom. `i`: its number in `Tables::buildings`.
     pub fn building_strikes(&self, i: usize) -> &[(Ms, Who)] {

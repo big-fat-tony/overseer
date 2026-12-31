@@ -599,7 +599,7 @@ mod obs {
             fits: impl Fn(&IpcResponse) -> bool,
         ) -> Result<IpcResponse> {
             let failed = |a: &IpcResponse| matches!(a, IpcResponse::Err(_));
-            let fits = |a: &IpcResponse, owed| fits(a) || (failed(a) && !owed);
+            let fits = |a: &IpcResponse, owed: bool| fits(a) || (failed(a) && !owed);
             match self.0.ask(command, limit, fits)? {
                 IpcResponse::Err(e) => bail!(e),
                 answer => Ok(answer),

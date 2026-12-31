@@ -7,6 +7,7 @@ use crate::fight::Swing;
 use crate::stats::{Arm, MELEE, through};
 use crate::{At, BODY};
 use ovr_format::{PLAYERS, UnitKind, Who};
+use ovr_player::shot_leaves;
 use ovr_scene::{Platings, Timings};
 
 /// Blue's and red's: numbers of the replay, below those of the minions.
@@ -103,12 +104,16 @@ pub struct Turret {
     plates: Vec<u32>,
     /// A minion of the other side was last near.
     beset: f64,
+    /// Its shots are drawn to leave so long after they began: a little before they do here.
+    pub seen: f64,
 }
 impl Turret {
     /// With the health and the platings of the pack.
     pub fn both(t: &Timings) -> Vec<Turret> {
         let p = t.platings("outer").filter(|p| p.full > 0.).unwrap_or(Platings { full: MADE_UP, ..Default::default() });
-        (0..2).map(|i| Turret::new(i, &p)).collect()
+        let cast = t.of("turret").and_then(|x| x.attacks.first()).map(|s| s.cast).filter(|c| *c > 0.);
+        let seen = cast.map_or(ARM.windup, |c| shot_leaves(0., ARM.windup, c));
+        (0..2).map(|i| Turret { seen, ..Turret::new(i, &p) }).collect()
     }
     fn new(i: usize, p: &Platings) -> Turret {
         Turret {
@@ -126,6 +131,7 @@ impl Turret {
             warm: (0, 0.),
             plates: vec![],
             beset: f64::MIN,
+            seen: ARM.windup,
         }
     }
     pub fn stands(&self) -> bool {
@@ -135,6 +141,19 @@ impl Turret {
     pub fn news(&self) -> usize {
         let last = self.swings.last().map_or(0, |s| s.begins as usize + usize::from(s.fired) + usize::from(s.stopped.is_some()));
         last + self.hps.len() + self.targets.len()
+    }
+    /// The shot that it is about to let go. If it fell since that was seen to leave, it still does.
+    pub fn winding(&self, now: f64) -> Option<Swing> {
+        self.swings.last().copied().filter(|s| s.winds(now))
+    }
+    /// Whom the shot is for that it is about to let go is gone. One that was not seen to leave yet never does; else it flies to where they fell, and hurts nobody.
+    pub fn lost(&mut self, now: f64) {
+        let seen = self.seen;
+        if let Some(s) = self.swings.last_mut().filter(|s| s.winds(now)) {
+            s.lands = None;
+            s.fired = now >= s.begins + seen;
+            s.stopped = (!s.fired).then_some(now);
+        }
     }
     pub fn windup(&self) -> u16 {
         ARM.windup as u16
@@ -194,7 +213,8 @@ impl Turret {
         if self.hp <= 0. {
             self.fell = Some(now);
             self.aim(now, None);
-            if let Some(s) = self.swings.last_mut().filter(|s| s.winds(now.into())) {
+            let seen = self.seen;
+            if let Some(s) = self.swings.last_mut().filter(|s| s.winds(now.into()) && f64::from(now) < s.begins + seen) {
                 (s.stopped, s.lands) = (Some(now.into()), None);
             }
         }
@@ -214,7 +234,7 @@ pub fn safe(t: &Turret, at: At) -> bool {
 mod tests {
     use super::*;
     use UnitKind::*;
-    use ovr_scene::Timing;
+    use ovr_scene::{Strike, Timing};
 
     fn near(who: Who, kind: Option<UnitKind>, far: f64) -> Near {
         Near { who, kind, far, wide: 48. }
@@ -312,6 +332,33 @@ mod tests {
         let outer = Timing { name: "#platings outer".into(), speed: 1000., paces, ..Default::default() };
         let t = Turret::both(&Timings { characters: vec![outer], ..Default::default() });
         assert!(t.iter().all(|t| t.full == 1000. && t.hps == [(0, 1000)] && t.falls == [700., 200.]));
+    }
+    #[test]
+    fn a_shot_that_was_seen_to_leave_does() {
+        let after = |ms: f64| {
+            let mut t = Turret { seen: 100., ..blues() };
+            t.look(0, &[near(20, Some(Melee), 300.)]);
+            t.shoot(1000., 300.);
+            t.lost(1000. + ms);
+            (t.swings[0].fired, t.swings[0].stopped, t.swings[0].lands)
+        };
+        assert_eq!([after(95.), after(100.)], [(false, Some(1095.), None), (true, None, None)]);
+        let falls = |ms: u32| {
+            let mut t = Turret { seen: 100., ..blues() };
+            t.look(0, &[near(20, Some(Melee), 300.)]);
+            t.shoot(0., 300.);
+            t.hit(ms, 1e6);
+            t.winding(ms.into()).is_some()
+        };
+        assert_eq!([falls(95), falls(100)], [false, true]);
+    }
+    #[test]
+    fn when_a_shot_is_seen_to_leave_is_the_packs() {
+        let of = |cast| {
+            let t = Timing { name: "turret".into(), attacks: vec![Strike { cast, total: 1., ..Default::default() }], ..Default::default() };
+            Turret::both(&Timings { characters: vec![t], ..Default::default() })[1].seen
+        };
+        assert_eq!([of(0.125), of(0.), of(0.9), Turret::both(&Timings::default())[0].seen], [125., ARM.windup, ARM.windup, ARM.windup]);
     }
     #[test]
     fn falls_and_shoots_no_more() {

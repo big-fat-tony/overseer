@@ -111,12 +111,13 @@ fn a_turret_is_heard_and_whom_it_hits_only_in_sight() {
             target: vec![],
             strikes: Marks::new([(2000, 5), (10_000, 5)]),
             starts: Marks::new([(1500, 5), (9500, 5)]),
-            windups: vec![167, 167],
+            windups: vec![350, 167],
         }];
     });
     let is = |view| all_of(&r, view).iter().map(|h| (h.t, h.by.min(9), h.kind)).collect::<Vec<_>>();
     let (flight, hit, other) = (Sound::Flight, Sound::Hit, Sound::Cast);
-    let blue = [(1667., 9, flight), (2000., 9, hit), (8000., 5, other), (9667., 9, flight), (12_000., 0, other), (15_000., 9, other)];
+    // (the file has 0.25 s: it leaves then, if the replay has it later)
+    let blue = [(1750., 9, flight), (2000., 9, hit), (8000., 5, other), (9667., 9, flight), (12_000., 0, other), (15_000., 9, other)];
     assert_eq!(is(Some(Team::Blue)), blue);
     assert!(!is(Some(Team::Red)).contains(&(12_000., 0, other)), "nobody saw them fall");
 }

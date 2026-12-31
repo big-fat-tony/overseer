@@ -58,7 +58,7 @@ mod wards;
 pub mod wave;
 pub mod whatif;
 pub mod words;
-pub use body::{recalled, ChampionBody, Swing, UnitBody};
+pub use body::{by_file, recalled, shot_leaves, ChampionBody, Swing, UnitBody};
 pub use camera::{Camera, MAX as MAP_MAX, MIN as MAP_MIN};
 pub use colours::Colours;
 pub use camps::camps;

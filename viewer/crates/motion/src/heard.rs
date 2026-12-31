@@ -98,7 +98,7 @@ pub fn heard(r: &Replay, timings: &Timings, view: Option<Team>, since: f64, t: f
             out.push(one(p.by, p.t, Kind::Flight, &p.spell.to_lowercase(), p.from.map(f64::from)));
         }
     }
-    turrets(r, view, &new, &mut out);
+    turrets(r, timings, view, &new, &mut out);
     out
 }
 /// Somebody was hit by a shot that once hit them too, a little earlier or later.
@@ -181,12 +181,15 @@ fn hits(r: &Replay, view: Option<Team>, (h, timing): (u8, Option<&Timing>), new:
     }
 }
 /// Everybody knows of a turret, but not whom it hits.
-fn turrets(r: &Replay, view: Option<Team>, new: &dyn Fn(Ms) -> bool, out: &mut Vec<Heard>) {
+fn turrets(r: &Replay, timings: &Timings, view: Option<Team>, new: &dyn Fn(Ms) -> bool, out: &mut Vec<Heard>) {
     let all = r.tables().map_or(&[][..], |x| &x.buildings);
+    let cast = timings.of("turret").and_then(|k| k.attacks.first()).map(|s| s.cast);
     for (i, b) in all.iter().enumerate().filter(|(_, b)| !matches!(b.kind, BuildingKind::Fountain | BuildingKind::Crystal)) {
         let (name, at) = (TURRETS[usize::from(b.team == Team::Red)], b.at.map(f64::from));
         for s in r.building_swings(i) {
-            if let Some(x) = s.fired.filter(|x| new(*x)) {
+            // (its shot is heard as it is seen to leave)
+            let leaves = |fired: Ms| s.start.zip(cast).map_or(fired, |(a, c)| ovr_player::shot_leaves(a.into(), fired.into(), c) as Ms);
+            if let Some(x) = s.fired.map(leaves).filter(|x| new(*x)) {
                 out.push(one(b.id, x, Kind::Flight, name, at));
             }
             if let Some(x) = s.hit.filter(|x| new(*x) && hit_is_seen(r, view, s.target, *x)) {

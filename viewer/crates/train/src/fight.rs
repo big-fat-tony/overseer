@@ -661,18 +661,17 @@ impl Fight {
         let (now, ms) = (self.t(), self.now);
         for i in 0..self.turrets.len() {
             let t = &self.turrets[i];
-            if !t.stands() {
-                continue;
-            }
-            if let Some(s) = t.swings.last().copied().filter(|s| s.winds(now)) {
-                let (id, at, missile, there) = (t.id, t.at, t.flies(), self.whereabouts(s.on).is_some());
-                let last = self.turrets[i].swings.last_mut().expect("just seen");
-                if !there {
-                    (last.stopped, last.lands) = (Some(now), None);
+            if let Some(s) = t.winding(now) {
+                let (id, at, missile) = (t.id, t.at, t.flies());
+                if self.whereabouts(s.on).is_none() {
+                    self.turrets[i].lost(now);
                 } else if now >= s.fires {
-                    last.fired = true;
+                    self.turrets[i].swings.last_mut().expect("just seen").fired = true;
                     self.off(id, s, at, missile, &mut vec![]);
                 }
+                continue;
+            }
+            if !t.stands() {
                 continue;
             }
             let (red, at) = (t.red, t.at);

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Somebody who dies before their spell goes off no longer shoots it. Before, some shots flew all the same: skill shots such as Morgana's Q, and some thrown or sent at somebody."
+where = "3D replay"
+test = "Watch a fight in which somebody dies while they are casting a skill shot. Does nothing fly after they have fallen?"
+known = "A shot that had left before they died still flies on."

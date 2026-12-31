@@ -81,13 +81,13 @@ pub fn shapes(r: &Replay, t: f64, o: &Options, (areas, hits): (Areas, bool), s: 
             }
         }
     }
-    let mut shot = |k: &Clips, swings: &[Swing], from: &dyn Fn(f64) -> [f64; 2], up: f64, radius: f32, team: Team| {
+    let mut shot = |k: &Clips, (swings, filed): (&[Swing], bool), from: &dyn Fn(f64) -> [f64; 2], up: f64, radius: f32, team: Team| {
         // (one can be on its way while the arm goes up for the next: every one that has yet to hit, by itself)
         let key = |x: &Swing| x.hit.or(x.start).unwrap_or(0);
-        let ahead = swings[swings.partition_point(|x| key(x) <= ms)..].iter().take_while(|x| key(x) < ms + LONGEST);
-        for one in ahead.filter(|x| x.hit.is_some()) {
-            let Some(x) = unit::swing((r, o.view), k, std::slice::from_ref(one), key(one) as f64, from).filter(|x| x.landed && x.went <= t) else { continue };
-            if let Some(to) = r.place_for(o.view, x.target, t) {
+        let ahead = swings[swings.partition_point(|x| key(x) + LONGEST <= ms)..].iter().take_while(|x| key(x) < ms + LONGEST);
+        for one in ahead.filter(|x| x.hit.is_none_or(|h| h > ms)) {
+            let Some((x, fell)) = unit::flown((r, o.view), k, one, filed, t, from).filter(|x| t < f64::from(x.0.hit)) else { continue };
+            if let Some(to) = r.place_for(o.view, x.target, fell.map_or(t, |f| t.min(f64::from(f) - 1.))) {
                 let (from, long) = (from(x.went), (x.hit as f64 - x.went).max(1.));
                 let k = (t - x.went) / long;
                 bolt(o, Flight { from, to, up: (up, CHEST), k, radius, colour: colour(o.colours.shown(team)), lit: dark(r, o, team, from, to, k, long, t) }, s);
@@ -98,11 +98,11 @@ pub fn shapes(r: &Replay, t: f64, o: &Options, (areas, hits): (Areas, bool), s: 
         // (few monsters shoot, and those that do have a speed for it)
         let radius = if b.u.kind == UnitKind::Siege { 18. } else { 10. };
         let k = Clips { t: o.timings.of(&unit::name(b.u)), ..Default::default() };
-        shot(&k, b.swings(), &|t| b.at(t), CHEST / 2., radius, b.u.team);
+        shot(&k, (b.swings(), ovr_player::by_file(b.u.kind)), &|t| b.at(t), CHEST / 2., radius, b.u.team);
     }
     let turret = Clips { t: o.timings.of("turret"), ..Default::default() };
     for (i, b) in r.tables().map_or(&[][..], |t| &t.buildings).iter().enumerate().filter(|b| b.1.kind != BuildingKind::Crystal) {
-        shot(&turret, r.building_swings(i), &|_| b.at.map(f64::from), TOP, 24., b.team);
+        shot(&turret, (r.building_swings(i), true), &|_| b.at.map(f64::from), TOP, 24., b.team);
     }
     crate::crowd::thin(&mut s.shapes);
 }

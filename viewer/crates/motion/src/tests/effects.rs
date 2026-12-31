@@ -804,6 +804,59 @@ fn what_is_held_and_then_thrown_has_its_look() {
     assert_eq!([1900., 2300., 2600.].map(|t| there(true, t)), [vec![], vec![300.], vec![600.]]);
     assert!(there(false, 2300.).is_empty());
 }
+/// Begun at 1.0 s and to leave at 1.5 s, 1000 units a second to the north: who falls before that lets nothing go, unless the replay has the shot.
+#[test]
+fn who_falls_before_the_shot_leaves_lets_none_go() {
+    let seen_to = |last: Ms, dead: Option<Ms>, has: bool, view, t| {
+        let long = last < 1500;
+        let flies = Area { kind: Kind::Line, half: vec![70.], range: vec![900.], speed: Some(1000.), flies: true, ..Default::default() };
+        let shot = Projectile { by: 0, slot: 0, t: 1500, from: [0, 0], to: [0, 900], speed: 1000, end: None, spell: "S".into() };
+        let change = |s: &mut Segment| {
+            s.casts[0].windup = if long { 1000 } else { 500 };
+            s.champions[0].seen = vec![(0, last)];
+            s.projectiles.extend(has.then(|| shot.clone()));
+        };
+        let (r, mut k) = fallen(flies, Some([0, 900]), None, vec![], change, dead);
+        k.characters[0].spells[0].root = "s".into();
+        let index = Index::default();
+        let o = Options { timings: &k, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+        let lane = stage(&r, t, &o).shapes.iter().any(|d| matches!(d.shape, Shape::Band { half: 70., .. }));
+        (lane, ages_on("test_0", &r, &k, &on_spell(On::Flies), (view, true), t).len())
+    };
+    let there = |dead: Option<Ms>, has, view, t| seen_to(dead.unwrap_or(9000), dead, has, view, t);
+    for view in [None, Some(Team::Blue), Some(Team::Red)] {
+        assert_eq!([None, Some(1600)].map(|dead| there(dead, false, view, 1800.).1), [1, 1], "it had left, {view:?}");
+        assert_eq!([1800., 2200.].map(|t| there(Some(1300), false, view, t)), [(false, 0); 2], "never let go, {view:?}");
+        assert!(there(Some(1300), true, view, 1800.).1 > 0, "the replay has it, {view:?}");
+        assert!(there(Some(1300), false, view, 1200.).0, "nothing says before that he will fall, {view:?}");
+    }
+    // (they lost sight of him at 1.05 s, and he falls at 1.7 s, before it leaves at 2.0 s: that he did they are not told)
+    for t in [1040., 1200., 1750., 1950., 2100., 2300., 2700.] {
+        let [lives, fell] = [None, Some(1700)].map(|dead| seen_to(1050, dead, false, Some(Team::Red), t));
+        assert_eq!(lives, fell, "at {t}");
+    }
+    assert_eq!(seen_to(1050, Some(1700), false, Some(Team::Blue), 2300.), (false, 0), "his own team knows");
+}
+/// The same of what is thrown onto a place, and of what is sent at somebody, where the replay has no shot.
+#[test]
+fn who_falls_before_it_leaves_throws_nothing_and_sends_nothing() {
+    let there = |kind, dead: Option<Ms>, hurts: bool| {
+        let area = Area { kind, radius: vec![100.], range: vec![900.], speed: Some(1000.), flies: true, ..Default::default() };
+        let (aim, at) = if kind == Kind::Target { (None, Some(5)) } else { (Some([0, 900]), None) };
+        let hurt = Dealt { t: 2400, to: 5, spell: Some("S".into()) };
+        let change = |s: &mut Segment| {
+            s.casts[0].windup = 500;
+            s.champions[5].places = Places::new(&vec![[0, 900]; N + 1]);
+        };
+        let (r, mut k) = fallen(area, aim, at, if hurts { vec![hurt] } else { vec![] }, change, dead);
+        k.characters[0].spells[0].root = "s".into();
+        ages(&r, &k, &on_spell(On::Flies), None, 1800.).len()
+    };
+    for kind in [Kind::Circle, Kind::Target] {
+        assert_eq!([None, Some(1600), Some(1300)].map(|dead| there(kind, dead, false)), [1, 1, 0], "{kind:?}");
+    }
+    assert_eq!(there(Kind::Target, Some(1300), true), 1, "it hurt somebody: it had left");
+}
 /// Charged from 1.0 s on, and the beam at 2.0 s as a part of its own, north: it has a look only under the name for parts, from the caster on, its way,
 /// and its beams go to the end of the lane.
 #[test]

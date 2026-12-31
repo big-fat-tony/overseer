@@ -2,7 +2,7 @@
 use crate::clips::{moment, Clips, Gait, Gaits, Stand};
 use crate::{blended, far, mixed, towards, turned, Options, BLEND, BLEND_QUICK};
 use ovr_player::format::{Building, Ms, Team, Unit, UnitKind, Who, AROUND_MS, PLAYERS};
-use ovr_player::{Colours, Replay, Swing, UnitBody};
+use ovr_player::{by_file, shot_leaves, Colours, Replay, Swing, UnitBody};
 use ovr_scene::stage::{Actor, Drawn, Shape, Stage};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -107,10 +107,28 @@ type Blows = RefCell<Vec<(usize, Blow)>>;
 /// The replay, and with whose eyes: what a unit strikes may be out of sight.
 type Seen<'a> = (&'a Replay, Option<Team>);
 /// The blow under way at `t`: the last that has begun. `from`: where the striker stands at a time.
+#[cfg(test)]
 pub fn swing(r: Seen, k: &Clips, swings: &[Swing], t: f64, from: impl Fn(f64) -> [f64; 2]) -> Option<Blow> {
-    swing_of(r, k, swings, &Blows::default(), t, from)
+    swing_of(r, k, (swings, false), &Blows::default(), t, from)
 }
-fn swing_of((r, view): Seen, k: &Clips, swings: &[Swing], known: &Blows, t: f64, from: impl Fn(f64) -> [f64; 2]) -> Option<Blow> {
+/// One on its way, or that was, and if its target died before it came, when. `filed`: see [`shot_leaves`].
+pub fn flown(r: Seen, k: &Clips, one: &Swing, filed: bool, t: f64, from: impl Fn(f64) -> [f64; 2]) -> Option<(Blow, Option<Ms>)> {
+    let blow = |at: Ms| swing_of(r, k, (std::slice::from_ref(one), filed), &Blows::default(), at.into(), &from).filter(|b| b.went <= t);
+    if let Some(hit) = one.hit {
+        return blow(hit).map(|b| (b, None));
+    }
+    // (in pictures of the game it flies on to where its target fell. Of one that did a champion no damage nobody knows why)
+    let target = r.0.unit_body(one.target, t)?;
+    let (gone, b) = (one.fired.and(target.u.gone)?, blow(one.start?)?);
+    let fell = target.at(gone.into());
+    let comes = b.went + far(from(b.went), fell) / f64::from(k.strike(false, 0)?.missile.filter(|v| *v > 400.)?) * 1000.;
+    // (it was dead before, or it should have been hit before; or they lost sight of it by now: whether they will, nothing tells before)
+    let known = b.went < f64::from(gone) && f64::from(gone) < comes + EARLY && r.0.visible_all_along(r.1, one.target, b.went, t.min(f64::from(gone) - 1.));
+    known.then(|| (Blow { hit: comes.max(gone.into()) as Ms, ..b }, Some(gone)))
+}
+/// A shot that would have come so many milliseconds before its target died may just have been slower.
+const EARLY: f64 = 150.;
+fn swing_of((r, view): Seen, k: &Clips, (swings, filed): (&[Swing], bool), known: &Blows, t: f64, from: impl Fn(f64) -> [f64; 2]) -> Option<Blow> {
     let key = |x: &Swing| x.hit.or(x.start).unwrap_or(0) as f64;
     let (a, b) = (t - AROUND_MS as f64, t + AROUND_MS as f64);
     let near = swings.partition_point(|x| key(x) < a)..swings.partition_point(|x| key(x) <= b);
@@ -130,8 +148,9 @@ fn swing_of((r, view): Seen, k: &Clips, swings: &[Swing], known: &Blows, t: f64,
         let blow = |start: f64, went: f64, hit: Ms, rate: f64| Blow { start, went, hit, landed: x.hit.is_some(), target: x.target, slot, rate };
         match (x.start.map(f64::from), x.hit) {
             (Some(a), hit) if x.fired.is_some() => {
-                let went = x.fired.unwrap_or(0) as f64;
-                blow(a, went, hit.unwrap_or(went as Ms), (cast / (went - a).max(1.)).clamp(0.5, 3.))
+                let told = x.fired.unwrap_or(0) as f64;
+                let went = if filed { shot_leaves(a, told, s.cast) } else { told };
+                blow(a, went, hit.map_or(went as Ms, |h| (f64::from(h) - (told - went)) as Ms), (cast / (went - a).max(1.)).clamp(0.5, 3.))
             }
             // a blow by hand goes off when it hurts; a shot nobody told of, after the time its file says
             (Some(a), Some(hit)) if shoots.is_none() => blow(a, hit as f64, hit, (cast / (hit as f64 - a).max(1.)).clamp(1., 3.)),
@@ -255,7 +274,7 @@ impl Champions {
     }
 }
 fn state(r: Seen, b: &UnitBody, k: &Clips, (g, blows): (&Gaits, &Blows), near: Option<&Champions>, t: f64) -> State {
-    let blow = swing_of(r, k, b.swings(), blows, t, |t| b.at(t));
+    let blow = swing_of(r, k, (b.swings(), by_file(b.u.kind)), blows, t, |t| b.at(t));
     let doing = doing(b, k, blow, t);
     let legs = match doing {
         Doing::Dead(_) | Doing::Spawn(_) => false,
@@ -313,7 +332,7 @@ fn blow_act(k: &Clips, x: &Blow, t: f64, under: ovr_scene::stage::Act) -> ovr_sc
 /// Where it looks: at what it strikes, else where it goes or went. None: nothing says so.
 fn look(r: Seen, b: &UnitBody, k: &Clips, blows: &Blows, t: f64) -> Option<f64> {
     let t = b.u.gone.map_or(t, |g| t.min(g as f64));
-    look_after(r, b, swing_of(r, k, b.swings(), blows, t, |t| b.at(t)), t)
+    look_after(r, b, swing_of(r, k, (b.swings(), by_file(b.u.kind)), blows, t, |t| b.at(t)), t)
 }
 /// `last`: its last blow.
 fn look_after((r, view): Seen, b: &UnitBody, last: Option<Blow>, t: f64) -> Option<f64> {
@@ -460,7 +479,7 @@ pub fn buildings(r: &Replay, t: f64, o: &Options, only: Option<&dyn Fn([f64; 2])
             Some((t0, false)) => k.once(&["Death", "Destroyed", "Idle1"], t - *t0 as f64),
             _ => {
                 let turret = Clips { t: o.timings.of("turret"), ..Default::default() };
-                let x = swing((r, o.view), &turret, strikes, t, |_| at).filter(|x| t < x.start + 1000.);
+                let x = swing_of((r, o.view), &turret, (strikes, true), &Blows::default(), t, |_| at).filter(|x| t < x.start + 1000.);
                 x.map_or_else(|| k.idle(t, n as u32), |x| blow_act(&k, &x, t, k.idle(t, n as u32)))
             }
         };

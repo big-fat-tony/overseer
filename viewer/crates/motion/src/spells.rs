@@ -714,6 +714,14 @@ impl<'a> Of<'a> {
     pub fn goes(&self, a: &Area, c: &Cast) -> f64 {
         c.t as f64 + if a.at_once { 0. } else { c.windup as f64 }
     }
+    /// Whether he fell before a shot that the replay does not have should have left, as far as is known at `t`: then it never did. Of a fall that the others
+    /// did not see they are told nothing.
+    pub(crate) fn fell_before(&self, c: &Cast, root: &str, go: f64, t: f64) -> bool {
+        let last = go.min(t);
+        let fell = || self.r.champion_body(self.by, last).and_then(|b| b.fell(last as Ms)).is_some_and(|d| c.t <= d && f64::from(d) < go);
+        let known = || self.view.is_none_or(|v| v == side(self.by)) || self.r.fell_seen(self.by, last as Ms);
+        fell() && known() && self.launched(c, root).is_empty()
+    }
     /// When he used the spell of `c` again while it still flew, from `go` until `ends`.
     fn sets_off(&self, c: &Cast, go: f64, ends: f64) -> Option<f64> {
         let root = self.spell(&c.spell).map(|s| s.root.as_str()).filter(|r| !r.is_empty())?;
@@ -1220,6 +1228,11 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
         return;
     }
     let flight = flight(f, a, c, rank);
+    if let Some(s) = spell.filter(|_| flight.is_some() || a.flies && came.struck.is_empty()) {
+        if f.fell_before(c, &s.root, flight.map_or(go, |x| x.go), t) {
+            return;
+        }
+    }
     // the hits in its area; the others are shown on whom they hit, and so are those in an area that is only a line
     let stands = !held && !flies && flight.is_none();
     // (somebody in the bow is hit while it flies by, and not when it lands)
@@ -1702,6 +1715,10 @@ pub fn shown<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<Shown<'a>> 
     }
     let rank = rank(&f, c, go);
     if let Some(x) = flight(&f, a, c, rank) {
+        // (asked of those that have left)
+        if f.fell_before(c, &s.root, x.go, x.go) {
+            return None;
+        }
         return Some(Shown::Flies(x));
     }
     Some(Shown::At(lands(&f, a, c, grounds(&f, a, c, rank, go, go).first()?, &shots, go).0))
@@ -1720,6 +1737,9 @@ pub(crate) fn thrown(r: &Replay, o: &Options, c: &Cast) -> Option<(At, At, f64, 
     let ground = grounds(&f, a, c, rank(&f, c, go), go, go).into_iter().next()?;
     let (hits, flies) = lands(&f, a, c, &ground, &[], go);
     let Ground::Round { at, .. } = ground else { return None };
+    if f.fell_before(c, &s.root, go, go) {
+        return None;
+    }
     flies.then_some((f.place(go)?, at, go, hits - a.delay.unwrap_or(0.) as f64 * 1000.))
 }
 /// Was it broken off, as far as is known at `t`?
@@ -1783,8 +1803,14 @@ pub fn landing(r: &Replay, o: &Options, c: &Cast, t: f64) -> Option<Landing> {
         return ends.and_then(|(at, hits)| lies(&Ground::Round { at, radius: 0. }, hits, hits));
     }
     if let Some(x) = flight(&f, a, c, rank) {
+        if f.fell_before(c, &s.root, x.go, t) {
+            return None;
+        }
         let (hits, way) = stopped(&f, &x, s, t).filter(|_| !a.radius.is_empty())?;
         return lies(&Ground::Round { at: ahead(x.from, x.to, way), radius: 0. }, hits, hits);
+    }
+    if a.flies && f.fell_before(c, &s.root, go, t) {
+        return None;
     }
     let (hits, _) = lands(&f, a, c, grounds(&f, a, c, rank, go, go).first()?, &shots, go);
     // (it goes with him until it hits)

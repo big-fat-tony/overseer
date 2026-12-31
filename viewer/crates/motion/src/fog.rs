@@ -26,6 +26,10 @@ pub fn last_seen(r: &Replay, o: &Options, who: Who, t: f64) -> Option<f64> {
 pub fn seen(r: &Replay, o: &Options, who: Who, t: f64) -> bool {
     last_seen(r, o, who, t) == Some(t)
 }
+/// `t`, or the last moment a unit lived: from then on it lies where it fell.
+pub fn alive(r: &Replay, who: Who, t: f64) -> f64 {
+    r.unit_body(who, t).and_then(|b| b.u.gone).map_or(t, |g| t.min(g as f64 - 1.))
+}
 /// Where `who` is as far as the followed team knows.
 pub fn known_place(r: &Replay, o: &Options, who: Who, t: f64) -> Option<[f64; 2]> {
     r.place_of(who, last_seen(r, o, who, t)?)

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "A turret's shot leaves a little sooner, with its sound, and hits when it does its damage, as in the game."
+where = "3D replay, basic attacks"
+test = "Watch a turret shoot at minions. Does the star of light come as the health bar drops?"
+known = "Compared with pictures of a blue turret; there was no clear one of a red turret."

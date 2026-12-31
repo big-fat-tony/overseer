@@ -16,6 +16,13 @@ const N: usize = (SEGMENT_MS / PLACE_MS) as usize;
 /// A made-up game of two segments. Champion 0 stands and shoots champion 1 at 1.0 s, casts at 4.0 s, walks east from 6.0 s to 50 s with a dash at
 /// 8.0 s, a cast that is broken off at 10.1 s, and dies at 50 s for 5 s. A minion walks, strikes and dies. A turret shoots.
 fn game() -> Replay {
+    game_with(|_| ())
+}
+fn game_with(change: impl Fn(&mut Tables)) -> Replay {
+    game_of(change, |_| ())
+}
+/// `unit` changes its one minion.
+fn game_of(change: impl Fn(&mut Tables), unit: impl Fn(&mut Unit)) -> Replay {
     let x = |i: usize| -> i16 {
         let on_foot = |from: usize, to: usize| (i.clamp(from, to) - from) as i16 * 30;
         (on_foot(60, 80) + (i.clamp(80, 83) - 80) as i16 * 150 + on_foot(83, 100) + on_foot(105, 500)).min(30_000)
@@ -50,7 +57,7 @@ fn game() -> Replay {
             ..Default::default()
         };
         let other = Champion { places: Places::new(&vec![[0, 800]; N + 1]), look: Steps::new([(0, 1800)]), ..Default::default() };
-        let minion = Unit {
+        let mut minion = Unit {
             id: 0x4000_1000,
             kind: UnitKind::Caster,
             team: Team::Red,
@@ -69,6 +76,7 @@ fn game() -> Replay {
             walked: 0,
             seen: [vec![], vec![]],
         };
+        unit(&mut minion);
         let mut broken = Cast { t: 10_000, windup: 500, stopped: true, until: Some(10_100), ..casts(0) };
         broken.aim = Some([30_000, 0]);
         Segment {
@@ -95,11 +103,12 @@ fn game() -> Replay {
         starts: Marks::default(),
         windups: vec![],
     };
-    let tables = Tables {
+    let mut tables = Tables {
         players: vec![PlayerTable { dead: vec![(50_000, Some(55_000))], ..Default::default() }, PlayerTable::default()],
         buildings: vec![turret],
         ..Default::default()
     };
+    change(&mut tables);
     let mut r = Replay::default();
     r.push(&write(&meta, &tables, None, None, &[segment(0), segment(1)])).unwrap();
     r.finish().unwrap();
@@ -978,6 +987,69 @@ fn a_swing_is_as_the_replay_says() {
     // it hit nobody: the arm goes up all the same
     let b = at(24_100.).unwrap();
     assert_eq!((b.start, b.went, b.landed), (24_000., 24_250., false));
+}
+#[test]
+fn a_turrets_shot_leaves_and_hits_as_much_sooner_as_its_file_says() {
+    let (r, timings) = (game(), timings());
+    let k = clips::Clips { t: timings.of("turret"), ..Default::default() };
+    let s = |start: Option<Ms>, late, hit| ovr_player::Swing { start, fired: start.map(|s| s + late), slot: None, target: 1, hit };
+    let at = |one: ovr_player::Swing, t| unit::flown((&r, None), &k, &one, true, t, |_| [0., 0.]).map(|b| (b.0.start, b.0.went, b.0.hit));
+    // (its file has 0.25 s)
+    let late = s(Some(20_000), 350, Some(20_900));
+    assert_eq!([at(late, 20_249.), at(late, 20_250.)], [None, Some((20_000., 20_250., 20_800))]);
+    assert_eq!(at(s(Some(20_000), 200, Some(20_900)), 21_000.), Some((20_000., 20_200., 20_900)), "never later than the replay has it");
+    assert_eq!(at(s(Some(20_000), 350, None), 21_000.), None, "it did a champion no damage: nobody knows why");
+    let known = |turret| unit::flown((&r, None), &k, &s(None, 0, Some(20_900)), turret, 21_000., |_| [0., 0.]).map(|b| (b.0.start, b.0.went, b.0.hit));
+    assert_eq!(known(true), known(false), "without a start it is as any other");
+}
+#[test]
+fn only_caster_minions_and_turrets_shoot_when_their_file_says() {
+    // it begins at 3.0 s, leaves by the replay at 3.35 s and hits champion 0 at 4.2 s; the file has 0.25 s
+    let (mut timings, index) = (timings(), Index::default());
+    timings.characters.insert(1, Timing { name: "sru_chaosminionsiege".into(), ..timings.characters[0].clone() });
+    let of = |kind| {
+        let r = game_of(|_| (), |u| (u.kind, u.strikes, u.starts, u.windups) = (kind, Marks::new([(4200, 0)]), Marks::new([(3000, 0)]), vec![350]));
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        let s = crate::effects::shots(&r, 4000., &o, &|_| true).into_iter().find(|s| s.by == 0x4000_1000).unwrap();
+        (s.start, s.end)
+    };
+    assert_eq!([of(UnitKind::Caster), of(UnitKind::Siege)], [(3250., 4100.), (3350., 4200.)]);
+}
+#[test]
+fn a_turrets_shot_ends_at_whom_it_hits_wherever_they_went() {
+    // it begins at 29.0 s and hits champion 0 at 30.0 s, who walks on all the while; its file has 0.25 s
+    let r = game_with(|t| (t.buildings[0].starts, t.buildings[0].windups) = (Marks::new([(29_000, 0)]), vec![350]));
+    let (timings, index) = (timings(), Index::default());
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+    let at = |t| crate::effects::shots(&r, t, &o, &|_| true).into_iter().find(|s| s.by == 0x4000_2000).map(|s| (s.start, s.end, s.at[0]));
+    let place = |t| r.place_of(0, t).unwrap()[0] as f32;
+    assert!(at(29_240.).is_none() && place(29_900.) > place(29_250.) + 100.);
+    let (start, end, x) = at(29_950.).unwrap();
+    assert!((start, end) == (29_250., 29_900.) && (x - place(29_900.)).abs() < 1., "{start} {end} {x}");
+    assert!(stage(&r, 29_890., &o).shapes.len() > stage(&r, 29_910., &o).shapes.len(), "and the plain one is gone then");
+}
+#[test]
+fn a_shot_flies_on_to_where_its_target_fell() {
+    // the minion walks from (0, 3000) to (0, 0), 300 a second, and is gone at 6.0 s: at (0, 1230). The turret at (0, 0) shoots at 5.0 s
+    let (timings, index) = (timings(), Index::default());
+    let all = |view, seen: Vec<(Ms, Ms)>, begins: Ms| {
+        let r = game_of(
+            |t| (t.buildings[0].at, t.buildings[0].starts, t.buildings[0].windups) = ([0, 0], Marks::new([(begins, 0x4000_1000)]), vec![250]),
+            |u| (u.gone, u.seen) = (Some(6000), [seen.clone(), vec![]]),
+        );
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        let of = |t| crate::effects::shots(&r, t, &o, &|_| true).into_iter().find(|s| s.by == 0x4000_2000).map(|s| (s.start, s.end, s.at[2].round(), s.hits));
+        [begins + 240, 5700, 6200, 7000].map(|t| of(f64::from(t)))
+    };
+    // (1230 at 1000 a second)
+    let [before, first, flies, there] = all(None, vec![], 5000);
+    assert!(before.is_none() && flies.is_some_and(|f| (f.0, f.1) == (5250., 6480.) && f.2 > 900. && f.2 < 1000.), "{flies:?}");
+    assert_eq!(there, Some((5250., 6480., 1230., None)), "and no flash is known of a turret");
+    let blue = Some(Team::Blue);
+    assert_eq!(all(blue, vec![(100, 6000)], 5000)[1..3], [first, flies]);
+    assert_eq!(all(blue, vec![(100, 5900)], 5000)[1..3], [first, None], "nobody saw where it fell, and nothing says so before");
+    assert!(first.is_some());
+    assert_eq!(all(None, vec![], 4000)[2], None, "it should have been hit long before it fell");
 }
 #[test]
 fn helpers_with_a_champions_name_are_not_drawn() {

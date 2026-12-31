@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "A minion's or turret's shot no longer goes missing when its target dies before it arrives: it flies on to where the target fell."
+where = "3D replay and last-hit trainer"
+test = "Watch a minion wave fight. When a minion dies, do the shots on their way to it still fly on to its body?"
+known = "Shots at a champion that did no damage are still not shown."

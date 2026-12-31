@@ -89,6 +89,15 @@ pub struct Swing {
     /// None: it did no damage.
     pub hit: Option<Ms>,
 }
+/// When the shot of a turret or of one of [`by_file`] leaves in pictures of the game: `cast` seconds after its attack began, as its file says, and not only
+/// when the replay has it (`fired`). It is drawn to hit as much sooner; the health falls when the replay says. All in milliseconds but `cast`.
+pub fn shot_leaves(began: f64, fired: f64, cast: f32) -> f64 {
+    fired.min(began + f64::from(cast) * 1000.)
+}
+/// The units whose shots leave when their file says. Of the others no picture shows it.
+pub fn by_file(kind: UnitKind) -> bool {
+    kind == UnitKind::Caster
+}
 /// Longer than this nothing is on its way.
 const LATE: Ms = 2500;
 /// Starts and hits put together: a start has the first hit on its target after it that no other start has. By time.

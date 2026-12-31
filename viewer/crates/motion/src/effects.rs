@@ -1,7 +1,7 @@
 //! What shots, casts and hits look like, for who has the files of it (`ovr_scene::effects`): which effect is where at a moment. A shot that has one
 //! of its own loses its streak; whatever has none keeps it. The ground of the spells stays as `spells` draws it.
 use crate::clips::{elf, Clips};
-use crate::fog::{known_place, seen};
+use crate::fog::{alive, known_place, seen};
 use crate::laid::{around, held, laid, left};
 use crate::presses;
 use crate::spells::{ahead, broken, burst_at, chain, ended, far_flying, missile_at, outside, reaches, shown, thrown, Of, Shown, CHAIN, CHEST, NEAR};
@@ -318,21 +318,21 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
         }
     }
     // (`look`: whose shot it looks like)
-    let mut swings = |name: &str, look: &str, file: String, id: Who, all: &[Swing], stands: &dyn Fn(f64) -> At, up: f64| {
+    let mut swings = |name: &str, look: &str, file: String, id: Who, (all, filed): (&[Swing], bool), stands: &dyn Fn(f64) -> At, up: f64| {
         let k = Clips { t: o.timings.of(name), ..Default::default() };
         let key = |x: &Swing| x.hit.or(x.start).unwrap_or(0);
-        let from = all.partition_point(|x| key(x) + AFTER <= ms);
-        for one in all[from..].iter().take_while(|x| key(x) < ms + 2500).filter(|x| x.hit.is_some()) {
-            let Some(x) = unit::swing((r, o.view), &k, std::slice::from_ref(one), key(one) as f64, stands).filter(|x| x.landed && x.went <= t) else {
-                continue;
-            };
+        let from = all.partition_point(|x| key(x) + AFTER + 2500 <= ms);
+        for one in all[from..].iter().take_while(|x| key(x) < ms + 2500).filter(|x| x.hit.is_none_or(|h| h + AFTER > ms)) {
+            let Some((x, fell)) = unit::flown((r, o.view), &k, one, filed, t, stands) else { continue };
             let end = x.hit as f64;
-            let now = t.min(end);
-            if end <= x.went {
+            // (it goes to where they fell)
+            let now = t.min(end).min(fell.map_or(end, |f| f64::from(f) - 1.));
+            if end <= x.went || ms >= x.hit + AFTER {
                 continue;
             }
+            let k = (t.min(end) - x.went) / (end - x.went);
             if let (Some(to), Some(spell)) = (known_place(r, o, x.target, now), attack(o.timings, look, one.slot, None)) {
-                let (a, k) = (stands(x.went), (now - x.went) / (end - x.went));
+                let a = stands(x.went);
                 let at = std::array::from_fn(|i| a[i] + k * (to[i] - a[i]));
                 let (from, at) = (on(o, a, up), on(o, at, sinks(r, now, o, x.target, (up, k))));
                 out.push(Shot {
@@ -344,7 +344,8 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
                     end,
                     from,
                     at,
-                    hits: Some(x.target),
+                    // (a minion's flashes also on who lies there; of a turret's no picture shows it)
+                    hits: (fell.is_none() || r.unit_body(id, t).is_some()).then_some(x.target),
                     as_it_left: true,
                     pull: 0.,
                 });
@@ -354,11 +355,11 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
     for b in r.unit_bodies(t).filter(|b| there(b.u.id) && !b.swings().is_empty()) {
         let name = unit::name(b.u);
         let look = unit::looks_like(b.u, o.colours);
-        swings(&name, &look, look.to_string(), b.u.id, b.swings(), &|t| b.at(t), CHEST / 2.);
+        swings(&name, &look, look.to_string(), b.u.id, (b.swings(), ovr_player::by_file(b.u.kind)), &|t| b.at(t), CHEST / 2.);
     }
     for (i, b) in r.tables().map_or(&[][..], |t| &t.buildings).iter().enumerate().filter(|b| b.1.kind != BuildingKind::Crystal) {
         let file = if o.colours.shown(b.team) == Team::Red { "turret_3" } else { "turret" };
-        swings("turret", "turret", file.into(), b.id, r.building_swings(i), &|_| b.at.map(f64::from), TOP);
+        swings("turret", "turret", file.into(), b.id, (r.building_swings(i), true), &|_| b.at.map(f64::from), TOP);
     }
     out
 }
@@ -434,7 +435,11 @@ fn at_target(r: &Replay, t: f64, o: &Options, c: &Cast, files: &[String; 2]) -> 
     // (the damage says when it was there, if it is one that the team sees)
     let hurt = |d: &&Dealt| d.to == who && who < PLAYERS as Who && d.spell.as_deref().and_then(|n| f.spell(n)).is_some_and(|x| x.root == s.root);
     let told = r.dealt(c.by, usual - NEAR, usual + NEAR).filter(hurt).map(|d| d.t as f64).filter(|x| seen(r, o, who, *x));
-    let end = told.min_by(|a, b| (a - usual).abs().total_cmp(&(b - usual).abs())).unwrap_or(usual).max(go + 1.);
+    let told = told.min_by(|a, b| (a - usual).abs().total_cmp(&(b - usual).abs()));
+    if told.is_none() && f.fell_before(c, &s.root, go, go) {
+        return None;
+    }
+    let end = told.unwrap_or(usual).max(go + 1.);
     let (now, k) = (t.min(end), ((t - go) / (end - go)).min(1.));
     let to = known_place(r, o, who, now)?;
     let at = std::array::from_fn(|i| from[i] + k * (to[i] - from[i]));
@@ -577,12 +582,12 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
                 ..one.clone()
             }));
         }
-        if let (Some(over), Some(who)) = (one.over, x.hits.filter(|w| seen(r, o, *w, x.end))) {
+        if let (Some(over), Some(who)) = (one.over, x.hits.filter(|w| seen(r, o, *w, alive(r, *w, x.end)))) {
             // (whom it hit is in sight)
             let one = Played { lit: 0., of: None, pull: 0., ..one };
             for u in e.of(what, On::Hits).iter().filter(|u| over < e.effects[u.effect as usize].lasts.min(1.5)) {
                 // (it goes along with whom it hit, as long as they are in sight: else it would show where they went)
-                let at = r.place_of(who, t).filter(|_| there(who)).map_or(x.at, |p| on(o, p, sits(r, t, o, e, u, who)));
+                let at = r.place_of(who, alive(r, who, t)).filter(|_| there(who)).map_or(x.at, |p| on(o, p, sits(r, t, o, e, u, who)));
                 s.effects.push(Played {
                     effect: u.effect,
                     seed: one.seed ^ 1,

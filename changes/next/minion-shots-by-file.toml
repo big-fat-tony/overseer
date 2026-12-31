@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The shots of caster minions leave their staffs a little sooner, as in the game."
+where = "3D replay"
+test = "Watch caster minions shoot. Does the shot leave as the staff comes forward? Health bars go down when they did before."

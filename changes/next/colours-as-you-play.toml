@@ -1,0 +1,5 @@
+kind = "better"
+text = "Rings and marks that League shows in other colours to players with its setting for the colour-blind have those colours here too: the ring of Corki's Q is blue for allies and orange for enemies, as in your own games."
+where = "3D replay, spells"
+test = "Stop at a Q of an allied Corki and at one of an enemy Corki: is the ring blue for the one and orange for the other, as bright as in the game?"
+known = "Always on, also without that setting. Compared with the game only for Corki's Q and the ring at a click. Thresh's souls are blue now, and the ring of Leona's R is a lot more yellow: both follow League's own marks, but were not compared with the game."

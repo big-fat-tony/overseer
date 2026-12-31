@@ -30,7 +30,7 @@ pub struct Corner {
     pub second: [f32; 2],
     pub colour: [u8; 4],
     /// Layers of the pictures; bits: 1 adds, 2 solid, 4 the second erodes, 8 there is no second, 16 the picture ends at its edge, 32 the second
-    /// one does, [`LIT`], [`FLIES`]; how much of it goes without light.
+    /// one does, [`LIT`], [`FLIES`]; of 127 how much of it goes without light, and [`DYED`].
     pub what: [u8; 4],
     /// Of 255: how much is gone, how soft its edge is; how much nearer to the eye it counts, in units and in steps of [`COARSE`].
     pub more: [u8; 4],
@@ -51,6 +51,8 @@ pub struct Skin {
     pub more: [u8; 4],
     /// Light at its edge, and the number the files give with it; 0: none.
     pub rim: [f32; 4],
+    /// How far the layer is shifted on the map after it has grown, and how large it is: the body itself is 1.
+    pub grown: [f32; 4],
 }
 /// Triangles that share their corners.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -467,6 +469,8 @@ impl With<'_> {
 /// Of the bits of a [`Corner`]: a second picture that takes pieces out, and that there is none. Both together: light at its edge, how much and which,
 /// lies in the place of the second picture.
 const EDGE: u8 = 4 | 8;
+/// The highest bit of the last of the four: it changes its colour as its file says.
+const DYED: u8 = 128;
 /// A colour in one number that a corner can carry, 64 steps for each part of it; `effect_f` takes it apart.
 fn packed(light: [f32; 3]) -> f32 {
     light.iter().fold(0., |n, c| n * 64. + (c.clamp(0., 1.) * 63.).round())
@@ -478,6 +482,12 @@ fn bits(e: &Emitter, second: Option<Second>) -> u8 {
 }
 /// Layers of one kind on a body at once, at most.
 const COATS: usize = 3;
+/// The body itself: no other place, as large as it is.
+const AS_IT_IS: [f32; 4] = [0., 0., 0., 1.];
+/// A layer grows from the feet of who wears it, and then lies where the effect has it: so one that begins below the body looks out of it only as it grows.
+fn grown(feet: Vec3, at: Vec3, size: f32) -> [f32; 4] {
+    (at - feet * size).extend(size).to_array()
+}
 /// The layers of an effect that lie on the body of who wears it, each with the number of its [`Coat`]. `bone`: see [`Skin`]; `alpha`: how solid the
 /// body is, and no layer is more so.
 pub fn coats(
@@ -509,7 +519,11 @@ pub fn coats(
             let corner = at(0., 0.);
             let to = |b: [f32; 4]| std::array::from_fn(|i| b[i] - corner[i]);
             let rim = coat.rim.map_or([0.; 4], |(narrow, [r, g, b])| [r, g, b, narrow]);
-            out.push((i, Skin { bone, corner, along: to(at(1., 0.)), down: to(at(0., 1.)), colour: paint.colour, what: paint.what, more: paint.more, rim }));
+            let (along, down) = (to(at(1., 0.)), to(at(0., 1.)));
+            // (only one whose file gives it a place of its own: in stills all others looked right as large as the body)
+            let own = e.place.numbers.iter().any(|v| *v != 0.);
+            let grown = if own { grown(p.at.into(), s.at, s.size.x / p.scale) } else { AS_IT_IS };
+            out.push((i, Skin { bone, corner, along, down, colour: paint.colour, what: paint.what, more: paint.more, rim, grown }));
         }
     }
 }
@@ -554,7 +568,12 @@ fn add_in(p: &Played, own: Mat3, file: &Effects, layer: &mut dyn FnMut(u16) -> O
             p,
             view,
             ground,
-            what: [first, second.map_or(0, |s| s.0), bits | if p.lit > 0. { LIT } else { 0 } | if p.flies { FLIES } else { 0 }, (p.lit * 255.) as u8],
+            what: [
+                first,
+                second.map_or(0, |s| s.0),
+                bits | if p.lit > 0. { LIT } else { 0 } | if p.flies { FLIES } else { 0 },
+                (p.lit * 127.) as u8 | if e.dyed { DYED } else { 0 },
+            ],
             axes: turned,
         };
         let to = &mut out[if e.takes() { TAKEN } else { usize::from(!e.lies) }];
@@ -858,5 +877,28 @@ mod tests {
         let (up, down) = (p(0.125, 93.75), p(0.5, 0.));
         assert!(heads(&up).y > 0. && heads(&p(0.25, 125.)).y.abs() < 1. && heads(&down).y < 0.);
         assert!((axes(&down).y_axis.y - heads(&down).normalize().y).abs() < 1e-3);
+    }
+    #[test]
+    fn only_a_layer_with_a_place_of_its_own_is_larger_than_the_body() {
+        let ground = Ground { low: [0.; 2], cell: 1000., width: 2, height: 2, heights: vec![0.; 4], cells: vec![] };
+        let of = |place: f32| {
+            let e = Emitter { size: Value::still(&[1.05; 3]), place: Value::still(&[0., place, 0.]), life: Value::still(&[-1.]), burst: true, ..dots() };
+            let file = Effects { coats: vec![Coat { emitter: e, ..Default::default() }], ..Default::default() };
+            let mut out = vec![];
+            let p = Played { flies: false, ..played(1., None) };
+            coats(&p, &file, (0, 1.), &mut |_| Some(0), (&View::new(&crate::eye::usual([0.; 3]), (100, 100)), &ground), &mut out);
+            out[0].1.grown
+        };
+        assert_eq!(of(0.), AS_IT_IS);
+        assert!((of(-10.)[3] - 1.05).abs() < 1e-3);
+    }
+    #[test]
+    fn a_layer_grows_from_the_feet_and_lies_where_the_effect_has_it() {
+        let feet = Vec3::new(100., 5., 200.);
+        let g = grown(feet, feet - Vec3::Y * 10., 1.05);
+        let of = |p: Vec3| p * g[3] + Vec3::new(g[0], g[1], g[2]);
+        assert!((of(feet).y - (feet.y - 10.)).abs() < 1e-3);
+        assert!((of(feet + Vec3::Y * 200.).y - (feet.y + 200.)).abs() < 1e-3);
+        assert_eq!(grown(feet, feet, 1.), [0., 0., 0., 1.]);
     }
 }

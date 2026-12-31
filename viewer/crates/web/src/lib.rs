@@ -226,7 +226,7 @@ impl App {
     }
     /// By the one followed last: the whole map does not turn them.
     fn colours(&self) -> Colours {
-        Colours::of(self.last).green(self.switches.on(helpers::OWN_GREEN))
+        Colours::in_game(self.last, self.replay.meta().and_then(|m| m.pov)).green(self.switches.on(helpers::OWN_GREEN))
     }
     fn follow(&mut self, p: Option<u8>) {
         match p.filter(|p| self.replay.meta().is_some_and(|m| (*p as usize) < m.players.len())) {
@@ -625,8 +625,9 @@ impl App {
                 });
             }
             self.panel.note("");
+            let colours = self.colours();
             if let Some(w) = &mut self.world {
-                w.prepare(&self.replay);
+                w.prepare(&self.replay, colours);
             }
             self.out.push(("ready", JsValue::UNDEFINED));
         }
@@ -1684,7 +1685,7 @@ impl Viewer {
                     Ok(w) if a.closed => world::park(w),
                     Ok(mut w) => {
                         w.renderer.resize((a.painter.canvas.width(), a.painter.canvas.height()));
-                        w.prepare(&a.replay);
+                        w.prepare(&a.replay, a.colours());
                         // (where to look may have been said already)
                         if a.load == 0 {
                             a.camera3.whole_map();

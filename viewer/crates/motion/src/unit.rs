@@ -21,7 +21,7 @@ pub(crate) fn model(o: &Options, name: &str) -> String {
 pub fn name(u: &Unit) -> Cow<'static, str> {
     looks_like(u, Colours::default())
 }
-/// The same with the look of the other side, where the two have changed colours. What it does goes by its own name.
+/// The same with the name of the other side, where the two have changed colours: whose colour it has. What it does goes by its own name, its body by [`body`].
 pub fn looks_like(u: &Unit, colours: Colours) -> Cow<'static, str> {
     let red = colours.shown(u.team) == Team::Red;
     let of = |blue: &'static str, chaos: &'static str| if red { chaos.into() } else { blue.into() };
@@ -37,6 +37,19 @@ pub fn looks_like(u: &Unit, colours: Colours) -> Cow<'static, str> {
         _ => u.name.as_deref().unwrap_or("").to_lowercase().into(),
     }
 }
+/// Its body, as in the game: each team keeps its own kind of minions, whoever looks, and only their colour goes with the side they are shown as. Read off
+/// pictures of games of both sides, and the game has just these two skins of each.
+pub fn body(u: &Unit, colours: Colours) -> Cow<'static, str> {
+    let own = name(u);
+    if !matches!(u.kind, UnitKind::Melee | UnitKind::Caster | UnitKind::Siege | UnitKind::Super) {
+        return own;
+    }
+    minion_look(&own, colours).into()
+}
+/// The same for the name of a minion's model.
+pub fn minion_look(model: &str, colours: Colours) -> String {
+    format!("{model}{}", if colours.turned() { OTHER } else { "" })
+}
 
 /// The name of whoever this is, a champion, a unit or a building, as [`ovr_scene::Timings::of`] knows it.
 pub(crate) fn of_whom(r: &Replay, t: f64, o: &Options, who: Who) -> Option<String> {
@@ -46,7 +59,7 @@ pub(crate) fn of_whom(r: &Replay, t: f64, o: &Options, who: Who) -> Option<Strin
     if let Some(b) = r.unit_body(who, t) {
         return Some(name(b.u).into_owned());
     }
-    let at = r.tables()?.buildings.iter().find(|b| b.id == who)?.at.map(f64::from);
+    let at = r.place_of(who, t)?;
     let away = |x: &ovr_scene::Thing| far(at, [x.at[0], x.at[2]].map(f64::from));
     let thing = o.things.iter().filter(|x| away(x) < SAME).min_by(|a, b| away(a).total_cmp(&away(b)))?;
     let file = thing.model.rsplit('/').next()?;
@@ -55,8 +68,11 @@ pub(crate) fn of_whom(r: &Replay, t: f64, o: &Options, who: Who) -> Option<Strin
 
 /// The game's skin of the red side's buildings.
 const CHAOS: &str = "_3";
-/// The model of a building, with the look of the other side where the two have changed colours: "unit/turret" for "unit/turret_3". What has one look
-/// for both keeps it.
+/// The skin of a side's own shape in the colour of the other: of blue's buildings and of all minions, and of red's buildings.
+const OTHER: &str = "_1";
+const CHAOS_OTHER: &str = "_2";
+/// The model of a building, in the colour of the other side where the two have changed colours: "unit/turret_2" for "unit/turret_3". Its shape stays that of
+/// its team, as in the game. What has one look for both keeps it.
 pub fn thing_look(model: &str, colours: Colours) -> Cow<'_, str> {
     const BOTH: [&str; 3] = ["turret", "inhibitor", "nexus"];
     if !colours.turned() {
@@ -71,10 +87,24 @@ pub fn thing_look(model: &str, colours: Colours) -> Cow<'_, str> {
     }
     let file = model.rsplit('/').next().unwrap_or("");
     match file.strip_suffix(CHAOS) {
-        Some(kind) if BOTH.contains(&kind) => model[..model.len() - CHAOS.len()].into(),
-        None if BOTH.contains(&file) => format!("{model}{CHAOS}").into(),
+        Some(kind) if BOTH.contains(&kind) => format!("{}{CHAOS_OTHER}", &model[..model.len() - CHAOS.len()]).into(),
+        None if BOTH.contains(&file) => format!("{model}{OTHER}").into(),
         _ => model.into(),
     }
+}
+/// The model of the other side in this colour, for one of [`body`] or [`thing_look`] in the colour that is not its own: what a pack made before has of it, and
+/// whose effects it has. None: it is no such model.
+pub fn in_its_place(model: &str) -> Option<String> {
+    let (rest, kind) = model.rsplit_once('/').unwrap_or(("", model));
+    let to = match kind {
+        "turret_1" | "inhibitor_1" | "nexus_1" => kind.replace(OTHER, CHAOS),
+        "turret_2" | "inhibitor_2" | "nexus_2" => kind.replace(CHAOS_OTHER, ""),
+        _ => {
+            let own = kind.strip_suffix(OTHER).filter(|n| n.contains("minion"))?;
+            if own.starts_with("sru_order") { own.replacen("order", "chaos", 1) } else { own.strip_prefix("sru_chaos").map(|n| format!("sru_order{n}"))? }
+        }
+    };
+    Some(if rest.is_empty() { to } else { format!("{rest}/{to}") })
 }
 
 /// Wukong's clones: they look like him, in the skin he wears.
@@ -395,7 +425,7 @@ pub fn units(r: &Replay, t: f64, o: &Options, only: Option<&dyn Fn([f64; 2]) -> 
         }
         let file = if u.crystals() {
             crate::crystals::model(o, u.team)
-        } else if name == CLONE { crate::champion::model(o, CLONE, worn(r, u)) } else { model(o, &looks_like(u, o.colours)) };
+        } else if name == CLONE { crate::champion::model(o, CLONE, worn(r, u)) } else { model(o, &body(u, o.colours)) };
         let k = Clips { t: o.timings.of(&name), model: (o.model)(&file), ..Default::default() };
         let dead = u.gone.filter(|g| *g <= ms).map(|g| t - g as f64);
         // what has no clip for its end is gone at once

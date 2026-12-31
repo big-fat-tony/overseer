@@ -42,13 +42,20 @@ pub struct Effects {
     /// Which of `effects` run as fast as the clip that shows them, in order. They lie behind everything else, so a viewer from before runs them as drawn.
     #[serde(skip)]
     pub paced: Vec<u32>,
+    /// How those of its emitters that are [`Emitter::dyed`] change their colour. It lies behind everything else, so a viewer from before shows the old one.
+    #[serde(skip)]
+    pub dye: Dye,
 }
+/// Other colours for some, all numbers of the file: three rows of what each part of the new colour takes from red, green and blue where there is more
+/// green than red, then three where there is more red. Behind the first row of each by how much it is more solid, behind the second of all from which
+/// difference on.
+pub type Dye = [[f32; 4]; 6];
 /// A layer of an effect that lies on the body of who wears it, wherever that body bends: a fire all over it, say.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Coat {
     /// Which effect it belongs to.
     pub effect: u32,
-    /// How it looks and how long; its place, form and size say nothing.
+    /// How it looks and how long; its form says nothing, and its place and size only count where it has a place of its own: it then grows from the feet.
     pub emitter: Emitter,
     /// Light at the edge of the body, as seen from here: a number of the files whose meaning is not known, its colour.
     pub rim: Option<(f32, [f32; 3])>,
@@ -73,7 +80,18 @@ impl Stored for Effects {
         let turns: Vec<_> = all().filter(|p| !p.2.turns.numbers.is_empty()).map(|p| (p.0, p.1, &p.2.turns)).collect();
         let carried: Vec<(u32, u32, Carried)> = all().filter_map(|p| Some((p.0, p.1, p.2.carried?))).collect();
         let grown: Vec<(u32, u32, Grown)> = all().filter_map(|p| Some((p.0, p.1, p.2.grown?))).collect();
-        let some = [!self.coats.is_empty(), !picks.is_empty(), !self.bones.is_empty(), !edges.is_empty(), !turns.is_empty(), !carried.is_empty(), !self.paced.is_empty(), !grown.is_empty()];
+        let dyed: Vec<(u32, u32)> = all().filter(|p| p.2.dyed).map(|p| (p.0, p.1)).collect();
+        let some = [
+            !self.coats.is_empty(),
+            !picks.is_empty(),
+            !self.bones.is_empty(),
+            !edges.is_empty(),
+            !turns.is_empty(),
+            !carried.is_empty(),
+            !self.paced.is_empty(),
+            !grown.is_empty(),
+            !dyed.is_empty(),
+        ];
         // (each of them behind the ones before, so that a viewer that knows only those reads them as before)
         let from = |n: usize| some[n..].contains(&true);
         let mut b = vec![];
@@ -101,6 +119,9 @@ impl Stored for Effects {
         if from(7) {
             b.extend(postcard::to_allocvec(&grown).expect("plain data"));
         }
+        if from(8) {
+            b.extend(postcard::to_allocvec(&(dyed, self.dye)).expect("plain data"));
+        }
         b
     }
     fn with_behind(mut self, behind: &[u8]) -> Self {
@@ -114,7 +135,14 @@ impl Stored for Effects {
         let (carried, rest): (Vec<(u32, u32, Carried)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
         let (paced, rest) = postcard::take_from_bytes(rest).unwrap_or_default();
         self.paced = paced;
-        let grown: Vec<(u32, u32, Grown)> = postcard::from_bytes(rest).unwrap_or_default();
+        let (grown, rest): (Vec<(u32, u32, Grown)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
+        let (dyed, dye): (Vec<(u32, u32)>, Dye) = postcard::from_bytes(rest).unwrap_or_default();
+        self.dye = dye;
+        for (effect, emitter) in dyed {
+            if let Some(m) = self.emitter(effect, emitter) {
+                m.dyed = true;
+            }
+        }
         for (effect, emitter, picks) in picks {
             if let Some(m) = self.emitter(effect, emitter) {
                 m.picks = picks;
@@ -200,7 +228,7 @@ mod three {
             let meshes = self.meshes.into_iter().map(|m| super::Shell { at: m.at, uv: m.uv, corners: m.corners, ..Default::default() }).collect();
             let effect = |e: Effect| super::Effect { emitters: e.emitters.into_iter().map(|e| e.0).collect(), lasts: e.lasts, fades: e.fades, faint: e.faint };
             let effects = self.effects.into_iter().map(effect).collect();
-            super::Effects { patch: self.patch, pictures: self.pictures, sheets: self.sheets, meshes, effects, uses: self.uses, coats: vec![], paced: vec![], bones: vec![] }
+            super::Effects { patch: self.patch, pictures: self.pictures, sheets: self.sheets, meshes, effects, uses: self.uses, ..Default::default() }
         }
     }
 }
@@ -651,6 +679,9 @@ pub struct Emitter {
     /// It is larger on somebody large. It lies behind the effects that are paced, so a viewer from before shows it as large as it is made.
     #[serde(skip)]
     pub grown: Option<Grown>,
+    /// Its colour changes as [`Effects::dye`] says.
+    #[serde(skip)]
+    pub dyed: bool,
 }
 /// Times as large for each unit that the one on whom it is seen is wide; and its `offset` so many times as far.
 pub type Grown = (Option<f32>, Option<f32>);
@@ -986,6 +1017,19 @@ mod tests {
         assert_eq!([e.grows_to(250.), e.grows_to(0.), Emitter::default().grows_to(250.)], [[25., 1.], [1.; 2], [1.; 2]]);
     }
     #[test]
+    fn what_changes_its_colour_lies_behind_all_else() {
+        for (paced, grown) in [(vec![], None), (vec![0, 7], None), (vec![0], Some((Some(0.1), None)))] {
+            let emitters = vec![Emitter { grown, ..Default::default() }, Emitter { dyed: true, ..Default::default() }];
+            let all = Effects { effects: vec![Effect { emitters, ..Default::default() }], dye: [[0.5; 4]; 6], paced, ..coated() };
+            assert_eq!(crate::from_bytes::<Effects>(&crate::to_bytes(&all)).unwrap(), all);
+            // a viewer from before reads what grows with whom it is on and no further
+            let mut without = all.clone();
+            without.effects[0].emitters[1].dyed = false;
+            let (long, short) = (all.behind(), without.behind());
+            assert!(long.len() > short.len() && long.starts_with(&short));
+        }
+    }
+    #[test]
     fn what_runs_as_fast_as_its_clip_lies_behind_all_else() {
         for carried in [None, Some((45., -40., 0.5))] {
             let all = Effects { effects: vec![Effect { emitters: vec![Emitter { carried, ..Default::default() }], ..Default::default() }], paced: vec![0, 7], ..coated() };
@@ -1066,6 +1110,7 @@ mod tests {
             coats: vec![],
             bones: vec![],
             paced: vec![],
+            dye: Dye::default(),
         };
         assert_eq!(e, wanted);
         // its parts stand still and are all there, and what is written now is read as before

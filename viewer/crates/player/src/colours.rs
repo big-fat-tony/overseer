@@ -2,8 +2,8 @@
 use ovr_format::Team;
 
 /// As in the game with its usual setting: the team of the one that is followed is blue and the other one red, whichever side of the map they play
-/// on. On the whole map it stays the team of the one followed last. Until somebody is followed in a game each side of the map has its own colour. Only for what is shown: who sees what, and where things stand, goes by the
-/// team itself.
+/// on. On the whole map it stays the team of the one followed last. Until somebody is followed it is the team of the replay's own player: whoever opens a game follows
+/// them next, and nothing changes its colour then, nor is anything fetched in both. Only for what is shown: who sees what, and where things stand, goes by the team itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Colours {
     own: Option<Team>,
@@ -18,6 +18,10 @@ impl Colours {
     /// `follow`: the number of the player that is followed, or was last in this game.
     pub fn of(follow: Option<u8>) -> Colours {
         Colours { own: follow.map(|p| if p < 5 { Team::Blue } else { Team::Red }), you: follow, green: false }
+    }
+    /// `last`: who was followed last in this game; `pov`: whose replay it is, if the file says so.
+    pub fn in_game(last: Option<u8>, pov: Option<u8>) -> Colours {
+        Colours::of(last.or(pov))
     }
     /// The side that `team` looks like: its colour, its minions and its towers.
     pub fn shown(self, team: Team) -> Team {
@@ -86,6 +90,11 @@ mod tests {
     fn nobody_followed_goes_by_the_map() {
         let c = Colours::of(None);
         assert_eq!([Blue, Red].map(|t| (c.shown(t), c.name(t))), [(Blue, "Blue"), (Red, "Red")]);
+    }
+    #[test]
+    fn until_somebody_is_followed_the_replays_own_player_counts() {
+        let turned = |last, pov| Colours::in_game(last, pov).turned();
+        assert_eq!([turned(None, Some(8)), turned(None, Some(3)), turned(Some(0), Some(8)), turned(Some(8), Some(0)), turned(None, None)], [true, false, false, true, false]);
     }
     #[test]
     fn monsters_are_nobodys() {

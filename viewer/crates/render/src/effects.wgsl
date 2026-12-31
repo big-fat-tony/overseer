@@ -18,6 +18,8 @@ struct Globals {
 @group(0) @binding(5) var smooth_clamp: sampler;
 @group(1) @binding(0) var pictures: texture_2d_array<f32>;
 @group(1) @binding(1) var smooth_repeat: sampler;
+// `Dye` of ovr-scene: the numbers of the file.
+@group(1) @binding(2) var<uniform> dye: array<vec4f, 6>;
 
 // Where the picture begins, as in eye.rs.
 const NEAR: f32 = 50.0;
@@ -50,6 +52,14 @@ struct Out {
     o.at = at.xz;
     return o;
 }
+fn dyed(c: vec4f) -> vec4f {
+    let more = c.g - c.r;
+    if abs(more) <= dye[1].w { return c; }
+    let row = select(3u, 0u, more > 0.0);
+    let other = vec3f(dot(dye[row].xyz, c.rgb), dot(dye[row + 1u].xyz, c.rgb), dot(dye[row + 2u].xyz, c.rgb));
+    // (more than all there is counts no further)
+    return min(vec4f(other, c.a * dye[row].w), vec4f(1.0));
+}
 @fragment fn effect_f(i: Out) -> @location(0) vec4f {
     let bits = i.what.z;
     let uv = inside(i.uv, (bits & 16u) != 0u);
@@ -63,12 +73,13 @@ struct Out {
         let light = vec3f((vec3u(u32(i.second.y + 0.5)) >> vec3u(12u, 6u, 0u)) & vec3u(63u)) / 63.0;
         c = vec4f(c.rgb + light * i.second.x, c.a);
     }
+    if (i.what.w & 128u) != 0u { c = dyed(c); }
     if (bits & 64u) != 0u && g.vision.w > 0.0 {
         // an area of the other team, only where the ground is seen (`light` in shader.wgsl)
         var v = textureSampleLevel(seen, smooth_clamp, (i.at - g.vision.xy) * g.vision.z, 0.0).r;
         // (a shot shows a little beyond the edge, as in shader.wgsl)
         if (bits & 128u) != 0u { v = min(v * 4.0, 1.0); }
-        v = mix(1.0, v, f32(i.what.w) / 255.0);
+        v = mix(1.0, v, f32(i.what.w & 127u) / 127.0);
         if (bits & 2u) != 0u && v < 0.5 { discard; }
         c.a *= v;
     }

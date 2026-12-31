@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The blue ring at a click has its short thin piece now, at a different place with each click, as in the game."
+where = "Dodge trainer, Last hit trainer and 3D replay"
+test = "Click around in a trainer game: is one short part of the ring thinner, and the rest thick and deep blue?"
+known = "Only seen with the League models."

@@ -178,7 +178,7 @@ impl App {
         self.farm.told = Default::default();
         self.farm.attacks.again();
         self.farm.tell(&mut self.replay);
-        w.prepare(&self.replay);
+        w.prepare(&self.replay, ovr_player::Colours::of(Some(0)));
         w.no_fog();
         (self.clicks, self.said, self.held) = (vec![], None, None);
         self.dirty = true;

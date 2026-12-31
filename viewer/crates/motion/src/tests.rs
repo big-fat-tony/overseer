@@ -1083,7 +1083,8 @@ fn minions_and_towers_look_like_the_followed_players_side() {
     let models = |follow| -> Vec<String> { seen_by(follow, 1000.).actors.into_iter().filter(|a| a.id >= 10).map(|a| a.model).collect() };
     let of_map = ["unit/sru_chaosminionranged", "unit/turret", "unit/turret_3"];
     assert_eq!((models(None), models(Some(0))), (of_map.map(String::from).to_vec(), of_map.map(String::from).to_vec()));
-    assert_eq!(models(Some(5)), ["unit/sru_orderminionranged", "unit/turret_3", "unit/turret"]);
+    // (each keeps its own shape, only the colours change)
+    assert_eq!(models(Some(5)), ["unit/sru_chaosminionranged_1", "unit/turret_1", "unit/turret_2"]);
 }
 #[test]
 fn the_quick_look_at_who_is_there_finds_the_same() {
@@ -1111,9 +1112,23 @@ fn a_shot_has_the_colour_of_its_side() {
 #[test]
 fn what_has_one_look_keeps_it() {
     let red = Colours::of(Some(5));
-    for (is, shown) in [("unit/inhibitor_3", "unit/inhibitor"), ("unit/nexus", "unit/nexus_3"), ("own/turret_red", "own/turret_blue"), ("unit/sruap_turret_order5", "unit/sruap_turret_order5")] {
+    for (is, shown) in [("unit/inhibitor_3", "unit/inhibitor_2"), ("unit/nexus", "unit/nexus_1"), ("own/turret_red", "own/turret_blue"), ("unit/sruap_turret_order5", "unit/sruap_turret_order5")] {
         assert_eq!(thing_look(is, red), shown);
         assert_eq!(thing_look(is, Colours::default()), is);
+    }
+}
+#[test]
+fn a_pack_without_a_sides_body_in_the_other_colour_shows_the_other_sides() {
+    for (lacks, has) in [
+        ("unit/sru_orderminionmelee_1", "unit/sru_chaosminionmelee"),
+        ("unit/sru_chaosminionsuper_1", "unit/sru_orderminionsuper"),
+        ("unit/turret_1", "unit/turret_3"),
+        ("nexus_2", "nexus"),
+    ] {
+        assert_eq!(in_its_place(lacks).as_deref(), Some(has));
+    }
+    for own in ["unit/sru_orderminionmelee", "unit/sru_orderminionmelee_14", "unit/turret_3", "unit/turret", "champion/jinx_1", "unit/turretovergrowth_2"] {
+        assert_eq!(in_its_place(own), None, "{own}");
     }
 }
 #[test]

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "In games on the red side, each team's minions, towers, inhibitors and nexus now have the shape they have in the game. Before, only the colours were right: your own minions looked like the blue team's."
+where = "3D replay"
+test = "Open a game that you played on the red side. Do your own casters wear pointed blue hats, and the enemy's round red helmets?"
+known = "Your own super minions, your own inhibitors and both nexuses follow from League's files alone: we had no picture of the game to compare them with. Only seen with the League models."

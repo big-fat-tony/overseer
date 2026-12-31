@@ -211,6 +211,14 @@ mod tests {
         assert!((a - 20.).abs() < 0.01 && (b - 80.).abs() < 0.01);
     }
     #[test]
+    fn every_shader_can_be_read() {
+        // (one that can't is only noticed in the browser, where the whole picture stays black)
+        let (world, mixed) = (include_str!("shader.wgsl"), include_str!("mixed.wgsl"));
+        for text in [world.to_string(), [mixed, include_str!("effects.wgsl")].concat(), [world, mixed, include_str!("coat.wgsl")].concat()] {
+            wgpu::naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+        }
+    }
+    #[test]
     fn no_pixel_asks_for_an_exact_mixed_number() {
         // what goes from the corners to the pixels is mixed, and comes out a little off on many graphics cards: rings had holes there
         for (name, text) in [("shader", include_str!("shader.wgsl")), ("effects", include_str!("effects.wgsl")), ("coat", include_str!("coat.wgsl"))] {

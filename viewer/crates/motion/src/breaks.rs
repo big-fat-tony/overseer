@@ -32,7 +32,8 @@ pub fn breaks(r: &Replay, t: f64, o: &Options, l: &Looks, broke: &dyn Fn(usize) 
     }
 }
 fn of(a: &Actor, t: f64, o: &Options, l: &Looks, how: &str, began: Ms) -> Vec<Played> {
-    let file = a.model.rsplit('/').next().unwrap_or("");
+    let model = crate::in_its_place(&a.model);
+    let file = model.as_deref().unwrap_or(&a.model).rsplit('/').next().unwrap_or("");
     let Some(e) = (l.file)(file) else { return vec![] };
     let (sin, cos) = a.turn.sin_cos();
     let floor = a.height.unwrap_or_else(|| (o.ground)(a.at[0], a.at[1]));

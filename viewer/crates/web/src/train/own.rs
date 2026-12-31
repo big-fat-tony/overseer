@@ -69,7 +69,7 @@ impl App {
     pub(super) fn lay_out_own(&mut self, list: Option<Vec<Moment>>) {
         let (Some(w), Some(g)) = (&mut self.world, &mut self.own.came) else { return };
         w.as_before();
-        w.prepare(&g.replay);
+        w.prepare(&g.replay, Colours::of(Some(g.me)));
         self.own.early = w.waits();
         self.book = w.book();
         self.sound.until = 0.;

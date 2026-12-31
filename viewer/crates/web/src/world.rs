@@ -201,19 +201,11 @@ impl World {
             None => w.renderer.set_land(land),
         }
         mark("taken", "ground");
-        for m in w.renderer.thing_models() {
-            w.want(&m, load::LATER);
-        }
         w.renderer.show_things(|_| false);
         Ok(w)
     }
-    fn want(&self, model: &str, rank: f32) {
-        if let Some(p) = self.pack.as_ref().filter(|_| !model.starts_with(OWN)) {
-            p.want(model, rank);
-        }
-    }
     /// The models of this game. Those of others go when there are many.
-    pub fn prepare(&mut self, r: &Replay) {
+    pub fn prepare(&mut self, r: &Replay, colours: Colours) {
         // (who is on which side changes with the game)
         self.own.clear();
         if self.own_map {
@@ -237,7 +229,7 @@ impl World {
                 });
             }
         }
-        let mine = of_game(p, r);
+        let mine = of_game(p, r, colours);
         // (the same game may be prepared twice)
         if !mine.is_empty() && mine != self.games[0] {
             let before = std::mem::replace(&mut self.games[0], mine);
@@ -397,7 +389,10 @@ impl World {
         stage.shapes.extend(ground.settle(busy, there));
         if let Some(p) = &self.pack {
             want_actors(p, &stage, camera);
-            want_things(p, &self.things, numbers.colours, camera);
+            // (before the game is there nobody knows whose it is, and so in which colours)
+            if r.meta().is_some() {
+                want_things(p, &self.things, numbers.colours, camera);
+            }
         }
         self.stand_in(numbers.colours, r, t, &mut stage);
         if let Some(ours) = ours {
@@ -541,6 +536,11 @@ impl World {
     /// Gives those whose model cannot be had one of our own.
     fn stand_in(&mut self, colours: Colours, r: &Replay, t: f64, stage: &mut Stage) {
         for a in &mut stage.actors {
+            // (a pack made before there were each side's own bodies in the colour of the other)
+            if let Some(like) = Some(&a.model).filter(|m| self.failed.contains(*m)).and_then(|m| ovr_motion::in_its_place(m)) {
+                self.pack.iter().for_each(|p| p.want(&like, load::SOON));
+                a.model = like;
+            }
             let lost = self.pack.is_none() || self.failed.contains(&a.model);
             if !lost && !a.model.starts_with(OWN) || self.renderer.has_model(&a.model) {
                 continue;
@@ -932,20 +932,18 @@ fn want_actors(p: &Pack, stage: &Stage, camera: &Camera3) {
 fn want_things(p: &Pack, things: &[Thing], colours: Colours, camera: &Camera3) {
     for t in things.iter().filter(|t| !t.model.starts_with(OWN)) {
         let d = (t.at[0] - camera.at[0]).hypot(t.at[2] - camera.at[1]);
-        if d < load::VIEW {
-            p.want(&thing_look(&t.model, colours), d);
-        }
+        p.want(&thing_look(&t.model, colours), if d < load::VIEW { d } else { load::LATER });
     }
 }
 /// The champions of a game and the minions, asked for; gives the champions' models.
-fn of_game(p: &Pack, r: &Replay) -> Vec<String> {
+fn of_game(p: &Pack, r: &Replay, colours: Colours) -> Vec<String> {
     let index = p.index();
     let players = r.meta().map_or(&[][..], |m| &m.players);
     let list: Vec<String> = players.iter().filter_map(|x| Some(index.champion(&x.champion, x.skin.unwrap_or(0) as u32)?.to_string())).collect();
     list.iter().for_each(|m| p.want(m, load::CHAMPION));
     for kind in ["melee", "caster", "siege"] {
         for team in ["blue", "red"] {
-            index.unit(&format!("{kind}_{team}")).into_iter().for_each(|m| p.want(m, load::SOON));
+            index.unit(&format!("{kind}_{team}")).into_iter().for_each(|m| p.want(&ovr_motion::minion_look(m, colours), load::SOON));
         }
     }
     list
@@ -956,7 +954,7 @@ pub fn look_ahead(p: &Pack, r: &Replay, t: f64, camera: &Camera3, colours: Colou
     if r.meta().is_none() || index.champions.is_empty() {
         return;
     }
-    of_game(p, r);
+    of_game(p, r, colours);
     let how = ovr_motion::Options { timings: &Timings::default(), index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours, bare: &[], lit: &|_, _| false };
     want_actors(p, &ovr_motion::stage(r, t, &how), camera);
     want_things(p, &p.things(), colours, camera);

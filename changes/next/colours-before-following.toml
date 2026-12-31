@@ -1,0 +1,4 @@
+kind = "better"
+text = "With nobody followed, the team of the player whose replay it is now is the blue one, also if they played on the red side. Before, each side kept the map's own colour until you followed somebody."
+where = "3D replay and map"
+test = "Open a game that you played on the red side and follow nobody: are your own towers and minions blue? Then follow yourself: does nothing change its colour?"

@@ -1,0 +1,5 @@
+kind = "new"
+text = "Whoever has the Elder Dragon's buff glows again and again along the edges of their body, from the feet up, as in the game."
+where = "3D replay, spells"
+test = "Go to a fight with the Elder Dragon's buff and wait a few seconds: does a bright line run around the body every seven seconds?"
+known = "The glow comes a little too early, about 0.3 seconds. On some champions, Warwick for example, it is weaker than in the game."

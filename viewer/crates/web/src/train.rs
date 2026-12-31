@@ -17,7 +17,7 @@ use crate::{icons, option, style_page};
 use ovr_motion::clicks::{Click, LONG as CLICK_MS};
 use ovr_motion::eye::{Camera3, FAR};
 use ovr_player::format::{Section, Segment};
-use ovr_player::Replay;
+use ovr_player::{Colours, Replay};
 use ovr_scene::stage::{Drawn, Shape};
 use ovr_train::book::{Shot, PLAYED};
 use ovr_train::film::{self, Film, FIRST_FOE};
@@ -221,7 +221,7 @@ impl App {
         self.replay.take(Section::Meta(m));
         self.replay.take(Section::Tables(film::tables()));
         self.replay.take(Section::Segment(self.film.segment(&g)));
-        w.prepare(&self.replay);
+        w.prepare(&self.replay, Colours::of(Some(0)));
         w.no_fog();
         (self.clicks, self.said, self.held) = (vec![], None, None);
         self.camera.as_in_game();

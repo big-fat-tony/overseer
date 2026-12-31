@@ -50,11 +50,11 @@ use ovr_scene::{Index, Model, Thing, Timings};
 pub fn unit_name(u: &Unit) -> String {
     unit::name(u).into_owned()
 }
-/// Whose model it has: the name of the other side's minion where the two have changed colours.
+/// Whose colour it has: the name of the other side's minion where the two have changed colours.
 pub fn unit_look(u: &Unit, colours: Colours) -> String {
     unit::looks_like(u, colours).into_owned()
 }
-pub use unit::thing_look;
+pub use unit::{in_its_place, minion_look, thing_look};
 
 pub struct Options<'a> {
     /// `timings.ova`. Without it everybody still moves, but blows and clips do not fall together.

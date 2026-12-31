@@ -16,6 +16,7 @@ use wgpu::util::DeviceExt;
 mod effects;
 pub use effects::small;
 pub mod eye;
+pub mod packed;
 mod pictures;
 mod pipes;
 mod shapes;
@@ -502,13 +503,6 @@ impl Renderer {
     /// Shows or hides the map's own things (buildings, shop keepers) by the game's name of them.
     pub fn show_things(&mut self, shown: impl Fn(&str) -> bool) {
         self.things.iter_mut().zip(&self.thing_names).for_each(|(t, n)| t.alpha = f32::from(shown(n)));
-    }
-    /// Files of the models that the map's own things need.
-    pub fn thing_models(&self) -> Vec<String> {
-        let mut v: Vec<_> = self.things.iter().map(|t| t.model.clone()).collect();
-        v.sort();
-        v.dedup();
-        v
     }
     /// Names of all that are loaded.
     pub fn models(&self) -> impl Iterator<Item = &str> {

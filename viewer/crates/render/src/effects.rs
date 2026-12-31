@@ -1,10 +1,11 @@
 //! Draws the effects of a [`Stage`]: all sprites in one buffer and two draws, what lies on the ground before the plain shapes and what flies after
 //! everybody. Their pictures are layers of one texture; one that is needed takes the place of the one that was not for longest.
 use crate::eye::View;
+use crate::packed::Packed;
 use crate::sprites::{self, Corner, Heap, Skin};
 use crate::{fill, pictures, pipes, Stats};
 use ovr_scene::act::Matrix;
-use ovr_scene::effects::{Effects, Sheets, SIDE};
+use ovr_scene::effects::{Dye, Effects, Sheets, SIDE};
 use ovr_scene::stage::Stage;
 use ovr_scene::{Ground, Pixels, Texture, MODEL_STRIDE};
 use std::collections::{HashMap, HashSet};
@@ -63,8 +64,11 @@ pub struct Sparks {
     /// Where the corners of what flies begin, in bytes.
     above: u64,
     order: wgpu::Buffer,
+    /// Of the files; all that have one have the same.
+    dye: Dye,
+    dyes: wgpu::Buffer,
     files: HashMap<String, Effects>,
-    pictures: HashMap<u64, Texture>,
+    pictures: HashMap<u64, Packed>,
     /// Which picture is in each layer, and when it was last needed.
     layers: Vec<(u64, u64)>,
     at: HashMap<u64, usize>,
@@ -102,7 +106,8 @@ impl Sparks {
             view_dimension: wgpu::TextureViewDimension::D2Array,
             multisampled: false,
         };
-        let entries = [entry(0, picture), entry(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering))];
+        let dye = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };
+        let entries = [entry(0, picture), entry(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(2, dye)];
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("effects"), entries: &entries });
         let whole = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
@@ -146,7 +151,7 @@ impl Sparks {
             immediate_size: 0,
         });
         let skin = wgpu::vertex_attr_array![5 => Uint32, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Unorm8x4, 10 => Uint8x4, 11 => Unorm8x4,
-            12 => Float32x4];
+            12 => Float32x4, 13 => Float32x4];
         let buffers = [
             Some(wgpu::VertexBufferLayout { array_stride: MODEL_STRIDE as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &pipes::BODY }),
             Some(wgpu::VertexBufferLayout { array_stride: size_of::<Skin>() as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: &skin }),
@@ -179,6 +184,7 @@ impl Sparks {
         let skins = crate::buffer(device, size_of::<Skin>() * 16, wgpu::BufferUsages::VERTEX);
         let corners = crate::buffer(device, size_of::<Corner>() * 1024, wgpu::BufferUsages::VERTEX);
         let order = crate::buffer(device, 4096, wgpu::BufferUsages::INDEX);
+        let dyes = crate::buffer(device, size_of::<Dye>(), wgpu::BufferUsages::UNIFORM);
         Sparks {
             pipe,
             takes,
@@ -190,6 +196,8 @@ impl Sparks {
             texture: None,
             corners,
             order,
+            dye: Dye::default(),
+            dyes,
             above: 0,
             files: HashMap::new(),
             pictures: HashMap::new(),
@@ -203,12 +211,15 @@ impl Sparks {
     /// One whose pictures are not all there is left out: its shots stay plain streaks, where it would show nothing.
     pub fn add(&mut self, name: &str, mut e: Effects) {
         if e.whole(|id| self.pictures.contains_key(&id)) {
-            e.measure(|id| small(self.pictures.get(&id)?));
+            if e.dye != Dye::default() {
+                self.dye = e.dye;
+            }
+            e.measure(|id| small(&self.pictures.get(&id)?.whole()));
             self.files.insert(name.into(), e);
         }
     }
     pub fn add_sheets(&mut self, s: Sheets) {
-        self.pictures.extend(s.all.into_iter().map(|s| (s.id, s.whole())));
+        self.pictures.extend(s.all.into_iter().map(|s| (s.id, Packed::of(s.whole()))));
     }
     /// Leaves out all other files, and the pictures that only those need. `awaited`: a picture of a file that is still to be added.
     pub fn keep(&mut self, keep: impl Fn(&str) -> bool, awaited: impl Fn(u64) -> bool) {
@@ -246,6 +257,7 @@ impl Sparks {
         let entries = [
             wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+            wgpu::BindGroupEntry { binding: 2, resource: self.dyes.as_entire_binding() },
         ];
         self.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.layout, entries: &entries }));
         self.texture = Some(t);
@@ -305,7 +317,7 @@ impl Sparks {
                 at.remove(&layers[i].0);
                 at.insert(id, i);
                 layers[i] = (id, now);
-                up(queue, texture, i as u32, picture);
+                up(queue, texture, i as u32, &picture.whole());
                 Some(i as u8)
             };
             match p.worn.filter(|_| p.bone != 0).and_then(|w| held.get(&(w, p.bone))) {
@@ -337,6 +349,7 @@ impl Sparks {
         fill(device, queue, &mut self.corners, &all.corners);
         fill(device, queue, &mut self.order, &all.order);
         fill(device, queue, &mut self.skins, &skins);
+        queue.write_buffer(&self.dyes, 0, bytemuck::bytes_of(&self.dye));
     }
     /// What these layers on a body are drawn with, but for the way of drawing.
     pub fn dress(&self, pass: &mut wgpu::RenderPass, r: Range<usize>) {

@@ -19,6 +19,7 @@ struct CoatIn {
     @location(10) what: vec4u,
     @location(11) more: vec4f,
     @location(12) rim: vec4f,
+    @location(13) grown: vec4f,
 }
 struct CoatOut {
     @invariant @builtin(position) clip: vec4f,
@@ -34,7 +35,7 @@ struct CoatOut {
 @vertex fn coat_v(v: CoatIn) -> CoatOut {
     let s = skinned(ModelIn(v.at, v.normal, v.uv, v.bones, v.weights, v.first, v.colour, v.rim));
     var o: CoatOut;
-    o.at = vec4f(v.at, 1.0) * s;
+    o.at = (vec4f(v.at, 1.0) * s) * v.grown.w + v.grown.xyz;
     o.normal = vec4f(v.normal.xyz, 0.0) * s;
     o.clip = g.view * vec4f(o.at, 1.0);
     o.own = v.uv + m.scroll * g.eye.w;

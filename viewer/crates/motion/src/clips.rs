@@ -1,7 +1,8 @@
 //! Which clips a character has, and how the times of a replay go with those of a clip.
-use ovr_player::format::{SLOT_ATTACK, SLOT_CRIT};
+use ovr_player::format::{Attack, Ms, Team, SLOT_ATTACK, SLOT_CRIT};
+use ovr_player::Replay;
 use ovr_scene::stage::{Act, Actor};
-use ovr_scene::{name_hash, Model, Strike, Timing};
+use ovr_scene::{name_hash, Model, Spell, Strike, Timing};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -12,7 +13,15 @@ pub struct Clips<'a> {
     pub model: Option<&'a Model>,
     /// The clips of its shape begin with this ("ranged_").
     pub shape: &'a str,
+    /// How it attacks while a state lasts: see [`Clips::instead`].
+    pub instead: Option<Instead<'a>>,
 }
+/// (since when, until when, the attack that takes the place of its own)
+pub type Instead<'a> = (Ms, Ms, &'a Spell);
+/// Behind the name of a state: the attack its owner makes while it lasts.
+const ATTACK: &str = "/attack";
+/// The game breaks off the ordinary attack within so many milliseconds then, and makes the other one in its place.
+const AT_ONCE: Ms = 50;
 /// How a character walks at some speed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gait {
@@ -204,6 +213,19 @@ impl<'a> Clips<'a> {
     fn at_once(&self, spell: &str) -> Option<String> {
         let part = |e: &str| self.t?.spell(&format!("{spell}{e}")).map(|s| s.clip.clone()).filter(|c| self.has(c));
         part("cast").or_else(|| part("1"))
+    }
+    /// The attack that the last state of `h` says, if one does that is on them at `t` or was `back` before.
+    pub fn while_it_lasts((r, view): (&Replay, Option<Team>), h: u8, of: Option<&'a Timing>, t: f64, back: Ms) -> Option<Instead<'a>> {
+        let mut all = of?.spells.iter().filter(|s| s.name.ends_with(ATTACK)).peekable();
+        all.peek()?;
+        let on = r.lasted(view, h, t.max(0.) as Ms, back);
+        let one = |s: &'a Spell| on.iter().rev().find(|x| s.name.strip_suffix(ATTACK) == Some(x.0.name)).map(|x| (x.0.since, x.1.unwrap_or(Ms::MAX), s));
+        all.filter_map(one).max_by_key(|x| x.0)
+    }
+    /// What this attack is instead of an ordinary one.
+    pub fn instead(&self, a: &Attack) -> Option<&'a Spell> {
+        let at_once = a.stopped.is_none_or(|s| s <= a.t + AT_ONCE);
+        self.instead.filter(|x| x.0 <= a.t && a.t <= x.1 && at_once).map(|x| x.2)
     }
     pub fn strike(&self, crit: bool, which: usize) -> Option<&'a Strike> {
         let t = self.t?;

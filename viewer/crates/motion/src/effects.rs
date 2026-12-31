@@ -590,7 +590,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
     let nobodys: Vec<_> = ALONE.iter().map(|a| a.0).chain([SHARED]).filter_map(|f| Some((f, (l.file)(f)?))).filter(|x| begins(x.1)).collect();
     for h in 0..PLAYERS as u8 {
         for (file, e) in &nobodys {
-            casts(r, t, o, (h, file, e), strong(h.into(), None), s);
+            casts(r, t, o, (h, file, e), true, strong(h.into(), None), s);
             if o.view.is_none_or(|v| v == side(h)) || there(h.into()) {
                 given(r, t, o, (h, file, e), &|to| strong(h.into(), Some(to)), &there, s);
             }
@@ -599,8 +599,8 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
             flashes(r, t, o, (h, file, e), strong(h.into(), None), there(h.into()), s);
         }
         let Some((file, e)) = files(r, h).and_then(|f| first(l, &f)) else { continue };
-        casts(r, t, o, (h, &file, e), strong(h.into(), None), s);
         let ally = l.me.map(side).or(o.view).unwrap_or(Team::Blue);
+        casts(r, t, o, (h, &file, e), ally == side(h), strong(h.into(), None), s);
         let marks = bodies(r, t, o, (h, &file, e), ally, strong(h.into(), None), s);
         let f = Of { r, known: r.meta().and_then(|m| o.timings.of(&m.players[h as usize].champion.to_lowercase())), by: h, view: o.view, lit: o.lit };
         laid(&f, t, o, (&file, e), ally == side(h), strong(h.into(), None), s);
@@ -974,7 +974,7 @@ fn rounds(age: f32, lasts: f32, again: Option<f32>) -> Vec<(u32, f32)> {
     (0..=last).map(|i| (i, age - i as f32 * again.unwrap_or(0.))).filter(|x| (0. ..lasts).contains(&x.1)).collect()
 }
 /// What is seen on who casts.
-fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: f32, s: &mut Stage) {
+fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ours: bool, strength: f32, s: &mut Stage) {
     if !e.uses.iter().any(|u| u.on == On::Casts) {
         return;
     }
@@ -996,8 +996,12 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
     for (c, part) in held.filter(|c| c.by == h && c.slot < SLOT_OTHER).map(|c| (c, None)).chain(parts) {
         let what = name_hash(&c.spell);
         let looks = part.unwrap_or_else(|| presses::what(r, e, c, On::Casts));
-        let uses = e.of(looks, On::Casts);
-        if uses.is_empty() {
+        // (what is there only while it goes on, which the other team can see otherwise)
+        let during = name_and(looks, WHILE);
+        let foe = if ours { &[][..] } else { e.of(name_and(during, FOE), On::Casts) };
+        let during = if foe.is_empty() { e.of(during, On::Casts) } else { foe };
+        let uses = || e.of(looks, On::Casts).iter().map(|u| (u, false)).chain(during.iter().map(|u| (u, true)));
+        if uses().next().is_none() {
             continue;
         }
         // (a spin comes as his dash ends, and where: that is when the replay has the part of the spell that hits)
@@ -1022,13 +1026,13 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
         let fell = r.champion_body(h, t).and_then(|b| b.fell(t as Ms)).map(f64::from).filter(|d| *d >= c.t as f64);
         let stops = sprays.map(|a| f.over(a, c, f.goes(a, c)).min(fell.unwrap_or(f64::MAX)));
         let next = presses::next(r, e, c, t).map(|n| ((t - n) / 1000.) as f32);
-        for u in uses {
+        for (u, during) in uses() {
             let x = &e.effects[u.effect as usize];
             let began = dash.unwrap_or(c.t as f64 + if u.goes { c.windup as f64 } else { -sooner(x, c, of.and_then(|x| x.spell(&c.spell))) });
             let first = ((t - began) / 1000.) as f32 - u.start;
             // one without an end of its own is over with the cast
             let done = c.until.unwrap_or(c.t + c.total.max(c.windup) as Ms).max(c.t + (stays(c) * 1000.) as Ms) as f64;
-            let over = (x.lasts > 60. || c.stopped).then_some(((t - done) / 1000.) as f32).filter(|o| *o >= 0.);
+            let over = (x.lasts > 60. || c.stopped || during).then_some(((t - done) / 1000.) as f32).filter(|o| *o >= 0.);
             // (the next press ends what is left of the one before)
             let over = next.filter(|n| over.is_none_or(|o| *n > o)).or(over);
             let again = stops.zip(round(x));
@@ -1070,15 +1074,19 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
     // (when a blow comes nobody knows before it does: like the last one that is known, or as the file says)
     let known = |a: &Attack| a.fired.or(a.hit).map(f64::from).filter(|x| *x <= t);
     let usual = of.and_then(|x| x.attacks.first()).map_or(0.3, |a| a.cast) as f64 * 1000.;
+    let k = Clips { t: of, instead: Clips::while_it_lasts((r, o.view), h, of, t, AFTER), ..Default::default() };
     for (i, w) in attacks.iter().enumerate().filter(|(_, w)| w.t as f64 <= t) {
+        let instead = k.instead(w);
         let takes = attacks[..i].iter().rev().find_map(|a| Some(known(a)? - a.t as f64)).unwrap_or(usual);
         let blow = known(w).unwrap_or(f64::MAX).min(w.t as f64 + takes);
-        if t >= blow + AFTER as f64 || w.stopped.is_some_and(|x| x as f64 <= t.min(blow)) {
+        if t >= blow + AFTER as f64 || instead.is_none() && w.stopped.is_some_and(|x| x as f64 <= t.min(blow)) {
             continue;
         }
-        let Some(what) = attack(o.timings, &name, w.slot, w.spell).map(|n| name_hash(&n)) else { continue };
+        let named = instead.map(|s| s.name.clone()).or_else(|| attack(o.timings, &name, w.slot, w.spell));
+        let Some(what) = named.map(|n| name_hash(&n)) else { continue };
         for u in e.of(what, On::Casts) {
-            let began = if u.goes { blow - SWING } else { (w.t as f64 + u.start as f64 * 1000.).min(blow) };
+            let of_clip = w.t as f64 + u.start as f64 * 1000.;
+            let began = if instead.is_some() { of_clip } else if u.goes { blow - SWING } else { of_clip.min(blow) };
             let (age, x) = (((t - began) / 1000.) as f32, &e.effects[u.effect as usize]);
             if age < 0. || age >= x.lasts || x.lasts > 60. {
                 continue;
@@ -1418,6 +1426,30 @@ fn flashes(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
         }
     }
 }
+/// Behind the name of what goes on: what is seen on minions and monsters each time it hurts them; behind that of a cast: what is there only while it goes on.
+const WHILE: &str = "/while";
+/// The wounds that something of this champion deals as long as it goes on, of which the replay names no spell: whoever is hurt lies in its area then, and
+/// neither an attack nor anything else they pressed can be what did it.
+fn meanwhile(r: &Replay, t: f64, o: &Options, (h, e): (u8, &Effects), attacks: &[Attack]) -> Vec<(Who, f64, u32)> {
+    let mut found = vec![];
+    for d in r.dealt(h, t - AFTER as f64, t).filter(|d| d.to >= PLAYERS as Who && d.spell.is_none()) {
+        let at = f64::from(d.t);
+        for (x, _) in r.lasted(o.view, h, d.t, 0) {
+            let what = name_and(name_hash(x.name), WHILE);
+            if e.of(what, On::Hits).is_empty() || attacks.iter().any(|a| a.target == Some(d.to) && a.hit.is_some_and(|b| (f64::from(b) - at).abs() <= CLOSE)) {
+                continue;
+            }
+            let all: Vec<&Cast> = [at - BACK as f64, at].into_iter().filter(|x| *x >= 0.).flat_map(|x| r.casts(x, BACK)).filter(|c| c.by == h && c.slot < SLOT_OTHER).collect();
+            let Some(c) = all.iter().rev().find(|c| c.spell.eq_ignore_ascii_case(x.name) && !c.stopped) else { continue };
+            let other = all.iter().any(|b| b.t != c.t && d.t - b.t <= AFTER);
+            let inside = || r.place_of(d.to, at).and_then(|p| outside(r, o, c, at, p)).is_some_and(|x| x <= 65.);
+            if !other && inside() {
+                found.push((d.to, at, what));
+            }
+        }
+    }
+    found
+}
 /// What is seen on whom blows land that the replay does not name a spell for: attacks without a shot, and spells on minions and monsters.
 fn struck<'a>(
     r: &'a Replay,
@@ -1483,6 +1515,9 @@ fn struck<'a>(
             };
             found.extend(casts.iter().rev().find(|c| hit(c.0)).map(|c| (d.to, at, c.1)));
         }
+    }
+    if e.uses.iter().any(|u| u.on == On::Hits) {
+        found.extend(meanwhile(r, t, o, (h, e), attacks));
     }
     for (to, at, what) in found.into_iter().filter(|x| there(x.0) && seen(r, o, x.0, x.1)) {
         let age = ((t - at) / 1000.) as f32;

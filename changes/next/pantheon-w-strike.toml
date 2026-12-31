@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Pantheon now strikes three times with the attack after his W, each with its streak. Before, he stood still."
+where = "3D replay, Pantheon"
+test = "Watch Pantheon leap with his W and attack. He should make three quick blows, with an arc near his spear for each."
+known = "Compared with the game for one attack: poses and moments match. The arcs are smaller and weaker here, and the first one lies further to the right."

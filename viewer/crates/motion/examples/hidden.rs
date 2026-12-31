@@ -426,6 +426,10 @@ fn control() -> bool {
     static CONTROL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *CONTROL.get_or_init(|| std::env::var("CONTROL").is_ok())
 }
+/// A place without what is left over from adding a height to it and taking it off again.
+fn even(p: [f32; 3]) -> [f32; 3] {
+    [p[0], (p[1] * 100.).round() / 100., p[2]]
+}
 /// So far to either side on its way a shot may be from where it is said to be, units.
 const SPECK: f64 = 2.;
 /// Whoever let it go was out of sight from then until `t`.
@@ -777,7 +781,7 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
         ),
         (
             "shots of attacks",
-            ovr_motion::effects::shots(r, at, &o, &there).iter().filter(|x| x.by < PLAYERS as Who && x.slot == SLOT_OTHER).map(|x| format!("{:?}", (x.by, &x.spell, x.start, x.from, x.at, x.hits))).collect::<Vec<_>>().join("\n"),
+            ovr_motion::effects::shots(r, at, &o, &there).iter().filter(|x| x.by < PLAYERS as Who && x.slot == SLOT_OTHER).map(|x| format!("{:?}", (x.by, &x.spell, x.start, even(x.from), even(x.at), x.hits))).collect::<Vec<_>>().join("\n"),
         ),
         ("spells and shots", s.shapes.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join("\n")),
         ("small map, bars", format!("{:?}", all.iter().filter(|c| r.seen_by(eyes, c, t)).map(|c| (c.at, c.hp, c.mana, c.dead, c.recall)).collect::<Vec<_>>())),

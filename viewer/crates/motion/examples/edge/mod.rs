@@ -8,7 +8,13 @@ use std::borrow::Cow;
 const LONG: Ms = 2500;
 /// Its shot ends that long before it is gone from the picture (ms).
 const STAYS: Ms = 60;
+/// A sweeper puts out the wards within 600 units: with some room.
+const SWEEPS: f64 = 700.;
 
+/// Where somebody stands instead.
+fn moved(x: f64) -> f64 {
+    if x > 7400. { x - 1500. } else { x + 1500. }
+}
 fn other(h: usize) -> Team {
     if h < 5 { Team::Red } else { Team::Blue }
 }
@@ -41,6 +47,19 @@ pub fn stood(r: &Replay, team: Team, t: Ms, parts: &mut [Cow<Segment>]) -> usize
         if !sees(t) || !parts.iter().any(|s| s.champions.get(h).is_some_and(|c| c.attacks.iter().any(dark))) {
             continue;
         }
+        // (a place is told between two of them, too)
+        let unseen = |at: Ms| at < t && at + LONG > t && ![at.saturating_sub(PLACE_MS), at, at + PLACE_MS].into_iter().any(sees);
+        // (who sweeps stays where they are if a ward of the team is near them or near where they would be: it sees its own wards go out)
+        let sweeps = r.lasted(None, h as u8, t, LONG);
+        let sweeps = |at: Ms| sweeps.iter().any(|l| l.0.name == SWEEPER && l.0.since <= at && l.1.is_none_or(|e| at < e));
+        let puts_out = |at: Ms| {
+            let Some(p) = r.place_of(h as Who, at.into()) else { return false };
+            let wards = r.units(at.into()).filter(|u| u.unit.team == team && matches!(u.unit.kind, UnitKind::WardTrinket | UnitKind::WardStealth)).map(|u| u.at);
+            wards.into_iter().any(|w| [p, p.map(moved)].iter().any(|p| (p[0] - w[0]).hypot(p[1] - w[1]) <= SWEEPS))
+        };
+        if (t.saturating_sub(LONG) / PLACE_MS..=t / PLACE_MS).map(|i| i * PLACE_MS).any(|at| unseen(at) && sweeps(at) && puts_out(at)) {
+            continue;
+        }
         n += 1;
         for s in parts.iter_mut().filter(|s| s.t0 <= t && t < s.t0 + SEGMENT_MS + LONG) {
             let t0 = s.t0;
@@ -48,9 +67,8 @@ pub fn stood(r: &Replay, team: Team, t: Ms, parts: &mut [Cow<Segment>]) -> usize
             let mut rows = c.places.rows();
             for (i, p) in rows.iter_mut().enumerate() {
                 let at = t0 + i as Ms * PLACE_MS;
-                // (a place is told between two of them, too)
-                if at < t && at + LONG > t && ![at.saturating_sub(PLACE_MS), at, at + PLACE_MS].into_iter().any(sees) {
-                    *p = p.map(|x| if x > 7400 { x - 1500 } else { x + 1500 });
+                if unseen(at) {
+                    *p = p.map(|x| moved(x.into()) as i16);
                 }
             }
             c.places = Places::new(&rows);

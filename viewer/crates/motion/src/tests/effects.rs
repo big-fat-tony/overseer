@@ -272,25 +272,7 @@ fn no_ring_for_whom_the_team_does_not_see_and_his_place_is_that_of_the_last_look
         seen: if i == 5 { vec![(0, 1500)] } else { vec![] },
         ..Default::default()
     };
-    let minion = Unit {
-        id: 0x4000_1000,
-        kind: UnitKind::Caster,
-        team: Team::Red,
-        name: None,
-        owner: None,
-        born: 100,
-        gone: None,
-        killer: None,
-        legs: vec![Leg { t: 100, speed: 400, path: vec![[0, 3000], [9000, 3000]], dash: false }],
-        hp: Steps::default(),
-        hp_max: Steps::default(),
-        strikes: Marks::default(),
-        starts: Marks::default(),
-        slots: vec![],
-        windups: vec![],
-        walked: 0,
-        seen: [vec![(100, 1500)], vec![]],
-    };
+    let minion = minion();
     let cast = Cast { by: 0, slot: 0, t: 1000, aim: Some([0, 800]), target: None, stopped: false, spell: "S".into(), windup: 0, total: 0, until: None };
     let part = Segment { champions: (0..10).map(champion).collect(), units: vec![minion], casts: vec![cast], ..Default::default() };
     let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
@@ -321,6 +303,27 @@ fn at_a_minion(area: Area, aim: Option<Point>, target: Option<Who>, dealt: Vec<D
 }
 fn changed(area: Area, aim: Option<Point>, target: Option<Who>, dealt: Vec<Dealt>, change: impl Fn(&mut Segment)) -> (Replay, Timings) {
     fallen(area, aim, target, dealt, change, None)
+}
+fn minion() -> Unit {
+    Unit {
+        id: 0x4000_1000,
+        kind: UnitKind::Caster,
+        team: Team::Red,
+        name: None,
+        owner: None,
+        born: 100,
+        gone: None,
+        killer: None,
+        legs: vec![Leg { t: 100, speed: 400, path: vec![[0, 3000], [9000, 3000]], dash: false }],
+        hp: Steps::default(),
+        hp_max: Steps::default(),
+        strikes: Marks::default(),
+        starts: Marks::default(),
+        slots: vec![],
+        windups: vec![],
+        walked: 0,
+        seen: [vec![(100, 1500)], vec![]],
+    }
 }
 /// `dead`: when champion 0 falls.
 fn fallen(area: Area, aim: Option<Point>, target: Option<Who>, dealt: Vec<Dealt>, change: impl Fn(&mut Segment), dead: Option<Ms>) -> (Replay, Timings) {
@@ -488,6 +491,29 @@ fn a_cast_is_whole_until_it_is_broken_off() {
     assert_eq!(at(cast(false, Some(1200))), [false, false]);
 }
 #[test]
+fn what_is_there_while_a_cast_goes_on_ends_as_it_is_broken_off() {
+    let at = |view, until, t| {
+        let (r, timings) = changed(Area::default(), None, None, vec![], |s| {
+            (s.casts[0].total, s.casts[0].until, s.champions[0].seen) = (3000, until, vec![(0, 9000)]);
+        });
+        let mut e = on_spell(On::Casts);
+        e.effects.iter_mut().for_each(|x| (x.lasts, x.fades) = (9., 0.));
+        e.uses = [("s", 0), ("s/while", 1), ("s/while/foe", 0)].map(|(n, effect)| Use { what: name_hash(n), effect, goes: false, ..e.uses[0].clone() }).to_vec();
+        e.uses.remove(0);
+        e.uses.sort_by_key(|u| u.what);
+        let index = Index::default();
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+        let mut s = stage(&r, t, &o);
+        effects(&r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| p.effect).collect::<Vec<_>>()
+    };
+    let blue = Some(Team::Blue);
+    // (it is broken off at 1.4 s: before that nothing tells so)
+    assert_eq!([(None, 1390.), (Some(1400), 1390.), (Some(1400), 1410.)].map(|(u, t)| at(blue, u, t)), [vec![1], vec![1], vec![]]);
+    assert_eq!(at(None, None, 4100.), [0; 0], "it is done");
+    assert_eq!(at(Some(Team::Red), None, 1390.), [0], "the other team has a look of its own");
+}
+#[test]
 fn a_shot_does_not_tell_how_far_one_is_who_is_out_of_sight() {
     // hit at 3.0 s, out of blue's sight since 1.5 s; the shot has no start of its own
     let went = |far, view| {
@@ -565,7 +591,7 @@ fn who_breaks_off_an_attack_does_not_go_on_with_the_one_before() {
     let attack = |t, fired, stopped| Attack { t, target: Some(5), fired, hit: fired, stopped, slot: None, spell: None };
     let since = |stopped, t: f64| {
         let (r, k) = changed(Area::default(), None, None, vec![], |s| s.champions[0].attacks = vec![attack(7000, Some(7300), None), attack(7600, None, stopped)]);
-        match crate::champion::doing(&r.champion_body(0, t).unwrap(), &crate::clips::Clips { t: k.of("test"), model: None, shape: "" }, t) {
+        match crate::champion::doing(&r.champion_body(0, t).unwrap(), &crate::clips::Clips { t: k.of("test"), ..Default::default() }, t) {
             crate::champion::Doing::Attack(a) => Some(a.t),
             _ => None,
         }
@@ -1183,6 +1209,37 @@ fn what_spreads_grows_to_all_near_and_does_not_tell_whom_it_will_reach() {
             assert!(at(6200.).is_empty());
         }
     }
+}
+/// What champion 0 began at 1.0 s goes on until 3.0 s and hurts the minion in its area, but not the one far off.
+#[test]
+fn what_goes_on_shows_each_wound_in_its_area_and_no_other() {
+    let area = Area { kind: Kind::Cone, range: vec![600.], angle: Some(40.), lasts: Some(3.), at_once: true, ..Default::default() };
+    let shown = |to: Point, wound: Ms, also: Option<Ms>| {
+        let (_, k) = at_a_minion(area.clone(), None, None, vec![]);
+        let champion = |i: usize| Champion {
+            places: Places::new(&vec![[0, 0]; N + 1]),
+            seen: vec![(0, 29_000)],
+            dealt: if i == 0 { vec![Dealt { t: wound, to: 0x4000_1000, spell: None }] } else { vec![] },
+            ..Default::default()
+        };
+        let one = |t, slot, spell: &str| Cast { by: 0, slot, t, aim: Some([0, 600]), target: None, stopped: false, spell: spell.into(), windup: 0, total: 3000, until: None };
+        let casts = [Some(one(1000, 0, "S")), also.map(|t| one(t, 1, "Other"))].into_iter().flatten().collect();
+        let units = vec![Unit { id: 0x4000_1000, team: Team::Red, born: 100, legs: vec![Leg { t: 100, speed: 0, path: vec![to], dash: false }], ..minion() }];
+        let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
+        let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+        let file = write(&meta, &tables, None, None, &[Segment { champions: (0..10).map(champion).collect(), units, casts, ..Default::default() }]);
+        let mut on = vec![vec![]; 10];
+        on[0] = vec![ovr_player::format::Effect { t: 1000, t1: 3000, name: 0, by: Some(0) }];
+        let mut r = Replay::default();
+        r.push(&with_lasting(file, &Lasting { names: vec!["s".into()], on })).unwrap();
+        r.finish().unwrap();
+        let mut e = looks();
+        e.uses = vec![Use { what: name_hash("s/while"), on: On::Hits, effect: 1, start: 0., goes: false, at: [0.; 3] }];
+        ages(&r, &k, &e, None, f64::from(wound) + 100.).len()
+    };
+    assert_eq!((shown([0, 400], 1300, None), shown([0, 400], 2800, None)), (1, 1), "from first to last");
+    assert_eq!((shown([0, 900], 2800, None), shown([0, 400], 3300, None)), (0, 0), "outside of it, and after it");
+    assert_eq!((shown([0, 400], 2800, Some(2000)), shown([0, 400], 2800, Some(1100))), (0, 1), "it may be the other spell's");
 }
 /// Champion 0 holds something from 4 to 6 s and has something else on them from 4.5 to 5 s.
 #[test]

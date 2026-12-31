@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The burst of many spells and attacks sits on the body it hits. Before, 71 of them, such as Ashe's arrow and Seraphine's notes, hung over the head."
+where = "3D replay, spells"
+test = "Watch Ashe's R, Seraphine's Q or Diana's attacks hit somebody. The burst should be on the body, not above the head. The light of Soraka's W should be around her friend, down to the feet."
+known = "On very large bodies part of the light stays covered, and right beside a low wall a small bright spot can show on its edge."

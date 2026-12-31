@@ -13,6 +13,8 @@ const WALKS: f64 = 40.;
 const LEAP: Ms = 700;
 /// No blow and no clip for one goes on for so many milliseconds.
 const OVER: Ms = 20_000;
+/// An attack that a state made another one may still be seen for so long after that state.
+const STAYS: Ms = 3000;
 /// Champions with two sets of clips: (name, buff while it is in the shape its clips are named for without anything before them, what the names
 /// of the other set begin with).
 const SHAPES: [(&str, &str, &str); 1] = [("jayce", "jayceismelee", "ranged_")];
@@ -69,20 +71,26 @@ impl PartialEq for Doing<'_> {
 }
 
 /// Milliseconds after its start at which an attack goes off, if it did: the shot leaves, or the blow lands.
-fn went(a: &Attack) -> Option<f64> {
-    a.fired.or(a.hit).filter(|w| *w > a.t && a.stopped.is_none_or(|s| s >= *w)).map(|w| (w - a.t) as f64)
+fn went(k: &Clips, a: &Attack) -> Option<f64> {
+    a.fired.or(a.hit).filter(|w| *w > a.t && (a.stopped.is_none_or(|s| s >= *w) || k.instead(a).is_some())).map(|w| (w - a.t) as f64)
 }
 /// Who casts something that takes no time still stops for it: his places say so only after this many milliseconds.
 const SETTLES: f64 = 2. * PLACE_MS as f64;
 /// How much faster than drawn it attacks.
 fn attack_rate(b: &ChampionBody, k: &Clips, a: &Attack) -> f64 {
+    if k.instead(a).is_some() {
+        return 1.;
+    }
     let (Some(t), Some(s)) = (k.t, k.strike(false, 0)) else { return 1. };
-    let Some(mult) = b.attack_speed(a.t) else { return went(a).map_or(1., |w| s.cast as f64 * 1000. / w).clamp(0.5, 5.) };
+    let Some(mult) = b.attack_speed(a.t) else { return went(k, a).map_or(1., |w| s.cast as f64 * 1000. / w).clamp(0.5, 5.) };
     let ratio = if t.attack_ratio > 0. { t.attack_ratio } else { t.attack_speed };
     ((t.attack_speed as f64 + ratio as f64 * (mult - 1.)) * s.total as f64).clamp(0.5, 5.)
 }
 /// (its clip, seconds in it until it goes off)
 fn drawn<'a>(k: &Clips<'a>, me: u8, a: &Attack) -> (&'a str, f64) {
+    if let Some(s) = k.instead(a).filter(|s| k.has(&s.clip)) {
+        return (&s.clip, s.cast.unwrap_or(0.25).into());
+    }
     k.attack(a.slot, a.spell, mixed(a.t, me as u32)).map_or(("Attack1", 0.25), |(c, s)| (c, s as f64))
 }
 fn cast_clip(k: &Clips, c: &Cast) -> Option<String> {
@@ -234,9 +242,11 @@ pub(crate) fn ball_is_out(r: &Replay, view: Option<Team>, h: u8, t: f64) -> bool
         || friend_has_ball(r, view, h, t)
 }
 
-fn clips<'a>(o: &Options<'a>, name: &str, file: &str, b: &ChampionBody, t: f64) -> Clips<'a> {
+fn clips<'a>(r: &Replay, o: &Options<'a>, name: &str, file: &str, b: &ChampionBody, t: f64) -> Clips<'a> {
     let shape = SHAPES.iter().find(|s| s.0 == name).filter(|s| !has(b, s.1, t));
-    Clips { t: o.timings.of(name), model: (o.model)(file), shape: shape.map_or("", |s| s.2) }
+    let of = o.timings.of(name);
+    let instead = Clips::while_it_lasts((r, o.view), b.player, of, t, STAYS);
+    Clips { t: of, model: (o.model)(file), shape: shape.map_or("", |s| s.2), instead }
 }
 
 pub fn doing<'a>(b: &ChampionBody<'a>, k: &Clips, t: f64) -> Doing<'a> {
@@ -263,11 +273,11 @@ pub fn doing<'a>(b: &ChampionBody<'a>, k: &Clips, t: f64) -> Doing<'a> {
             best = Some((binds, since, d));
         }
     };
-    let broken = |a: &Attack| went(a).is_none() && a.stopped.is_some_and(|s| s <= ms);
+    let broken = |a: &Attack| went(k, a).is_none() && k.instead(a).is_none() && a.stopped.is_some_and(|s| s <= ms);
     // (who breaks off an attack lets the arm sink, and does not go on with the one before)
     let since = b.c.attacks.iter().filter(|a| a.t <= ms && broken(a)).map(|a| a.t).max();
     for a in b.c.attacks.iter().filter(|a| a.t <= ms && ms < a.t + OVER && since.is_none_or(|s| a.t > s)) {
-        let (at, w) = (t - a.t as f64, went(a));
+        let (at, w) = (t - a.t as f64, went(k, a));
         let rate = attack_rate(b, k, a);
         let windup = w.unwrap_or_else(|| k.strike(false, 0).map_or(300., |s| s.cast as f64 * 1000. / rate));
         // (its clip is looked for only where it matters: most attacks are long over)
@@ -389,8 +399,10 @@ fn alone(b: &ChampionBody, k: &Clips, d: &Doing, t: f64) -> Act {
         Doing::Attack(a) => {
             let rate = attack_rate(b, k, a);
             let (clip, cast) = drawn(k, b.player, a);
-            let w = went(a).unwrap_or(cast * 1000. / rate);
-            Act { t: moment(since(&a.t), w, cast, rate) as f32, ..k.once(&[clip, "Attack1", "Attack2", "Idle1"], 0.) }
+            let w = went(k, a).unwrap_or(cast * 1000. / rate);
+            // (the one a state makes goes as drawn from its start on, whenever its wounds are counted)
+            let at = if k.instead(a).is_some() { since(&a.t) / 1000. } else { moment(since(&a.t), w, cast, rate) };
+            Act { t: at as f32, ..k.once(&[clip, "Attack1", "Attack2", "Idle1"], 0.) }
         }
         Doing::Recall(a, false) => k.once(&["Recall", "Channel", "Idle1"], since(a)),
         Doing::Recall(a, true) => Act { loops: true, ..k.once(&["Channel", "Recall", "Idle1"], since(a)) },
@@ -447,7 +459,7 @@ fn champion(r: &Replay, t: f64, o: &Options, acts: bool, h: u8) -> Option<Actor>
         let at = fell.or_else(|| b.at(t)).map(|at| at.map(|x| x as f32));
         return at.map(|at| Actor { id: h as u32, model: file, at, scale: 1., ..Default::default() });
     }
-    let k = clips(o, &name, &file, &b, tc);
+    let k = clips(r, o, &name, &file, &b, tc);
     let gaits = Gaits::default();
     let walk = Walk::new(r, h as u8, &k, &gaits, tc);
     let now = state(r, h as u8, &k, &gaits, &walk, tc)?;

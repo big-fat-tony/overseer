@@ -1,0 +1,5 @@
+kind = "new"
+text = "Each hit of Corki's E now shows on every minion and monster in his cone."
+where = "3D replay, Corki"
+test = "Watch Corki fire his E into a wave. The hits should flash on the minions that lose health, about four times a second."
+known = "Who is hit and when was compared with the game. How large and bright the flash is wasn't: the only pictures of it show another skin."

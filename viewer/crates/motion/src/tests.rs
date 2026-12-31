@@ -921,6 +921,14 @@ fn units_outside_an_area() {
     assert_eq!((far([40., 100.]), far([80., 100.]), far([0., 600.]), far([80., 540.])), (0., 30., 100., 50.));
 }
 #[test]
+fn an_attack_begun_under_a_state_is_the_one_the_state_says() {
+    let own = Spell { name: "strong/attack".into(), clip: "Special".into(), ..Default::default() };
+    let k = clips::Clips { instead: Some((1000, 2000, &own)), ..Default::default() };
+    let at = |t, stopped| k.instead(&Attack { t, target: None, fired: None, hit: Some(t + 300), stopped, slot: Some(64), spell: None }).is_some();
+    assert_eq!([at(1500, None), at(1500, Some(1533)), at(900, None), at(2100, None)], [true, true, false, false]);
+    assert!(!at(1500, Some(1700)), "really broken off");
+}
+#[test]
 fn an_attack_plays_the_clip_of_its_slot_or_name() {
     let strike = |spell: &str, clip: &str, cast| Strike { spell: spell.into(), clip: clip.into(), cast, total: 1., missile: None };
     let mut lengths: Vec<_> = ["Attack1", "Attack3", "Crit", "Special"].iter().map(|c| (name_hash(c), 1.)).collect();

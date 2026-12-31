@@ -1,0 +1,5 @@
+kind = "new"
+text = "Miss Fortune's R now shows its cone on the ground as she begins."
+where = "3D replay, Miss Fortune"
+test = "Watch her cast R. The outline of the cone should lie on the ground for about a second, and be gone at once if she is stopped. To the other team it is red, and it ends where the ground is dark."
+known = "The outline seen by her own team was compared with the game. The red one wasn't."

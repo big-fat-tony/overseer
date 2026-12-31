@@ -1,3 +1,6 @@
+//! Skins in real games are switched off (`swap::IN_GAMES`): nothing here changes one of League's
+//! files for a skin until it is on again. Putting League's own files back always works.
+//!
 //! When to swap the patched WADs in and out, from the client's gameflow phase and the game's
 //! Live Client API: in during champion select (the game process does not exist yet), out a few
 //! seconds after the match has loaded, and out again whenever the game is over or never came.
@@ -13,7 +16,7 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
 use super::ddragon::DataDragon;
 use super::skins::{builder, generate, normal_map, store};
-use super::swap::{BuiltWad, Swapper};
+use super::swap::{BuiltWad, Left, Swapper, IN_GAMES};
 use crate::adapters::outbound::game_window::WINDOW_PROCESS;
 use crate::adapters::outbound::live_client_api::LiveClientApi;
 use crate::domain::ports::LcuApiPort;
@@ -122,19 +125,20 @@ fn reg_value(out: &str) -> Option<PathBuf> {
     })
 }
 
+/// The one set by hand, the one Riot's launcher recorded, and the usual places.
+fn known_installs(set: Option<&Path>) -> impl Iterator<Item = PathBuf> + '_ {
+    let recorded = PRODUCT_SETTINGS.iter().map(Path::new);
+    set.map(Path::to_path_buf)
+        .into_iter()
+        .chain(recorded.filter_map(recorded_install))
+        .chain(USUAL_GAME_DIRS.iter().map(PathBuf::from))
+}
+
 /// The League folders worth trying, best first and cheapest first: the one set by hand, the one
 /// Riot's launcher recorded, the usual places; then (only asked if none of those has the game)
 /// a search of the system for the app, and the running client's folder.
 fn install_candidates(set: Option<&Path>) -> impl Iterator<Item = PathBuf> + '_ {
-    let quick = set
-        .map(Path::to_path_buf)
-        .into_iter()
-        .chain(
-            PRODUCT_SETTINGS
-                .iter()
-                .filter_map(|f| recorded_install(Path::new(f))),
-        )
-        .chain(USUAL_GAME_DIRS.iter().map(PathBuf::from));
+    let quick = known_installs(set);
     let slow = std::iter::once(()).flat_map(|_| {
         let mut found = searched_installs();
         // the install holds the client: its folder on Windows, a few folders up on macOS
@@ -166,11 +170,11 @@ const DEFAULT_SWAP_DELAY_MS: u64 = 5_000;
 const LOAD_WAIT_LIMIT: Duration = Duration::from_secs(15 * 60);
 const POLL: Duration = Duration::from_secs(1);
 const EXIT_POLL: Duration = Duration::from_secs(2);
+/// For what could not be put back though no game runs.
+const TRY_AGAIN: Duration = Duration::from_secs(10);
 /// The map skins are built for ahead of a game: Summoner's Rift. Other maps build in champion
 /// select, then are kept too.
 const PREBUILD_MAP: u32 = 11;
-/// How long the originals wait for a game that never exits (a feature turned off mid-game).
-const EXIT_WAIT_LIMIT: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// The phases in which the game process runs, or is about to (the patched WADs stay in).
 fn game_phase(phase: &str) -> bool {
@@ -191,6 +195,7 @@ struct Config {
     /// The other champions of a game in their default skins (for clarity); None: on.
     others_default: Option<bool>,
     /// The League install folder (the one holding `Game`), set by hand; found when unset.
+    /// Filled in by `WadSwapService::config`.
     game_dir: Option<PathBuf>,
     /// Summoner's Rift in its usual look: the minions without their event (winter) skins.
     normal_map: bool,
@@ -221,6 +226,8 @@ pub struct SkinInfo {
 pub struct WadSwapService {
     state_path: PathBuf,
     config: Mutex<Config>,
+    /// The setting `gameDir`: the replay's recorder and the trainer need it too.
+    game_dir: Box<dyn Fn() -> Option<Value> + Send + Sync>,
     phase: Mutex<String>,
     /// The map of the game in champion select (the skins' banks find lent slots by it).
     map_id: Mutex<Option<u32>>,
@@ -232,8 +239,6 @@ pub struct WadSwapService {
     game_override: Mutex<Option<(i64, i64, u32)>>,
     /// The other champions of this game known so far (allies and enemies), sorted.
     others: Mutex<Vec<i64>>,
-    /// The WADs swapped in for the other champions' default skins: their copies go after the game.
-    others_wads: Mutex<Vec<String>>,
     /// Champion id -> its name as the game's files write it (MonkeyKing for Wukong).
     aliases: Mutex<HashMap<i64, String>>,
     /// Champion and skin names per patch, for when the client isn't running.
@@ -245,15 +250,17 @@ pub struct WadSwapService {
     /// Every change to the game's files, one at a time.
     busy: tokio::sync::Mutex<()>,
     watching_load: AtomicBool,
+    /// One at a time puts League's files back.
+    putting_back: AtomicBool,
+    /// How the last try went.
+    left: Mutex<Left>,
 }
 
-fn path_setting(settings: &Value, key: &str) -> Option<Option<PathBuf>> {
-    settings.get(key).map(|v| {
-        v.as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-    })
+/// A folder set by hand, as the settings have it.
+fn folder_setting(v: Option<Value>) -> Option<PathBuf> {
+    let v = v?;
+    let v = v.as_str()?.trim();
+    (!v.is_empty()).then(|| PathBuf::from(v))
 }
 
 /// The executable of a running process with this name (`Some(None)` when its path is hidden).
@@ -274,7 +281,11 @@ pub fn game_running() -> bool {
 }
 
 impl WadSwapService {
-    pub fn new(state_path: PathBuf, lcu: Arc<dyn LcuApiPort>) -> Arc<Self> {
+    pub fn new(
+        state_path: PathBuf,
+        lcu: Arc<dyn LcuApiPort>,
+        game_dir: impl Fn() -> Option<Value> + Send + Sync + 'static,
+    ) -> Arc<Self> {
         let data_dir = state_path
             .parent()
             .map(Path::to_path_buf)
@@ -287,13 +298,15 @@ impl WadSwapService {
             lcu,
             my_champion: Mutex::new(0),
             others: Mutex::new(Vec::new()),
-            others_wads: Mutex::new(Vec::new()),
             aliases: Mutex::new(HashMap::new()),
             config: Mutex::new(Config::default()),
+            game_dir: Box::new(game_dir),
             phase: Mutex::new(String::new()),
             map_id: Mutex::new(None),
             busy: tokio::sync::Mutex::new(()),
             watching_load: AtomicBool::new(false),
+            putting_back: AtomicBool::new(false),
+            left: Mutex::default(),
             game_override: Mutex::new(None),
         })
     }
@@ -322,9 +335,6 @@ impl WadSwapService {
                 })
                 .unwrap_or_default();
         }
-        if let Some(v) = path_setting(settings, "gameDir") {
-            config.game_dir = v;
-        }
         if let Some(v) = settings.get("normalMap").and_then(Value::as_bool) {
             config.normal_map = v;
         }
@@ -336,6 +346,13 @@ impl WadSwapService {
         }
     }
 
+    fn config(&self) -> Config {
+        Config {
+            game_dir: folder_setting((self.game_dir)()),
+            ..self.config.lock().unwrap().clone()
+        }
+    }
+
     fn final_dir(config: &Config) -> PathBuf {
         find_final_dir(install_candidates(config.game_dir.as_deref()))
     }
@@ -343,7 +360,7 @@ impl WadSwapService {
     /// The League install in use (the folder a person would recognise: the `.app` on macOS),
     /// or None when none was found.
     pub async fn league_folder(&self) -> Option<PathBuf> {
-        let config = self.config.lock().unwrap().clone();
+        let config = self.config();
         let final_dir = tokio::task::spawn_blocking(move || Self::final_dir(&config))
             .await
             .ok()?;
@@ -360,7 +377,7 @@ impl WadSwapService {
 
     /// The swapper and the game's DATA/FINAL; None while nothing is wanted or no League found.
     fn swapper(&self) -> Option<(Swapper, PathBuf)> {
-        let config = self.config.lock().unwrap().clone();
+        let config = self.config();
         if !Self::wanted(&config) && self.game_override.lock().unwrap().is_none() {
             return None;
         }
@@ -376,10 +393,12 @@ impl WadSwapService {
         Some((swapper, final_dir))
     }
 
-    /// A swapper that can only put originals back (needs no settings: the state knows where).
+    /// For putting originals back. The state knows where League is; without one it is looked for
+    /// in the known places.
     fn restorer(&self) -> Swapper {
-        let config = self.config.lock().unwrap().clone();
-        Swapper::new(Self::final_dir(&config), self.state_path.clone())
+        let set = folder_setting((self.game_dir)());
+        let known = find_final_dir(known_installs(set.as_deref()));
+        Swapper::new(known, self.state_path.clone())
     }
 
     /// Every skin of `champion` made its default skin (for another player's champion): the kept
@@ -505,10 +524,10 @@ impl WadSwapService {
     /// Build every chosen skin ahead of a game, for Summoner's Rift, unless kept for this patch
     /// already; and drop the kept builds of skins no longer chosen. Stops when a game begins.
     pub async fn prebuild(self: Arc<Self>) {
-        if !self.enabled.load(Ordering::SeqCst) {
+        if !IN_GAMES || !self.enabled.load(Ordering::SeqCst) {
             return;
         }
-        let config = self.config.lock().unwrap().clone();
+        let config = self.config();
         let final_dir = Self::final_dir(&config);
         if !final_dir.is_dir() {
             return;
@@ -628,7 +647,7 @@ impl WadSwapService {
             .alias(champion_id)
             .await
             .ok_or_else(|| anyhow::anyhow!("no champion with id {champion_id} (no client, and Data Dragon couldn't be reached)"))?;
-        let final_dir = Self::final_dir(&self.config.lock().unwrap().clone());
+        let final_dir = Self::final_dir(&self.config());
         let numbers = {
             let alias = alias.clone();
             tokio::task::spawn_blocking(move || generate::skin_numbers(&final_dir, &alias))
@@ -679,7 +698,7 @@ impl WadSwapService {
         };
         // the gears of skins that have them (read from the game's files)
         let gears = {
-            let final_dir = Self::final_dir(&self.config.lock().unwrap().clone());
+            let final_dir = Self::final_dir(&self.config());
             let (alias, numbers) = (alias.clone(), numbers.clone());
             tokio::task::spawn_blocking(move || {
                 generate::skins_gears(&final_dir, &alias, &numbers).unwrap_or_default()
@@ -729,6 +748,9 @@ impl WadSwapService {
     /// A skin for this game only (None: the usual one again). In champion select with that
     /// champion locked, it goes in now.
     pub fn set_game_override(self: &Arc<Self>, champion_id: i64, skin: Option<(i64, u32)>) {
+        if !IN_GAMES {
+            return;
+        }
         *self.game_override.lock().unwrap() = skin.map(|(s, g)| (champion_id, s, g));
         log::info!(
             "[SKINS] This game's skin for champion {champion_id}: {}",
@@ -746,6 +768,9 @@ impl WadSwapService {
     /// Called with every champion select session update: this player locking (or changing) a
     /// champion builds that champion's skin and swaps it in.
     pub fn on_champ_select_session(self: &Arc<Self>, session: &Value) {
+        if !IN_GAMES {
+            return;
+        }
         let Some(cell) = session.get("localPlayerCellId").and_then(Value::as_i64) else {
             return;
         };
@@ -778,7 +803,7 @@ impl WadSwapService {
             .collect();
         others.sort_unstable();
         others.dedup();
-        let config = self.config.lock().unwrap().clone();
+        let config = self.config();
         let mut changed = false;
         if mine > 0 {
             let mut m = self.my_champion.lock().unwrap();
@@ -819,6 +844,9 @@ impl WadSwapService {
 
     /// Called with every gameflow session update.
     pub fn on_gameflow_session(self: &Arc<Self>, session: &Value) {
+        if !IN_GAMES {
+            return;
+        }
         let phase = session
             .get("phase")
             .and_then(Value::as_str)
@@ -859,8 +887,7 @@ impl WadSwapService {
             "Reconnect" => {}
             _ => {
                 tokio::spawn(async move {
-                    me.clone().put_originals_back(true).await;
-                    me.clone().forget_others_copies().await;
+                    me.clone().put_originals_back().await;
                     // no game: a good time to build the chosen skins for this patch
                     me.prebuild().await;
                 });
@@ -870,6 +897,9 @@ impl WadSwapService {
 
     /// Champion select: the patched WADs go in (copying only what changed since last time).
     async fn swap_in_for_game(self: Arc<Self>) {
+        if !IN_GAMES {
+            return;
+        }
         let busy = self.busy.lock().await;
         let Some((swapper, final_dir)) = self.swapper() else {
             return;
@@ -901,7 +931,9 @@ impl WadSwapService {
                 anyhow::bail!("a game is running already");
             }
             // Anything an earlier game left in goes first: the build reads the game's own files
-            swapper.swap_out()?;
+            if !swapper.put_back(&game_running)?.nothing() {
+                anyhow::bail!("not all of the game's own files are back yet");
+            }
             let map_id = *me.map_id.lock().unwrap();
             let mut built = match (&champion, chosen) {
                 (Some(champion), Some((n, gear))) => {
@@ -915,18 +947,15 @@ impl WadSwapService {
                 }
                 _ => Vec::new(), // no skin chosen for this champion
             };
-            let mut others_wads = Vec::new();
             for other in &others {
                 match me.defaults_build(&final_dir, other) {
                     Ok(wad) if !built.iter().any(|(r, _)| r.eq_ignore_ascii_case(&wad.0)) => {
-                        others_wads.push(wad.0.clone());
                         built.push(wad);
                     }
                     Ok(_) => {}
                     Err(e) => log::warn!("[SKINS] {other} stays in its skin: {e:#}"),
                 }
             }
-            me.others_wads.lock().unwrap().extend(others_wads);
             // the usual Summoner's Rift: its WADs' chunks join the skins'
             let normal_map = me.config.lock().unwrap().normal_map;
             if normal_map && map_id.unwrap_or(PREBUILD_MAP) == PREBUILD_MAP {
@@ -949,7 +978,7 @@ impl WadSwapService {
         // Champion select ended (a dodge) while the files were copied
         if !game_phase(&self.phase()) {
             drop(busy);
-            self.put_originals_back(true).await;
+            self.put_originals_back().await;
         }
     }
 
@@ -978,7 +1007,7 @@ impl WadSwapService {
             if !swapper.is_swapped_in()? {
                 return Ok(false);
             }
-            swapper.swap_out()
+            Ok(swapper.put_back(&|| false)?.ours == 0)
         })
         .await;
         match result {
@@ -986,7 +1015,7 @@ impl WadSwapService {
                 log::info!("[WAD SWAP] Match loaded: the game's own files are back on disk")
             }
             Ok(Ok(false)) => {}
-            Ok(Err(e)) => log::info!(
+            Ok(Err(e)) => log::warn!(
                 "[WAD SWAP] Could not put the originals back during the game ({e:#}): \
                  they go back when it exits"
             ),
@@ -1012,68 +1041,63 @@ impl WadSwapService {
         false
     }
 
-    /// Put the game's own files back as soon as no game holds them. With `while_no_game`, stops
-    /// waiting when a new game begins (its champion select swaps in anew).
-    pub async fn put_originals_back(self: Arc<Self>, while_no_game: bool) {
+    /// One try to put League's own files back, whether or not the feature is on: what lies on the
+    /// disk alone decides. What is left is tried again by `put_originals_back`.
+    async fn put_back_once(self: &Arc<Self>, game_runs: fn() -> bool) -> Left {
         let _busy = self.busy.lock().await;
-        let deadline = Instant::now() + EXIT_WAIT_LIMIT;
-        loop {
-            let swapper = self.restorer();
-            let result = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<bool>> {
-                if !swapper.is_swapped_in()? {
-                    return Ok(None);
-                }
-                if game_running() {
-                    return Ok(Some(false));
-                }
-                swapper.swap_out().map(Some)
-            })
-            .await;
-            match result {
-                Ok(Ok(None)) => return,
-                Ok(Ok(Some(true))) => {
-                    log::info!("[WAD SWAP] The game's own files are back");
-                    return;
-                }
-                Ok(Ok(Some(false))) => {} // the game still runs
-                Ok(Err(e)) => log::warn!("[WAD SWAP] Could not put the originals back yet: {e:#}"),
-                Err(e) => log::warn!("[WAD SWAP] Could not put the originals back yet: {e}"),
+        let me = self.clone();
+        let result = tokio::task::spawn_blocking(move || me.restorer().put_back(&game_runs)).await;
+        let left = match result {
+            Ok(Ok(left)) => left,
+            Ok(Err(e)) => Left {
+                copies: 1,
+                why: vec![format!("{e:#}")],
+                ..Left::default()
+            },
+            Err(e) => Left {
+                copies: 1,
+                why: vec![e.to_string()],
+                ..Left::default()
+            },
+        };
+        let mut last = self.left.lock().unwrap();
+        // (tried again and again: said once)
+        if last.why != left.why {
+            for why in &left.why {
+                log::warn!("[WAD SWAP] Not put back yet: {why}");
             }
-            if (while_no_game && game_phase(&self.phase())) || Instant::now() >= deadline {
-                return;
-            }
-            tokio::time::sleep(EXIT_POLL).await;
         }
+        if left.nothing() && !last.nothing() {
+            log::info!("[WAD SWAP] All of the game's files are its own");
+        }
+        *last = left.clone();
+        left
     }
 
-    /// After a game: the copies of the other champions' WADs are deleted (they are other
-    /// champions next game), unless something is still swapped in.
-    async fn forget_others_copies(self: Arc<Self>) {
-        let rels = std::mem::take(&mut *self.others_wads.lock().unwrap());
-        if rels.is_empty() {
+    /// Puts League's own files back as soon as no game runs, and tries again until all are.
+    pub async fn put_originals_back(self: Arc<Self>) {
+        if self.putting_back.swap(true, Ordering::SeqCst) {
             return;
         }
-        let _busy = self.busy.lock().await;
-        let swapper = self.restorer();
-        let n = rels.len();
-        match tokio::task::spawn_blocking(move || swapper.forget_wads(&rels)).await {
-            Ok(Ok(())) => log::info!("[WAD SWAP] The other champions' {n} WAD copies are deleted"),
-            Ok(Err(e)) => log::warn!("[WAD SWAP] The other champions' WAD copies stay: {e:#}"),
-            Err(e) => log::warn!("[WAD SWAP] The other champions' WAD copies stay: {e}"),
+        while !self.put_back_once(game_running).await.nothing() {
+            let game_runs = self.left.lock().unwrap().game_runs;
+            tokio::time::sleep(if game_runs { EXIT_POLL } else { TRY_AGAIN }).await;
         }
+        self.putting_back.store(false, Ordering::SeqCst);
     }
 
-    /// The feature was turned off: the originals go back, then the copies kept next to the
-    /// game's files are deleted.
-    pub async fn shut_down(self: Arc<Self>) {
-        self.clone().put_originals_back(false).await;
-        let _busy = self.busy.lock().await;
-        let swapper = self.restorer();
-        match tokio::task::spawn_blocking(move || swapper.forget()).await {
-            Ok(Ok(())) => log::info!("[WAD SWAP] Off: the kept copies are deleted"),
-            Ok(Err(e)) => log::warn!("[WAD SWAP] Off, but the kept copies stay: {e:#}"),
-            Err(e) => log::warn!("[WAD SWAP] Off, but the kept copies stay: {e}"),
+    /// How many of League's files could not be put back, though no game runs.
+    pub fn not_put_back(&self) -> usize {
+        let left = self.left.lock().unwrap();
+        if left.game_runs || left.away {
+            return 0;
         }
+        left.ours
+    }
+
+    /// The feature was turned off.
+    pub async fn shut_down(self: Arc<Self>) {
+        self.put_originals_back().await;
     }
 }
 
@@ -1300,6 +1324,76 @@ mod tests {
         std::fs::create_dir_all(good.join("Game/DATA/FINAL")).unwrap();
         let found = find_final_dir([dir.join("missing"), good.clone()]);
         assert_eq!(found, good.join("Game").join("DATA").join("FINAL"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    struct NoClient;
+    #[async_trait::async_trait]
+    impl LcuApiPort for NoClient {
+        async fn get(&self, _: &str) -> anyhow::Result<Value> {
+            anyhow::bail!("no client")
+        }
+        async fn post(&self, _: &str, _: Option<&Value>) -> anyhow::Result<Option<Value>> {
+            anyhow::bail!("no client")
+        }
+        async fn put(&self, _: &str, _: Option<&Value>) -> anyhow::Result<Option<Value>> {
+            anyhow::bail!("no client")
+        }
+        async fn patch(&self, _: &str, _: Option<&Value>) -> anyhow::Result<Option<Value>> {
+            anyhow::bail!("no client")
+        }
+        async fn delete(&self, _: &str) -> anyhow::Result<Option<Value>> {
+            anyhow::bail!("no client")
+        }
+    }
+
+    /// Everything on, a champion locked, a game begun: not one file of League's changes, and none
+    /// comes beside them.
+    #[tokio::test]
+    async fn no_setting_and_no_game_changes_leagues_files() {
+        let dir = std::env::temp_dir().join(format!("overseer-skins-off-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let final_dir = dir.join("League/Game/DATA/FINAL");
+        std::fs::create_dir_all(final_dir.join("Champions")).unwrap();
+        for wad in ["Global.wad.client", "Champions/Ashe.wad.client"] {
+            std::fs::write(final_dir.join(wad), "original").unwrap();
+        }
+        let files = || {
+            let mut all: Vec<_> = [final_dir.clone(), final_dir.join("Champions")]
+                .iter()
+                .flat_map(|d| std::fs::read_dir(d).unwrap().flatten())
+                .map(|f| (f.path(), f.metadata().unwrap().modified().unwrap()))
+                .collect();
+            all.sort();
+            all
+        };
+        let before = files();
+        let league = serde_json::json!(dir.join("League"));
+        let state = dir.join("data/wad-swap.json");
+        let service = WadSwapService::new(state, Arc::new(NoClient), move || Some(league.clone()));
+        service.configure(&serde_json::json!({
+            "skinChoices": { "22": 22011 }, "normalMap": true, "othersDefault": true
+        }));
+        service.set_enabled(true);
+        let phase = |p: &str| {
+            serde_json::json!({ "phase": p, "gameData": {
+                "queue": { "mapId": 11 }, "teamTwo": [{ "championId": 99 }]
+            }})
+        };
+        let me = serde_json::json!({ "cellId": 0, "championId": 22 });
+        let session = serde_json::json!({ "localPlayerCellId": 0, "myTeam": [me] });
+        service.on_gameflow_session(&phase("ChampSelect"));
+        service.on_champ_select_session(&session);
+        service.set_game_override(22, Some((22011, 0)));
+        for p in ["GameStart", "InProgress", "Reconnect", "InProgress", "None"] {
+            service.on_gameflow_session(&phase(p));
+        }
+        service.clone().prebuild().await;
+        service.clone().swap_in_for_game().await;
+        assert!(service.put_back_once(|| false).await.nothing());
+        assert_eq!(files(), before);
+        assert_eq!(service.not_put_back(), 0);
+        assert!(!dir.join("data").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

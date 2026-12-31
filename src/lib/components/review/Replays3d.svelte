@@ -5,6 +5,7 @@
     import FileServer from "$lib/components/review/FileServer.svelte"
     import OthersReplays from "$lib/components/review/OthersReplays.svelte"
     import { byOwner } from "$lib/review/library.js"
+    import { modelsInUse } from "$lib/review/prepare.js"
     import { decoderLine } from "$lib/review/decoderUpdate.js"
     import { viewerState, viewerChoose, viewerDecodeNew, viewerDecoderUpdate, viewerUpdateDecoder } from "$lib/commands.js"
     import { Rotate3d, FolderOpen, Box, RotateCcw, ChevronRight, FileCog, RotateCw, Info, TriangleAlert } from "@lucide/svelte"
@@ -118,11 +119,16 @@
     {/if}
     {#if files}
         <div class="cluster">
+            <span>Models: <b>{modelsInUse(files)}</b></span>
+            {#if files.ownInstead}
+                <button class="btn btn-sm" on:click={() => set("models", null)}>Use League's models</button>
+            {:else if files.modelsReady}
+                <button class="btn btn-sm btn-ghost" on:click={() => set("models", "")}>Use Overseer's own models instead</button>
+            {/if}
+        </div>
+        <div class="cluster">
             <button class="btn btn-sm" title={files.folder} on:click={() => choose("games")}><FolderOpen size={14} aria-hidden="true" />Folder of games</button>
             <button class="btn btn-sm" title={files.models ?? "Overseer's own models"} on:click={() => choose("models")}><Box size={14} aria-hidden="true" />Folder of models</button>
-            {#if files.models}
-                <button class="btn btn-sm btn-ghost" on:click={() => set("models", "")}><Box size={14} aria-hidden="true" />Overseer's own models</button>
-            {/if}
             <button class="btn btn-sm" title={files.decoder ?? "Not found"} on:click={() => choose("decoder")}><FileCog size={14} aria-hidden="true" />Decoder</button>
             {#if chosen}
                 <button class="btn btn-sm btn-ghost" title="Forget what was chosen" on:click={automatic}><RotateCcw size={14} aria-hidden="true" />Find them by itself</button>

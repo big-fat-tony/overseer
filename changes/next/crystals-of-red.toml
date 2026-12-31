@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Players on the red side see red crystals around their own turrets, and red stones and dust when they burst, as in the game. The turret itself stays blue for them."
+where = "3D replay, turrets"
+test = "Open a game you played on the red side and look at your own outer turret. Are its crystals red?"
+known = "Held against pictures of four games. None of them shows the crystals of a blue turret as a red player sees them: they are blue there by the same rule."

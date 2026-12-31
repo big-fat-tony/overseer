@@ -452,15 +452,9 @@ export function wadSwapSkins(championId) {
     return invoke("wad_swap_skins", { championId });
 }
 
-/** The skin that goes in for a champion this game: { skinId, gear, overridden }; `overridden`
- *  when it was chosen in champ select for this game only. */
-export function wadSwapGameSkin(championId) {
-    return invoke("wad_swap_game_skin", { championId });
-}
-
-/** A skin (and gear) for this game only; a null skin puts the usual one back. */
-export function wadSwapSetGameSkin(championId, skinId, gear) {
-    return invoke("wad_swap_set_game_skin", { championId, skinId, gear });
+/** How many of League's own files could not be put back after skins of an earlier version. */
+export function wadSwapNotPutBack() {
+    return invoke("wad_swap_not_put_back");
 }
 
 /** The League install Skins uses (found by itself or set by hand), or null when none was found. */

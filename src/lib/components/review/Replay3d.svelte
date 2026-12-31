@@ -14,6 +14,7 @@
     import { videoSpeed } from "$lib/videos/player.js"
     import { playedAt } from "$lib/videos/filter.js"
     import { REPLAY_LABEL, askPopped, loadPopped, popOutReplay, replayWindow } from "$lib/review/popout.js"
+    import OwnFigures from "$lib/components/review/OwnFigures.svelte"
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
     import { ArrowLeft, Rotate3d, TriangleAlert, Clapperboard, RotateCw, FileCog, Hourglass, Link, PictureInPicture2 } from "@lucide/svelte"
 
@@ -42,6 +43,8 @@
     /** All of the game is there. */
     let whole = false
     let noWindow = false
+    /** Overseer's own figures are shown although League's models are here. */
+    let ownInstead = false
     /** @type {(() => void)[]} */
     const unlisten = []
 
@@ -126,6 +129,7 @@
             const made = await import(/* @vite-ignore */ code)
             await made.default()
             if (gone) return
+            ownInstead = files.ownInstead
             const mine = (viewer = new made.Viewer(host, viewerOptions(files, at, rank, game?.volume, game?.cursor)))
             // (left, or gone to its own window meanwhile)
             const over = () => gone || viewer !== mine
@@ -252,6 +256,14 @@
         prepare(true)
     }
 
+    /** League's models were chosen: the same moment again, with them. */
+    function withLeagues() {
+        state = letGo()
+        // (it goes on here, also in its own window)
+        gone = ownInstead = false
+        prepare()
+    }
+
     const norm = (/** @type {any} */ s) => String(s ?? "").replace(/[^a-z]/gi, "").toLowerCase()
     /** The player to follow: the user's own champion; -1 when overseer doesn't know this game. */
     function own() {
@@ -337,6 +349,7 @@
     {#if noWindow}
         <div class="notice warn" role="status"><TriangleAlert size={16} aria-hidden="true" /><span>The window could not be opened.</span></div>
     {/if}
+    {#if ownInstead && whole && !away && !trouble}<OwnFigures on:change={withLeagues} />{/if}
     {#if !gameId}
         <div class="page pick">
             <div class="empty inline">

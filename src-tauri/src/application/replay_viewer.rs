@@ -101,6 +101,8 @@ pub struct ViewerState {
     decode_new: bool,
     /// The chosen folder holds a pack.
     models_ready: bool,
+    /// The user chose overseer's own although League's are here.
+    own_instead: bool,
     /// Another one as soon as anything in the pack but a model has changed: the viewer keeps what
     /// it has read for the next replay only while this stays the same.
     models_version: Option<String>,
@@ -184,16 +186,21 @@ impl ViewerFiles {
             .unwrap_or_else(|| self.usual.clone())
     }
 
+    /// The user chose overseer's own models.
+    fn own_chosen(&self) -> bool {
+        (self.settings.get(MODELS)).is_some_and(|v| v.as_str() == Some(""))
+    }
+
     /// None: overseer's own, because the user chose them or nothing else is here.
     fn models(&self) -> Option<PathBuf> {
-        let own = (self.settings.get(MODELS)).is_some_and(|v| v.as_str() == Some(""));
-        if own {
+        if self.own_chosen() {
             return None;
         }
-        self.chosen(MODELS).or_else(|| {
-            let found = self.home()?.join("cache");
-            found.join(PACK_LIST).is_file().then_some(found)
-        })
+        (self.chosen(MODELS)).or_else(|| models_in(self.home()?))
+    }
+
+    fn own_instead(&self) -> bool {
+        own_instead(self.own_chosen(), || self.home().cloned())
     }
 
     pub(crate) fn tool(&self) -> Option<PathBuf> {
@@ -242,6 +249,16 @@ impl ViewerFiles {
             Wanted::Map => Some(self.games().join(MAP)),
         }
     }
+}
+
+/// League's models in the viewer's place, if they are there.
+fn models_in(home: &Path) -> Option<PathBuf> {
+    let found = home.join("cache");
+    found.join(PACK_LIST).is_file().then_some(found)
+}
+/// Whether overseer's own are in use although League's are here.
+fn own_instead(own_chosen: bool, home: impl FnOnce() -> Option<PathBuf>) -> bool {
+    own_chosen && home().is_some_and(|h| models_in(&h).is_some())
 }
 
 #[derive(Debug, PartialEq)]
@@ -495,6 +512,7 @@ pub async fn viewer_state(app: AppHandle) -> Result<ViewerState, String> {
             decode_new: files.decode_new(),
             folder: folder.display().to_string(),
             models_ready: models.as_ref().is_some_and(|m| m.join(PACK_LIST).is_file()),
+            own_instead: files.own_instead(),
             models_version: models.as_deref().map(version_of),
             models: models.map(|m| m.display().to_string()),
         }
@@ -1056,6 +1074,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn own_models_are_told_of_only_when_leagues_are_here() {
+        let home = folder("own-instead");
+        let there = || Some(home.clone());
+        assert!(!own_instead(true, || None), "no place");
+        assert!(!own_instead(true, there), "nothing in it");
+        std::fs::create_dir_all(home.join("cache")).unwrap();
+        assert!(!own_instead(true, there), "no list");
+        std::fs::write(home.join("cache").join(PACK_LIST), b"x").unwrap();
+        assert!(own_instead(true, there));
+        assert!(!own_instead(false, there), "League's are in use");
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

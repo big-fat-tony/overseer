@@ -1,30 +1,33 @@
-//! Swapping whole game WADs for patched ones around a game, and back once the match has loaded.
+//! Putting League's own files back where Overseer swapped whole WADs of the game for patched ones.
+//! The swapping itself is switched off (`IN_GAMES`): League's protection reports the changed files.
 //!
-//! Every file this keeps lives next to the game's WAD it stands for, on the same volume, so
-//! putting one in place is a hard link and a rename, never a copy:
+//! Beside the game's WAD a swap keeps:
 //!
-//! - `<name>.overseer-orig`: the game's own file, copied once (again after a game update);
-//! - `<name>.overseer-mod`: the patched file, the original with a skin's chunks written in;
+//! - `<name>.overseer-orig`: a copy of the game's own file;
+//! - `<name>.overseer-mod`: the patched file;
 //! - `<name>.overseer-tmp`: a link on its way into the game's path.
 //!
-//! The game's path is a link to one of the first two. The state file says which WADs hold the
-//! patched one: it is written before the first one goes in, so whatever is left swapped in by a
-//! crash goes back at the next start. Putting the original back while the game runs works only
-//! when the game opened its WADs sharing them for deletion (Windows refuses the rename
-//! otherwise); then the original goes back once the game has exited.
+//! The game's path is a hard link to one of the first two, or a file that Riot's client put there
+//! since (a repair, a new version). The state file says which WADs may hold the patched one. Every
+//! WAD is judged on its own by what lies in its place, and nothing is touched while a game runs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 pub const ORIG: &str = ".overseer-orig";
 pub const MODDED: &str = ".overseer-mod";
 const TMP: &str = ".overseer-tmp";
+/// Whether skins go into real games. Every way to change one of League's files for a skin goes
+/// through `prepare` and `swap_in`, and neither does anything while this is false.
+pub const IN_GAMES: bool = false;
+/// Disks round the time a file was written at.
+const ROUNDED_NS: u64 = 2_000_000_000;
 
 /// A file's size and modification time: which version of it this is.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,13 +51,14 @@ impl Stamp {
     }
 }
 
-#[derive(Serialize, Deserialize, Default, Debug)]
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 struct State {
     /// The game's DATA/FINAL the paths below are relative to.
     final_dir: String,
     /// The game's own file of each WAD, as it was when `.overseer-orig` was copied from it.
     originals: BTreeMap<String, Stamp>,
-    /// Kept so state files from versions that copied WADs from a patched folder still load.
+    /// The patched file of each WAD, as it was written. Without `since` it means something else
+    /// (from versions that copied WADs from a patched folder), and is not read.
     #[serde(default)]
     modded: BTreeMap<String, Stamp>,
     /// Of each WAD whose `.overseer-mod` was built from skins: the digest of the chunks written.
@@ -62,11 +66,74 @@ struct State {
     built: BTreeMap<String, String>,
     /// The WADs whose game path holds the patched file now (or may, after a crash).
     swapped_in: Vec<String>,
+    /// When the last swap wrote this file (nanoseconds). None: nothing has been put back since.
+    #[serde(default)]
+    since: Option<u64>,
+    /// Files nobody can say whose they are, as they were looked at: not read again and again.
+    #[serde(default)]
+    unsure: BTreeMap<String, Stamp>,
+}
+
+impl State {
+    /// Every WAD there is anything of, the champions' first: a champion's patched file may need
+    /// what the patched hosts (Global, the maps) carry, never the other way round.
+    fn all(&self) -> Vec<String> {
+        let all: BTreeSet<_> = (self.swapped_in.iter())
+            .chain(self.originals.keys())
+            .chain(self.modded.keys())
+            .chain(self.built.keys())
+            .cloned()
+            .collect();
+        let mut all: Vec<_> = all.into_iter().collect();
+        champions_last(&mut all);
+        all.reverse();
+        all
+    }
+
+    fn forget(&mut self, rel: &str) {
+        self.originals.remove(rel);
+        self.modded.remove(rel);
+        self.built.remove(rel);
+        self.unsure.remove(rel);
+        self.swapped_in.retain(|r| r != rel);
+    }
+}
+
+/// What is still to be done.
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct Left {
+    /// This many of League's files are, or may be, still ours.
+    pub ours: usize,
+    /// Of this many the copies beside them are still there.
+    pub copies: usize,
+    /// A game runs: nothing was touched from then on.
+    pub game_runs: bool,
+    /// League isn't where it was.
+    pub away: bool,
+    /// Why, for the log.
+    pub why: Vec<String>,
+}
+
+impl Left {
+    pub fn nothing(&self) -> bool {
+        *self == Left::default()
+    }
+}
+
+/// Whose file lies in the game's place.
+enum InPlace {
+    /// League's own: the one that was there before, or one that Riot's client put there since.
+    Leagues,
+    Ours,
+    Unsure(Stamp),
+    Gone,
 }
 
 pub struct Swapper {
     final_dir: PathBuf,
     state_path: PathBuf,
+    /// `link_into`; tests have one that refuses, as Windows does with a file in use.
+    put: fn(&Path, &Path) -> io::Result<()>,
 }
 
 /// A game WAD's new chunks, built from skins: (path under DATA/FINAL, [(offset, bytes)]).
@@ -151,10 +218,52 @@ fn link_into(src: &Path, dst: &Path) -> io::Result<()> {
     let _ = fs::remove_file(&tmp);
     if fs::hard_link(src, &tmp).is_err() {
         fs::copy(src, &tmp)?;
+        // (the time says which version of a file it is)
+        let copy = fs::OpenOptions::new().write(true).open(&tmp)?;
+        copy.set_modified(fs::metadata(src)?.modified()?)?;
     }
     fs::rename(&tmp, dst).inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })
+}
+
+/// Whether two files hold the same. A file that isn't there holds nothing.
+fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
+    use std::io::Read;
+    const PIECE: u64 = 1 << 20;
+    let open = |p: &Path| match fs::File::open(p) {
+        Ok(f) => Ok(Some(f)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    };
+    let (Some(mut a), Some(mut b)) = (open(a)?, open(b)?) else {
+        return Ok(false);
+    };
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut x, mut y) = (vec![], vec![]);
+    loop {
+        x.clear();
+        y.clear();
+        (&mut a).take(PIECE).read_to_end(&mut x)?;
+        (&mut b).take(PIECE).read_to_end(&mut y)?;
+        if x != y {
+            return Ok(false);
+        }
+        if x.is_empty() {
+            return Ok(true);
+        }
+    }
+}
+
+/// None: there is no such file.
+fn stamp_of(path: &Path) -> io::Result<Option<Stamp>> {
+    match Stamp::of(path) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 impl Swapper {
@@ -162,18 +271,66 @@ impl Swapper {
         Self {
             final_dir,
             state_path,
+            put: link_into,
         }
     }
 
-    fn load(&self) -> Result<State> {
-        match fs::read(&self.state_path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).context("reading the WAD swap state"),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(State {
-                final_dir: self.final_dir.to_string_lossy().into_owned(),
-                ..State::default()
-            }),
-            Err(e) => Err(e).context("reading the WAD swap state"),
+    /// What the state file says. Without one that can be read: what lies beside the game's files.
+    /// None: there is nothing.
+    fn load(&self) -> Result<Option<State>> {
+        let bytes = match fs::read(&self.state_path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(self.strays()),
+            Err(e) => return Err(e).context("reading the WAD swap state"),
+        };
+        let Ok(mut state) = serde_json::from_slice::<State>(&bytes) else {
+            return Ok(self.strays());
+        };
+        if state.since.is_none() {
+            let since = Stamp::of(&self.state_path)?.mtime_ns;
+            state.since = Some(since);
+            // The patched files were written before it. One written later was changed by somebody
+            // else since, through the game's path, as that is the same file.
+            state.modded.clear();
+            let dir = self.state_final_dir(&state);
+            for rel in state.built.keys() {
+                let modded = Stamp::of(&with_suffix(&Self::game_path(&dir, rel), MODDED));
+                let before = |m: &Stamp| m.mtime_ns <= since.saturating_add(ROUNDED_NS);
+                if let Some(m) = modded.ok().filter(before) {
+                    state.modded.insert(rel.clone(), m);
+                }
+            }
         }
+        Ok(Some(state))
+    }
+
+    /// Our copies beside the game's files, when no state file tells of them. What their originals
+    /// were is not known then, so none of them is ever put back.
+    fn strays(&self) -> Option<State> {
+        let mut state = State {
+            final_dir: self.final_dir.to_string_lossy().into_owned(),
+            since: Some(0),
+            ..State::default()
+        };
+        for folder in ["", "Champions/", "Maps/Shipping/"] {
+            let files = fs::read_dir(self.final_dir.join(folder));
+            for f in files.into_iter().flatten().flatten() {
+                let name = f.file_name().to_string_lossy().into_owned();
+                let ours = [ORIG, MODDED, TMP];
+                let Some(wad) = ours.iter().find_map(|s| name.strip_suffix(s)) else {
+                    continue;
+                };
+                let rel = format!("{folder}{wad}");
+                let game = Self::game_path(&self.final_dir, &rel);
+                let now = Stamp::of(&game).ok();
+                let modded = Stamp::of(&with_suffix(&game, MODDED)).ok();
+                if now.is_some() && now == modded && !state.swapped_in.contains(&rel) {
+                    state.swapped_in.push(rel.clone());
+                }
+                state.built.insert(rel, String::new());
+            }
+        }
+        (!state.built.is_empty()).then_some(state)
     }
 
     fn save(&self, state: &State) -> Result<()> {
@@ -203,9 +360,184 @@ impl Swapper {
             .fold(final_dir.to_path_buf(), |p, part| p.join(part))
     }
 
+    /// Whose file lies at the game's path now. A patched file is as long as its original.
+    ///
+    /// The path may be the same file as one of our copies, and then whoever writes into it in
+    /// place changes that copy too: it proves something only while it is as it was recorded.
+    fn in_place(state: &State, rel: &str, game: &Path) -> io::Result<InPlace> {
+        let Some(now) = stamp_of(game)? else {
+            return Ok(InPlace::Gone);
+        };
+        let original = state.originals.get(rel);
+        if original.is_some_and(|o| *o == now || o.len != now.len) {
+            return Ok(InPlace::Leagues);
+        }
+        let written = state.modded.get(rel);
+        if written == Some(&now) {
+            return Ok(InPlace::Ours);
+        }
+        if state.unsure.get(rel) == Some(&now) {
+            return Ok(InPlace::Unsure(now));
+        }
+        // As long as ours, but written at another time: only what is in it can tell
+        if same_bytes(game, &with_suffix(game, ORIG))? {
+            return Ok(InPlace::Leagues);
+        }
+        let ours = with_suffix(game, MODDED);
+        Ok(match stamp_of(&ours)? {
+            // (perhaps one and the same file, written into since)
+            Some(m) if m == now => InPlace::Unsure(now),
+            Some(_) if same_bytes(game, &ours)? => InPlace::Ours,
+            Some(m) if written.is_none_or(|w| *w == m) => InPlace::Leagues,
+            _ => InPlace::Unsure(now),
+        })
+    }
+
+    /// Whether the game got a new version since the last swap; also when nobody can say.
+    fn new_version(state: &State, final_dir: &Path) -> bool {
+        let game = final_dir.ancestors().nth(2).unwrap_or(final_dir);
+        let version = Stamp::of(&game.join("content-metadata.json"));
+        version.map_or(true, |v| v.mtime_ns > state.since.unwrap_or(0))
+    }
+
+    /// Puts League's own file back wherever ours still lies, and deletes our copies beside every
+    /// file that is League's own. One that fails doesn't stop the others. Nothing is touched while
+    /// `game_runs`.
+    pub fn put_back(&self, game_runs: &dyn Fn() -> bool) -> Result<Left> {
+        let mut left = Left::default();
+        let Some(mut state) = self.load()? else {
+            return Ok(left);
+        };
+        let final_dir = self.state_final_dir(&state);
+        if !final_dir.is_dir() {
+            left.away = !state.all().is_empty();
+            return Ok(left);
+        }
+        // (first, as `load` reads the time of the file as it was)
+        let mut saved = State::default();
+        for rel in state.all() {
+            if state != saved {
+                self.save_if_new(&state)?;
+                saved = state.clone();
+            }
+            if game_runs() {
+                left.game_runs = true;
+                break;
+            }
+            let game = Self::game_path(&final_dir, &rel);
+            match self.put_one_back(&mut state, &rel, &game, &final_dir, game_runs) {
+                Ok(true) => {}
+                Ok(false) => left.copies += 1,
+                Err(e) => left.why.push(format!("{rel}: {e:#}")),
+            }
+        }
+        left.ours = state.swapped_in.len();
+        if state.all().is_empty() {
+            match fs::remove_file(&self.state_path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        } else {
+            self.save_if_new(&state)?;
+        }
+        Ok(left)
+    }
+
+    /// (tried again and again, it says the same most of the time)
+    fn save_if_new(&self, state: &State) -> Result<()> {
+        if fs::read(&self.state_path).ok() == Some(serde_json::to_vec_pretty(state)?) {
+            return Ok(());
+        }
+        self.save(state)
+    }
+
+    /// True: League's own file is in its place, and nothing of ours is left. False: ours isn't
+    /// in its place, but copies are still there.
+    fn put_one_back(
+        &self,
+        state: &mut State,
+        rel: &str,
+        game: &Path,
+        final_dir: &Path,
+        game_runs: &dyn Fn() -> bool,
+    ) -> Result<bool> {
+        let swapped_in = state.swapped_in.iter().any(|r| r == rel);
+        let orig = with_suffix(game, ORIG);
+        let recorded = state.originals.get(rel).copied();
+        let good = recorded.is_some() && Stamp::of(&orig).ok() == recorded;
+        match Self::in_place(state, rel, game).context("it can't be read")? {
+            InPlace::Leagues => {}
+            InPlace::Unsure(now) => {
+                state.unsure.insert(rel.into(), now);
+                if swapped_in {
+                    bail!("nobody can tell whose file this is: Riot's client has to repair it");
+                }
+                return Ok(false);
+            }
+            // Riot's client is about to write it, or somebody deleted it
+            InPlace::Gone if !(swapped_in && good) || Self::new_version(state, final_dir) => {
+                state.swapped_in.retain(|r| r != rel);
+                return Ok(false);
+            }
+            InPlace::Gone | InPlace::Ours => {
+                if !swapped_in {
+                    state.swapped_in.push(rel.into());
+                }
+                if !good {
+                    bail!(
+                        "the kept original is missing or damaged: Riot's client has to repair it"
+                    );
+                }
+                if game_runs() {
+                    bail!("a game has begun");
+                }
+                (self.put)(&orig, game).context("the original can't be put back")?;
+                if Stamp::of(game).ok() != recorded {
+                    bail!("the original was put back, but something else lies there");
+                }
+                log::info!("[WAD SWAP] {rel}: the game's own file is back");
+            }
+        }
+        // League's own file is in its place
+        state.swapped_in.retain(|r| r != rel);
+        for suffix in [MODDED, ORIG, TMP] {
+            match fs::remove_file(with_suffix(game, suffix)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Ok(false),
+                _ => {}
+            }
+        }
+        state.forget(rel);
+        Ok(true)
+    }
+}
+
+/// Swapping patched files in. Off: see `IN_GAMES`.
+impl Swapper {
     /// Whether any WAD may hold the patched file now.
     pub fn is_swapped_in(&self) -> Result<bool> {
-        Ok(!self.load()?.swapped_in.is_empty())
+        Ok(self.load()?.is_some_and(|s| !s.swapped_in.is_empty()))
+    }
+
+    /// The state for a swap. `load` finds out the rest from what is on the disk afterwards.
+    fn swapping_state(&self) -> Result<State> {
+        Ok(State {
+            since: None,
+            ..self.load()?.unwrap_or_default()
+        })
+    }
+
+    pub fn prepare(&self, built: &[BuiltWad]) -> Result<Vec<String>> {
+        if !IN_GAMES {
+            bail!("skins in real games are switched off");
+        }
+        self.prepare_files(built)
+    }
+
+    pub fn swap_in(&self, rels: &[String]) -> Result<()> {
+        if !IN_GAMES {
+            bail!("skins in real games are switched off");
+        }
+        self.swap_files_in(rels)
     }
 
     /// Keep a copy of the game's own file of `rel` next to it, unless the one kept is current.
@@ -229,8 +561,8 @@ impl Swapper {
     /// Get the original and the patched copy of every WAD in `built` (WADs made from skins)
     /// ready next to the game's file. Writes only what changed since the last time (a game
     /// update, other skins). Returns the WADs that are ready.
-    pub fn prepare(&self, built: &[BuiltWad]) -> Result<Vec<String>> {
-        let mut state = self.load()?;
+    fn prepare_files(&self, built: &[BuiltWad]) -> Result<Vec<String>> {
+        let mut state = self.swapping_state()?;
         if !state.swapped_in.is_empty() {
             bail!("the patched WADs of an earlier game are still in: put the originals back first");
         }
@@ -266,8 +598,8 @@ impl Swapper {
     /// Put the patched file at the game's path of every WAD in `rels` (hosts first). Recorded
     /// before anything changes; on an error the WADs already swapped in stay recorded, for
     /// `swap_out`.
-    pub fn swap_in(&self, rels: &[String]) -> Result<()> {
-        let mut state = self.load()?;
+    fn swap_files_in(&self, rels: &[String]) -> Result<()> {
+        let mut state = self.swapping_state()?;
         let mut rels = rels.to_vec();
         champions_last(&mut rels);
         for rel in &rels {
@@ -282,83 +614,6 @@ impl Swapper {
                 .with_context(|| format!("swapping in {rel}"))?;
             log::info!("[WAD SWAP] {rel}: patched file in");
         }
-        Ok(())
-    }
-
-    /// Put the game's own file back at every swapped-in WAD's path (champions first). Stops at
-    /// the first WAD it cannot put back (most often: the game holds it), which stays recorded.
-    /// True when no WAD holds a patched file anymore.
-    pub fn swap_out(&self) -> Result<bool> {
-        let mut state = self.load()?;
-        if state.swapped_in.is_empty() {
-            return Ok(true);
-        }
-        let final_dir = self.state_final_dir(&state);
-        let mut rels = state.swapped_in.clone();
-        champions_last(&mut rels);
-        rels.reverse();
-        for rel in rels {
-            let game = Self::game_path(&final_dir, &rel);
-            let orig = with_suffix(&game, ORIG);
-            let recorded = state
-                .originals
-                .get(&rel)
-                .ok_or_else(|| anyhow!("{rel}: no original is recorded"))?;
-            // Never put back anything but the copy made of the game's file
-            if Stamp::of(&orig).map(|s| s.len).ok() != Some(recorded.len) {
-                bail!("{rel}: the kept original is missing or damaged (repair the game)");
-            }
-            if let Err(e) = link_into(&orig, &game) {
-                self.save(&state)?;
-                return Err(e).with_context(|| format!("putting the original of {rel} back"));
-            }
-            state.swapped_in.retain(|r| r != &rel);
-            self.save(&state)?;
-            log::info!("[WAD SWAP] {rel}: the game's own file is back");
-        }
-        Ok(true)
-    }
-
-    /// Delete everything this keeps next to the game's files (the feature was turned off).
-    /// Refused while a WAD still holds a patched file.
-    /// Delete the copies kept of the WADs in `rels` (other champions', after a game); refused
-    /// while any WAD is swapped in.
-    pub fn forget_wads(&self, rels: &[String]) -> Result<()> {
-        let mut state = self.load()?;
-        if !state.swapped_in.is_empty() {
-            bail!("a patched WAD is still in");
-        }
-        let final_dir = self.state_final_dir(&state);
-        for rel in rels {
-            let game = Self::game_path(&final_dir, rel);
-            for suffix in [ORIG, MODDED, TMP] {
-                let _ = fs::remove_file(with_suffix(&game, suffix));
-            }
-            state.originals.remove(rel);
-            state.modded.remove(rel);
-            state.built.remove(rel);
-        }
-        self.save(&state)
-    }
-
-    pub fn forget(&self) -> Result<()> {
-        let state = self.load()?;
-        if !state.swapped_in.is_empty() {
-            bail!("a patched WAD is still in");
-        }
-        let final_dir = self.state_final_dir(&state);
-        for rel in state
-            .originals
-            .keys()
-            .chain(state.modded.keys())
-            .chain(state.built.keys())
-        {
-            let game = Self::game_path(&final_dir, rel);
-            for suffix in [ORIG, MODDED, TMP] {
-                let _ = fs::remove_file(with_suffix(&game, suffix));
-            }
-        }
-        let _ = fs::remove_file(&self.state_path);
         Ok(())
     }
 }
@@ -441,222 +696,297 @@ mod tests {
         String::from_utf8(fs::read(p).unwrap()).unwrap()
     }
 
-    #[test]
-    fn swaps_in_and_back_out() {
+    const GLOBAL: &str = "Global.wad.client";
+    const ANNIE: &str = "Champions/Annie.wad.client";
+    const NO_GAME: &dyn Fn() -> bool = &|| false;
+
+    fn aged(path: &Path, hours: u64) {
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(then).unwrap();
+    }
+
+    impl Setup {
+        fn at(&self, rel: &str) -> PathBuf {
+            self.final_dir.join(rel)
+        }
+        fn has(&self, rel: &str) -> String {
+            read(self.at(rel))
+        }
+        fn left(&self) -> Left {
+            self.swapper.put_back(NO_GAME).unwrap()
+        }
+        /// Nothing of ours is anywhere.
+        fn clean(&self) -> bool {
+            let ours = |f: &String| f.contains(".overseer-");
+            !self.files().keys().any(ours) && !self.swapper.state_path.exists()
+        }
+        /// Every file of the game, by name.
+        fn files(&self) -> BTreeMap<String, Vec<u8>> {
+            let folders = ["", "Champions"].map(|f| self.at(f));
+            let files = folders.iter().flat_map(|f| fs::read_dir(f).unwrap());
+            let files = files.map(|f| f.unwrap().path()).filter(|f| f.is_file());
+            files
+                .map(|f| (f.display().to_string(), fs::read(f).unwrap()))
+                .collect()
+        }
+    }
+
+    /// What a version that still swapped left behind: Global and Annie patched, an hour ago.
+    fn left_in() -> Setup {
         let s = setup();
-        let ready = s.swapper.prepare(&skin()).unwrap();
-        assert_eq!(
-            ready,
-            vec!["Global.wad.client", "Champions/Annie.wad.client"]
-        );
+        for f in [GLOBAL, ANNIE] {
+            aged(&s.at(f), 3);
+        }
+        let version = s.final_dir.join("../../content-metadata.json");
+        fs::write(&version, "{}").unwrap();
+        aged(&version, 3);
+        let ready = s.swapper.prepare_files(&skin()).unwrap();
+        assert_eq!(ready, [GLOBAL, ANNIE]);
+        for f in [GLOBAL, ANNIE] {
+            aged(&with_suffix(&s.at(f), MODDED), 2);
+        }
+        s.swapper.swap_files_in(&ready).unwrap();
+        // the form such a version wrote
+        let state = fs::read(&s.swapper.state_path).unwrap();
+        let mut state: serde_json::Value = serde_json::from_slice(&state).unwrap();
+        let fields = state.as_object_mut().unwrap();
+        fields.retain(|k, _| k != "since" && k != "unsure");
+        assert_eq!(fields.len(), 5);
+        fs::write(&s.swapper.state_path, state.to_string()).unwrap();
+        aged(&s.swapper.state_path, 1);
+        assert_eq!(s.has(GLOBAL), "global PATCHED!");
+        assert_eq!(s.has(ANNIE), "annie PATCHED!");
+        s
+    }
 
-        s.swapper.swap_in(&ready).unwrap();
-        assert!(s.swapper.is_swapped_in().unwrap());
-        assert_eq!(
-            read(s.final_dir.join("Global.wad.client")),
-            "global PATCHED!"
-        );
-        assert_eq!(
-            read(s.final_dir.join("Champions/Annie.wad.client")),
-            "annie PATCHED!"
-        );
-        assert_eq!(
-            read(s.final_dir.join("Champions/Ahri.wad.client")),
-            "ahri original"
-        );
-
-        assert!(s.swapper.swap_out().unwrap());
-        assert!(!s.swapper.is_swapped_in().unwrap());
-        assert_eq!(
-            read(s.final_dir.join("Global.wad.client")),
-            "global original"
-        );
-        assert_eq!(
-            read(s.final_dir.join("Champions/Annie.wad.client")),
-            "annie original"
-        );
+    /// Riot's client writes a file anew, or into the one that is there.
+    fn riot_writes(path: &Path, what: &str, in_place: bool) {
+        if !in_place {
+            fs::remove_file(path).unwrap();
+        }
+        fs::write(path, what).unwrap();
     }
 
     #[test]
-    fn the_game_keeps_reading_the_patched_file_it_opened() {
-        use std::io::Read;
+    fn nothing_goes_into_real_games() {
         let s = setup();
-        let ready = s.swapper.prepare(&skin()).unwrap();
-        s.swapper.swap_in(&ready).unwrap();
-        let mut held = fs::File::open(s.final_dir.join("Global.wad.client")).unwrap();
-
-        s.swapper.swap_out().unwrap();
-
-        let mut seen = String::new();
-        held.read_to_string(&mut seen).unwrap();
-        assert_eq!(seen, "global PATCHED!");
-        assert_eq!(
-            read(s.final_dir.join("Global.wad.client")),
-            "global original"
-        );
-    }
-
-    #[test]
-    fn a_second_game_copies_nothing() {
-        let s = setup();
-        let ready = s.swapper.prepare(&skin()).unwrap();
-        s.swapper.swap_in(&ready).unwrap();
-        s.swapper.swap_out().unwrap();
-        let orig = with_suffix(&s.final_dir.join("Global.wad.client"), ORIG);
-        let before = Stamp::of(&orig).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-
-        s.swapper.prepare(&skin()).unwrap();
-        assert_eq!(Stamp::of(&orig).unwrap(), before);
-    }
-
-    #[test]
-    fn a_game_update_is_copied_again() {
-        let s = setup();
-        s.swapper.prepare(&skin()).unwrap();
-        let global = s.final_dir.join("Global.wad.client");
-        fs::remove_file(&global).unwrap(); // the patcher writes a new file
-        fs::write(&global, b"global updated, longer").unwrap();
-
-        let ready = s.swapper.prepare(&skin()).unwrap();
-        s.swapper.swap_in(&ready).unwrap();
-        assert_eq!(read(global.clone()), "global PATCHED! longer");
-        s.swapper.swap_out().unwrap();
-        assert_eq!(read(global), "global updated, longer");
-    }
-
-    #[test]
-    fn a_crash_while_swapped_in_is_undone_by_a_new_swapper() {
-        let s = setup();
-        let ready = s.swapper.prepare(&skin()).unwrap();
-        s.swapper.swap_in(&ready).unwrap();
-        let again = Swapper::new(s.final_dir.clone(), s.swapper.state_path.clone());
-        assert!(again.swap_out().unwrap());
-        assert_eq!(
-            read(s.final_dir.join("Global.wad.client")),
-            "global original"
-        );
-    }
-
-    #[test]
-    fn nothing_is_swapped_in_over_an_earlier_game() {
-        let s = setup();
-        let ready = s.swapper.prepare(&skin()).unwrap();
-        s.swapper.swap_in(&ready).unwrap();
+        let before = s.files();
         assert!(s.swapper.prepare(&skin()).is_err());
+        assert!(s.swapper.swap_in(&[GLOBAL.into()]).is_err());
+        assert_eq!(s.files(), before);
+        assert!(!s.swapper.state_path.exists());
+    }
+
+    #[test]
+    fn what_an_earlier_version_left_goes_back() {
+        let s = left_in();
+        let original = s.swapper.old_original(GLOBAL);
+        assert!(s.left().nothing());
+        assert_eq!(s.has(GLOBAL), "global original");
+        assert_eq!(s.has(ANNIE), "annie original");
+        assert_eq!(Stamp::of(&s.at(GLOBAL)).unwrap(), original);
+        assert!(s.clean());
+        assert!(s.left().nothing(), "and again");
+    }
+
+    #[test]
+    fn nothing_is_touched_while_a_game_runs() {
+        let s = left_in();
+        let before = s.files();
+        let left = s.swapper.put_back(&|| true).unwrap();
+        assert!(left.game_runs && left.ours == 2);
+        assert_eq!(s.files(), before);
+        // one that begins in between: what was done stays done, and no more is
+        let asked = std::cell::Cell::new(0);
+        let begins = || asked.replace(asked.get() + 1) > 1;
+        assert_eq!(s.swapper.put_back(&begins).unwrap().ours, 1);
+        assert_eq!(s.has(ANNIE), "annie original");
+        assert_eq!(s.has(GLOBAL), "global PATCHED!");
+        assert!(s.left().nothing() && s.clean());
+    }
+
+    #[test]
+    fn a_file_that_riot_repaired_stays() {
+        for in_place in [false, true] {
+            let s = left_in();
+            riot_writes(&s.at(GLOBAL), "global original", in_place);
+            let repaired = Stamp::of(&s.at(GLOBAL)).unwrap();
+            assert!(s.left().nothing());
+            assert_eq!(Stamp::of(&s.at(GLOBAL)).unwrap(), repaired);
+            assert_eq!(s.has(GLOBAL), "global original");
+            assert_eq!(s.has(ANNIE), "annie original");
+            assert!(s.clean());
+        }
+    }
+
+    #[test]
+    fn a_new_version_of_a_file_stays() {
+        for in_place in [false, true] {
+            let s = left_in();
+            riot_writes(&s.at(GLOBAL), "global of a new version", in_place);
+            assert!(s.left().nothing());
+            assert_eq!(s.has(GLOBAL), "global of a new version");
+            assert!(s.clean());
+        }
+        // also when it is just as long
+        let s = left_in();
+        riot_writes(&s.at(GLOBAL), "global newfile!", false);
+        assert!(s.left().nothing());
+        assert_eq!(s.has(GLOBAL), "global newfile!");
+        assert!(s.clean());
+    }
+
+    #[test]
+    fn a_file_nobody_can_tell_is_left_for_the_repair() {
+        // written into the file that is our copy too, and as long as it was
+        let s = left_in();
+        riot_writes(&s.at(GLOBAL), "global newfile!", true);
+        for _ in 0..2 {
+            let left = s.left();
+            assert_eq!((left.ours, left.why.len()), (1, 1));
+            assert_eq!(s.has(GLOBAL), "global newfile!");
+            assert_eq!(s.has(ANNIE), "annie original");
+        }
+        riot_writes(&s.at(GLOBAL), "global original", false);
+        assert!(s.left().nothing() && s.clean());
+        assert_eq!(s.has(GLOBAL), "global original");
     }
 
     #[test]
     fn a_damaged_original_is_never_put_back() {
-        let s = setup();
-        let ready = s.swapper.prepare(&skin()).unwrap();
-        s.swapper.swap_in(&ready).unwrap();
-        let orig = with_suffix(&s.final_dir.join("Champions/Annie.wad.client"), ORIG);
-        fs::write(&orig, b"x").unwrap();
-        assert!(s.swapper.swap_out().is_err());
-        assert_eq!(
-            read(s.final_dir.join("Champions/Annie.wad.client")),
-            "annie PATCHED!"
-        );
-        assert!(s.swapper.is_swapped_in().unwrap());
+        // another length, the same length at another time, and gone
+        for damage in [Some("x"), Some("annie 0riginal"), None] {
+            let s = left_in();
+            let orig = with_suffix(&s.at(ANNIE), ORIG);
+            match damage {
+                Some(d) => fs::write(&orig, d).unwrap(),
+                None => fs::remove_file(&orig).unwrap(),
+            }
+            assert_eq!(s.left().ours, 1);
+            assert_eq!(s.has(ANNIE), "annie PATCHED!");
+            assert_eq!(s.has(GLOBAL), "global original", "the other one is back");
+            riot_writes(&s.at(ANNIE), "annie original", false);
+            assert!(s.left().nothing() && s.clean());
+            assert_eq!(s.has(ANNIE), "annie original");
+        }
     }
 
     #[test]
-    fn a_wad_the_game_lacks_is_left_out() {
-        let s = setup();
-        let mut built = skin();
-        built.push((
-            "Champions/NotAChamp.wad.client".to_string(),
-            vec![(0u64, b"?".to_vec())],
-        ));
-        assert_eq!(s.swapper.prepare(&built).unwrap().len(), 2);
+    fn one_that_is_in_use_does_not_stop_the_others() {
+        let mut s = left_in();
+        s.swapper.put = |from, to| {
+            if to.to_string_lossy().contains("Annie") {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            link_into(from, to)
+        };
+        for _ in 0..2 {
+            assert_eq!(s.left().ours, 1);
+            assert_eq!(s.has(ANNIE), "annie PATCHED!");
+            assert_eq!(s.has(GLOBAL), "global original");
+            assert!(with_suffix(&s.at(ANNIE), ORIG).exists());
+        }
+        s.swapper.put = link_into;
+        assert!(s.left().nothing() && s.clean());
+        assert_eq!(s.has(ANNIE), "annie original");
     }
 
     #[test]
-    fn built_skins_are_written_into_a_copy_of_the_original() {
-        let s = setup();
-        let built = vec![(
-            "Champions/Ahri.wad.client".to_string(),
-            vec![(5u64, b"XY".to_vec())],
-        )];
-        let ready = s.swapper.prepare(&built).unwrap();
-        assert!(ready.contains(&"Champions/Ahri.wad.client".to_string()));
-        s.swapper.swap_in(&ready).unwrap();
-        assert_eq!(
-            read(s.final_dir.join("Champions/Ahri.wad.client")),
-            "ahri XYiginal"
-        );
-        s.swapper.swap_out().unwrap();
-        assert_eq!(
-            read(s.final_dir.join("Champions/Ahri.wad.client")),
-            "ahri original"
-        );
+    fn a_crash_in_the_middle_is_undone() {
+        // recorded as swapped in, but only one of them was
+        let s = left_in();
+        let global = s.at(GLOBAL);
+        link_into(&with_suffix(&global, ORIG), &global).unwrap();
+        fs::write(with_suffix(&global, TMP), "half").unwrap();
+        assert!(s.left().nothing() && s.clean());
+        assert_eq!(s.has(GLOBAL), "global original");
+        assert_eq!(s.has(ANNIE), "annie original");
+    }
 
-        // The same chunks again: nothing is written; other chunks: written anew
-        let modded = with_suffix(&s.final_dir.join("Champions/Ahri.wad.client"), MODDED);
-        let before = Stamp::of(&modded).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        s.swapper.prepare(&built).unwrap();
-        assert_eq!(Stamp::of(&modded).unwrap(), before);
-        s.swapper
-            .prepare(&[(
-                "Champions/Ahri.wad.client".to_string(),
-                vec![(0u64, b"Q".to_vec())],
-            )])
-            .unwrap();
-        assert_eq!(read(modded), "Qhri original");
+    #[test]
+    fn without_a_state_file_nothing_is_put_back() {
+        for broken in [false, true] {
+            let s = left_in();
+            // (Annie's went back before the state file was lost)
+            let annie = s.at(ANNIE);
+            link_into(&with_suffix(&annie, ORIG), &annie).unwrap();
+            match broken {
+                true => fs::write(&s.swapper.state_path, "{ half").unwrap(),
+                false => fs::remove_file(&s.swapper.state_path).unwrap(),
+            }
+            assert_eq!(s.left().ours, 1);
+            assert_eq!(s.has(GLOBAL), "global PATCHED!");
+            assert_eq!(s.has(ANNIE), "annie original");
+            assert!(!with_suffix(&annie, ORIG).exists());
+            riot_writes(&s.at(GLOBAL), "global original", false);
+            assert!(s.left().nothing() && s.clean());
+        }
+    }
+
+    #[test]
+    fn a_missing_file_comes_back_only_in_its_version() {
+        let s = left_in();
+        fs::remove_file(s.at(GLOBAL)).unwrap();
+        assert!(s.left().nothing() && s.clean());
+        assert_eq!(s.has(GLOBAL), "global original");
+
+        let s = left_in();
+        fs::remove_file(s.at(GLOBAL)).unwrap();
+        aged(&s.final_dir.join("../../content-metadata.json"), 0);
+        let left = s.left();
+        assert_eq!((left.ours, left.copies), (0, 1));
+        assert!(!s.at(GLOBAL).exists(), "Riot's client writes it");
+        riot_writes(&s.at(ANNIE), "annie original", false);
+        fs::write(s.at(GLOBAL), "global of a new version").unwrap();
+        assert!(s.left().nothing() && s.clean());
+        assert_eq!(s.has(GLOBAL), "global of a new version");
+    }
+
+    #[test]
+    fn a_patched_file_with_another_time_is_still_ours() {
+        // (League copied to another disk)
+        let s = left_in();
+        riot_writes(&s.at(GLOBAL), "global PATCHED!", false);
+        assert!(s.left().nothing() && s.clean());
+        assert_eq!(s.has(GLOBAL), "global original");
+    }
+
+    #[test]
+    fn copies_beside_files_that_are_not_swapped_go_too() {
+        let s = setup();
+        s.swapper.prepare_files(&skin()).unwrap();
+        let theirs = s.at("Global.wad.client.bak");
+        fs::write(&theirs, "not ours").unwrap();
+        assert!(with_suffix(&s.at(ANNIE), MODDED).exists());
+        assert!(s.left().nothing() && s.clean());
+        assert_eq!(read(theirs), "not ours");
+        assert_eq!(s.has(ANNIE), "annie original");
+    }
+
+    #[test]
+    fn a_league_that_is_away_is_waited_for() {
+        let s = left_in();
+        let elsewhere = s.final_dir.with_file_name("gone");
+        fs::rename(&s.final_dir, &elsewhere).unwrap();
+        let left = s.left();
+        assert!(left.away && !left.nothing());
+        fs::rename(&elsewhere, &s.final_dir).unwrap();
+        assert!(s.left().nothing() && s.clean());
+        assert_eq!(s.has(GLOBAL), "global original");
     }
 
     #[test]
     fn a_chunk_past_the_end_is_refused() {
         let s = setup();
-        let built = vec![(
-            "Champions/Ahri.wad.client".to_string(),
-            vec![(1000u64, b"XY".to_vec())],
-        )];
-        assert!(s.swapper.prepare(&built).is_err());
-        assert_eq!(
-            read(s.final_dir.join("Champions/Ahri.wad.client")),
-            "ahri original"
-        );
+        let built = vec![(ANNIE.to_string(), vec![(1000u64, b"XY".to_vec())])];
+        assert!(s.swapper.prepare_files(&built).is_err());
+        assert_eq!(s.has(ANNIE), "annie original");
     }
 
-    #[test]
-    fn forget_wads_removes_only_their_copies() {
-        let s = setup();
-        let ready = s.swapper.prepare(&skin()).unwrap();
-        s.swapper.swap_in(&ready).unwrap();
-        let annie = vec!["Champions/Annie.wad.client".to_string()];
-        assert!(s.swapper.forget_wads(&annie).is_err());
-        s.swapper.swap_out().unwrap();
-        s.swapper.forget_wads(&annie).unwrap();
-        let annie_game = s.final_dir.join("Champions/Annie.wad.client");
-        assert!(!with_suffix(&annie_game, ORIG).exists());
-        assert!(!with_suffix(&annie_game, MODDED).exists());
-        assert_eq!(read(annie_game), "annie original");
-        assert!(with_suffix(&s.final_dir.join("Global.wad.client"), ORIG).exists());
-        // and it is made again next time
-        let ready = s.swapper.prepare(&skin()).unwrap();
-        s.swapper.swap_in(&ready).unwrap();
-        assert_eq!(
-            read(s.final_dir.join("Champions/Annie.wad.client")),
-            "annie PATCHED!"
-        );
-    }
-
-    #[test]
-    fn forget_removes_the_kept_copies() {
-        let s = setup();
-        let ready = s.swapper.prepare(&skin()).unwrap();
-        s.swapper.swap_in(&ready).unwrap();
-        assert!(s.swapper.forget().is_err());
-        s.swapper.swap_out().unwrap();
-        s.swapper.forget().unwrap();
-        assert!(!with_suffix(&s.final_dir.join("Global.wad.client"), ORIG).exists());
-        assert!(!with_suffix(&s.final_dir.join("Global.wad.client"), MODDED).exists());
-        assert_eq!(
-            read(s.final_dir.join("Global.wad.client")),
-            "global original"
-        );
+    impl Swapper {
+        fn old_original(&self, rel: &str) -> Stamp {
+            self.load().unwrap().unwrap().originals[rel]
+        }
     }
 }

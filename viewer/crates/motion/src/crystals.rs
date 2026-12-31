@@ -17,10 +17,9 @@ pub(crate) fn looks(team: Team) -> f64 {
     if team == Team::Red { 225. } else { 45. }
 }
 
-/// Their model: red's turrets have red ones.
+/// Their model: red's turrets have red ones, also for red itself, who sees the turret in blue. Read off the game's pictures.
 pub(crate) fn model(o: &Options, team: Team) -> String {
-    let red = o.colours.shown(team) == Team::Red;
-    crate::unit::model(o, if red { "turretovergrowth_2" } else { "turretovergrowth" })
+    crate::unit::model(o, if team == Team::Red { "turretovergrowth_2" } else { "turretovergrowth" })
 }
 /// `age`: milliseconds since they came.
 pub(crate) fn act(k: &Clips, age: f64) -> Act {
@@ -169,13 +168,15 @@ mod tests {
     #[test]
     fn a_team_sees_an_enemys_only_where_it_has_light() {
         let r = game();
-        let there = |view, light: bool, t| {
+        let there_as = |colours, view, light: bool, t| {
             let (timings, index) = (Timings::default(), Index::default());
-            let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Colours::default(), bare: &[], lit: &|_, at| light && at == [1000., 2000.] };
+            let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours, bare: &[], lit: &|_, at| light && at == [1000., 2000.] };
             crate::stage(&r, t, &o).actors.into_iter().map(|a| a.model).collect::<Vec<_>>()
         };
+        let there = |view, light, t| there_as(Colours::default(), view, light, t);
         let red = ["unit/turretovergrowth_2"];
         assert_eq!([there(Some(Team::Blue), true, 20_000.), there(None, false, 20_000.), there(Some(Team::Red), false, 20_000.)], [red; 3]);
+        assert_eq!(there_as(Colours::of(Some(5)), Some(Team::Red), false, 20_000.), red, "red's own are red too");
         let turned = |team| looks(team).to_radians().sin();
         assert!(turned(Team::Blue) > 0. && turned(Team::Red) < 0., "each to the other's side");
         assert!(there(Some(Team::Blue), false, 20_000.).is_empty() && there(None, true, 9000.).is_empty());

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { askAgainIn, replayAsked, replayUrl, viewerOptions, wordsFor } from "./prepare.js"
+import { askAgainIn, modelsInUse, replayAsked, replayUrl, viewerOptions, wordsFor } from "./prepare.js"
+
+describe("modelsInUse", () => {
+    it("says whose they are", () => {
+        expect(modelsInUse({ modelsReady: true })).toBe("League's")
+        expect(modelsInUse({ modelsReady: false })).toBe("Overseer's own")
+    })
+})
 
 describe("replayUrl", () => {
     it("always leads somewhere", () => {

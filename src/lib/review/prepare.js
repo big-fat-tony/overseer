@@ -26,6 +26,9 @@ export function viewerOptions(/** @type {{ modelsReady: boolean, modelsVersion?:
     return { assets: files.modelsReady ? at("models") : undefined, pack: (files.modelsReady && files.modelsVersion) || undefined, map: files.mapReady ? at("map11.ovmap") : undefined, keys: "page", rank, whatif: true, volume: volume ?? undefined, cursor: cursor ?? undefined }
 }
 
+/** Whose models the trainers and the replay show, for people. */
+export const modelsInUse = (/** @type {{ modelsReady: boolean }} */ files) => (files.modelsReady ? "League's" : "Overseer's own")
+
 const SERVERS = /** @type {Record<string, string>} */ ({
     EUW1: "EU West", EUN1: "EU Nordic & East", NA1: "North America", KR: "Korea", TR1: "Türkiye", BR1: "Brazil",
     OC1: "Oceania", JP1: "Japan", LA1: "Latin America North", LA2: "Latin America South", RU: "Russia", ME1: "Middle East",

@@ -58,7 +58,7 @@ impl Feature for WadSwapFeature {
         self.service.set_enabled(true);
         let service = self.service.clone();
         tauri::async_runtime::spawn(async move {
-            service.clone().put_originals_back(true).await;
+            service.clone().put_originals_back().await;
             service.prebuild().await;
         });
         log::debug!("WAD Swap enabled");

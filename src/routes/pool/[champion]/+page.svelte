@@ -6,6 +6,7 @@
     import VideoPlayer from "$lib/components/VideoPlayer.svelte"
     import ReviewButton from "$lib/components/review/ReviewButton.svelte"
     import SkinSummary from "$lib/components/pool/SkinSummary.svelte"
+    import { IN_GAMES } from "$lib/skins/inGames.js"
     import { skinSplashUrl, tileUrl } from "$lib/championArt.js"
     import { recordingFor } from "$lib/videos/match.js"
     import { TRADE_STYLE } from "$lib/pool/trade.js"
@@ -62,7 +63,7 @@
 </script>
 
 <div class="page">
-    <PageHead icon={Users} title={champion ?? "Champion"} sub={bottom ? "Your record, skin, supports, setup and recent games." : "Your record, skin, setup and recent games."}>
+    <PageHead icon={Users} title={champion ?? "Champion"} sub={bottom ? "Your record, supports, setup and recent games." : "Your record, setup and recent games."}>
         <a slot="actions" class="btn btn-ghost" href="/pool"><ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />Back</a>
     </PageHead>
 
@@ -263,7 +264,7 @@
                     {/if}
                 </div>
 
-                {#if championId}
+                {#if championId && IN_GAMES}
                     <SkinSummary {champion} {championId} on:skin={(e) => (skinId = e.detail)} />
                 {/if}
             </div>

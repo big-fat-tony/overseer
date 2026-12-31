@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "No blue rings lie on the ground any more where Corki set out with his W."
+where = "3D replay, spells"
+test = "Watch Corki fly with his W, and look at where he started. Only the bombs should burst and burn there."
+known = "In the game's files these rings go with his plane while it flies. They are not shown on it yet: no picture of the game shows how."

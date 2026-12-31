@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "When Overseer's own figures are chosen though League's models are here, the trainers and the 3D replay now say so, with a button that brings League's back. Review shows which models are in use."
+where = "Dodge trainer, last hits, 3D replay, and Review in 3D"
+test = "Open the trainer. If it says that it shows Overseer's own figures, press \"Use League's models\". Are the champions League's then?"

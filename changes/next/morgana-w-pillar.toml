@@ -1,0 +1,5 @@
+kind = "better"
+text = "The violet pillar that Morgana's W flashes as it lands is smaller."
+where = "3D replay, spells"
+test = "Watch a Morgana W land. Is the pillar gone after the first moment, and do the swirls lie in the pool?"
+known = "The pillar is still wider than in the game, has a hard lower edge and comes about a tenth of a second late."

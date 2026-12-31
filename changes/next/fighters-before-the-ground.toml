@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "When a spell lies on the ground, champions and minions now stand in front of it instead of vanishing in it."
+where = "3D replay, spells"
+test = "Watch Volibear land with his R among minions: they stand in front of the blue light."
+known = "Only one of these looks, Morgana's W, could be held against pictures of the game. Shells, beams and swings on a champion are drawn as before."

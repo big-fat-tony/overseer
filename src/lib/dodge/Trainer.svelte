@@ -5,6 +5,7 @@
     import { convertFileSrc } from "@tauri-apps/api/core"
     import { dodgeChroma, dodgeChromas, dodgeMouse, dodgeScreen, viewerHeads, viewerSounds, viewerState, wadSwapSkins } from "$lib/commands.js"
     import { viewerOptions } from "$lib/review/prepare.js"
+    import OwnFigures from "$lib/components/review/OwnFigures.svelte"
     import { ownGames } from "$lib/review/library.js"
     import { mouseKeeper } from "$lib/dodge/mouse.js"
     import { TriangleAlert } from "@lucide/svelte"
@@ -22,9 +23,12 @@
     // convertFileSrc also encodes the slashes, so it only gives the address of the scheme
     const at = (/** @type {string} */ path) => convertFileSrc("", "viewer").replace(/\/$/, "") + "/" + path
 
+    /** @type {any} */
+    let made
+    /** Overseer's own figures are shown although League's models are here. */
+    let ownInstead = false
+
     onMount(async () => {
-        /** @type {any} */
-        let made
         try {
             // built by `pnpm viewer` into static/, not a module of this app
             const code = "/viewer/ovr_web.js"
@@ -34,6 +38,9 @@
             trouble = "The 3D viewer is not part of this build."
             return
         }
+        await start()
+    })
+    async function start() {
         try {
             // (first, as the trainer reads it: which chromas there are)
             await dodgeChromas().catch(() => {})
@@ -45,20 +52,30 @@
             if (gone) return
             mouse = mouseKeeper(dodgeMouse)
             trainer = new made.Trainer(host, { ...viewerOptions(files, at), volume: game?.volume, cursor: game?.cursor, keys: game?.keys, skins: wadSwapSkins, chroma: dodgeChroma, sounds: viewerSounds, games: list, runs: mouse.runs })
+            ownInstead = files.ownInstead
         } catch (e) {
             trouble = `The trainer could not start: ${e}`
         }
-    })
-    onDestroy(() => {
-        gone = true
+    }
+    function end() {
         // (first, and whatever the trainer does then)
         mouse?.close()
         trainer?.destroy()
-        trainer = null
+        mouse = trainer = null
+    }
+    /** League's models were chosen: the trainer again, with them. */
+    function withLeagues() {
+        ownInstead = false
+        end()
+        start()
+    }
+    onDestroy(() => {
+        gone = true
+        end()
     })
 </script>
 
-<div class="trainer">
+<div class="trainer" class:with-line={ownInstead && !trouble}>
     {#if trouble}
         <div class="empty">
             <div class="empty-icon"><TriangleAlert size={24} aria-hidden="true" /></div>
@@ -67,10 +84,12 @@
         </div>
     {/if}
     <div class="host" class:hidden={!!trouble} bind:this={host}></div>
+    {#if ownInstead && !trouble}<div class="line"><OwnFigures on:change={withLeagues} /></div>{/if}
 </div>
 
 <style>
     .trainer {
+        position: relative;
         height: 100%;
         display: flex;
         flex-direction: column;
@@ -78,6 +97,20 @@
     .host {
         flex: 1;
         min-height: 0;
+    }
+    /* under the start screen, which leaves it its room, and never during a round */
+    .line {
+        position: absolute;
+        bottom: var(--sp-2);
+        left: 50%;
+        transform: translateX(-50%);
+        width: min(680px, calc(100% - 24px));
+    }
+    .with-line :global(.ovr-train-panel:not(.aside)) {
+        max-height: calc(100% - 128px);
+    }
+    .trainer:has(:global(.ovr-train.playing), :global(.ovr-train-hud.on), :global(.ovr-train-panel.aside.on)) .line {
+        display: none;
     }
     .hidden {
         display: none;

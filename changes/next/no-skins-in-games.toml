@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Changing skins in real games is switched off for now, as League's protection has reported the changed files and warns of an account ban. At its start Overseer puts League's own files back. If the Riot client offers a repair, run it."
+where = "Skins, Champion select"
+test = "Start Overseer with League closed and open Skins. Does it say that files could not be put back? Then run the repair in the Riot client."
+known = "Tried with made-up game folders only, not on Windows. Skins in the replay and the trainers stay, as they don't touch League."

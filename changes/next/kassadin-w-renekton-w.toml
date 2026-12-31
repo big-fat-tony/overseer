@@ -1,0 +1,5 @@
+kind = "new"
+text = "Kassadin's W flashes at his blade and leaves a wave on whom it hits, and Renekton's W shows its swings and a flash for each hit."
+where = "3D replay, spells"
+test = "Watch Kassadin press W and hit: a purple star at his hand, then a ring around whom he hit."
+known = "Neither was compared with a picture of the game. Renekton's swings are faint, and the brightest parts of Kassadin's hit are left out."

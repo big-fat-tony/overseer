@@ -228,6 +228,20 @@ fn another_body_while_the_buff_lasts() {
     assert_eq!(model("Jayce", "jayceismelee", 2010.), "champion/jayce_0", "the same body, other clips");
 }
 #[test]
+fn who_is_frozen_stands_still_in_the_own_colours() {
+    // (a stun freezes as well as an item does, and the replay does not say which)
+    let me = Champion { places: Places::new(&vec![[0, 0]; N + 1]), frozen: vec![(2000, 5000)], ..Default::default() };
+    let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }], ..Default::default() };
+    let tables = Tables { players: vec![PlayerTable::default()], ..Default::default() };
+    let mut r = Replay::default();
+    r.push(&write(&meta, &tables, None, None, &[Segment { t0: 0, champions: vec![me], ..Default::default() }])).unwrap();
+    let (timings, index) = (timings(), Index::default());
+    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+    let at = |t| who(&stage(&r, t, &o), 0).clone();
+    assert!(at(2100.).now == at(4000.).now && at(5100.).now != at(5600.).now);
+    assert_eq!([1000., 3000., 6000.].map(|t| at(t).tint), [[1.; 3]; 3]);
+}
+#[test]
 fn her_body_goes_without_the_ball_that_lies_elsewhere() {
     let champion = || Champion { places: Places::new(&vec![[0, 0]; N + 1]), ..Default::default() };
     let hidden = |who: &str, owner: u8, t: f64| {

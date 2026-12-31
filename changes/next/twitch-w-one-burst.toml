@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Twitch's W bursts once, where the cask lands, with a bright round edge. Before, it burst again on everyone it hit."
+where = "3D replay, spells"
+test = "Watch Twitch throw W at one or more champions. Is there a single burst on the ground, and none on the champions?"
+known = "The poison on the ground after the burst does not look like in the game yet."

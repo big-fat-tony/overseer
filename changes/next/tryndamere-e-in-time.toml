@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The ring of Tryndamere's E is there as he starts to spin. Before, it came half a second later, when the spin was over."
+where = "3D replay, spells"
+test = "Watch a Tryndamere E. Does the ring turn with him from the first moment on?"

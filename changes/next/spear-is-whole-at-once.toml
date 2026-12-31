@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The spear of Nidalee's basic attack is whole from the moment it leaves her, as in the game, and no longer grows on its way."
+where = "3D replay, basic attacks"
+test = "Follow Nidalee in human form and set the speed to a quarter. Is the spear at full length as soon as she lets go?"
+known = "Compared with two pictures of one attack."

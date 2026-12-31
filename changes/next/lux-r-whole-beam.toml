@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Lux's R is a whole beam from her staff to the end of its lane: broad and white with rainbow edges as it goes off, then yellow and thinner. Before, the first part of it was missing."
+where = "3D replay, spells"
+test = "Watch a Lux R from the side and from behind. Is the beam as wide and as bright as in the game?"
+known = "Compared with pictures of another cast: width, colours, times and the short dark blink between white and yellow match, the blink is in the game as well."

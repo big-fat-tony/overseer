@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Whoever dies just before a spell goes off no longer shows it: no spinning blades of a dead Zed's E, no smoke from the nose of a dead Corki's plane."
+where = "3D replay, spells"
+test = "Watch a Zed who dies as he presses E. No red blades should come."
+known = "Some shots still fly from whoever died before they left, like Morgana's Q."

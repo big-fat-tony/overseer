@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Smoke, sparks and streaks in many spells are as fine as in the game. Before, one part of their picture was stretched over the whole piece."
+where = "3D replay, spells"
+test = "Watch Corki's W, Yuumi's R, Veigar's Q or Lulu's Q. Do the streaks look like the game?"
+known = "Compared with the game for ten champions. Closer: Corki's W, Yuumi's R, Soraka's W, Lulu's Q, Veigar's Q. As good as before: Soraka's and Morgana's Q, Varus' R, Lillia's Q, Tryndamere's E, Vex' Q. For three of them it was another cast. The others follow League's own record."

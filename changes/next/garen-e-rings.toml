@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The rings around Garen's E show from the press on."
+where = "3D replay, spells"
+test = "Watch Garen spin. Are the rings there from the start?"
+known = "Compared with a few pictures of the game."

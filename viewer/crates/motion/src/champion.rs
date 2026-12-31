@@ -492,7 +492,7 @@ fn champion(r: &Replay, t: f64, o: &Options, acts: bool, h: u8) -> Option<Actor>
         before: blended(tc, &now, long, before, |s| act(&b, &k, s, &walk, tc)),
         now: act(&b, &k, &now, &walk, tc),
         alpha: if stealth { 0.45 } else { 1. },
-        tint: if frozen.is_some() { [1., 0.85, 0.4] } else { [1.; 3] },
+        tint: [1.; 3],
         outline: (o.follow == Some(h as u8)).then_some([1., 0.85, 0.4]),
         parts: if name == "orianna" && ball_is_out(r, o.view, h as u8, t) { BALL.map(|b| (name_hash(b), false)).to_vec() } else { vec![] },
         speed: Some(b.walked(t).1 as f32),

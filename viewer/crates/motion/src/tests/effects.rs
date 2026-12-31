@@ -149,20 +149,26 @@ fn whoever_is_hit_is_known_by_the_name_of_their_body() {
 #[test]
 fn the_look_of_a_shot_comes_out_of_the_hand() {
     use ovr_scene::effects::{Emitter, Form, Value};
-    let (r, timings, index, mut e) = (game(), timings(), Index::default(), looks());
+    let (r, index, mut e) = (game(), Index::default(), looks());
+    let grows = timings();
+    let mut whole = timings();
+    whole.characters.iter_mut().for_each(|c| c.spells.push(ovr_scene::Spell { name: ovr_scene::Timing::WHOLE.into(), ..Default::default() }));
     let one = |v: &[f32]| Value { numbers: v.to_vec(), ..Default::default() };
     let long = Emitter { bound: one(&[1.]), size: one(&[60.; 3]), place: one(&[0., 0., -100.]), ..Default::default() };
     // (what it leaves behind begins where it does)
     let trail = Emitter { form: Form::Trail(0.), size: one(&[900.; 3]), ..long.clone() };
     e.effects[0].emitters = vec![long, trail];
-    let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
-    let much = |t: f64| {
+    let o = |timings| Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+    let much = |timings, t: f64| {
+        let o = o(timings);
         let mut s = stage(&r, t, &o);
         effects(&r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
         (s.effects.iter().find(|p| p.flies).expect("the shot").scale * 100.).round()
     };
     // it reaches 160 units: half of it is out after 80
-    assert_eq!([1400., 1450., 1500., 1800.].map(much), [10., 50., 100., 100.]);
+    assert_eq!([1400., 1450., 1500., 1800.].map(|t| much(&grows, t)), [10., 50., 100., 100.]);
+    // (at its very start nobody can say where it points)
+    assert_eq!([1400., 1405., 1450., 1800.].map(|t| much(&whole, t)), [10., 100., 100., 100.], "the pack says it is whole");
 }
 /// (champion 0 lets go at 1.4 s, and it is there at 1.9 s)
 #[test]
@@ -553,14 +559,21 @@ fn a_cast_is_whole_until_it_is_broken_off() {
 /// Thrown at 1.0 s, with a windup until 1.2 s: a look from the press on whose last part shows the blow is over with who falls before it.
 #[test]
 fn a_look_that_shows_the_blow_ends_with_who_falls_before_it() {
-    let there = |part: f32, dead, t| {
-        let (r, k) = fallen(Area::default(), None, None, vec![], |_| (), dead);
+    let shoots = |shot: Option<Ms>, goes, part: f32, dead, t| {
+        let one = |t| Projectile { by: 0, slot: 0, t, from: [0, 0], to: [0, 700], speed: 2600, end: Some(t + 270), spell: "SMis".into() };
+        let (r, k) = fallen(Area::default(), None, None, vec![], |s| s.projectiles = shot.map(one).into_iter().collect(), dead);
         let mut e = on_spell(On::Casts);
-        e.uses.iter_mut().for_each(|u| u.goes = false);
+        e.uses.iter_mut().for_each(|u| u.goes = goes);
         e.effects.iter_mut().for_each(|x| (x.lasts, x.fades, x.emitters) = (3., 0.1, vec![Emitter { start: part, ..Default::default() }]));
         ages(&r, &k, &e, None, t).len()
     };
+    let look = |goes, part, dead, t| shoots(None, goes, part, dead, t);
+    let there = |part, dead, t| look(false, part, dead, t);
     assert_eq!([1050., 1250.].map(|t| there(0.2, Some(1100), t)), [1, 0]);
+    // (one that begins only as it goes off does not begin)
+    assert_eq!([1100, 1210].map(|d| look(true, 0., Some(d), 1250.)), [0, 1]);
+    // (the replay has its shot: it did go off; one of the cast before says nothing)
+    assert_eq!([1190, 900].map(|s| shoots(Some(s), true, 0., Some(1100), 1250.)), [1, 0]);
     // (it came before, or it shows only the press)
     assert_eq!((there(0.2, Some(1210), 1350.), there(0., Some(1100), 1250.)), (1, 1));
 }
@@ -791,12 +804,15 @@ fn what_is_held_and_then_thrown_has_its_look() {
     assert_eq!([1900., 2300., 2600.].map(|t| there(true, t)), [vec![], vec![300.], vec![600.]]);
     assert!(there(false, 2300.).is_empty());
 }
-/// Charged from 1.0 s on, and the beam at 2.0 s as a part of its own, north: it has a look only under the name for parts, from the caster on, its way.
+/// Charged from 1.0 s on, and the beam at 2.0 s as a part of its own, north: it has a look only under the name for parts, from the caster on, its way,
+/// and its beams go to the end of the lane.
 #[test]
 fn a_part_that_is_cast_by_itself_has_its_look() {
     let there = |name: &str, view, t| {
         let beam = Cast { by: 0, slot: SLOT_PART, t: 2000, aim: Some([0, 900]), target: None, stopped: false, spell: "S2".into(), windup: 0, total: 0, until: None };
-        let (r, timings) = changed(Area::default(), None, None, vec![], |s| s.casts.push(beam.clone()));
+        let (r, mut timings) = changed(Area::default(), None, None, vec![], |s| s.casts.push(beam.clone()));
+        let lane = Area { kind: Kind::Line, half: vec![70.], range: vec![900.], ..Default::default() };
+        timings.characters[0].spells.push(Spell { name: "s2".into(), root: "s".into(), area: lane, ..Default::default() });
         let mut e = on_spell(On::Casts);
         e.uses = vec![Use { what: name_hash(name), on: On::Casts, effect: 1, start: 0., goes: false, at: [0.; 3] }];
         let index = Index::default();
@@ -804,9 +820,9 @@ fn a_part_that_is_cast_by_itself_has_its_look() {
         let mut s = stage(&r, t, &o);
         s.actors.iter_mut().for_each(|a| a.turn = std::f32::consts::PI);
         effects(&r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
-        s.effects.iter().map(|p| (p.at, p.ahead.map(|x| x.round() as i32), (p.age * 10.).round())).collect::<Vec<_>>()
+        s.effects.iter().map(|p| (p.at, p.tied.map(f32::round), p.ahead.map(|x| x.round() as i32), (p.age * 10.).round())).collect::<Vec<_>>()
     };
-    assert_eq!([1900., 2200., 2600.].map(|t| there("s2/part", None, t)), [vec![], vec![([0., 0., 0.], [0, 1], 2.)], vec![]]);
+    assert_eq!([1900., 2200., 2600.].map(|t| there("s2/part", None, t)), [vec![], vec![([0., 0., 0.], [0., 0., 900.], [0, 1], 2.)], vec![]]);
     assert!(there("s2", None, 2200.).is_empty());
     assert!(there("s2/part", Some(Team::Red), 2200.).is_empty(), "red does not see who casts it");
 }
@@ -866,6 +882,46 @@ fn the_way_home_shows_as_long_as_they_are_seen() {
     // (who comes home is seen by their own. On the way it does not tell whether they get there)
     assert_eq!([there(2000, true, None, 1400.), there(2000, true, red, 1400.)], [there(2000, false, None, 1400.), there(2000, false, red, 1400.)]);
     assert_eq!([there(2000, true, blue, 2100.).contains(&3000.), there(2000, true, red, 2100.).contains(&3000.)], [true, false]);
+}
+/// On the way home from 1.0 s on, at 0 as they begin and at 600 from 1.2 s on, where red sees them only from 1.4 s on.
+#[test]
+fn the_way_home_of_who_set_out_unseen_is_where_they_come_into_sight() {
+    let there = |seen: Ms, view, t| {
+        let (r, timings) = changed(Area::default(), None, None, vec![], |s| {
+            s.casts.clear();
+            s.champions[0].places = Places::new(&(0..=N).map(|i| [0, if i >= 12 { 600 } else { 0 }]).collect::<Vec<_>>());
+            (s.champions[0].jumps, s.champions[0].recall, s.champions[0].seen) = (vec![12], vec![(1000, 9000, false, false)], vec![(seen, 9000)]);
+        });
+        let mut e = on_spell(On::Casts);
+        e.effects[1].lasts = 5.;
+        e.uses[0].what = name_hash("recall/way");
+        ages_of(SHARED, &r, &timings, &e, view, t).iter().map(|a| a.0[2]).collect::<Vec<_>>()
+    };
+    let (blue, red) = (Some(Team::Blue), Some(Team::Red));
+    assert_eq!([1300., 1500., 3000.].map(|t| there(1400, red, t)), [vec![], vec![600.], vec![600.]]);
+    assert_eq!([there(1400, blue, 1500.), there(0, red, 1500.)], [[0.], [0.]], "who saw them begin");
+}
+/// Thrown from 1.0 s to 1.2 s by one who stood in the west as he began and is in the south as it leaves: its burst points away from where he was seen.
+#[test]
+fn a_burst_does_not_say_where_it_was_begun_unseen() {
+    let ahead = |seen: Ms, view| {
+        let area = Area { kind: Kind::Circle, radius: vec![200.], range: vec![1100.], lasts: Some(0.3), ..Default::default() };
+        let (r, mut timings) = changed(area, Some([600, 600]), None, vec![], |s| {
+            s.casts[0].windup = 200;
+            s.champions[0].places = Places::new(&(0..=N).map(|i| if i >= 11 { [600, 0] } else { [0, 600] }).collect::<Vec<_>>());
+            (s.champions[0].jumps, s.champions[0].seen) = (vec![11], vec![(seen, 9000)]);
+        });
+        // (one that lies there until it is set off, or for 0.3 s)
+        timings.characters[0].spells[0].root = "s".into();
+        timings.characters[0].spells.push(Spell { name: "stoggle".into(), root: "s".into(), ..Default::default() });
+        let (index, e) = (Index::default(), on_spell(On::Lands));
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+        let mut s = stage(&r, 1600., &o);
+        effects(&r, 1600., &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| p.ahead.map(|x| x.signum() * f32::from(u8::from(x.abs() > 0.5)))).collect::<Vec<_>>()
+    };
+    let (blue, red) = (Some(Team::Blue), Some(Team::Red));
+    assert_eq!([ahead(0, red), ahead(1150, blue), ahead(1150, red)], [[[1., 0.]], [[1., 0.]], [[0., 1.]]]);
 }
 /// Thrown east from 1.0 s to 1.5 s, and lies there: it looks east. Another thing in the same place looks to the camera, and so does the axe to a team that
 /// saw it neither thrown nor land.
@@ -1167,6 +1223,11 @@ fn a_shield_is_worn_as_long_as_it_lasts_and_only_where_it_is_seen() {
     let file = |n: &str| if n == SHARED { Some(&e) } else { Some(&none) };
     effects(&r, 4500., &o, &Looks { file: &file, me: None, others: 1. }, &mut s);
     assert_eq!(s.effects.iter().map(|p| (p.at[0], p.file.as_str())).collect::<Vec<_>>(), [(600., SHARED), (700., SHARED)]);
+    // a ring that a cast of the same name lays on the ground is not worn by whom it hits
+    e.uses[0].goes = true;
+    let mut s = stage(&r, 4500., &o);
+    effects(&r, 4500., &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
+    assert!(s.effects.is_empty());
 }
 /// Champions 6 and 7 carry the blue buff from 4 to 6 s, champion 7 Baron's as well; blue sees champion 6 until 5 s, and champion 7 never.
 #[test]

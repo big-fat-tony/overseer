@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The ring of Soraka's Q is there while the star is still falling, and it ends in one burst in the middle. Before, those it hit got a burst too."
+where = "3D replay, spells"
+test = "Watch Soraka cast Q. Can you see where the star will land before it does?"
+known = "Compared with a few pictures of the game."

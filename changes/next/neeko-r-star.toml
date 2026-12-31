@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "When Neeko lands with R, a star of rays now shoots out to all sides with a bright flash, as in the game."
+where = "3D replay, any game with Neeko"
+test = "Jump to an R of Neeko and watch the landing. Do the rays go out all around?"
+known = "In the game the middle is brighter still, and large pale splinters fly out as well."

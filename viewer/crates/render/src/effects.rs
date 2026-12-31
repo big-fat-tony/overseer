@@ -10,6 +10,11 @@ use ovr_scene::{Ground, Pixels, Texture, MODEL_STRIDE};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+/// What takes light away leaves a share of what is behind it, the smaller the brighter it is itself. (Two stills of the game with Rengar's W over the same
+/// ground: what was twice as bright before is so under it as well. Taken off as it is, it made dark ground black, with hard edges.)
+const DARKER: wgpu::BlendComponent =
+    wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::OneMinusSrc, operation: wgpu::BlendOperation::Add };
+
 const LAYERS: usize = 256;
 /// Pictures that go up in one frame at most.
 const UP: usize = 24;
@@ -132,10 +137,8 @@ impl Sparks {
                 cache: None,
             })
         };
-        let whole_light =
-            wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::ReverseSubtract };
         let kept = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
-        let (pipe, takes) = (drawn(blend), drawn(Some(wgpu::BlendState { color: whole_light, alpha: kept })));
+        let (pipe, takes) = (drawn(blend), drawn(Some(wgpu::BlendState { color: DARKER, alpha: kept })));
         let on_body = module("coats", concat!(include_str!("shader.wgsl"), include_str!("mixed.wgsl"), include_str!("coat.wgsl")));
         let whole = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
@@ -398,6 +401,20 @@ mod tests {
     use super::*;
     fn layer(parts: &[u32]) -> Worn {
         Worn { who: Wearer { body: 0, shown: 1, bone: 0, alpha: 1. }, parts: parts.to_vec() }
+    }
+    #[test]
+    fn what_takes_light_leaves_a_share_and_never_black_edges() {
+        let of = |f, dark: f32| match f {
+            wgpu::BlendFactor::Zero => 0.,
+            wgpu::BlendFactor::One => 1.,
+            wgpu::BlendFactor::OneMinusSrc => 1. - dark,
+            f => panic!("{f:?}"),
+        };
+        let left = |dark: f32, behind: f32| match (DARKER.operation, dark * of(DARKER.src_factor, dark), behind * of(DARKER.dst_factor, dark)) {
+            (wgpu::BlendOperation::Add, a, b) => a + b,
+            (_, a, b) => b - a,
+        };
+        assert_eq!([left(0.5, 0.2), left(0.5, 0.8), left(0., 0.8), left(1., 0.8)], [0.1, 0.4, 0.8, 0.]);
     }
     #[test]
     fn layers_on_the_same_part_go_up_together() {

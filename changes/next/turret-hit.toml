@@ -1,0 +1,5 @@
+kind = "new"
+text = "A turret's shot now shows its hit: a star of light on whom it hits."
+where = "3D replay, basic attacks"
+test = "Watch a turret shoot at minions. Does every hit flash on the minion?"
+known = "Compared with pictures of a blue turret; there was no clear one of a red turret. The shot leaves and hits about 0.1 seconds later than in the game."

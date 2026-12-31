@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "With one team's sight, two effects no longer hint at where somebody was before they came into view: the ring of a recall that began out of sight, and which way a burst such as Lux's E is turned."
+where = "3D replay, sight of one team"
+test = "Choose one team's sight and find somebody of the other team who comes into view during a recall. Does the ring lie where they came into view?"
+known = "Both were rare: seen in 6 of 9,787 moments looked at in 71 games."

@@ -185,7 +185,8 @@ mod tests {
     use super::*;
     use crate::farm::tests::{plays, round};
     use crate::game::Mode;
-    use crate::{At, far};
+    use crate::fight::Fight;
+    use crate::{At, far, turret};
     use ovr_format::{Section, UnitKind, Who};
     use ovr_player::Replay;
 
@@ -267,6 +268,68 @@ mod tests {
         g.fight.turrets[0].hit(3100, 1e6);
         show(&mut r, &f, &g);
         assert!(!r.buildings(3200).any(|b| b.building.id == turret_id() && b.standing));
+    }
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Then {
+        Stands,
+        Walks,
+        /// While the first shot is in the air.
+        Falls,
+    }
+    /// Blue's turret shoots at a siege minion; the turrets are told only when there is news, as the game does it.
+    /// `each`: after every picture, what the replay has of the shots, and since when. How often they were told comes back.
+    fn shot_at(then: Then, ms: f64, mut each: impl FnMut(&Fight, &[ovr_player::Swing], f64)) -> usize {
+        let mut g = round(Mode::Practice(1), &[], 3);
+        let from = [10_900., 1300.];
+        let on = crate::fight::tests::put(&mut g.fight, UnitKind::Siege, true, from, 1e6);
+        if then == Then::Walks {
+            g.fight.minions.last_mut().unwrap().legs = vec![crate::fight::Stretch { t: 0, from, to: [11_250., 1450.] }];
+        }
+        let (mut r, mut f, mut told, mut often) = (replay(&g), Film::default(), None, 0);
+        while g.now() < ms {
+            let since = g.now();
+            f.go_on(&mut g, 8.);
+            let m = g.fight.minions.iter_mut().find(|m| m.id == on).unwrap();
+            if then == Then::Falls && m.gone.is_none() && g.fight.turrets[0].swings.iter().any(|s| s.flies()) {
+                // (the turret lets go of it at once, the shot learns of it in the next step)
+                m.gone = Some((g.fight.now, None));
+                g.fight.turrets[0].aim(g.fight.now, None);
+            }
+            let news = Some(turret::news(&g.fight.turrets));
+            if told != news {
+                r.take(Section::Tables(tables(&g)));
+                (told, often) = (news, often + 1);
+            }
+            each(&g.fight, r.building_swings(0), since);
+        }
+        often
+    }
+    #[test]
+    fn a_turrets_shot_hits_once_and_when_it_hurts() {
+        for then in [Then::Stands, Then::Walks] {
+            let (mut hits, mut hurt, mut landed) = (vec![], vec![], 0);
+            shot_at(then, 6000., |f, swings, since| {
+                let now = f.t();
+                hits.extend(swings.iter().filter(|s| s.hit.is_some_and(|h| f64::from(h) > since && f64::from(h) <= now)).map(|_| now));
+                let n = f.turrets[0].swings.iter().filter(|s| s.landed).count();
+                hurt.extend((landed..n).map(|_| now));
+                landed = n;
+            });
+            assert!(hits == hurt && hits.len() >= 3, "{then:?}: {hits:?} {hurt:?}");
+        }
+    }
+    #[test]
+    fn a_turrets_shot_hits_nobody_who_died_before() {
+        let mut shots = vec![];
+        shot_at(Then::Falls, 1200., |_, swings, _| shots = swings.to_vec());
+        assert!(shots[0].fired.is_some() && shots[0].hit.is_none(), "{shots:?}");
+    }
+    #[test]
+    fn turrets_are_not_told_of_for_nothing() {
+        // (the target, and of each shot that it begins, leaves and arrives)
+        let mut shots = 0;
+        let often = shot_at(Then::Stands, 6000., |_, swings, _| shots = swings.len());
+        assert!(often <= 2 + 3 * shots && often < 20, "{often} for {shots}");
     }
     /// The player attacks a siege minion that stands still, and only that happens.
     fn duel() -> (Farm, Film, Who) {

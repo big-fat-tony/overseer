@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "Locke's Q now flies as a long dark violet blade and leaves its streak after the hit. The second bright stripe on the ground under it is gone."
+where = "3D replay, any game with Locke"
+test = "Jump to a Q of Locke and watch the nail fly."

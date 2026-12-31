@@ -655,7 +655,7 @@ impl Emitter {
     pub fn round(&self, t: f32) -> f32 {
         self.carried.map_or(0., |(turn, spin, since)| turn + spin * (t - since).max(0.))
     }
-    /// Light with less than no colour: it takes so much away from what is behind it. (A viewer that does not know that shows nothing of it.)
+    /// Light with less than no colour: it takes that share away from what is behind it. (A viewer that does not know that shows nothing of it.)
     pub fn takes(&self) -> bool {
         self.mix == Mix::Adds && self.fades.numbers.as_chunks::<4>().0.iter().any(|c| c[..3].iter().any(|x| *x < 0.))
     }

@@ -1,0 +1,5 @@
+kind = "new"
+text = "Yuumi's E now shows the blue bubble around whoever gets the shield, for as long as the shield is there."
+where = "3D replay, any game with Yuumi"
+test = "Watch Yuumi press E. Is the bubble around the one who gets it, and gone with the shield?"
+known = "At some moments it sits a little too high."

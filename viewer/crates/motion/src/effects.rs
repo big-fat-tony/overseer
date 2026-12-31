@@ -497,12 +497,17 @@ fn reach(e: &Effects, effect: u32) -> f32 {
     })
     .fold(0., f32::max)
 }
-/// How much of the shot of an attack there is yet: as it leaves it comes out of the hand, and does not lie back over whoever shoots.
-fn out(x: &Shot, e: &Effects, effect: u32) -> f32 {
+/// How much of the shot of an attack there is yet: as it leaves it comes out of the hand, and does not lie back over whoever shoots. Of those of whom the
+/// pack says so it is whole as soon as it has a way to point.
+fn out(r: &Replay, o: &Options, x: &Shot, e: &Effects, effect: u32) -> f32 {
     if x.by >= PLAYERS as Who || x.slot != SLOT_OTHER {
         return 1.;
     }
     let flown = (0..3).map(|i| (x.at[i] - x.from[i]).powi(2)).sum::<f32>().sqrt();
+    let whole = || r.meta().and_then(|m| o.timings.of(&m.players.get(x.by as usize)?.champion.to_lowercase())).is_some_and(|k| k.whole());
+    if flown > 1. && whole() {
+        return 1.;
+    }
     (flown / reach(e, effect).max(1.)).clamp(0.1, 1.)
 }
 
@@ -550,7 +555,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
                 tied.extend(x.spell.eq_ignore_ascii_case(CHAIN).then_some(([x.from[0], x.from[2]], [x.at[0], x.at[2]])));
             }
             if one.over.is_none_or(|over| over < e.effects[u.effect as usize].fades) {
-                s.effects.push(Played { effect: u.effect, scale: out(x, e, u.effect), ..one.clone() });
+                s.effects.push(Played { effect: u.effect, scale: out(r, o, x, e, u.effect), ..one.clone() });
             }
         }
         // (of what belongs to a champion the casts say where it lands. One of the others shows only on ground the team sees)
@@ -743,6 +748,10 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, (h, ours): (u8, bool), file: &dyn F
             uses.iter().map(move |u| (u, from, to))
         });
         for (u, since, gone) in e.of(what, On::Marks).iter().map(|u| (u, since, *gone)).chain(others) {
+            // (that of a cast on the ground: Soraka's Q leaves a state of the same name on whom it hits)
+            if u.goes {
+                continue;
+            }
             let look = &e.effects[u.effect as usize];
             let age = ((t - since as f64) / 1000.) as f32;
             let over = gone.map(|g| ((t - g as f64) / 1000.) as f32);
@@ -967,6 +976,14 @@ fn jumps(r: &Replay, h: u8, from: f64, to: f64) -> bool {
 }
 /// So near to the blow a part begins that shows it, or a look ends that leads to it, in milliseconds.
 const NEARLY: f64 = 50.;
+/// Whether the replay has a shot of this cast, which goes off at `go`.
+fn sent(r: &Replay, c: &Cast, go: f64) -> bool {
+    let of = c.spell.to_lowercase();
+    let until = go + SENT_BY;
+    r.recent_shots(until, (until - f64::from(c.t)) as Ms).iter().any(|m| m.by == c.by && m.t + 20 >= c.t && m.spell.to_lowercase().starts_with(&of))
+}
+/// So much later than it goes off the replay has the shot of a cast at the most, in milliseconds.
+const SENT_BY: f64 = 300.;
 /// Whether a look from the press on shows the blow of its cast, or leads to it.
 fn shows_blow(x: &Effect, c: &Cast, blow: f64) -> bool {
     let at = |s: f32| f64::from(c.t) + f64::from(s) * 1000.;
@@ -1054,11 +1071,18 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
         let stops = sprays.map(|a| f.over(a, c, f.goes(a, c)).min(fell.unwrap_or(f64::MAX)));
         let next = presses::next(r, e, c, t).map(|n| ((t - n) / 1000.) as f32);
         let blow = blow(&f, c);
+        // (the beams of a part that is a lane go to its end, as Lux's R: nobody is aimed at)
+        let lane = part.and(f.spell(&c.spell)).map(|s| &s.area).filter(|a| a.kind == Kind::Line);
+        let long = lane.and_then(|a| a.range.get(crate::spells::rank(&f, c, t) - 1).or(a.range.last()));
         for (u, during) in uses() {
             let x = &e.effects[u.effect as usize];
-            // (a look from the press on that shows the blow itself: who falls before it does not strike any more)
-            let short = fell.filter(|d| *d < blow && !u.goes && shows_blow(x, c, blow));
             let began = dash.unwrap_or(c.t as f64 + if u.goes { c.windup as f64 } else { -sooner(x, c, of) });
+            // (who falls before the blow does not strike any more: nothing of what begins as it goes off, nor of a look from the press on that shows the blow)
+            // (some go off a little before their record says: then the replay has their shot)
+            if u.goes && fell.is_some_and(|d| d < began) && !sent(r, c, began) {
+                continue;
+            }
+            let short = fell.filter(|d| *d < blow && !u.goes && shows_blow(x, c, blow));
             // (some run as fast as the clip that shows them)
             let pace = r.champion_body(h, t).filter(|_| x.lasts <= 60. && paced(e, u)).map_or(1., |b| crate::champion::cast_times(&b, &Clips { t: of, ..Default::default() }, c).2);
             let first = ((t - began) / 1000. * pace) as f32 - u.start;
@@ -1090,7 +1114,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
                     ahead: [sin, cos],
                     pull: 0.,
                     flies: false,
-                    tied: left.unwrap_or(now),
+                    tied: long.map_or(left.unwrap_or(now), |l| [from[0] + sin * l, from[1], from[2] + cos * l]),
                     strength,
                     scale: 1.,
                     lit: (crate::spells::cut(o, h) && (ground || left.is_some())).into(),
@@ -1387,7 +1411,9 @@ fn homeward(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects),
         let (start, end) = (f64::from(from), f64::from(to));
         // (who saw them go sees it fade; to all others it was over when they lost sight of them)
         let sees = if t < end { there } else { seen(r, o, who, end - 1.) };
-        let around = r.place_of(who, start).filter(|_| sees);
+        // (who sets out unseen is known to be there only from where they come into sight)
+        let first = || b.c.seen.iter().map(|x| f64::from(x.0)).filter(|x| start < *x && *x <= t.min(end)).reduce(f64::min);
+        let around = Some(start).filter(|x| seen(r, o, who, *x)).or_else(first).and_then(|x| r.place_of(who, x)).filter(|_| sees);
         let comes = r.place_of(who, end).filter(|_| done && t >= end && seen(r, o, who, end));
         for (uses, at, age, over) in [(out, around, t - start, (t >= end).then_some(t - end)), (home, comes, t - end, None)] {
             let (Some(at), age, over) = (at.map(|p| on(o, p, 0.)), (age / 1000.) as f32, over.map(|x| (x / 1000.) as f32)) else { continue };

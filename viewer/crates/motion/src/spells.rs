@@ -1750,7 +1750,8 @@ pub fn landing(r: &Replay, o: &Options, c: &Cast, t: f64) -> Option<Landing> {
         return None;
     }
     let rank = rank(&f, c, t);
-    let from = f.place(c.t as f64)?;
+    // (whoever saw it only as it left knows where it left, not where it was begun)
+    let from = f.place(if f.sees(c.by.into(), c.t.into()) { c.t.into() } else { f.goes(a, c).min(t) })?;
     let lies = |g: &Ground, begins: f64, hits: f64| {
         let (at, to) = match *g {
             Ground::Round { at, .. } => (at, ahead(from, at, far(from, at) + 1.)),

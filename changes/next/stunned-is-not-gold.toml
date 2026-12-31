@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Champions who are stunned, asleep or held in place some other way no longer turn gold. They still stand still."
+where = "3D replay"
+test = "Go to a moment where a champion is stunned. Do they keep their own colours?"
+known = "Zhonya's Hourglass shows no gold for now either: the games you have don't say which of the two it is. The gold comes back once older games have been remade by a later version."

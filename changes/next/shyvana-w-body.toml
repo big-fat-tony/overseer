@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The fire of Shyvana's W lies over her body in dragon form, and the red ring and the edge of a square are gone."
+where = "3D replay, spells"
+test = "Watch Shyvana burst her W as a dragon. Is the fire on her body, with no hard edges around it?"
+known = "Still paler than in the game, and her body does not glow. Compared only in dragon form."

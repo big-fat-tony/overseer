@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Dark parts of spells now darken what is behind them as in the game, and no longer turn dark ground black. It shows most on Rengar's W, and the hard black strokes in the mark of Karthus' Q are gone."
+where = "3D replay, spells"
+test = "Watch Rengar's W and the mark of Karthus' Q. Does the ground still show through the dark, without hard black edges?"
+known = "The inside of Rengar's W is still paler than in the game. A dark shade in Lucian's W is no longer visible, and the hit of Diana's Q is a little brighter for a blink."

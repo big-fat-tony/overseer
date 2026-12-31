@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The flashes of Orianna's W lie over her ball instead of behind it."
+where = "3D replay, spells"
+test = "Watch Orianna use W. Does the ball light up in the middle?"
+known = "Compared with a few pictures of the game."

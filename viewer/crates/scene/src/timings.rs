@@ -324,6 +324,11 @@ impl Timing {
     pub fn hasted(&self, spell: &str) -> bool {
         self.spells.iter().any(|s| s.name.strip_suffix(Timing::HASTED).is_some_and(|n| n.eq_ignore_ascii_case(spell)))
     }
+    /// The name of an entry that says that the shots of their attacks are whole from the start and do not grow out of the hand, and nothing else.
+    pub const WHOLE: &'static str = "#whole";
+    pub fn whole(&self) -> bool {
+        self.spells.iter().any(|s| s.name == Timing::WHOLE)
+    }
     /// Seconds, without attack speed of one's own; None: `Spell::cast` is right, or nobody measured it.
     pub fn windup_without_replay(&self, spell: &str) -> Option<f32> {
         self.spell(&format!("{spell}{}", Timing::WINDUP))?.cast

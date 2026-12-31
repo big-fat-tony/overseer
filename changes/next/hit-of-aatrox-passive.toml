@@ -1,0 +1,5 @@
+kind = "new"
+text = "The hit of Aatrox's passive attack shows as in the game: a short burst of fire over whoever is hit."
+where = "3D replay"
+test = "Follow Aatrox in a fight. Does the strengthened attack of the passive show a burst of fire that is gone at once?"
+known = "The other basic attacks of Aatrox still show no hit, and the red trail of the sword doesn't show yet. Compared with two pictures of one attack."

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Many spells and attacks move as in the game: their light and smoke rush off fast and slow down, or the other way round. Before, they ran at one even speed."
+where = "3D replay, spells"
+test = "Watch Morgana's W, Senna's Q or Soraka's E. The arcs in Morgana's pool should flicker right as it appears."
+known = "Compared with the game for these three and Morgana's Q: her pool is closer to the game, the others are not worse. The others follow League's own record."

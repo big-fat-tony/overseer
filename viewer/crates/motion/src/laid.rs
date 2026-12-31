@@ -24,9 +24,9 @@ pub const AROUND: &str = "/around";
 const BESIDE: f64 = 250.;
 /// Nothing is held longer, in milliseconds.
 const LONGEST: f64 = 30_000.;
-/// So many milliseconds between two pieces: of who walks, of who rushes, and of what falls into a circle.
+/// So many milliseconds between two pieces: of who walks, of who rushes (measured in pictures of the game), and of what falls into a circle.
 const WALKS: f64 = 300.;
-const RUSHES: f64 = 200.;
+const RUSHES: f64 = 250.;
 const FALLS: f64 = 100.;
 /// A piece is gone so many milliseconds after its ground.
 const GOES: f64 = 400.;

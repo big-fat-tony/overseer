@@ -120,6 +120,10 @@ pub(crate) fn attack(timings: &Timings, name: &str, slot: Option<u8>, hash: Opti
     };
     s.or(t.attacks.first()).map(|s| s.spell.clone())
 }
+/// The name of what this attack is: that of a state, if one makes it another, else its own.
+pub(crate) fn makes(timings: &Timings, name: &str, k: &Clips, a: &Attack) -> Option<String> {
+    k.instead(a).map(|s| s.name.clone()).or_else(|| attack(timings, name, a.slot, a.spell))
+}
 pub(crate) fn on(o: &Options, p: At, up: f64) -> [f32; 3] {
     let [x, z] = p.map(|v| v as f32);
     [x, (o.ground)(x, z) + up as f32, z]
@@ -1082,8 +1086,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
         if t >= blow + AFTER as f64 || instead.is_none() && w.stopped.is_some_and(|x| x as f64 <= t.min(blow)) {
             continue;
         }
-        let named = instead.map(|s| s.name.clone()).or_else(|| attack(o.timings, &name, w.slot, w.spell));
-        let Some(what) = named.map(|n| name_hash(&n)) else { continue };
+        let Some(what) = makes(o.timings, &name, &k, w).map(|n| name_hash(&n)) else { continue };
         for u in e.of(what, On::Casts) {
             let of_clip = w.t as f64 + u.start as f64 * 1000.;
             let began = if instead.is_some() { of_clip } else if u.goes { blow - SWING } else { of_clip.min(blow) };
@@ -1142,7 +1145,9 @@ fn grounds(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), (known, our
         for (u, later) in all {
             let look = &e.effects[u.effect as usize];
             let marks = u.on == On::Marks;
-            let age = ((t - if marks { x.begins } else { x.hits }) / 1000.) as f32 - later;
+            // (some are there only from when it has left)
+            let begins = if u.goes { x.begins.max((c.t + c.windup as Ms).into()) } else { x.begins };
+            let age = ((t - if marks { begins } else { x.hits }) / 1000.) as f32 - later;
             let over = (marks && t >= x.hits).then_some(((t - x.hits) / 1000.) as f32);
             if age < 0. || age >= look.lasts.min(6.) || over.is_some_and(|o| o >= look.fades) {
                 continue;
@@ -1209,10 +1214,13 @@ fn given(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
         }
     }
 }
-/// Behind the name of what flies: what is seen on a friend it healed.
+/// Behind the name of what flies, or of a spell without a shot: what is seen on a friend it healed.
 const HEALS: &str = "/heals";
 /// So much health a heal gives at least; less at once may be what everybody gets back by themselves.
 const HEALED: i32 = 15;
+/// So far outside of what is drawn of a spell, in units, it still heals: in 71 games 110 of 163 who stood up to here beside it got back health just then,
+/// and 6 of 88 up to twice as far.
+const MENDS: f64 = 150.;
 /// What is seen on a friend whom a spell heals, when its shot arrives. The replay names no heal: the cast says for whom it was, and their health has to
 /// rise between it and the end of the shot (League gives it at the cast already). The team has to see who gives it, as with [`given`].
 fn heals(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: &dyn Fn(Who) -> f32, there: &dyn Fn(Who) -> bool, s: &mut Stage) {
@@ -1228,6 +1236,20 @@ fn heals(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
         }
         // (always the same way: turned to an end it would tell where it came from)
         reached(r, t, o, (h, file, e), (uses, to, at, [0., 1.]), strength(to), s);
+    }
+    // (over its whole ground at once: whoever stands there, or a step beside it, and gets back health just then)
+    for c in recent(r, h, t).filter(|c| !c.stopped && !r.recent_shots(t, AFTER).iter().any(|m| m.by == h && m.spell.eq_ignore_ascii_case(&c.spell))) {
+        let uses = e.of(name_and(name_hash(&c.spell), HEALS), On::Hits);
+        if uses.is_empty() || !seen(r, o, h.into(), c.t.into()) {
+            continue;
+        }
+        for to in (0..PLAYERS as Who).filter(|w| friend(*w) && there(*w)) {
+            let Some(at) = reaches(r, o, c, to).filter(|at| *at <= t && seen(r, o, to, *at)) else { continue };
+            let near = r.place_of(to, at).and_then(|p| outside(r, o, c, at, p)).is_some_and(|x| x <= MENDS);
+            if near && rises(r, to as u8, at as Ms, at as Ms + SOON_AFTER) {
+                reached(r, t, o, (h, file, e), (uses, to, at, [0., 1.]), strength(to), s);
+            }
+        }
     }
 }
 /// The look of a shot on whom it reached at `at`, turned `ahead`.
@@ -1465,6 +1487,7 @@ fn struck<'a>(
     let fresh = |at: f64| at <= t && t < at + AFTER as f64;
     let attacks = r.champion_body(h, t).map_or(&[][..], |b| &b.c.attacks);
     let of = o.timings.of(&name);
+    let k = Clips { t: of, instead: Clips::while_it_lasts((r, o.view), h, of, t, AFTER), ..Default::default() };
     // Is it a spell that hurt them then, one with the same look? (Zeri's attack may begin while her Q is out: its blow is then one of the Q's, which
     // `hits` shows once)
     let told = |&(to, at, what): &(Who, f64, u32)| {
@@ -1479,7 +1502,7 @@ fn struck<'a>(
         if a.hit.zip(a.fired).is_some_and(|(hit, fired)| hit > fired) {
             continue;
         }
-        found.extend(attack(o.timings, &name, a.slot, a.spell).map(|n| (to, at, name_hash(&n))).filter(|x| !told(x)));
+        found.extend(makes(o.timings, &name, &k, a).map(|n| (to, at, name_hash(&n))).filter(|x| !told(x)));
     }
     let looks = |c: &Cast| {
         let root = of.and_then(|x| x.spell(&c.spell)).map(|s| s.root.as_str()).filter(|r| !r.is_empty());
@@ -1489,7 +1512,9 @@ fn struck<'a>(
     // (a champion's damage has the name of its spell: `hits`)
     let unit = |w: Who| w >= PLAYERS as Who;
     for (c, what) in &casts {
-        let Some(to) = c.target.filter(|w| unit(*w)) else { continue };
+        // (what is aimed at one of their own is no blow)
+        let own = |w: Who| r.unit_body(w, c.t.into()).is_some_and(|b| b.u.team == side(h));
+        let Some(to) = c.target.filter(|w| unit(*w) && !own(*w)) else { continue };
         found.extend(reaches(r, o, c, to).filter(|x| fresh(*x)).map(|x| (to, x, *what)));
     }
     if !casts.is_empty() {

@@ -1,0 +1,5 @@
+kind = "new"
+text = "Each of the three blows after Pantheon's W now throws sparks on whom it hits, as in the game. Before, only the arcs of his spear showed."
+where = "3D replay, Pantheon"
+test = "Watch Pantheon leap with his W and attack. Sparks should burst on the target three times, about 0.1 and 0.3 seconds after the first."
+known = "Compared with the game for one attack: the first two bursts have the same form and place. The second and third come at the usual time after the first, even if the attack is cut short. The golden arc is fainter than in the game's one picture of it."

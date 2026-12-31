@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "While Corki's Q is in the air, a ring shows where it will land: blue for his own team, red for the other. Before, there was none."
+where = "3D replay, spells"
+test = "Watch a Corki Q. The ring should come up as he throws and be gone as the bomb bursts."
+known = "Compared with the game for one throw: place, size and moments match. The pictures were taken with the game's setting for colour blindness, where the ring is a deeper blue than here."

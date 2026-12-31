@@ -252,7 +252,7 @@ pub struct Use {
     pub effect: u32,
     /// Seconds in the clip of the cast. Of what is seen on whom it [hits](On::Hits): above 0 it is one burst for all it hurts, see [`Use::one`].
     pub start: f32,
-    /// Counted from when the cast goes off, not from when it begins. Of what is seen on whom it [hits](On::Hits): only the first time after each cast,
+    /// Counted from when the cast goes off, not from when it begins (also of what [marks](On::Marks) its ground). Of what is seen on whom it [hits](On::Hits): only the first time after each cast,
     /// what comes later under its name (its leftovers, an item that burns) shows nothing.
     /// Not for a spell that first hits more than 1 s after its cast: that is taken for one of those, and its only hit would be lost.
     pub goes: bool,

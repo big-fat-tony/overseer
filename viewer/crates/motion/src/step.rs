@@ -156,7 +156,8 @@ fn of_cast(f: &Of, c: &Cast, t: f64) -> Vec<What> {
     let Some(s) = f.spell(&c.spell) else { return vec![] };
     let a = &s.area;
     let go = f.goes(a, c);
-    let seen = |t: f64| f.r.champion_body(f.by, t).is_some_and(|b| b.c.seen.iter().any(|s| s.0 as f64 <= t && s.1 as f64 > t - 2. * PLACE_MS as f64));
+    // (whoever went out of sight just now still counts, for what they began before that: nobody saw them begin anything since)
+    let seen = |t: f64| f.r.champion_body(f.by, t).is_some_and(|b| b.c.seen.iter().any(|s| s.0 as f64 <= t && s.1 as f64 > start.max(t - 2. * PLACE_MS as f64)));
     if a.charged
         || !harms(&c.spell)
         || !has_shape(a)
@@ -366,6 +367,20 @@ mod tests {
         };
         assert!(told([0, -1000]).is_some(), "the wind-up was seen");
         assert_eq!(told([700, -1000]), told([0, -1000]));
+    }
+    /// Player 5 is out of sight from 900 ms on, and winds up a line from `begins` on for half a second. Is there a step at 1000 ms and a bit?
+    #[test]
+    fn what_is_begun_right_after_they_were_last_seen_warns_of_nothing() {
+        let told = |begins: Ms| {
+            let (r, timings) = game([0, 0], 300, false, None, |s| {
+                let cast = Cast { by: 5, slot: 0, t: begins, aim: Some([0, 1000]), target: None, stopped: false, spell: "line".into(), windup: 500, total: 500, until: None };
+                s.casts.push(cast);
+                s.champions[5].seen = vec![(0, 900)];
+                s.projectiles.clear();
+            });
+            step(r, timings, 0, 1049., &|_, _| true, DARK).is_some()
+        };
+        assert_eq!([800, 899, 900, 950].map(told), [true, true, false, false]);
     }
     /// Player 5 winds up a line at 800 ms that leaves at 1000 ms and is seen until `until`: does the step at 1000 ms and a bit know of it, if the shot is there and if not?
     #[test]

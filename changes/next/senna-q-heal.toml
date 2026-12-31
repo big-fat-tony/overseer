@@ -1,0 +1,5 @@
+kind = "new"
+text = "Allied champions whom Senna's Q heals flash white, as in the game. Her Q no longer shows a hit on one of her own minions when she aims it at one."
+where = "3D replay, spells"
+test = "Watch a Senna Q along a line where an ally stands. They should flash white as she fires, and get the health back at the same moment."
+known = "Compared with the game for one shot. The replay names no heals: whoever stands on the line or a step beside it and gets back 15 health or more at that moment counts as healed. Senna herself shows no flash."

@@ -101,7 +101,7 @@ fn whether_a_trail_is_put_on_or_out_is_not_told_to_who_does_not_see_it_any_more(
 fn a_leap_leaves_pieces_where_it_has_passed() {
     let area = Area { kind: Kind::Dash, half: vec![100.], lasts: Some(2.), ..Default::default() };
     let at = |t| seen_by(None, area.clone(), "s/laid", vec![(1000, 1600, false)], t).iter().map(|p| p.at[2].round()).collect::<Vec<_>>();
-    assert_eq!((at(1250.), at(2500.)), (vec![300., 360.], vec![300., 360., 420., 480.]));
+    assert_eq!((at(1250.), at(2500.)), (vec![300., 375.], vec![300., 375., 450.]));
 }
 #[test]
 fn what_falls_into_a_circle_goes_on_as_long_as_its_record_says() {

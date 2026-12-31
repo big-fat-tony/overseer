@@ -61,6 +61,23 @@ fn a_heal_shows_on_whom_it_was_for_once_the_shot_is_there() {
     assert!(given((2100, 30_000), [0, 300]).is_empty() && given((0, 2400), [0, 300]).is_empty());
     assert!(!given(all, [0, 300]).is_empty() && given(all, [0, 300]) == given(all, [700, 0]));
 }
+/// Champion 0 heals along a line to the north at 1.2 s, aimed at a minion: 1 stands in it, 2 far beside it, 3 in it but gets nothing back.
+#[test]
+fn a_heal_without_a_shot_shows_on_each_friend_in_it() {
+    let line = Area { kind: Kind::Line, range: vec![900.], half: vec![50.], ..Default::default() };
+    let (r, k) = changed(line, Some([0, 900]), Some(0x4000_1000), vec![], |s| {
+        for (h, x, hp) in [(1, 0, 540), (2, 600, 540), (3, 0, 505)] {
+            s.champions[h].places = Places::new(&vec![[x, 400]; N + 1]);
+            s.champions[h].hp = Steps::new(vec![(0, 500), (1210, hp)]);
+            s.champions[h].seen = vec![(0, 30_000)];
+        }
+    });
+    let mut e = on_spell(On::Hits);
+    e.uses.truncate(1);
+    e.uses[0].what = name_hash("s/heals");
+    let at = |t| ages(&r, &k, &e, None, t).iter().map(|(p, age)| (p[0], p[2], *age)).collect::<Vec<_>>();
+    assert_eq!((at(1150.), at(1300.)), (vec![], vec![(0., 400., 0.1)]));
+}
 /// Two arrows of champion 0 could fly 1,000 units and are gone after 360; a minion stands at 400, champion 5 may.
 #[test]
 fn an_arrow_hits_whom_it_ended_at_if_that_one_was_hurt() {
@@ -392,6 +409,15 @@ fn ages_on(file: &str, r: &Replay, timings: &Timings, e: &Effects, (view, lit): 
     s.effects.iter().map(|p| (p.at, (p.age * 100.).round() / 100.)).collect()
 }
 #[test]
+fn a_spell_aimed_at_ones_own_minion_is_no_blow() {
+    let e = on_spell(On::Hits);
+    let shown = |team| {
+        let (r, k) = changed(Area::default(), None, Some(0x4000_1000), vec![], |s| s.units.iter_mut().for_each(|u| u.team = team));
+        ages(&r, &k, &e, None, 1300.).len()
+    };
+    assert_eq!((shown(Team::Red), shown(Team::Blue)), (1, 0));
+}
+#[test]
 fn a_hit_shows_on_a_minion() {
     let e = on_spell(On::Hits);
     let there = |age| vec![([0., 100., 400.], age)];
@@ -476,8 +502,14 @@ fn an_area_shows_as_it_lands() {
         Area { kind: Kind::Circle, radius: vec![200.], range: vec![900.], delay: Some(0.5), course: Course::Comes, half: vec![100.], ..Default::default() };
     let (q, l) = at_a_minion(leaps, Some([0, 600]), None, vec![]);
     assert_eq!(ages(&q, &l, &on_spell(On::Lands), None, 1800.), [([0., 0., 600.], 0.1)]);
-    // what marks it is there before
-    assert_eq!((at(On::Marks, 1300.), at(On::Marks, 1800.)), (vec![([0., 0., 600.], 0.3)], vec![]));
+    // what marks it is there before, some only from when it has left
+    let marks = |goes, t| {
+        let mut e = on_spell(On::Marks);
+        e.uses.iter_mut().for_each(|u| u.goes = goes);
+        ages(&r, &k, &e, None, t)
+    };
+    assert_eq!((marks(false, 1300.), marks(false, 1800.)), (vec![([0., 0., 600.], 0.3)], vec![]));
+    assert_eq!([1100., 1300., 1800.].map(|t| marks(true, t)), [vec![], vec![([0., 0., 600.], 0.1)], vec![]]);
     // with the swing of an attack, a little before its blow
     assert_eq!([5100., 5280.].map(|t| at(On::Casts, t).len()), [0, 1]);
 }

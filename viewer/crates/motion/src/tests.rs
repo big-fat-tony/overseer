@@ -927,6 +927,10 @@ fn an_attack_begun_under_a_state_is_the_one_the_state_says() {
     let at = |t, stopped| k.instead(&Attack { t, target: None, fired: None, hit: Some(t + 300), stopped, slot: Some(64), spell: None }).is_some();
     assert_eq!([at(1500, None), at(1500, Some(1533)), at(900, None), at(2100, None)], [true, true, false, false]);
     assert!(!at(1500, Some(1700)), "really broken off");
+    // and so is what it shows on whom it hits
+    let t = Timings { characters: vec![Timing { name: "a".into(), attacks: vec![Strike { spell: "plain".into(), ..Default::default() }], ..Default::default() }], ..Default::default() };
+    let makes = |t0| crate::effects::makes(&t, "a", &k, &Attack { t: t0, target: None, fired: None, hit: Some(t0 + 300), stopped: None, slot: Some(64), spell: None }).unwrap();
+    assert_eq!([makes(1500), makes(2100)], ["strong/attack", "plain"]);
 }
 #[test]
 fn an_attack_plays_the_clip_of_its_slot_or_name() {

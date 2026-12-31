@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Corki's W drops separate bombs that burst and burn on the ground, as in the game. Before, a flat lane lay there."
+where = "3D replay, spells"
+test = "Watch Corki fly with his W. One bomb should burst every quarter of a second of the flight, and each patch should burn for about three seconds."
+known = "Where and when they fall was compared with the game for one flight. How they look wasn't: the only pictures show another skin."

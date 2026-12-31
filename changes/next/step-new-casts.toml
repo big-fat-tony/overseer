@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The arrow that shows where to step no longer warns you of a spell that an enemy begins just after going out of your team's sight."
+where = "3D replay, where to step"
+test = "Follow a player with the step arrow on. Does it stay quiet about spells that are cast from the fog, and still warn of one you saw being cast?"

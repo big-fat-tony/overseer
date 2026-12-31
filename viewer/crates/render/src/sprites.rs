@@ -259,6 +259,8 @@ impl With<'_> {
     fn paint(&self, s: &Sprite) -> Paint {
         let e = self.e;
         let v = |v: &Value, n: u32, usual: f32| Vec2::from(v.at(0., [usual; 2], |i| chance(s.seed, n + i as u32)));
+        // (a speed that changes says how fast it was so far, by the share of the life)
+        let goes = |v: &Value, n: u32| Vec2::from(v.at(s.x, [0.; 2], |i| chance(s.seed, n + i as u32))) * s.age;
         let turned = |v: &Value, n: u32| Vec2::from_angle(v.at(0., [0.], |_| chance(s.seed, n))[0].to_radians());
         let cell = e.frames.map(|f| {
             let count = f.count.max(1) as u32;
@@ -271,11 +273,11 @@ impl With<'_> {
         Paint {
             turn: turned(&e.uv_turn, 72),
             scale: v(&e.uv_scale, 73, 1.),
-            from: v(&e.uv_from, 62, 0.) + v(&e.uv_goes, 64, 0.) * s.age,
+            from: v(&e.uv_from, 62, 0.) + goes(&e.uv_goes, 64),
             cell,
             turn2: turned(&e.second_turn, 77),
             scale2: v(&e.second_scale, 75, 1.),
-            from2: v(&e.second_from, 67, 0.) + v(&e.second_goes, 69, 0.) * s.age,
+            from2: v(&e.second_from, 67, 0.) + goes(&e.second_goes, 69),
             colour: s.colour.map(|c| (c.clamp(0., 1.) * 255.) as u8),
             what: self.what,
             more: [

@@ -14,7 +14,7 @@ use ovr_train::harass;
 use ovr_train::heard::heard_farm;
 use ovr_train::lane::harasses;
 use ovr_train::setup::volume;
-use ovr_train::xp;
+use ovr_train::{turret, xp};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 
 pub const ABOUT: &str = "Two waves meet in the bottom lane. Get the last hits while one enemy harasses you.";
@@ -27,8 +27,8 @@ pub struct LastHit {
     helpers: Switches,
     /// Something for `painter` has come.
     came: Rc<Cell<bool>>,
-    /// Hits, gold, levels, deaths and what the turrets did that the replay knows of.
-    told: [usize; 5],
+    /// Hits and gold; levels, deaths and what the turrets did: what the replay knows of.
+    told: ([usize; 2], (usize, usize, u64)),
     pub(super) attacks: Attacks,
 }
 /// So long after the first time it asks again for sounds that did not come, then twice as long each time.
@@ -128,18 +128,19 @@ impl LastHit {
         let canvas = add(stage, "canvas", "ovr-over");
         stage.insert_before(&canvas, stage.first_child().as_ref())?;
         let painter = Painter::new(canvas.unchecked_into(), icons.unwrap_or(crate::DDRAGON.into()), false, came.clone())?;
-        Ok(LastHit { round: None, film: Film::default(), painter, helpers: Switches::none(), came, told: [0; 5], attacks: Attacks::new(options) })
+        Ok(LastHit { round: None, film: Film::default(), painter, helpers: Switches::none(), came, told: Default::default(), attacks: Attacks::new(options) })
     }
     /// The replay gets what is new.
     fn tell(&mut self, r: &mut Replay) {
         let Some(g) = &self.round else { return };
         let laners = || std::iter::once(&g.fight.me).chain(&g.fight.foe);
         let last = g.fight.hits.last().map_or(0, |h| h.t as usize);
-        let new = [last + g.fight.hits.len(), g.paid.len(), laners().map(|l| l.levels.len()).sum(), laners().map(|l| l.deaths.len()).sum(), g.fight.turrets.iter().map(|t| t.news()).sum()];
-        if new[2..] != self.told[2..] {
+        let tables = (laners().map(|l| l.levels.len()).sum(), laners().map(|l| l.deaths.len()).sum(), turret::news(&g.fight.turrets));
+        let new = ([last + g.fight.hits.len(), g.paid.len()], tables);
+        if new.1 != self.told.1 {
             r.take(Section::Tables(farm_film::tables(g)));
         }
-        if new[..2] != self.told[..2] {
+        if new.0 != self.told.0 {
             r.take(Section::Shown(farm_film::shown(g)));
         }
         self.told = new;
@@ -174,7 +175,7 @@ impl App {
         self.sound.until = 0.;
         g.numbers = self.numbers.clone();
         self.farm.round = Some(g);
-        self.farm.told = [0; 5];
+        self.farm.told = Default::default();
         self.farm.attacks.again();
         self.farm.tell(&mut self.replay);
         w.prepare(&self.replay);

@@ -8,6 +8,7 @@ use crate::stats::{Arm, MELEE, through};
 use crate::{At, BODY};
 use ovr_format::{PLAYERS, UnitKind, Who};
 use ovr_scene::{Platings, Timings};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Blue's and red's: numbers of the replay, below those of the minions.
 pub const IDS: [Who; 2] = [0x4000_0001, 0x4000_0002];
@@ -131,11 +132,6 @@ impl Turret {
     pub fn stands(&self) -> bool {
         self.fell.is_none()
     }
-    /// Grows whenever there is something new to draw of it.
-    pub fn news(&self) -> usize {
-        let last = self.swings.last().map_or(0, |s| s.begins as usize + usize::from(s.fired) + usize::from(s.stopped.is_some()));
-        last + self.hps.len() + self.targets.len()
-    }
     pub fn windup(&self) -> u16 {
         ARM.windup as u16
     }
@@ -200,6 +196,17 @@ impl Turret {
         }
         took
     }
+}
+/// Another number whenever there is something new to draw of one of them. A shot in the air arrives sooner or later than was thought when its target
+/// walks, and never when that is gone. (The two last ones: no more are on their way at once.)
+pub fn news(all: &[Turret]) -> u64 {
+    let shot = |s: &Swing| (s.begins.to_bits(), s.fired, s.stopped.is_some(), s.lands.map(|t| t.ceil() as u32));
+    let mut h = DefaultHasher::new();
+    for t in all {
+        (t.hps.len(), t.targets.len()).hash(&mut h);
+        t.swings.iter().rev().take(2).for_each(|s| shot(s).hash(&mut h));
+    }
+    h.finish()
 }
 /// Of a champion's attack damage a turret gets so much, before armour.
 pub fn from_champion(range: f64) -> f64 {

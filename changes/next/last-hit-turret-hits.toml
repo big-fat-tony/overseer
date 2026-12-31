@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "A turret's shot in the last hit game now hits at the moment it does its damage, also when its target walks. It is heard once, and no longer hits a minion that died before it arrived."
+where = "Dodge trainer, Last hit"
+test = "Stand under a turret while minions walk past it: does each shot hit, and sound, just as the health bar drops?"

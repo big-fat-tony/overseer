@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Corki's critical hits and his E no longer cover whoever is hit with a white ball."
+where = "3D replay, spells"
+test = "Watch Corki shoot somebody with E or land a critical hit: is there only a short flash, with the one who is hit still in sight?"
+known = "Hits of other champions that pause in the same way follow the same rule; no difference was seen on the five we looked at."

@@ -1,0 +1,4 @@
+kind = "new"
+text = "Soraka's E ends with a flash when it roots, as in the game."
+where = "3D replay, spells"
+test = "Watch a Soraka E until its circle is over: is there a flash at the end?"

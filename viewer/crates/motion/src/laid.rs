@@ -17,6 +17,9 @@ pub const LAID: &str = "/laid";
 pub const HELD: &str = "/held";
 /// After the name of a missile: what stays where it arrived, for [`Use::start`] seconds or until it hurts somebody.
 pub const LEFT: &str = "/left";
+/// After the name of a missile: what comes up around the place its caster set it out from, [`Use::start`] seconds after that. [`Use::at`]: where, with z the
+/// way the missile flies.
+pub const AROUND: &str = "/around";
 /// So far from who is hurt, in units, what hurt them lay at most.
 const BESIDE: f64 = 250.;
 /// Nothing is held longer, in milliseconds.
@@ -127,8 +130,51 @@ pub(crate) fn laid(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
                     lit: cut(o, f.by).into(),
                     of: Some((f.by, c.slot)),
                     worn: None,
+                    bone: 0,
                 });
             }
+        }
+    }
+}
+/// What comes up around where a missile set out, piece by piece, as the rings of Nautilus' E: the replay has one missile for all of them. Those of the
+/// others are there only over ground the team sees, and only while it sees who they belong to: they lie in rings around that one.
+pub(crate) fn around(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), ours: bool, strength: f32, s: &mut Stage) {
+    for m in f.r.recent_shots(t, LONGEST as Ms / 2).into_iter().filter(|m| m.by == f.by) {
+        let uses = of(e, &format!("{}{AROUND}", m.spell.to_lowercase()), ours);
+        let Some(mid) = f.place(f64::from(m.t)).filter(|_| !uses.is_empty()) else { continue };
+        let (from, to) = (m.from.map(f64::from), m.to.map(f64::from));
+        let long = far(from, to).max(1.);
+        let ahead = [(to[0] - from[0]) / long, (to[1] - from[1]) / long];
+        let shown = [m.t.into(), t].iter().all(|x| f.r.visible_to(o.view, f.by.into(), *x));
+        for (i, u) in uses.iter().enumerate() {
+            let since = f64::from(m.t) + f64::from(u.start) * 1000.;
+            let age = ((t - since) / 1000.) as f32;
+            let (x, z) = (f64::from(u.at[0]), f64::from(u.at[2]));
+            let at = [mid[0] + ahead[1] * x + ahead[0] * z, mid[1] - ahead[0] * x + ahead[1] * z];
+            let sees = o.view.is_none() || o.view == Some(side(f.by)) || shown && (o.lit)(t, at);
+            if age < 0. || age >= e.effects[u.effect as usize].lasts || m.end.is_some_and(|x| f64::from(x) < since) || !sees {
+                continue;
+            }
+            let at = on(o, at, f64::from(u.at[1]));
+            s.effects.push(Played {
+                file: file.into(),
+                effect: u.effect,
+                seed: seed(f.by.into(), m.t.into(), u.effect ^ (i as u32).wrapping_mul(0x9e37_79b1)),
+                age,
+                over: None,
+                from: at,
+                at,
+                ahead: ahead.map(|v| v as f32),
+                pull: 0.,
+                flies: false,
+                tied: at,
+                strength,
+                scale: 1.,
+                lit: cut(o, f.by).into(),
+                of: Some((f.by, m.slot)),
+                worn: None,
+                bone: 0,
+            });
         }
     }
 }
@@ -187,6 +233,7 @@ pub(crate) fn left(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
                 lit: cut(o, f.by).into(),
                 of: Some((f.by, m.slot)),
                 worn: None,
+                bone: 0,
             });
         }
     }
@@ -238,6 +285,7 @@ pub(crate) fn held(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
                 lit: 0.,
                 of: Some((f.by, c.slot)),
                 worn: Some(a.id),
+                bone: 0,
             });
         }
     }

@@ -1,0 +1,4 @@
+kind = "better"
+text = "While Ashe's Q lasts, her bow glows blue."
+where = "3D replay, spells"
+test = "Watch Ashe with her Q on: does the bow glow until it is over?"

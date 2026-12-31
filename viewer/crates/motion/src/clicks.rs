@@ -46,6 +46,7 @@ pub fn clicks(file: Option<&Effects>, all: &[Click], t: f64, ground: &dyn Fn(f32
             lit: 0.,
             of: None,
             worn: None,
+            bone: 0,
         }));
     }
 }

@@ -1,0 +1,5 @@
+kind = "better"
+text = "Corki's guns fire for as long as his E lasts, not only for the first half second."
+where = "3D replay, spells"
+test = "Watch Corki's E: do the guns fire until it is over, the way he looks?"
+known = "Not every minion in the cone shows a hit."

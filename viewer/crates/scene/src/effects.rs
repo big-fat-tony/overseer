@@ -550,6 +550,8 @@ pub struct Played {
     pub of: Option<(u8, u8)>,
     /// On whose body its layers lie, by the id of the actor: they are only drawn where that one is.
     pub worn: Option<u32>,
+    /// [`crate::name_hash`] of the bone of that one it goes with and turns with; 0: none, it is where `at` says.
+    pub bone: u32,
 }
 
 /// 0-1, always the same for the same numbers.

@@ -61,6 +61,33 @@ fn a_heal_shows_on_whom_it_was_for_once_the_shot_is_there() {
     assert!(given((2100, 30_000), [0, 300]).is_empty() && given((0, 2400), [0, 300]).is_empty());
     assert!(!given(all, [0, 300]).is_empty() && given(all, [0, 300]) == given(all, [700, 0]));
 }
+/// Two arrows of champion 0 could fly 1,000 units and are gone after 360; a minion stands at 400, champion 5 may.
+#[test]
+fn an_arrow_hits_whom_it_ended_at_if_that_one_was_hurt() {
+    let on = |view: Option<Team>, lit: bool, ends: Ms, hurt: Option<Ms>, stands: i16, hp: &[(Ms, i32)]| {
+        let dealt = hurt.map(|t| Dealt { t, to: 0x4000_1000, spell: None }).into_iter().collect();
+        let (r, k) = changed(Area::default(), None, None, dealt, |s| {
+            let arrow = Projectile { by: 0, slot: 1, t: 1000, from: [0, 0], to: [0, 1000], speed: 1000, end: Some(ends), spell: "Arrow".into() };
+            s.projectiles = vec![arrow.clone(), arrow];
+            s.champions[5].places = Places::new(&vec![[0, stands]; N + 1]);
+            s.champions[5].hp = Steps::new(hp.to_vec());
+        });
+        let mut e = on_spell(On::Hits);
+        e.uses = vec![Use { what: name_hash("arrow/ends"), ..e.uses[0].clone() }];
+        ages_on("test_0", &r, &k, &e, (view, lit), f64::from(ends) + 100.).iter().map(|x| x.0[2]).collect::<Vec<_>>()
+    };
+    let look = |ends, hurt, stands, hp: &[(Ms, i32)]| on(None, false, ends, hurt, stands, hp);
+    let (well, loses) = ([(0, 500)], [(0, 500), (1400, 450)]);
+    // the minion, once; not if it was not hurt then
+    assert_eq!([look(1360, Some(1360), 9000, &well), look(1360, Some(1200), 9000, &well), look(1360, None, 9000, &well)], [vec![400.], vec![], vec![]]);
+    // the champion who loses health there, not one who loses none or stands elsewhere, nor beside a minion that was hit
+    assert_eq!([look(1360, None, 300, &loses), look(1360, None, 300, &well), look(1360, None, 900, &loses)], [vec![300.], vec![], vec![]]);
+    assert_eq!(look(1360, Some(1360), 300, &loses), [400.]);
+    // nobody, if it flew its whole way
+    assert!(look(2000, None, 1000, &[(0, 500), (2040, 450)]).is_empty());
+    // for the team it hit only where they see the ground it ended on
+    assert_eq!([false, true].map(|lit| on(Some(Team::Red), lit, 1360, None, 300, &loses).len()), [0, 1]);
+}
 /// (the turret hits champion 0 at 30.0 s)
 #[test]
 fn a_hit_sits_as_high_as_the_body_has_the_bone() {
@@ -77,6 +104,19 @@ fn a_hit_sits_as_high_as_the_body_has_the_bone() {
     };
     let body = [(0, 40.), (9, 3.)];
     assert_eq!([hit(&body, 0), hit(&body, 9), hit(&body[..1], 9), hit(&[], 9)], [40., 3., 40., 100.]);
+}
+/// (the turret hits champion 0 at 30.0 s)
+#[test]
+fn a_shot_arrives_where_the_hit_sits() {
+    let (r, index) = (game(), Index::default());
+    let high = |heights: &[(u32, f32)], t: f64| {
+        let mut timings = timings();
+        timings.characters.iter_mut().for_each(|c| c.heights = heights.to_vec());
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 7., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        crate::effects::shots(&r, t, &o, &|_| true).iter().find(|x| x.hits == Some(0)).expect("the shot").at[1] - 7.
+    };
+    assert_eq!([high(&[(0, 40.)], 30_000.), high(&[], 30_000.)], [40., 100.]);
+    assert!(high(&[(0, 40.)], 29_900.) > 60., "it sinks on its way");
 }
 #[test]
 fn whoever_is_hit_is_known_by_the_name_of_their_body() {
@@ -338,8 +378,12 @@ fn ages(r: &Replay, timings: &Timings, e: &Effects, view: Option<Team>, t: f64) 
     ages_of("test_0", r, timings, e, view, t)
 }
 fn ages_of(file: &str, r: &Replay, timings: &Timings, e: &Effects, view: Option<Team>, t: f64) -> Vec<([f32; 3], f32)> {
+    ages_on(file, r, timings, e, (view, false), t)
+}
+/// `lit`: the team sees the ground.
+fn ages_on(file: &str, r: &Replay, timings: &Timings, e: &Effects, (view, lit): (Option<Team>, bool), t: f64) -> Vec<([f32; 3], f32)> {
     let index = Index::default();
-    let o = Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+    let o = Options { timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| lit };
     let mut s = stage(r, t, &o);
     effects(r, t, &o, &Looks { file: &|n| (n == file).then_some(e), me: None, others: 1. }, &mut s);
     s.effects.iter().map(|p| (p.at, (p.age * 100.).round() / 100.)).collect()
@@ -419,6 +463,11 @@ fn an_area_shows_as_it_lands() {
     let (r, k) = at_a_minion(area, Some([0, 600]), None, vec![]);
     let at = |on, t| ages(&r, &k, &on_spell(on), None, t);
     assert_eq!((at(On::Lands, 1600.), at(On::Lands, 1800.)), (vec![], vec![([0., 0., 600.], 0.1)]));
+    // and once more a second after that, where it has a look for it
+    let mut then = on_spell(On::Lands);
+    then.uses.truncate(1);
+    then.uses.iter_mut().for_each(|u| (u.what, u.start) = (name_hash("s/then"), 1.));
+    assert_eq!([1800., 2600., 2800.].map(|t| ages(&r, &k, &then, None, t)), [vec![], vec![], vec![([0., 0., 600.], 0.1)]]);
     // the same if he leaps after it
     let leaps =
         Area { kind: Kind::Circle, radius: vec![200.], range: vec![900.], delay: Some(0.5), course: Course::Comes, half: vec![100.], ..Default::default() };
@@ -499,6 +548,17 @@ fn a_swing_shows_until_it_is_broken_off() {
         ages(&r, &k, &on_spell(On::Casts), None, t).len()
     };
     assert_eq!([at(Some(7250), 7200.), at(Some(7250), 7260.), at(None, 7200.), at(None, 7260.)], [1, 0, 1, 1]);
+}
+/// (the muzzle a flash is at moves with the arm)
+#[test]
+fn a_swing_goes_with_the_bone_its_file_names() {
+    let (r, k) = changed(Area::default(), None, None, vec![], |_| ());
+    let e = Effects { bones: vec![9; 2], ..on_spell(On::Casts) };
+    let index = Index::default();
+    let o = Options { timings: &k, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+    let mut s = stage(&r, 7200., &o);
+    effects(&r, 7200., &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
+    assert_eq!(s.effects.iter().map(|p| p.bone).collect::<Vec<_>>(), [9]);
 }
 #[test]
 fn who_breaks_off_an_attack_does_not_go_on_with_the_one_before() {
@@ -1121,6 +1181,10 @@ fn two_states_together_may_have_a_look_of_their_own() {
     e.uses = vec![of("testq", 0), of("testq/testwon", 1)];
     e.uses.sort_by_key(|u| (u.what, u.on));
     assert_eq!([4200., 4700., 5500.].map(|t| which(&r, &timings(), &e, None, t)), [vec![0], vec![0, 1], vec![0]]);
+    // to the other team it may look otherwise
+    e.uses = vec![of("testq", 0), of("testq/foe", 1)];
+    e.uses.sort_by_key(|u| (u.what, u.on));
+    assert_eq!([Team::Blue, Team::Red].map(|v| which(&r, &timings(), &e, Some(v), 4200.)), [vec![0], vec![1]]);
 }
 /// Briar's R from 0, 0 north at 1.2 s, 1000 a second, marks champion 5, who stands 500 north, at 1.7 s; blue sees them until `seen`.
 #[test]
@@ -1381,4 +1445,22 @@ fn an_arc_is_for_those_who_saw_the_throw() {
     assert_eq!(high((1200, 9000), Some(Team::Red)), Some(100.), "thrown from the dark");
     assert_eq!(high((0, 1200), Some(Team::Red)), Some(225.), "gone into the dark since");
     assert_eq!([high((20_000, 21_000), Some(Team::Blue)), high((20_000, 21_000), None)], [Some(225.); 2], "the own team, and everybody's eyes");
+}
+/// Champion 0 lets go at 5.3 s on 300, 0 and runs to 0, 0, where red sees them from 5.6 s on; it is there at 5.8 s.
+#[test]
+fn a_shot_out_of_the_dark_begins_where_they_came_into_sight() {
+    let (r, timings) = changed(Area::default(), None, None, vec![], |s| {
+        let c = &mut s.champions[0];
+        c.attacks[0].hit = Some(5800);
+        c.places = Places::new(&(0..=N).map(|i| [if i < 55 { 300 } else { 0 }, 0]).collect::<Vec<_>>());
+        c.seen = vec![(5600, 9000)];
+    });
+    let index = Index::default();
+    let from = |view, t: f64| {
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+        crate::effects::shots(&r, t, &o, &|_| true).iter().find(|x| x.start == 5300.).expect("the shot").from[0]
+    };
+    assert_eq!([5650., 5790.].map(|t| from(Some(Team::Red), t)), [0.; 2]);
+    // their own side saw them all along
+    assert_eq!([Some(Team::Blue), None].map(|v| from(v, 5650.)), [300.; 2]);
 }

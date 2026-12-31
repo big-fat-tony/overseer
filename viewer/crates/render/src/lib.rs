@@ -204,6 +204,8 @@ pub struct Renderer {
     jobs: std::collections::VecDeque<Job>,
     sparks: effects::Sparks,
     stood: Vec<Stood>,
+    /// Where the bones are that an effect goes with, from their axes to the map: (actor, [`name_hash`] of the bone).
+    held: effects::Held,
     stats: Stats,
     made: usize,
     wrong: Arc<Mutex<Option<String>>>,
@@ -379,6 +381,7 @@ impl Renderer {
             jobs: Default::default(),
             sparks: effects::Sparks::new(&device, &pipes, samples),
             stood: vec![],
+            held: HashMap::new(),
             stats: Stats::default(),
             made: 0,
             wrong,
@@ -753,7 +756,7 @@ impl Renderer {
         let low = corners.len() as u32;
         stage.shapes.iter().filter(|d| !shapes::on_ground(&d.shape)).for_each(|d| shapes::add(d, &self.ground, &v, &mut corners));
         fill(&self.device, &self.queue, &mut self.corners, &corners);
-        self.sparks.prepare(&self.device, &self.queue, stage, &v, &self.ground, &wearers);
+        self.sparks.prepare(&self.device, &self.queue, stage, &v, &self.ground, (&wearers, &self.held));
         stats.waiting += self.sparks.waiting;
         self.tell(stage, eye, &v);
 
@@ -862,6 +865,8 @@ impl Renderer {
     fn stand(&mut self, stage: &Stage, v: &View, stats: &mut Stats) -> (Vec<Batch>, Vec<Batch>, HashMap<u32, Wearer>) {
         let mut who: Vec<(bool, usize, u128, u32, &Actor)> = vec![];
         let mut bones: Vec<Matrix> = vec![];
+        let wanted: HashSet<(u32, u32)> = stage.effects.iter().filter(|p| p.bone != 0).filter_map(|p| Some((p.worn?, p.bone))).collect();
+        self.held.clear();
         self.stood.clear();
         self.things.iter_mut().for_each(|t| t.now.t = stage.seconds);
         for a in self.things.iter().chain(&stage.actors) {
@@ -879,6 +884,11 @@ impl Renderer {
             let posed = b.model.pose(a);
             let first = bones.len() as u32;
             b.model.skeleton.skin_on(&posed.pose, &place, &mut bones);
+            if wanted.iter().any(|w| w.0 == a.id) {
+                let at = b.model.skeleton.stand(&posed.pose);
+                let named = b.model.skeleton.bones.iter().map(|x| (a.id, name_hash(&x.name)));
+                self.held.extend(named.zip(&at).filter(|x| wanted.contains(&x.0)).map(|(k, m)| (k, ovr_scene::times(&place, m))));
+            }
             if b.model.skeleton.bones.is_empty() {
                 bones.push(place); // nothing but a rigid thing
             }

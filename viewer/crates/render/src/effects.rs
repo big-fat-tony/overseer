@@ -3,6 +3,7 @@
 use crate::eye::View;
 use crate::sprites::{self, Corner, Heap, Skin};
 use crate::{fill, pictures, pipes, Stats};
+use ovr_scene::act::Matrix;
 use ovr_scene::effects::{Effects, Sheets, SIDE};
 use ovr_scene::stage::Stage;
 use ovr_scene::{Ground, Pixels, Texture, MODEL_STRIDE};
@@ -15,6 +16,8 @@ const UP: usize = 24;
 /// Farther away than this from what is seen nothing of an effect is.
 const REACH: f32 = 700.;
 
+/// Where bones are, from their axes to the map: (actor, [`ovr_scene::name_hash`] of the bone).
+pub type Held = HashMap<(u32, u32), Matrix>;
 /// Somebody in the picture whom an effect can lie on.
 #[derive(Clone, Copy)]
 pub struct Wearer {
@@ -241,8 +244,9 @@ impl Sparks {
         let each = self.texture.as_ref().map_or(0, |t| if t.format() == wgpu::TextureFormat::Rgba8Unorm { 4 } else { 1 });
         LAYERS * (SIDE * SIDE) as usize * each * 4 / 3
     }
-    /// Works out all sprites and layers on bodies and puts them up. `who`: everybody in the picture who wears something.
-    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, stage: &Stage, view: &View, ground: &Ground, who: &HashMap<u32, Wearer>) {
+    /// Works out all sprites and layers on bodies and puts them up. `who`: everybody in the picture who wears something, and where the
+    /// bones are that some of it goes with: without its bone it is where it says.
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, stage: &Stage, view: &View, ground: &Ground, (who, held): (&HashMap<u32, Wearer>, &Held)) {
         self.ranges = [0..0, 0..0];
         self.worn.clear();
         self.waiting = 0;
@@ -284,7 +288,10 @@ impl Sparks {
                 up(queue, texture, i as u32, picture);
                 Some(i as u8)
             };
-            sprites::add(p, f, &mut layer, view, ground, &mut out);
+            match p.worn.filter(|_| p.bone != 0).and_then(|w| held.get(&(w, p.bone))) {
+                Some(bone) => sprites::add_on(p, bone, f, &mut layer, view, ground, &mut out),
+                None => sprites::add(p, f, &mut layer, view, ground, &mut out),
+            }
             if let Some(who) = p.worn.filter(|_| !f.coats.is_empty()).and_then(|w| who.get(&w)) {
                 let mut new = vec![];
                 sprites::coats(p, f, (who.bone, who.alpha), &mut layer, (view, ground), &mut new);

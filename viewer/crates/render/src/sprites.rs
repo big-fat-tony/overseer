@@ -1,6 +1,7 @@
 //! Effects as triangles: where every sprite is at a moment, worked out from the time alone. See `ovr_scene::effects`.
 use crate::eye::View;
 use glam::{EulerRot, Mat3, Quat, Vec2, Vec3};
+use ovr_scene::act::Matrix;
 use ovr_scene::effects::*;
 use ovr_scene::Ground;
 
@@ -482,6 +483,16 @@ fn nearness(far: f32) -> u32 {
 }
 /// `layer`: where a picture of the file is; None: nowhere, then what needs it is left out.
 pub fn add(p: &Played, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>, view: &View, ground: &Ground, out: &mut [Heap; 2]) {
+    add_in(p, axes(p), file, layer, view, ground, out);
+}
+/// The same of what goes with a bone and turns with it. `bone`: from its axes to the map; how large it is does not count.
+pub fn add_on(p: &Played, bone: &Matrix, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>, view: &View, ground: &Ground, out: &mut [Heap; 2]) {
+    let [x, y, z, at] = [0, 1, 2, 3].map(|i| Vec3::new(bone[i], bone[i + 4], bone[i + 8]));
+    let p = Played { from: at.into(), at: at.into(), ..p.clone() };
+    let axes = Mat3::from_cols(x.normalize_or(Vec3::X), y.normalize_or(Vec3::Y), z.normalize_or(Vec3::Z));
+    add_in(&p, axes, file, layer, view, ground, out);
+}
+fn add_in(p: &Played, own: Mat3, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>, view: &View, ground: &Ground, out: &mut [Heap; 2]) {
     let Some(effect) = file.effects.get(p.effect as usize) else { return };
     let ended = p.over.map_or(f32::MAX, |o| p.age - o);
     for (i, e) in effect.emitters.iter().enumerate() {
@@ -493,16 +504,16 @@ pub fn add(p: &Played, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>,
         if births.is_empty() {
             continue;
         }
-        let Some(own) = layer(e.picture) else { continue };
+        let Some(first) = layer(e.picture) else { continue };
         let second = e.second.and_then(|(n, how)| Some((layer(n)?, how)));
         let bits = bits(e, second.map(|s| s.1));
-        let turned = if e.upright { Mat3::IDENTITY } else { axes(p) };
+        let turned = if e.upright { Mat3::IDENTITY } else { own };
         let w = With {
             e,
             p,
             view,
             ground,
-            what: [own, second.map_or(0, |s| s.0), bits | if p.lit > 0. { LIT } else { 0 } | if p.flies { FLIES } else { 0 }, (p.lit * 255.) as u8],
+            what: [first, second.map_or(0, |s| s.0), bits | if p.lit > 0. { LIT } else { 0 } | if p.flies { FLIES } else { 0 }, (p.lit * 255.) as u8],
             axes: turned,
         };
         let to = &mut out[usize::from(!e.lies)];
@@ -550,6 +561,7 @@ mod tests {
             lit: 0.,
             of: None,
             worn: None,
+            bone: 0,
         }
     }
     fn drawn(e: Emitter, p: &Played) -> Vec<Corner> {
@@ -576,6 +588,19 @@ mod tests {
             (v.iter().map(|c| c.at[2]).sum::<f32>() / v.len() as f32).round()
         };
         assert_eq!(middle(e.clone()) - middle(Emitter { spread: Spread::Point, ..e }), 50.);
+    }
+    #[test]
+    fn what_goes_with_a_bone_is_where_the_bone_is_and_turns_with_it() {
+        // (it stands 50 high, twice as large, and its z looks along the x of the map)
+        let bone = [0., 0., 2., 7., 0., 2., 0., 50., -2., 0., 0., 9.];
+        let e = Emitter { offset: Value::still(&[0., 0., 10.]), burst: true, ..dots() };
+        let file = Effects { effects: vec![Effect { emitters: vec![e], lasts: 9., fades: 0., faint: false }], ..Default::default() };
+        let ground = Ground { low: [0.; 2], cell: 1000., width: 2, height: 2, heights: vec![0.; 4], cells: vec![] };
+        let mut out = [Heap::default(), Heap::default()];
+        let p = Played { flies: false, ..played(0.1, None) };
+        add_on(&p, &bone, &file, &mut |_| Some(0), &View::new(&crate::eye::usual([0.; 3]), (100, 100)), &ground, &mut out);
+        let all: Vec<Vec3> = out.iter().flat_map(|h| h.corners.iter().map(|c| c.at.into())).collect();
+        assert_eq!((all.iter().sum::<Vec3>() / all.len() as f32).round().to_array(), [17., 50., 9.]);
     }
     #[test]
     fn a_mesh_fades_to_its_clear_corners() {

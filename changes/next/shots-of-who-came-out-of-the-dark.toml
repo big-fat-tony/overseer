@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "With one team's sight, a shot no longer shows where an enemy stood in the fog who comes into sight while it flies. A basic attack then starts where they came into sight, and anything else, such as Summon Aery, from where it is first over ground the team sees."
+where = "3D replay, shots with one team's sight"
+test = "Pick one team's sight and find an enemy who shoots out of the fog and then walks out of it. Does the shot start where you first see them?"
+known = "Such an attack may look a little faster or slower than it was if they moved far in between."

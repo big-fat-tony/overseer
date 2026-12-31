@@ -210,7 +210,7 @@ mod threes {
 }
 
 type Matrix = [f32; 12];
-pub(crate) fn times(a: &Matrix, b: &Matrix) -> Matrix {
+pub fn times(a: &Matrix, b: &Matrix) -> Matrix {
     let mut o = [0.; 12];
     for r in 0..3 {
         for c in 0..4 {

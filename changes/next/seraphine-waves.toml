@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Seraphine's E has its row of waves behind the front one, as in the game."
+where = "3D replay, spells"
+test = "Watch a Seraphine E fly: do several waves follow the first one?"
+known = "There are fewer of them than in the game."

@@ -3,11 +3,12 @@
 //! cargo run --release -p ovr-motion --example hidden -- TIMINGS.ova GAME.ovr ...   (MOMENTS=40 spread over the game, AIMED=as many where
 //! somebody comes into sight or goes out of it, or shoots from out of sight; SHOW=2 of each are written out;
 //! TERRAIN=terrain.ova: also shots of champions in sight that begin at something else in the dark, as a shadow or a ball; CONTROL=1 with it: as if all ground were seen, so these have to differ;
-//! EFFECTS=CACHE/effect: also the looks of the spells)
+//! MODELS=CACHE/champion: the shots of attacks leave from the hand, as on the page; EFFECTS=CACHE/effect: also the looks of the spells; BALLS=1 with it: no team knows which hits took a ball of Nami's, so these have to differ;
+//! ENDED=1 with it: the page is told of shots that hit somebody and ended in the dark, so these have to differ, where a look for that is there)
 use ovr_player::format::*;
 use ovr_player::{Replay, UnitNow};
 use ovr_scene::sight::{Cover, Watcher};
-use ovr_scene::{Index, Terrain, Timings};
+use ovr_scene::{Index, Model, Terrain, Timings};
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -19,6 +20,12 @@ mod lying;
 mod coming;
 #[path = "flashes/mod.rs"]
 mod flashes;
+#[path = "balls/mod.rs"]
+mod balls;
+#[path = "edge/mod.rs"]
+mod edge;
+#[path = "ended/mod.rs"]
+mod ended;
 
 /// Parts of the game before the moment that what is said may look back to.
 const BACK: Ms = 5;
@@ -117,6 +124,8 @@ impl Game {
 /// (`areas`: of whom something lies in the light. They went on from where they cast it only after that, and the team sees it.)
 fn champions(r: &Replay, team: Team, t: Ms, areas: &[lying::Area], half: &[lying::Area], tables: &mut Tables, parts: &mut [Cow<Segment>]) -> usize {
     let mut n = 0;
+    let eyes = ovr_motion::Eyes::default();
+    let lit = |t: f64, at: [f64; 2]| eyes.lit(r, cover(), team, t, at);
     for h in (0..PLAYERS).filter(|h| foe(team, *h)) {
         // (`r` knows besides whom two in the death realm see, and `parts` may reach further back)
         let since = last(parts.iter().map(|p| &p.champions[h].seen), t).max(r.last_sight(h as u8, t)).unwrap_or(parts[0].t0);
@@ -169,7 +178,8 @@ fn champions(r: &Replay, team: Team, t: Ms, areas: &[lying::Area], half: &[lying
             let new = |x: Ms| part.0 < x && x <= t;
             c.look = Steps::new(c.look.rows().into_iter().filter(|r| !new(r.0)));
             c.attacks.retain(|a| !new(a.t));
-            c.dealt.retain(|a| !new(a.t) || lying::felt(r, areas, h, team, a));
+            // (what a ball of Nami's went with is told by the balls, where the team sees them; and a shot that ended before their eyes tells whom it hit)
+            c.dealt.retain(|a| !new(a.t) || lying::felt(r, areas, h, team, a) || balls::known(r, team, h as u8, a, t) || ended::known(r, team, h as u8, a, t, &lit));
             c.dashes.retain(|a| !new(a.0));
             c.frozen.retain(|a| !new(a.0));
             c.stealth.retain(|a| !new(a.0));
@@ -381,6 +391,19 @@ fn cover() -> &'static Cover {
 pub fn read(terrain: &std::path::Path) -> Cover {
     Cover::new(&ovr_scene::from_bytes::<Terrain>(&std::fs::read(terrain).unwrap()).expect("a terrain").ground)
 }
+/// The model of a champion by its file, if their folder is given: MODELS=CACHE/champion. Without them every shot leaves the chest.
+fn body(file: &str) -> Option<&'static Model> {
+    type Bodies = BTreeMap<String, (std::path::PathBuf, std::sync::OnceLock<Option<Model>>)>;
+    static BODIES: std::sync::OnceLock<Bodies> = std::sync::OnceLock::new();
+    let all = BODIES.get_or_init(|| {
+        let Ok(folder) = std::env::var("MODELS") else { return Bodies::new() };
+        let files = std::fs::read_dir(folder).expect("the folder of the models").flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "ova"));
+        files.filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), (p, Default::default())))).collect()
+    });
+    let name = file.strip_prefix("champion/")?;
+    let (path, model) = all.get(name).or_else(|| all.get(&format!("{}_0", name.rsplit_once('_')?.0)))?;
+    model.get_or_init(|| ovr_scene::from_bytes(&std::fs::read(path).ok()?).ok()).as_ref()
+}
 /// The looks of the game, by their files, if their folder is given: EFFECTS=CACHE/effect.
 fn looks() -> &'static BTreeMap<String, ovr_scene::effects::Effects> {
     static LOOKS: std::sync::OnceLock<BTreeMap<String, ovr_scene::effects::Effects>> = std::sync::OnceLock::new();
@@ -501,7 +524,9 @@ fn theirs(r: &Replay, timings: &Timings, team: Team, t: Ms, gone: bool, areas: &
         let way = [0, 1].map(|i| f64::from(p.to[i] - p.from[i]) / long(p).max(1.));
         [0., -SPECK, SPECK].iter().any(|d| lit(t, [0, 1].map(|i| x[i] + d * way[i])))
     };
-    let seen = |p: &Projectile| places(p).all(|x| near(p, over(p), x) && near(p, at, x));
+    // (one that ended in the light at somebody they saw hurt was seen there, and what they saw may finish in the dark)
+    let ended = |p: &Projectile| places(p).all(|x| near(p, over(p), x)) && ended::hit(r, team, p, t);
+    let seen = |p: &Projectile| places(p).all(|x| near(p, over(p), x) && near(p, at, x)) || ended(p);
     // (one that arrives is where it is by when it arrives)
     let met = |p: &Projectile| p.end.filter(|e| *e > t).is_some_and(|e| f64::from(p.speed) * f64::from(e - p.t) / 1000. < 0.9 * long(p));
     let mut alone: Vec<Cast> = vec![];
@@ -560,7 +585,7 @@ fn theirs(r: &Replay, timings: &Timings, team: Team, t: Ms, gone: bool, areas: &
     n
 }
 fn options<'a>(timings: &'a Timings, index: &'a Index, team: Team, lit: &'a dyn Fn(f64, [f64; 2]) -> bool) -> ovr_motion::Options<'a> {
-    ovr_motion::Options { timings, index, model: &|_| None, things: &[], ground: &|_, _| 0., view: Some(team), follow: None, colours: Default::default(), bare: &[], lit }
+    ovr_motion::Options { timings, index, model: &|f| body(f), things: &[], ground: &|_, _| 0., view: Some(team), follow: None, colours: Default::default(), bare: &[], lit }
 }
 /// The shots of the others that begin away from them in the dark, or were let go by somebody out of sight all the time since, and have flown only in the
 /// dark until `t`, fly somewhere else in the dark. (Where to stays, if the team saw it cast there.)
@@ -579,7 +604,10 @@ fn starts(r: &Replay, timings: &Timings, team: Team, t: Ms, areas: &[lying::Area
         let long = (to[0] - from[0]).hypot(to[1] - from[1]).max(1.);
         // (up to twice as far as its first speed says, and a bit further; all of its way if it gets faster or slower)
         let known = r.meta().and_then(|m| timings.of(&m.players.get(p.by as usize)?.champion.to_lowercase())).and_then(|k| k.spell(&p.spell));
-        let at = |x: f64| if known.is_some_and(|s| s.area.gains.is_some()) { 1. } else { ((x * f64::from(p.speed) / 1000. * 2. + 100.) / long).min(1.) };
+        // (or as far as the game's own speed: the one in the replay is that of all its way, too low for one that stops there and stays, like Yunara's W)
+        let own = |x: f64| known.and_then(|s| s.area.flown(x as f32 / 1000.)).map_or(0., f64::from);
+        let far = |x: f64| (x * f64::from(p.speed) / 1000. * 2.).max(own(x)) + 100.;
+        let at = |x: f64| if known.is_some_and(|s| s.area.gains.is_some()) { 1. } else { (far(x) / long).min(1.) };
         let whole = |x: f64, k: f64| (0..=(k * long / 10.) as usize).map(|i| i as f64 * 10. / long).chain([k]).all(|k| !lit(x, [0, 1].map(|a| from[a] + (to[a] - from[a]) * k)));
         (away(p, from) || unseen(r, team, p, t)) && [from, to].iter().flatten().all(|v| (0. ..15_000.).contains(v)) && if p.t >= t { whole(f64::from(t), 0.) } else {
             (p.t..t).step_by(25).chain([t]).all(|x| whole(f64::from(x), at(f64::from(x - p.t))))
@@ -706,7 +734,9 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
     let light = |t: f64, at: [f64; 2]| control() || sees.lit(r, cover(), team, t, at);
     // (the planted fault: grounds that met nobody are told of)
     let untold = lying::untold(r, timings, team, t, &light);
-    let lit = |t: f64, at: [f64; 2]| light(t, at) || untold.iter().any(|a| (a.at[0] - at[0]).hypot(a.at[1] - at[1]) <= a.reach + 1.);
+    // (the planted fault: shots that hit somebody and ended in the dark are told of)
+    let ends = ended::dark(r, team, t, &light);
+    let lit = |t: f64, at: [f64; 2]| light(t, at) || untold.iter().any(|a| (a.at[0] - at[0]).hypot(a.at[1] - at[1]) <= a.reach + 1.) || ended::there(&ends, t, at);
     let o = options(timings, &index, team, &lit);
     let s = ovr_motion::stage(r, at, &o);
     let there = |id: Who| s.actors.iter().any(|a| a.id == id);
@@ -744,6 +774,10 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
             "shots with their looks",
             // (when it ends is drawn only once it is over: before that it is what comes later, and whom it meets may be in sight by then)
             ovr_motion::effects::shots(r, at, &o, &there).iter().map(|x| format!("{:?}", (x.by, &x.spell, x.start, Some(x.end).filter(|e| *e <= at), x.from, x.at, x.hits))).collect::<Vec<_>>().join("\n"),
+        ),
+        (
+            "shots of attacks",
+            ovr_motion::effects::shots(r, at, &o, &there).iter().filter(|x| x.by < PLAYERS as Who && x.slot == SLOT_OTHER).map(|x| format!("{:?}", (x.by, &x.spell, x.start, x.from, x.at, x.hits))).collect::<Vec<_>>().join("\n"),
         ),
         ("spells and shots", s.shapes.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join("\n")),
         ("small map, bars", format!("{:?}", all.iter().filter(|c| r.seen_by(eyes, c, t)).map(|c| (c.at, c.hp, c.mana, c.dead, c.recall)).collect::<Vec<_>>())),
@@ -946,6 +980,16 @@ fn aimed(g: &Game, r: &Replay, timings: &Timings, end: Ms, most: usize) -> Vec<M
     all.extend(some(flashes::moments(r, &g.parts), if most > 0 { usize::MAX } else { 0 }));
     // (and while one of the grounds lies there that may show without who cast it)
     all.extend(some(lying::moments(r, timings, &g.parts), if most > 0 || lying::planted().is_some() { usize::MAX } else { 0 }));
+    // (and after each hit with a ball of Nami's that somebody does not see)
+    all.extend(some(balls::moments(r, &g.parts), if most > 0 { usize::MAX } else { 0 }));
+    // (and while the shots of attacks fly at the edge of sight)
+    all.extend(some(edge::moments(r, &g.parts), most));
+    // (and after shots that hit somebody and ended in the dark, or whose end or victim is in the dark by then)
+    let eyes = [ovr_motion::Eyes::default(), ovr_motion::Eyes::default()];
+    let lit = |team: Team, t: f64, at: [f64; 2]| eyes[usize::from(team == Team::Red)].lit(r, cover(), team, t, at);
+    if most > 0 && cover().side() > 0 {
+        all.extend(some(ended::moments(r, &g.parts, &lit), if ended::planted() { usize::MAX } else { most / 2 }));
+    }
     all.sort_unstable();
     all.dedup();
     all
@@ -987,7 +1031,7 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
             sum.from_unseen += from_unseen(known, timings, team, t);
             let areas = areas(known, timings, team, t, &parts);
             let half = lying::half_seen(known, timings, team, t, &areas, &parts.iter().map(|s| &**s).collect::<Vec<_>>());
-            for kind in ["champions", "units", "camps", "cameras", "starts", "what is on them", "ends in the dark", "shots in the dark", "whom shots meet", "areas in the dark", "ends of a Flash", "their bar"] {
+            for kind in ["champions", "units", "camps", "cameras", "starts", "what is on them", "ends in the dark", "shots in the dark", "whom shots meet", "areas in the dark", "ends of a Flash", "balls of Nami", "attacks from the dark", "their bar"] {
                 // (one kind alone, to look at it: that is no check)
                 if std::env::var("ONLY").is_ok_and(|x| x != kind) {
                     continue;
@@ -1006,6 +1050,8 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
                     "what is on them" => on_them(known, team, t, &mut other, more.to_mut()),
                     "ends in the dark" => stopped(known, timings, team, t, &areas, &mut other),
                     "ends of a Flash" => flashes::elsewhere(known, team, t, &mut other),
+                    "balls of Nami" => balls::unknown(known, team, t, &mut other),
+                    "attacks from the dark" => edge::stood(known, team, t, &mut other),
                     "their bar" => their_bar(team, more.to_mut()),
                     _ => units(known, team, t, kind == "camps", &mut other),
                 };
@@ -1048,7 +1094,13 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
                         (0..PLAYERS as u8).filter(|h| !foe(team, usize::from(*h))).map(|me| coming::told(&new, me, f64::from(t), &lit)).collect::<Vec<_>>().join("\n")
                     })
                 };
-                for ((what, a), (_, b)) in truth.iter().zip(&new) {
+                // (that hits of its own are not there is only asked of the balls: the team knows of them otherwise)
+                for ((what, a), (_, b)) in truth.iter().zip(&new).filter(|x| match kind {
+                    "balls of Nami" => x.0 .0 == "looks of spells",
+                    // (nor of how they walked out of the dark)
+                    "attacks from the dark" => x.0 .0 == "shots of attacks",
+                    _ => true,
+                }) {
                     let b = listed.as_ref().filter(|_| *what == "skill shots of the list").unwrap_or(b);
                     let flash = (kind == "ends of a Flash" && *what == "figures").then(|| [a, b].map(|x| flashes::without_steps(x)));
                     let [a, b] = flash.as_ref().map_or([a, b], |[a, b]| [a, b]);
@@ -1111,7 +1163,7 @@ fn main() {
         std::process::exit(1);
     }
     // (as if all ground were seen, or as if those outside saw into the death realm, something has to differ)
-    if good == (control() || let_in() || lying::planted().is_some() || ["LISTED", "ENDS", "GHOST"].iter().any(|x| std::env::var(x).is_ok())) {
+    if good == (control() || let_in() || balls::control() || ended::planted() || lying::planted().is_some() || ["LISTED", "ENDS", "GHOST"].iter().any(|x| std::env::var(x).is_ok())) {
         eprintln!("{}", if good { "the control finds nothing" } else { "a team is told something of somebody it does not see" });
         std::process::exit(1);
     }

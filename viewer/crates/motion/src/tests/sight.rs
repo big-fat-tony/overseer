@@ -248,10 +248,15 @@ fn star_at(north_of: i16, t: Ms, from: Point, view: Option<Team>, now: f64) -> (
 }
 /// The same, with another name for the star.
 fn called(spell: &str, north_of: i16, t: Ms, from: Point, view: Option<Team>, now: f64) -> (String, usize, bool) {
+    seen_since(0, spell, north_of, t, from, view, now)
+}
+/// The same, with champion 0 in red's sight from `since` on.
+fn seen_since(since: Ms, spell: &str, north_of: i16, t: Ms, from: Point, view: Option<Team>, now: f64) -> (String, usize, bool) {
     let stands = |at| Champion { places: Places::new(&vec![at; N + 1]), seen: vec![(0, 30_000)], ..Default::default() };
     let shot = Projectile { by: 0, slot: 0, t, from, to: [from[0], 4000], speed: 1000, end: None, spell: spell.into() };
     let cast = Cast { windup: 250, total: 250, ..north("S", 0, 1750, 0) };
     let mut champions = vec![stands([0, 0]); 6];
+    champions[0].seen = vec![(since, 30_000)];
     champions[5] = stands([from[0], north_of]);
     let segment = Segment { t0: 0, champions, casts: vec![cast], projectiles: vec![shot], ..Default::default() };
     let players = (0..6).map(|_| Player { champion: "a".into(), ..Default::default() }).collect();
@@ -291,6 +296,10 @@ fn a_shot_from_something_unseen_shows_from_where_it_comes_into_sight() {
     assert!(looks == 1 && step && drawn.contains("1500.0") && !drawn.contains(" 0.0], to: [1950.0"), "{drawn}");
     assert_eq!(star(1940, [2000, -60], red, 4500.), (drawn, looks, step), "from further back it is the same");
     assert!(star(2000, [100, 0], red, 2500.).2, "one of his own is known at once");
+    // but not where he threw it from, if he came into sight only then
+    assert_eq!(seen_since(2100, "smissile", 3500, 2000, [100, 0], red, 2500.), nothing);
+    let (drawn, looks, _) = seen_since(2100, "smissile", 3500, 2000, [100, 0], red, 4500.);
+    assert!(looks == 1 && drawn.contains("1500.0") && !drawn.contains(" 0.0], to: [50.0"), "{drawn}");
     assert_eq!(star_at(1700, 2000, [2000, 0], red, 3250.), nothing, "close to one of theirs, but still in the dark: nobody has seen it yet");
     assert_eq!(star_at(1700, 2000, [2000, 0], red, 3600.).1, 1, "in sight");
 }

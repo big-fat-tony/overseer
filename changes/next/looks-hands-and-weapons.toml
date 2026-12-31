@@ -1,0 +1,5 @@
+kind = "new"
+text = "Glows on hands and weapons move along with them: Miss Fortune's guns in W, Master Yi's blades in E and R, Jax's weapon before every third hit in R, Malphite's fists in W and Sylas's hands with a stolen ultimate. Mordekaiser's ring is green for his side and red for the other."
+where = "3D replay, spells"
+test = "Watch Miss Fortune attack during W. Do the glows stay on both guns as they move?"
+known = "Sylas's hands and Master Yi's R were not settled by a picture of the game. Jax's glow while W is ready and Malphite's brighter first hit are still missing."

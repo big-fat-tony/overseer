@@ -1,0 +1,5 @@
+kind = "better"
+text = "While Miss Fortune fires her ultimate she stands and shoots with both guns in turn, as in the game. The same is mended for Aurelion Sol's Q, Viego's W and Yuumi's Q."
+where = "3D replay, spells"
+test = "Watch Miss Fortune's ultimate: does she stand and shoot until it is over?"
+known = "Aurelion Sol and Viego hold the pose and let go of it, but were not held beside pictures of the game; Yuumi's pose is still unclear. The big flash at Miss Fortune's guns and the cone on the ground are still missing."

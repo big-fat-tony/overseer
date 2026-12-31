@@ -1,0 +1,5 @@
+kind = "better"
+text = "Whoever Senna's Q hits stands in the teal burst of the game."
+where = "3D replay, spells"
+test = "Watch Senna's Q hit an enemy: does a teal burst stand behind whom it hits?"
+known = "On allies it heals there is no flash yet, and the teal glow on the body fades sooner than in the game."

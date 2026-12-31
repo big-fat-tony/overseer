@@ -1,0 +1,5 @@
+kind = "new"
+text = "Each minion or champion hit by Ashe's W flashes when the arrow arrives, as in the game."
+where = "3D replay, spells"
+test = "Watch Ashe's W into a wave: does each minion that is hit flash once, at the moment its arrow ends?"
+known = "A champion whose health does not fall, behind a shield for example, shows no flash."

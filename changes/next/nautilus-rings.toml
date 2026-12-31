@@ -1,0 +1,4 @@
+kind = "new"
+text = "Nautilus's E shows its three rings of splashes moving outward, as in the game."
+where = "3D replay, spells"
+test = "Watch a Nautilus E: do three rings come up around him, each farther out than the last?"

@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "Shots at a minion or champion arrive at their body. Before, they ended above small minions."
+where = "3D replay, effects"
+test = "Watch a ranged attack on a lane minion: does the shot end on the minion and not above it?"

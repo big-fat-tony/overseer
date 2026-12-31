@@ -333,11 +333,15 @@ fn own_start(r: &Replay, p: &Projectile) -> bool {
     let near = |i: i32| r.place_of(p.by.into(), (f64::from(p.t) + f64::from(i) * 100.).max(0.)).is_some_and(|a| apart(a, from) <= AWAY);
     p.spell.eq_ignore_ascii_case(BEHIND) || (-3..=3).any(near)
 }
+/// The same before the eyes of the other team. (Who was in the dark then is not known to have stood there, though they are in sight by now.)
+fn seen_start(r: &Replay, p: &Projectile) -> bool {
+    seen(r, p.by, p.t.into()) && own_start(r, p)
+}
 /// When and where the other team first sees a shot whose champion it sees: as it leaves, if that is at the champion, else where it first flies over ground
 /// they see. None: not until `t`. `at`: where it is at a time.
 pub fn enters(r: &Replay, p: &Projectile, at: &dyn Fn(f64) -> At, t: f64, lit: &Lit) -> Option<(f64, At)> {
     let start = (f64::from(p.t), p.from.map(f64::from));
-    if own_start(r, p) {
+    if seen_start(r, p) {
         return Some(start);
     }
     if t <= start.0 {
@@ -350,7 +354,7 @@ pub fn enters(r: &Replay, p: &Projectile, at: &dyn Fn(f64) -> At, t: f64, lit: &
 }
 /// The same while it is over ground they see at `t`: what is drawn of it.
 pub fn seen_from(r: &Replay, p: &Projectile, at: &dyn Fn(f64) -> At, t: f64, lit: &Lit) -> Option<(f64, At)> {
-    if t > f64::from(p.t) && !own_start(r, p) && !lit(t, at(t)) {
+    if t > f64::from(p.t) && !seen_start(r, p) && !lit(t, at(t)) {
         return None;
     }
     enters(r, p, at, t, lit)

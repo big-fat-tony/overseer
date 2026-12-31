@@ -27,6 +27,10 @@ impl<'a> ChampionBody<'a> {
     pub fn healed(&self, from: Ms, to: Ms) -> i32 {
         self.r.hp.windows(2).filter(|w| from <= w[1].0 && w[1].0 <= to).map(|w| w[1].1 - w[0].1).max().unwrap_or(0)
     }
+    /// Has it lost health between the two moments, in this part of the game?
+    pub fn hurt(&self, from: Ms, to: Ms) -> bool {
+        self.r.hp.windows(2).any(|w| from <= w[1].0 && w[1].0 <= to && w[1].1 < w[0].1)
+    }
     /// Since when its body lies there; None: it does not.
     pub fn fell(&self, t: Ms) -> Option<Ms> {
         let d = self.dead.iter().rev().find(|d| d.0 <= t).filter(|d| d.1.is_none_or(|b| t < b))?.0;

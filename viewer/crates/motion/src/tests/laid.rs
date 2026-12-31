@@ -161,3 +161,30 @@ fn a_mine_lies_where_it_arrived_until_it_hurts_somebody_they_see() {
     // red sees them only on ground it sees
     assert_eq!([false, true].map(|lit| there(Some(Team::Red), false, lit, 2100.)), [vec![], one]);
 }
+/// Champion 0 of blue stands at the middle and sends a missile east at 1.0 s; one piece comes up ahead at once, one to the right 0.5 s later.
+#[test]
+fn pieces_come_up_around_where_a_missile_set_out() {
+    let seen = |seen: (Ms, Ms), view: Option<Team>, lit: bool, t: f64| {
+        let still = |_| Champion { places: Places::new(&vec![[0, 0]; N + 1]), seen: vec![seen], ..Default::default() };
+        let missile = Projectile { by: 0, slot: 2, t: 1000, from: [100, 0], to: [400, 0], speed: 400, end: Some(1750), spell: "S3".into() };
+        let segment = Segment { t0: 0, champions: (0..10).map(still).collect(), projectiles: vec![missile], ..Default::default() };
+        let players = (0..10).map(|_| Player { champion: "A".into(), ..Default::default() }).collect();
+        let mut r = Replay::default();
+        let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+        r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
+        let (timings, index) = (Timings::default(), Index::default());
+        let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| lit };
+        let one = |start, at| Use { what: name_hash("s3/around"), on: On::Marks, effect: 0, start, goes: false, at };
+        let uses = vec![one(0., [0., 0., 100.]), one(0.5, [50., 0., 0.])];
+        let e = Effects { effects: vec![Effect { emitters: vec![], lasts: 0.4, fades: 0., faint: false }], uses, ..Default::default() };
+        let mut s = stage(&r, t, &o);
+        effects(&r, t, &o, &Looks { file: &|n| (n == "a_0").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| [p.at[0].round(), p.at[2].round()]).collect::<Vec<_>>()
+    };
+    let there = |view, lit, t| seen((0, 30_000), view, lit, t);
+    assert_eq!([900., 1100., 1450., 1600.].map(|t| there(None, false, t)), [vec![], vec![[100., 0.]], vec![], vec![[0., -50.]]]);
+    // the others only on ground they see
+    assert_eq!([(Team::Blue, false), (Team::Red, false), (Team::Red, true)].map(|x| there(Some(x.0), x.1, 1100.).len()), [1, 0, 1]);
+    // and only while they see whose it is: not if that one threw it out of sight, or has gone since
+    assert_eq!([(1050, 30_000), (0, 1050), (0, 30_000)].map(|s| seen(s, Some(Team::Red), true, 1100.).len()), [0, 0, 1]);
+}

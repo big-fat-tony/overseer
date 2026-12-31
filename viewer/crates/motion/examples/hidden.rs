@@ -4,11 +4,13 @@
 //! somebody comes into sight or goes out of it, or shoots from out of sight; SHOW=2 of each are written out;
 //! TERRAIN=terrain.ova: also shots of champions in sight that begin at something else in the dark, as a shadow or a ball; CONTROL=1 with it: as if all ground were seen, so these have to differ;
 //! MODELS=CACHE/champion: the shots of attacks leave from the hand, as on the page; EFFECTS=CACHE/effect: also the looks of the spells; BALLS=1 with it: no team knows which hits took a ball of Nami's, so these have to differ;
-//! ENDED=1 with it: the page is told of shots that hit somebody and ended in the dark, so these have to differ, where a look for that is there)
+//! ENDED=1 with it: the page is told of shots that hit somebody and ended in the dark, so these have to differ, where a look for that is there;
+//! FOLLOWED=1: whoever is followed is told what nobody of their team knows, so these have to differ; BUILDINGS=1: every team is told
+//! the health of all buildings; BURSTS=1 with EFFECTS: no team knows which hits were something that burst); WORN=names: only where they are, see there
 use ovr_player::format::*;
 use ovr_player::{Replay, UnitNow};
 use ovr_scene::sight::{Cover, Watcher};
-use ovr_scene::{Index, Model, Terrain, Timings};
+use ovr_scene::{Ground, Index, Model, Terrain, Thing, Timings};
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -26,6 +28,14 @@ mod balls;
 mod edge;
 #[path = "ended/mod.rs"]
 mod ended;
+#[path = "followed/mod.rs"]
+mod followed;
+#[path = "standing/mod.rs"]
+mod standing;
+#[path = "bursts/mod.rs"]
+mod bursts;
+#[path = "worn/mod.rs"]
+mod worn;
 
 /// Parts of the game before the moment that what is said may look back to.
 const BACK: Ms = 5;
@@ -82,7 +92,6 @@ impl Game {
                 Section::Segment(s) => g.parts.push(s),
                 Section::Purses(p) => g.purses = p,
                 Section::Aims(x) => g.aims = x,
-                Section::Coach(_) | Section::Spoken(_) => {}
                 s => g.more.push(s),
             }
         }
@@ -122,7 +131,8 @@ impl Game {
 }
 /// The champions `team` does not see at `t` do something else since. Gives how many there are.
 /// (`areas`: of whom something lies in the light. They went on from where they cast it only after that, and the team sees it.)
-fn champions(r: &Replay, team: Team, t: Ms, areas: &[lying::Area], half: &[lying::Area], tables: &mut Tables, parts: &mut [Cow<Segment>]) -> usize {
+#[allow(clippy::too_many_arguments)]
+fn champions(r: &Replay, timings: &Timings, team: Team, t: Ms, areas: &[lying::Area], half: &[lying::Area], tables: &mut Tables, parts: &mut [Cow<Segment>]) -> usize {
     let mut n = 0;
     let eyes = ovr_motion::Eyes::default();
     let lit = |t: f64, at: [f64; 2]| eyes.lit(r, cover(), team, t, at);
@@ -178,8 +188,8 @@ fn champions(r: &Replay, team: Team, t: Ms, areas: &[lying::Area], half: &[lying
             let new = |x: Ms| part.0 < x && x <= t;
             c.look = Steps::new(c.look.rows().into_iter().filter(|r| !new(r.0)));
             c.attacks.retain(|a| !new(a.t));
-            // (what a ball of Nami's went with is told by the balls, where the team sees them; and a shot that ended before their eyes tells whom it hit)
-            c.dealt.retain(|a| !new(a.t) || lying::felt(r, areas, h, team, a) || balls::known(r, team, h as u8, a, t) || ended::known(r, team, h as u8, a, t, &lit));
+            // (what a ball of Nami's went with is told by the balls, where the team sees them; so is what bursts on somebody; and a shot that ended before their eyes tells whom it hit)
+            c.dealt.retain(|a| !new(a.t) || lying::felt(r, areas, h, team, a) || balls::known(r, team, h as u8, a, t) || ended::known(r, team, h as u8, a, t, &lit) || bursts::known(r, timings, team, h as u8, a));
             c.dashes.retain(|a| !new(a.0));
             c.frozen.retain(|a| !new(a.0));
             c.stealth.retain(|a| !new(a.0));
@@ -389,18 +399,25 @@ fn cover() -> &'static Cover {
     COVER.get_or_init(|| std::env::var("TERRAIN").map_or_else(|_| Cover::default(), |p| read(std::path::Path::new(&p))))
 }
 pub fn read(terrain: &std::path::Path) -> Cover {
-    Cover::new(&ovr_scene::from_bytes::<Terrain>(&std::fs::read(terrain).unwrap()).expect("a terrain").ground)
+    let all = ovr_scene::from_bytes::<Terrain>(&std::fs::read(terrain).unwrap()).expect("a terrain");
+    let cover = Cover::new(&all.ground);
+    LAND.get_or_init(|| (all.ground, all.things));
+    cover
 }
+/// What stands on that map, and how high its ground is.
+static LAND: std::sync::OnceLock<(Ground, Vec<Thing>)> = std::sync::OnceLock::new();
 /// The model of a champion by its file, if their folder is given: MODELS=CACHE/champion. Without them every shot leaves the chest.
 fn body(file: &str) -> Option<&'static Model> {
     type Bodies = BTreeMap<String, (std::path::PathBuf, std::sync::OnceLock<Option<Model>>)>;
     static BODIES: std::sync::OnceLock<Bodies> = std::sync::OnceLock::new();
     let all = BODIES.get_or_init(|| {
         let Ok(folder) = std::env::var("MODELS") else { return Bodies::new() };
-        let files = std::fs::read_dir(folder).expect("the folder of the models").flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "ova"));
+        // (those of the buildings lie beside them)
+        let both = [folder.clone().into(), std::path::Path::new(&folder).with_file_name("unit")].map(|f: std::path::PathBuf| std::fs::read_dir(f));
+        let files = both.into_iter().flatten().flatten().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "ova"));
         files.filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), (p, Default::default())))).collect()
     });
-    let name = file.strip_prefix("champion/")?;
+    let name = file.strip_prefix("champion/").or(file.strip_prefix("unit/"))?;
     let (path, model) = all.get(name).or_else(|| all.get(&format!("{}_0", name.rsplit_once('_')?.0)))?;
     model.get_or_init(|| ovr_scene::from_bytes(&std::fs::read(path).ok()?).ok()).as_ref()
 }
@@ -589,7 +606,7 @@ fn theirs(r: &Replay, timings: &Timings, team: Team, t: Ms, gone: bool, areas: &
     n
 }
 fn options<'a>(timings: &'a Timings, index: &'a Index, team: Team, lit: &'a dyn Fn(f64, [f64; 2]) -> bool) -> ovr_motion::Options<'a> {
-    ovr_motion::Options { timings, index, model: &|f| body(f), things: &[], ground: &|_, _| 0., view: Some(team), follow: None, colours: Default::default(), bare: &[], lit }
+    ovr_motion::Options { timings, index, model: &|f| body(f), things: LAND.get().map_or(&[], |l| &l.1), ground: &|x, z| LAND.get().map_or(0., |l| l.0.at(x, z)), view: Some(team), follow: None, colours: Default::default(), bare: &[], lit }
 }
 /// The shots of the others that begin away from them in the dark, or were let go by somebody out of sight all the time since, and have flown only in the
 /// dark until `t`, fly somewhere else in the dark. (Where to stays, if the team saw it cast there.)
@@ -693,7 +710,8 @@ fn meets(g: &Game, r: &Replay, timings: &Timings, name: &str, all: &mut Sum) {
                 new.look_with(Some(team));
                 new.sees_besides_as(&whole);
                 fly_on(&mut new, timings, t);
-                for ((what, a), (_, b)) in said(&whole, timings, team, t).iter().zip(&said(&new, timings, team, t)) {
+                let me = followed::whom(team, t);
+                for ((what, a), (_, b)) in said(&whole, timings, team, me, t, false).iter().zip(&said(&new, timings, team, me, t, false)) {
                     sum.put(what, "whom shots meet", a, b, || format!("{team:?} at {t} in {name}"));
                 }
             }
@@ -724,8 +742,9 @@ fn whose(g: &Game) -> [String; 2] {
     [format!("{may:?}"), format!("{there:?}")]
 }
 
-/// What the page has of a moment with this team's eyes. "all: ...": the same without them, where the page asks for everything by intention.
-fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, String)> {
+/// What the page has of a moment with this team's eyes, and what more once `followed` of it is followed. "all: ...": the same without them, where the page asks for everything by intention.
+/// `buildings`: with their health. It takes long, back to the start of the game, and hangs on nothing but them and the light: "darkness" asks for that.
+fn said(r: &Replay, timings: &Timings, team: Team, followed: u8, t: Ms, buildings: bool) -> Vec<(&'static str, String)> {
     let at = f64::from(t);
     let eyes = Some(team);
     let all = r.champions(at);
@@ -742,7 +761,8 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
     let ends = ended::dark(r, team, t, &light);
     let lit = |t: f64, at: [f64; 2]| light(t, at) || untold.iter().any(|a| (a.at[0] - at[0]).hypot(a.at[1] - at[1]) <= a.reach + 1.) || ended::there(&ends, t, at);
     let o = options(timings, &index, team, &lit);
-    let s = ovr_motion::stage(r, at, &o);
+    let mut s = ovr_motion::stage(r, at, &o);
+    let stands = if buildings { standing::stand(r, timings, team, t, &mut s) } else { String::new() };
     let there = |id: Who| s.actors.iter().any(|a| a.id == id);
     let units: Vec<UnitNow> = r.units(at).filter(|u| u.seen[side(team)]).collect();
     let numbers = |known: bool| {
@@ -769,10 +789,12 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
         );
         format!("{drawn:?} {words:?} {:?} {:?} {:?}", r.takes(me, at), r.all_lost(me, t), r.camp_counts(me, t))
     };
-    let mut looked = s.clone();
-    ovr_motion::effects::effects(r, at, &o, &ovr_motion::effects::Looks { file: &|n| looks().get(n), me: None, others: 1. }, &mut looked);
+    let (mut looked, its) = (s.clone(), ovr_motion::effects::Looks { file: &|n| looks().get(n), me: None, others: 1. });
+    ovr_motion::effects::effects(r, at, &o, &its, &mut looked);
+    ovr_motion::breaks::breaks(r, at, &o, &its, &|n| standing::broke(r, team, t, n), &mut looked);
     let straight = |p: &Projectile| ovr_motion::straight(r, timings, p).filter(|_| r.helpers().is_some_and(|h| ovr_player::dodge::sound(h, &p.spell)));
-    vec![
+    let more = followed::said(r, followed, t, &o, &s);
+    let all = vec![
         ("figures", s.actors.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join("\n")),
         (
             "shots with their looks",
@@ -788,6 +810,7 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
         ("bodies nobody saw fall (before)", format!("{:?}", all.iter().filter(|c| c.dead && !r.seen_by(eyes, c, t)).map(|c| c.at).collect::<Vec<_>>())),
         ("looks of spells", looked.effects.iter().map(|e| format!("{e:?}")).collect::<Vec<_>>().join("\n")),
         ("units", format!("{units:?}")),
+        ("health and platings of buildings", stands),
         ("darkness", format!("{:?}", ovr_motion::watchers(r, cover(), team, at))),
         ("side panel", theirs().map(|h| format!("{:?}", r.score_for(eyes, h, t))).collect::<Vec<_>>().join("\n")),
         ("side panel (before)", theirs().map(|h| format!("{:?}", r.score(h, t))).collect::<Vec<_>>().join("\n")),
@@ -831,7 +854,8 @@ fn said(r: &Replay, timings: &Timings, team: Team, t: Ms) -> Vec<(&'static str, 
         ("own bar", (0..PLAYERS as u8).map(|h| format!("{:?} {:?}", r.own(eyes, h, t), r.on_bar(eyes, h, t))).collect::<Vec<_>>().join("\n")),
         ("clock of a shot", each(&|me| format!("{:?}", ovr_player::dodge::loose(r, r.made(me), me, at, &straight, &lit).map(|x| x.1)))),
         ("skill shots of the list", each(&|me| coming::told(r, me, at, &lit))),
-    ]
+    ];
+    all.into_iter().chain(more).collect()
 }
 /// The skill shots that were judged beforehand, at every one whose champion was out of sight: with a list that has something else wherever the team cannot know.
 fn listed(g: &Game, r: &Replay, timings: &Timings, name: &str, all: &mut Sum) {
@@ -1014,6 +1038,9 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
             all.extend((0..n).map(|i| after[i * after.len() / n]).filter(|t| *t < end));
         }
     }
+    if let Some(worn) = worn::moments(r, &g.parts, &g.more, number("AIMED", moments)) {
+        all = worn.into_iter().filter(|t| *t < end).collect();
+    }
     // (one moment alone, to look at it)
     if let Some(t) = std::env::var("AT").ok().and_then(|t| t.parse().ok()) {
         all = vec![t];
@@ -1031,11 +1058,12 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
             // (who follows somebody outside knows of those in there what the recording says, whatever the replay has)
             let plain = follow.filter(|f| f.0 == OUTSIDE).map(|_| g.open(r, &g.tables, &g.purses, &parts, &g.aims, &g.more));
             let known = plain.as_ref().unwrap_or(&whole);
-            let truth = said(&whole, timings, team, t);
+            let me = follow.map_or(followed::whom(team, t), |f| f.1);
+            let truth = said(&whole, timings, team, me, t, false);
             sum.from_unseen += from_unseen(known, timings, team, t);
             let areas = areas(known, timings, team, t, &parts);
             let half = lying::half_seen(known, timings, team, t, &areas, &parts.iter().map(|s| &**s).collect::<Vec<_>>());
-            for kind in ["champions", "units", "camps", "cameras", "starts", "what is on them", "ends in the dark", "shots in the dark", "whom shots meet", "areas in the dark", "ends of a Flash", "balls of Nami", "attacks from the dark", "their bar"] {
+            for kind in ["champions", "units", "camps", "cameras", "starts", "what is on them", "ends in the dark", "shots in the dark", "whom shots meet", "areas in the dark", "ends of a Flash", "balls of Nami", "attacks from the dark", "their bar", "buildings"] {
                 // (one kind alone, to look at it: that is no check)
                 if std::env::var("ONLY").is_ok_and(|x| x != kind) {
                     continue;
@@ -1047,7 +1075,7 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
                 let (mut tables, mut purses, mut other) = (g.tables.clone(), g.purses.clone(), if camera { until.clone() } else { parts.clone() });
                 let mut more = Cow::Borrowed(&g.more);
                 let n = match kind {
-                    "champions" | "cameras" => champions(known, team, t, &areas, &half, &mut tables, &mut other),
+                    "champions" | "cameras" => champions(known, timings, team, t, &areas, &half, &mut tables, &mut other),
                     "areas in the dark" => dark_areas(known, team, t, &areas, &mut other) + lying::aimed_elsewhere(known, t, &half, &mut other),
                     "starts" => starts(known, timings, team, t, &areas, &mut other),
                     "shots in the dark" | "whom shots meet" => theirs(known, timings, team, t, kind == "shots in the dark", &areas, &mut other),
@@ -1056,6 +1084,7 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
                     "ends of a Flash" => flashes::elsewhere(known, team, t, &mut other),
                     "balls of Nami" => balls::unknown(known, team, t, &mut other),
                     "attacks from the dark" => edge::stood(known, team, t, &mut other),
+                    "buildings" => standing::hurt(known, team, t, &mut tables),
                     "their bar" => their_bar(team, more.to_mut()),
                     _ => units(known, team, t, kind == "camps", &mut other),
                 };
@@ -1078,8 +1107,11 @@ pub fn one(name: &str, file: &[u8], r: &Replay, timings: &Timings, moments: usiz
                     all.sees_besides_as(&whole);
                     views = cameras(&all, team, t);
                     (&views, cameras(&new, team, t))
+                } else if kind == "buildings" {
+                    views = said(&whole, timings, team, me, t, true);
+                    (&views, said(&new, timings, team, me, t, true))
                 } else {
-                    (&truth, said(&new, timings, team, t))
+                    (&truth, said(&new, timings, team, me, t, false))
                 };
                 // (the list goes by the shots and casts it was made from: in a world where they are elsewhere it is, too)
                 let listed = {
@@ -1167,7 +1199,7 @@ fn main() {
         std::process::exit(1);
     }
     // (as if all ground were seen, or as if those outside saw into the death realm, something has to differ)
-    if good == (control() || let_in() || balls::control() || ended::planted() || lying::planted().is_some() || ["LISTED", "ENDS", "GHOST"].iter().any(|x| std::env::var(x).is_ok())) {
+    if good == (control() || let_in() || balls::control() || followed::planted() || standing::planted() || bursts::control() || ended::planted() || lying::planted().is_some() || ["LISTED", "ENDS", "GHOST"].iter().any(|x| std::env::var(x).is_ok())) {
         eprintln!("{}", if good { "the control finds nothing" } else { "a team is told something of somebody it does not see" });
         std::process::exit(1);
     }

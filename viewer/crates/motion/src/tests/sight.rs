@@ -214,6 +214,29 @@ fn a_ward_a_minion_or_a_monster_in_the_dark_is_told_to_nobody() {
         assert!(at(NORTH, BLUE, 9000).0 && at(NORTH, BLUE, 9000).1 != at(WEST, BLUE, 9000).1, "{kind:?}: in sight it is there");
     }
 }
+/// Champion 0 shoots north at 2.0 s over ground that red sees, and hurts a monster far away that red does not see at 2.6 s, with a spell of that name.
+/// Is the shot still there for red at 3.0 s?
+#[test]
+fn what_hurts_somebody_out_of_sight_does_not_end_a_shot_in_sight() {
+    let flies = |hit: Option<Option<&str>>| {
+        let stands = Leg { t: 1000, speed: 0, path: vec![[3000, 0]], dash: false };
+        let monster = Unit { kind: UnitKind::SmallMonster, team: Team::Neutral, seen: [vec![(0, 30_000)], vec![]], ..super::borne::thing("", 1000, None, vec![stands]) };
+        let mut champions: Vec<_> = (0..6).map(|h| Champion { places: Places::new(&vec![[0, h * 2500]; N + 1]), seen: vec![(0, 30_000)], ..Default::default() }).collect();
+        champions[0].dealt = hit.map(|spell| Dealt { t: 2600, to: monster.id, spell: spell.map(String::from) }).into_iter().collect();
+        let players = (0..6).map(|h| Player { champion: if h == 0 { "a" } else { "b" }.into(), ..Default::default() }).collect();
+        let tables = Tables { players: vec![PlayerTable::default(); 6], ..Default::default() };
+        let segment = Segment { t0: 0, champions, units: vec![monster], casts: vec![north("S", 0, 2000, 0)], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
+        let area = Area { kind: Kind::Line, range: vec![2000.], half: vec![60.], speed: Some(1000.), stops: Stops::AtFirst, ..Default::default() };
+        let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }];
+        let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
+        let view = Some(Team::Red);
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+        stage(&r, 3000., &o).shapes.iter().any(|d| matches!(d.shape, Shape::Bolt { .. }))
+    };
+    assert_eq!([flies(None), flies(Some(None)), flies(Some(Some("S")))], [true, true, false], "none, one without a name, and its own");
+}
 /// Champion 0 lays something down that arrives at 4.0 s; red sees them until 3.2 s only. They press again at 3.5 s, or not.
 #[test]
 fn a_second_press_out_of_sight_is_not_told() {

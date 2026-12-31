@@ -1,0 +1,5 @@
+kind = "new"
+text = "Kayn's E and Mordekaiser's W show on them for as long as they last."
+where = "3D replay, spells"
+test = "Stop while Mordekaiser has his shield up: it is on him, and gone when it ends."
+known = "Made from the game's own files and not yet compared with a picture of the game. Mordekaiser's glow along the edges of his body is not shown."

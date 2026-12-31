@@ -1,0 +1,5 @@
+kind = "new"
+text = "Jax's weapon burns while his W is on, Volibear's Q shows on him and in its blow, and a red ring closes around Vladimir while he charges his E."
+where = "3D replay, spells"
+test = "Watch Jax after he presses W: the head of his weapon glows until the blow."
+known = "Jax was compared with one picture of the game, Volibear and Vladimir with none. The hit of Volibear's Q, and Vladimir's ball of blood and the shots from it, are not shown yet."

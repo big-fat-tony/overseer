@@ -423,6 +423,9 @@ impl With<'_> {
             c.colour[3] = (c.colour[3] as f32 * m.solid_at(i)) as u8;
             c
         }));
+        if let Some((narrow, light)) = self.e.edge.filter(|_| self.e.second.is_none()) {
+            self.shine(&mut out.corners[first..], &m.corners, narrow, packed(light));
+        }
         let all = &out.corners[first..];
         let faces = m.corners.as_chunks::<3>().0.iter().filter(|f| f.iter().all(|i| (*i as usize) < all.len()));
         let order = |f: &[u16; 3]| f.map(|i| first as u32 + i as u32);
@@ -437,6 +440,27 @@ impl With<'_> {
         keys.sort_unstable();
         out.order.extend(keys.iter().flat_map(|k| order(faces[*k as u32 as usize])));
     }
+    /// Light at the edge of a mesh: the more of it, the more its surface turns away from the eye. It goes along in the place of the second picture.
+    fn shine(&self, all: &mut [Corner], faces: &[u16], narrow: f32, light: f32) {
+        let mut up = vec![Vec3::ZERO; all.len()];
+        for f in faces.as_chunks::<3>().0.iter().map(|f| f.map(usize::from)).filter(|f| f.iter().all(|i| *i < all.len())) {
+            let [a, b, c] = f.map(|i| Vec3::from(all[i].at));
+            f.iter().for_each(|i| up[*i] += (b - a).cross(c - a));
+        }
+        for (c, up) in all.iter_mut().zip(up) {
+            let to_eye = (self.view.from - Vec3::from(c.at)).normalize_or_zero();
+            let turned = (1. - up.normalize_or_zero().dot(to_eye).abs()).clamp(0., 1.);
+            c.second = [turned.powf(narrow), light];
+            c.what[2] |= EDGE;
+        }
+    }
+}
+/// Of the bits of a [`Corner`]: a second picture that takes pieces out, and that there is none. Both together: light at its edge, how much and which,
+/// lies in the place of the second picture.
+const EDGE: u8 = 4 | 8;
+/// A colour in one number that a corner can carry, 64 steps for each part of it; `effect_f` takes it apart.
+fn packed(light: [f32; 3]) -> f32 {
+    light.iter().fold(0., |n, c| n * 64. + (c.clamp(0., 1.) * 63.).round())
 }
 fn bits(e: &Emitter, second: Option<Second>) -> u8 {
     let all =
@@ -584,6 +608,23 @@ mod tests {
     }
     fn dots() -> Emitter {
         Emitter { lasts: f32::MAX, rate: Value::still(&[10.]), life: Value::still(&[0.35]), size: Value::still(&[10.; 3]), ..Default::default() }
+    }
+    #[test]
+    fn a_mesh_shines_where_it_turns_away_from_the_eye() {
+        // (one side lies on the ground, the other stands beside it along the way the eye looks)
+        let m = Shell {
+            at: vec![[0., 0., 0.], [0., 0., 9.], [9., 0., 0.], [0., 0., 0.], [0., 9., 0.], [0., 0., 9.]],
+            uv: vec![[0.; 2]; 6],
+            corners: (0..6).collect(),
+            ..Default::default()
+        };
+        let e = Emitter { form: Form::Mesh(0), burst: true, edge: Some((1., [1., 0., 1.])), ..dots() };
+        let all = drawn_with(vec![m.clone()], e.clone(), &played(0.1, None));
+        assert!(all.iter().all(|c| c.what[2] & EDGE == EDGE && c.second[1] == packed([1., 0., 1.])));
+        assert!(all[0].second[0] < 0.5 && all[3].second[0] > 0.9, "{} {}", all[0].second[0], all[3].second[0]);
+        // with a second picture there is no room for it
+        let two = drawn_with(vec![m], Emitter { second: Some((1, Second::Multiplies)), ..e }, &played(0.1, None));
+        assert!(two.iter().all(|c| c.what[2] & EDGE == 0));
     }
     #[test]
     fn light_with_less_than_no_colour_is_taken_from_the_ground() {

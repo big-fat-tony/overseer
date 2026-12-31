@@ -142,6 +142,6 @@ mod tests {
         let mut r = game(vec![(0, 20_000)], 9000);
         r.look_with(Some(Team::Blue));
         assert!(r.came(Some(Team::Blue), 3, 6000).is_some() && r.came(Some(Team::Blue), 8, 6000).is_none(), "theirs are kept, as in the notes");
-        assert_eq!(r.headline(8, 2000, &mut |_| true), None);
+        assert_eq!(r.headline(8, 2000, &mut |_| crate::plan::May::Yes), None);
     }
 }

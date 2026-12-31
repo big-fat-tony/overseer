@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The words beside a champion no longer give away what comes. They were left out, or vanished, up to a second before a big fight, a spell or a death. Now they go by the past alone, and each stays for at least a second, unless a spell comes at them or they die."
+where = "3D replay, words under the champions"
+test = "Follow a champion with the coach's words on and play into a big team fight. Do the words stay until the fight is there, and does none of them only flash?"
+known = "In a big fight the last word can stand up to a second longer than before."

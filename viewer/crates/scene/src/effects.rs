@@ -64,19 +64,24 @@ impl Stored for Effects {
         (version == 3).then(|| postcard::from_bytes(content).ok().map(three::Effects::now))?
     }
     fn behind(&self) -> Vec<u8> {
-        let all = self.effects.iter().enumerate().flat_map(|(n, e)| e.emitters.iter().enumerate().map(move |(k, m)| (n as u32, k as u32, &m.picks)));
-        let picks: Vec<_> = all.filter(|p| !p.2.is_empty()).collect();
+        let all = || self.effects.iter().enumerate().flat_map(|(n, e)| e.emitters.iter().enumerate().map(move |(k, m)| (n as u32, k as u32, m)));
+        let picks: Vec<_> = all().filter(|p| !p.2.picks.is_empty()).map(|p| (p.0, p.1, &p.2.picks)).collect();
+        let edges: Vec<(u32, u32, Edge)> = all().filter_map(|p| Some((p.0, p.1, p.2.edge?))).collect();
+        let some = [!self.coats.is_empty(), !picks.is_empty(), !self.bones.is_empty(), !edges.is_empty()];
+        // (each of them behind the ones before, so that a viewer that knows only those reads them as before)
+        let from = |n: usize| some[n..].contains(&true);
         let mut b = vec![];
-        let bones = !self.bones.is_empty();
-        if !self.coats.is_empty() || !picks.is_empty() || bones {
+        if from(0) {
             b.extend(postcard::to_allocvec(&self.coats).expect("plain data"));
         }
-        // (last, so that a viewer that knows only the layers reads those as before)
-        if !picks.is_empty() || bones {
+        if from(1) {
             b.extend(postcard::to_allocvec(&picks).expect("plain data"));
         }
-        if bones {
+        if from(2) {
             b.extend(postcard::to_allocvec(&self.bones).expect("plain data"));
+        }
+        if from(3) {
+            b.extend(postcard::to_allocvec(&edges).expect("plain data"));
         }
         b
     }
@@ -84,13 +89,25 @@ impl Stored for Effects {
         let (coats, rest) = postcard::take_from_bytes(behind).unwrap_or_default();
         self.coats = coats;
         let (picks, rest): (Vec<(u32, u32, Vec<Value>)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
-        self.bones = postcard::from_bytes(rest).unwrap_or_default();
+        let (bones, rest) = postcard::take_from_bytes(rest).unwrap_or_default();
+        self.bones = bones;
+        let edges: Vec<(u32, u32, Edge)> = postcard::from_bytes(rest).unwrap_or_default();
         for (effect, emitter, picks) in picks {
-            if let Some(m) = self.effects.get_mut(effect as usize).and_then(|e| e.emitters.get_mut(emitter as usize)) {
+            if let Some(m) = self.emitter(effect, emitter) {
                 m.picks = picks;
             }
         }
+        for (effect, emitter, edge) in edges {
+            if let Some(m) = self.emitter(effect, emitter) {
+                m.edge = Some(edge);
+            }
+        }
         self
+    }
+}
+impl Effects {
+    fn emitter(&mut self, effect: u32, emitter: u32) -> Option<&mut Emitter> {
+        self.effects.get_mut(effect as usize)?.emitters.get_mut(emitter as usize)
     }
 }
 /// How version 3 was laid out, where that was different: meshes were all there and stood still, and nothing was nearer than it is.
@@ -154,12 +171,63 @@ mod three {
 pub struct Sheets {
     pub patch: String,
     pub all: Vec<Sheet>,
+    /// Those that are only a shape, only while they are written: they lie behind the others in the file, and whoever reads it has them among `all`.
+    #[serde(skip)]
+    pub shapes: Vec<Shape>,
 }
 impl Stored for Sheets {
     // (1: every picture says how solid it is. A viewer from then would take the lean ones for others, so it is not to read them at all.)
     const VERSION: u32 = 2;
     fn earlier(version: u32, content: &[u8]) -> Option<Self> {
         (version == 1).then(|| postcard::from_bytes(content).ok())?
+    }
+    // (a viewer that does not know them lacks those pictures, and leaves out the effects that need them)
+    fn behind(&self) -> Vec<u8> {
+        if self.shapes.is_empty() {
+            vec![]
+        } else {
+            postcard::to_allocvec(&self.shapes).expect("plain data")
+        }
+    }
+    fn with_behind(mut self, behind: &[u8]) -> Self {
+        let shapes: Vec<Shape> = postcard::from_bytes(behind).unwrap_or_default();
+        self.all.extend(shapes.into_iter().map(Shape::whole));
+        self
+    }
+}
+impl Sheets {
+    /// To be written: those that are only a shape take half the room.
+    pub fn of(patch: &str, all: Vec<Sheet>) -> Sheets {
+        let (mut shapes, mut others) = (vec![], vec![]);
+        for s in all {
+            match s.colours() {
+                Some(colours) => shapes.push(Shape::of(s, colours)),
+                None => others.push(s),
+            }
+        }
+        Sheets { patch: patch.into(), all: others, shapes }
+    }
+}
+/// Half a block that says its colours, and how many blocks one after the other have it.
+type Same = (u32, [u8; 8]);
+/// A picture in `Bc3` whose blocks say the same of their colour nearly everywhere: it is white, and only more or less solid.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shape {
+    pub id: u64,
+    pub colours: Vec<Same>,
+    /// Its `data` has only the first half of each block, which says how solid it is.
+    pub picture: Texture,
+}
+impl Shape {
+    fn of(s: Sheet, colours: Vec<Same>) -> Shape {
+        let data = s.picture.data.as_chunks::<16>().0.iter().flat_map(|b| &b[..8]).copied().collect();
+        Shape { id: s.id, colours, picture: Texture { data, ..s.picture } }
+    }
+    /// To the last byte as it was.
+    fn whole(self) -> Sheet {
+        let colours = self.colours.iter().flat_map(|c| std::iter::repeat_n(c.1, c.0 as usize));
+        let data = self.picture.data.as_chunks::<8>().0.iter().zip(colours).flat_map(|(solid, colour)| [*solid, colour]).flatten().collect();
+        Sheet { id: self.id, picture: Texture { data, ..self.picture } }
     }
 }
 /// Name in the pack of the file of pictures with this number.
@@ -175,6 +243,24 @@ pub struct Sheet {
     pub picture: Texture,
 }
 impl Sheet {
+    /// What its blocks say of their colour, if that changes only a few times from the first to the last.
+    pub fn colours(&self) -> Option<Vec<Same>> {
+        const FEW: usize = 4;
+        let (blocks, rest) = self.picture.data.as_chunks::<16>();
+        let mut all: Vec<Same> = vec![];
+        for b in blocks.iter().filter(|_| self.picture.pixels == Pixels::Bc3) {
+            let colour = std::array::from_fn(|i| b[8 + i]);
+            match all.last_mut() {
+                Some(l) if l.1 == colour => l.0 += 1,
+                _ => all.push((1, colour)),
+            }
+            if all.len() > FEW {
+                return None;
+            }
+        }
+        // (a tiny one would not gain by it)
+        (rest.is_empty() && !all.is_empty() && blocks.len() > 4 * all.len()).then_some(all)
+    }
     /// As it is drawn, where all are of one kind: the lean ones get back the half of each block that says how solid it is.
     pub fn whole(self) -> Texture {
         let t = self.picture;
@@ -512,7 +598,13 @@ pub struct Emitter {
     /// a viewer from before shows `fades`. (Not for a [`Coat`].)
     #[serde(skip)]
     pub picks: Vec<Value>,
+    /// Light at the edge of a mesh, as seen from here: how narrow, a number of the files, and its colour. Only without a second picture. They lie behind
+    /// all the rest of the file, so a viewer from before shows the mesh without it.
+    #[serde(skip)]
+    pub edge: Option<Edge>,
 }
+/// See [`Emitter::edge`].
+pub type Edge = (f32, [f32; 3]);
 impl Emitter {
     /// What a sprite is multiplied with over its life. `by`: 0-1, its own chance.
     pub fn fading(&self, by: f32) -> &Value {
@@ -698,6 +790,38 @@ mod tests {
         let before: Effects = postcard::from_bytes(&to_bytes(&coated())[8..]).unwrap();
         assert_eq!(before, Effects { coats: vec![], ..coated() });
     }
+    /// A picture of many blocks, each solid in another way: these colours one after the other, the last of them for all the rest.
+    fn picture(id: u64, colours: &[u8]) -> Sheet {
+        let block = |n: u8| [[255, n, 1, 2, 3, 4, 5, 6], [colours[(n as usize).min(colours.len() - 1)]; 8]].concat();
+        Sheet { id, picture: Texture { width: 32, height: 16, pixels: Pixels::Bc3, levels: 1, data: (0..32).flat_map(block).collect() } }
+    }
+    const MANY: &[u8] = &[1, 2, 3, 4, 5, 6];
+    #[test]
+    fn a_shape_takes_half_the_room() {
+        assert_eq!(picture(1, &[9, 7, 9]).colours(), Some(vec![(1, [9; 8]), (1, [7; 8]), (30, [9; 8])]));
+        assert_eq!(picture(1, MANY).colours(), None);
+        let size = |c| to_bytes(&Sheets::of("", vec![picture(1, c)])).len();
+        assert!(size(&[9]) + 240 < size(MANY));
+    }
+    #[test]
+    fn a_shape_comes_back_to_the_last_byte_and_so_do_the_others() {
+        let read: Sheets = from_bytes(&to_bytes(&Sheets::of("16.24", vec![picture(1, &[9, 7, 9]), picture(2, MANY)]))).unwrap();
+        assert_eq!(read, Sheets { patch: "16.24".into(), all: vec![picture(2, MANY), picture(1, &[9, 7, 9])], shapes: vec![] });
+    }
+    #[test]
+    fn a_file_from_before_has_its_shapes_among_the_others() {
+        let before = Sheets { all: vec![picture(1, &[9]), picture(2, MANY)], ..Default::default() };
+        assert_eq!(from_bytes::<Sheets>(&to_bytes(&before)).unwrap(), before);
+    }
+    #[test]
+    fn a_viewer_from_before_lacks_a_shape_and_leaves_out_what_needs_it() {
+        // (so it read: the content, and no word of what lies behind it)
+        let b = to_bytes(&Sheets::of("", vec![picture(1, &[9]), picture(2, MANY)]));
+        let (read, _) = postcard::take_from_bytes::<Sheets>(&b[8..]).unwrap();
+        let there = |id| read.all.iter().any(|s| s.id == id);
+        let needs = |id| Effects { pictures: vec![id], ..Default::default() }.whole(there);
+        assert_eq!([needs(1), needs(2)], [false, true]);
+    }
     #[test]
     fn colours_by_chance_lie_behind_the_layers() {
         let picks = vec![Value::still(&[1., 0., 0., 1.]), Value::still(&[0., 0., 1., 1.])];
@@ -734,6 +858,20 @@ mod tests {
             let (_, behind) = postcard::take_from_bytes::<Effects>(&b[8..]).unwrap();
             let (layers, rest) = postcard::take_from_bytes::<Vec<Coat>>(behind).unwrap();
             assert_eq!((layers, postcard::from_bytes::<Vec<(u32, u32, Vec<Value>)>>(rest).unwrap()), (coats, vec![]));
+        }
+    }
+    #[test]
+    fn the_light_at_an_edge_lies_behind_all_the_rest() {
+        let shining = Emitter { edge: Some((0.4, [0., 0.8, 1.])), ..Default::default() };
+        for bones in [vec![], vec![7]] {
+            let all = Effects { effects: vec![Effect { emitters: vec![Emitter::default(), shining.clone()], ..Default::default() }], bones, ..coated() };
+            let b = crate::to_bytes(&all);
+            assert_eq!(crate::from_bytes::<Effects>(&b).unwrap(), all);
+            // a viewer from before reads the bones and no further
+            let (_, behind) = postcard::take_from_bytes::<Effects>(&b[8..]).unwrap();
+            let (_, rest) = postcard::take_from_bytes::<Vec<Coat>>(behind).unwrap();
+            let (_, rest) = postcard::take_from_bytes::<Vec<(u32, u32, Vec<Value>)>>(rest).unwrap();
+            assert_eq!(postcard::from_bytes::<Vec<u32>>(rest).unwrap(), all.bones);
         }
     }
     #[test]

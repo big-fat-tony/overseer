@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "With one team's sight, the gold for something that dies just after it went out of sight now appears where your team last saw it. Before, it showed where it died."
+where = "3D replay, gold numbers"
+test = "Pick your team's sight and turn the gold numbers on. Does the gold for a last hit at the edge of the fog still appear next to where you saw the minion?"

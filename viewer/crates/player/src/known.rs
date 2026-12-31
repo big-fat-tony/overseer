@@ -75,11 +75,14 @@ impl Replay {
     pub fn gold_for(&self, team: Option<Team>, p: u8, t: f64, back: Ms) -> &[Gold] {
         if team.is_none_or(|x| x == team_of(p)) { self.gold(p, t, back) } else { &[] }
     }
-    /// Where that gold is written: over what it was paid for. None if that has no place, or `team` did not see it go: it would show where.
+    /// Where that gold is written: over what it was paid for, where `team` saw it last if it went just out of sight. None if that has no place, or `team` did
+    /// not see it go: it would show where.
     pub fn paid_at(&self, team: Option<Team>, g: &Gold) -> Option<[f64; 2]> {
         let t = f64::from(g.t);
-        let seen = self.visible_to(team, g.on, t) || self.visible_to(team, g.on, t - f64::from(FALLS));
-        self.whereabouts(g.on, t).filter(|_| seen)
+        if self.visible_to(team, g.on, t) {
+            return self.whereabouts(g.on, t);
+        }
+        self.place_for(team, g.on, t).filter(|_| self.visible_to(team, g.on, t - f64::from(FALLS)))
     }
     /// It lies dead where it was seen to fall.
     fn fallen_there(&self, h: u8, t: Ms) -> bool {
@@ -232,11 +235,12 @@ mod tests {
         // everybody's eyes: his own, or all of them; red's: also what red did to its own
         assert_eq!([n(None, Some(0), 9100.), n(None, None, 9100.), n(Some(Team::Red), None, 9100.)], [1, 2, 2]);
     }
-    /// Blue's 0 is paid for red's 5 at 4 s and at 9 s, and for two monsters: one blue sees, one it does not.
+    /// Blue's 0 is paid for red's 5 at 4 s and at 9 s, and for two monsters: one blue sees, one it does not. Red's 5 is somewhere else soon after blue saw him last.
     #[test]
     fn gold_is_not_written_where_nobody_looked() {
         let mut champions = vec![Champion { places: Places::new(&[[500, 500]; 301]), ..Default::default() }; 10];
         (champions[0].places, champions[5].seen) = (Places::new(&[[100, 100]; 301]), vec![(0, 5000)]);
+        champions[5].places = Places::new(&(0..=300).map(|i| if i <= 50 { [500, 500] } else { [900, 500] }).collect::<Vec<_>>());
         let monster = |id, seen: &[(Ms, Ms)]| Unit { id, gone: Some(9000), ..crate::twins::monster(0, seen) };
         let units = vec![monster(0x4000_3000, &[(0, 9000)]), monster(0x4000_3001, &[])];
         let shown = Shown { gold: vec![vec![], vec![Gold { t: 9000, on: 5, tenths: 3000 }]], ..Default::default() };
@@ -245,7 +249,7 @@ mod tests {
         r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 10], ..Default::default() }, None, Some(&shown), &[Segment { champions, units, ..Default::default() }])).unwrap();
         let at = |team, on, t| r.paid_at(team, &Gold { t, on, tenths: 3000 });
         let (five, monster) = (Some([500., 500.]), Some([700., 700.]));
-        assert_eq!([at(BLUE, 5, 4000), at(BLUE, 5, 5300), at(BLUE, 5, 9000), at(None, 5, 9000)], [five, five, None, five]);
+        assert_eq!([at(BLUE, 5, 4000), at(BLUE, 5, 5300), at(BLUE, 5, 9000), at(None, 5, 9000)], [five, five, None, Some([900., 500.])]);
         assert_eq!([at(BLUE, 0x4000_3000, 9000), at(BLUE, 0x4000_3001, 9000), at(None, 0x4000_3001, 9000)], [monster, None, monster]);
         assert_eq!([BLUE, Some(Team::Red), None].map(|team| r.gold_for(team, 1, 9100., 900).len()), [1, 0, 1], "what the others get is told to nobody");
     }

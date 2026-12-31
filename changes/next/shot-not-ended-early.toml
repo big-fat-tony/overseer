@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "With one team's sight, a skill shot in the light no longer disappears early when its champion hurts something in the fog with another spell at that moment."
+where = "3D replay, spells"
+test = "Watch Nidalee's spears with the enemy team's sight while she has traps or a camp going in the fog. Does each spear fly on until it really hits or runs out?"

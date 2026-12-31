@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Seraphine's Q throws its bright winged note, as in the game. Before, only its trail was there. The waves of her E are as bright cyan as in the game."
+where = "3D replay, spells"
+test = "Stop while Seraphine's Q flies: a cyan note with wings at the head of the trail."
+known = "Compared with two picture series of the game. The note is a little bluer than there."

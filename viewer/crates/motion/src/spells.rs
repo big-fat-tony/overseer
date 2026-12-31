@@ -1075,6 +1075,10 @@ fn stopped(f: &Of, x: &Flight, of: &Spell, t: f64) -> Option<(f64, f64)> {
             let flown = |t: f64| x.area.flown(((t - x.go) / 1000.) as f32).map(f64::from);
             let lit = |t: &f64| f.view.is_none_or(|v| v == side(f.by)) || flown(*t).is_some_and(|w| (f.lit)(*t, ahead(x.from, x.to, w)));
             let looks = ((at / GLANCE) as usize + 1..).map(|i| i as f64 * GLANCE).take_while(|s| *s <= t);
+            // (over ground they see it would have met somebody they see: a hit without a name on somebody else is of something else)
+            if h.spell.is_none() && f.view.is_some_and(|v| v != side(f.by)) && lit(&at) {
+                return None;
+            }
             let gone = if lit(&at) { at } else { looks.into_iter().find(lit)? - 1. };
             return flown(gone).filter(|w| *w <= far(x.from, x.to)).map(|w| (gone, w));
         }

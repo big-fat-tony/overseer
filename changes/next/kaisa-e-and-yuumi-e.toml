@@ -1,0 +1,5 @@
+kind = "new"
+text = "Kai'Sa's hands glow after her E, and Yuumi's E shows as a small golden glow on whoever she helps."
+where = "3D replay, spells"
+test = "Watch Kai'Sa's hands for four seconds after she has charged."
+known = "Both are small. In a picture of the game there is also a large blue bubble around whoever Yuumi helps; that is not shown yet. Nor is what is on Kai'Sa while she charges: the replay does not say whether she is invisible then."

@@ -20,7 +20,7 @@ pub use desk::{Desk, Ground};
 use ovr_motion::Areas;
 use ovr_player::calm::Rank;
 use ovr_player::laners::{of_another, Came};
-use ovr_player::plan::long_enough;
+use ovr_player::plan::{held, May, Word};
 use ovr_player::format::{Helpers, Ms, Team, Who, PLACE_MS};
 use ovr_player::rank::Own;
 use ovr_player::room::Room;
@@ -325,7 +325,7 @@ pub struct Steps {
     key: StepKey,
     ways: HashMap<Ms, Option<Option<[f64; 2]>>>,
     /// See `Replay::may_say`.
-    may: HashMap<(u8, Ms), bool>,
+    may: HashMap<(u8, Ms), May>,
     /// Does somebody's headline stand there?
     shown: HashMap<(u8, Ms), bool>,
     /// See `Replay::came`.
@@ -333,7 +333,7 @@ pub struct Steps {
 }
 /// Whose, how much of the file was there, and of which patch the spells.
 type StepKey = (u8, (Ms, u32), String);
-/// So many are kept: what the words ask for is up to two seconds before and after, for four or five champions.
+/// So many are kept: what the words ask for is mostly up to four seconds before, for four or five champions.
 const SAMPLES: usize = 512;
 fn kept<K: Eq + Hash, T: Clone>(all: &mut HashMap<K, T>, key: K, make: impl FnOnce() -> T) -> T {
     if all.len() >= SAMPLES && !all.contains_key(&key) {
@@ -372,16 +372,21 @@ impl Steps {
         let mut out = vec![];
         for p in who {
             let mut free = |s: &mut Steps, t: Ms| {
-                let may = kept(&mut s.may, (p, t), || r.may_say(p, t) && r.may_tell(Some(team), p, t));
-                may && !(step && p == me && s.way(r, timings, me, t, land).is_some())
+                let may = kept(&mut s.may, (p, t), || match r.may_say(p, t) {
+                    May::Yes if !r.may_tell(Some(team), p, t) => May::NoNew,
+                    may => may,
+                });
+                if step && p == me && s.way(r, timings, me, t, land).is_some() {
+                    return May::No;
+                }
+                may
             };
             let Some(says) = r.headline(p, tenth * PLACE_MS, &mut |t| free(self, t)).filter(|s| p == me || Replay::wants(s)) else { continue };
             let came = |s: &mut Steps, t: Ms| kept(&mut s.came, (p, t), || r.came(Some(team), p, t));
-            let how = came(self, tenth * PLACE_MS).filter(|_| lane).filter(|how| {
-                long_enough(tenth, &mut |i| {
-                    let t = i * PLACE_MS;
-                    came(self, t).as_ref() == Some(how) && self.stands(r, p, t, p == me, &mut free)
-                })
+            // (never without the headline)
+            let how = held(tenth, &mut |i| match lane && self.stands(r, p, i * PLACE_MS, p == me, &mut free) {
+                true => Word::Is(came(self, i * PLACE_MS)),
+                false => Word::Hush,
             });
             let (name, says) = if p == me { (String::new(), says.into()) } else { (r.name(p).into(), of_another(says)) };
             out.push(Label { player: p, name, ours: ovr_player::more::team_of(p) == team, says, came: how });
@@ -389,7 +394,7 @@ impl Steps {
         out
     }
     /// Does a headline of `p` stand there at `t`?
-    fn stands(&mut self, r: &Replay, p: u8, t: Ms, own: bool, free: &mut dyn FnMut(&mut Steps, Ms) -> bool) -> bool {
+    fn stands(&mut self, r: &Replay, p: u8, t: Ms, own: bool, free: &mut dyn FnMut(&mut Steps, Ms) -> May) -> bool {
         if let Some(was) = self.shown.get(&(p, t)) {
             return *was;
         }

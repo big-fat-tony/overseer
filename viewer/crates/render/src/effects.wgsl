@@ -50,7 +50,13 @@ struct Out {
     let second = inside(i.second, (bits & 32u) != 0u);
     let t = textureSample(pictures, smooth_repeat, uv, i32(i.what.x));
     let s = textureSample(pictures, smooth_repeat, second, i32(i.what.y));
-    var c = mixed(t, s, i.colour, bits, i.more);
+    let shines = (bits & 12u) == 12u;
+    var c = mixed(t, s, i.colour, select(bits, bits & ~4u, shines), i.more);
+    if shines {
+        // (how much light there is at its edge, and its colour as `packed` in sprites.rs made one number of it)
+        let light = vec3f((vec3u(u32(i.second.y + 0.5)) >> vec3u(12u, 6u, 0u)) & vec3u(63u)) / 63.0;
+        c = vec4f(c.rgb + light * i.second.x, c.a);
+    }
     if (bits & 64u) != 0u && g.vision.w > 0.0 {
         // an area of the other team, only where the ground is seen (`light` in shader.wgsl)
         var v = textureSampleLevel(seen, smooth_clamp, (i.at - g.vision.xy) * g.vision.z, 0.0).r;

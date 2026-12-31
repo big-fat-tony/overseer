@@ -62,6 +62,8 @@ tokio = { version = "1.48", features = ["test-util"] }
 
 [target.'cfg(windows)'.dependencies]
 libobs-recorder = { git = "https://github.com/big-fat-tony/libobs-recorder.git", rev = "fc85edafa0d428b84d3a313d44517899ca0fff2e" }
+# (what is said between Overseer and the recorder's process: always the same rev as the one above)
+ipc-link = { git = "https://github.com/big-fat-tony/libobs-recorder.git", rev = "fc85edafa0d428b84d3a313d44517899ca0fff2e" }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

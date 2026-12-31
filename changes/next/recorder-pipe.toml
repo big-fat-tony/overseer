@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The picture of a recording can no longer stand still because the recorder has written too many messages. That could happen in a long game when it had to look for League's picture again and again. Overseer now reads the messages as they come."
+where = "Game Recorder"
+test = "Play a recorded game. Does the video play to its end, and do the \"[rec]\" lines in overseer.log now have the time they were written at?"
+known = "We have not seen it happen: a normal game fills about 4 % of the room for messages. Not tried on Windows yet."

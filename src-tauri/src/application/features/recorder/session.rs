@@ -14,6 +14,7 @@ use tokio::time::sleep;
 use super::chapters::{self, Roster};
 use super::child::Child;
 use super::config::RecorderConfig;
+use super::ending::{self, Ending};
 use super::game_info;
 use super::keeper::{Keeper, Part};
 use super::parts::{self, Saved};
@@ -337,7 +338,7 @@ async fn record_game(
     let mut clock: Vec<(f64, f64)> = Vec::new();
 
     let mut events = Vec::new();
-    let mut window_missing = 0;
+    let mut ending = Ending::default();
     let mut ticks: u32 = 0;
     loop {
         ticks += 1;
@@ -345,30 +346,32 @@ async fn record_game(
         if stop.is_set() {
             break;
         }
-        if let Ok(ev) = live.events().await {
-            events = ev;
-        }
-        if let Ok(t) = live.game_time().await {
-            clock.push((started.elapsed().as_secs_f64(), t));
-        }
-        // scores for the game summary, and the roster if it was not ready at the start
-        if roster.my_champion().is_none() || ticks.is_multiple_of(5) {
-            if let Ok(list) = live.player_list().await {
-                if roster.my_champion().is_none() {
-                    roster = Roster::new(me, &list);
+        if ending.asks() {
+            if let Ok(ev) = live.events().await {
+                events = ev;
+            }
+            let ended = ending::has_ended(&events);
+            if let Ok(t) = live.game_time().await {
+                clock.push((started.elapsed().as_secs_f64(), t));
+            }
+            // scores for the game summary, and the roster if it was not ready at the start
+            if ended || roster.my_champion().is_none() || ticks.is_multiple_of(5) {
+                if let Ok(list) = live.player_list().await {
+                    if roster.my_champion().is_none() {
+                        roster = Roster::new(me, &list);
+                    }
+                    players = list;
                 }
-                players = list;
+            }
+            if ended {
+                log::info!("recorder: the game is over");
+                ending.ended();
             }
         }
-        if game_window::exists() {
-            window_missing = 0;
-        } else {
-            window_missing += 1;
-            if window_missing >= 3 {
-                break;
-            }
+        if ending.look(game_window::exists()) {
+            break;
         }
-        keeper.look(started.elapsed().as_secs_f64(), window_missing == 0);
+        keeper.look(started.elapsed().as_secs_f64(), ending.window());
         if let Some(file) = keeper.file() {
             status.recording(file);
         }
@@ -482,16 +485,20 @@ async fn wait_for_window_size(stop: &StopSignal) -> Result<(u32, u32)> {
 /// libobs, which records the game window: Windows only.
 #[cfg(windows)]
 mod obs {
+    use std::os::windows::process::CommandExt;
     use std::path::{Path, PathBuf};
+    use std::process::Command;
     use std::sync::{Arc, OnceLock};
+    use std::time::Duration;
 
     use anyhow::{anyhow, bail, Result};
+    use ipc_link::{IpcCommand, IpcResponse};
     use libobs_recorder::settings::{
-        AudioSource, Framerate, RateControl, RecorderSettings, Resolution, Window,
+        AudioSource, Encoder, Framerate, RateControl, RecorderSettings, Resolution, Window,
     };
-    use libobs_recorder::Recorder as ObsRecorder;
 
     use super::super::child::Child;
+    use super::super::link::Link;
     use super::super::worker::{self, Process, Steps};
     use super::{whole_within, RecorderConfig};
     use crate::adapters::outbound::game_window::{WINDOW_CLASS, WINDOW_PROCESS, WINDOW_TITLE};
@@ -536,37 +543,118 @@ mod obs {
         }
 
         let its = child.get_or_init(|| Child::before(&exe));
-        let mut rec = ObsRecorder::new_with_paths(Some(&exe), None, None, None)
-            .map_err(|e| anyhow!("starting the recorder process: {e}"))?;
+        let mut rec =
+            Talk::start(&exe).map_err(|e| anyhow!("starting the recorder process: {e}"))?;
         if its.found().is_none() {
             log::warn!("recorder: its process was not found, so it ends by itself");
         }
-        if let Err(e) = rec.configure(&settings) {
+        if let Err(e) = rec.does(&IpcCommand::Configure(settings)) {
             let _ = rec.shutdown();
             bail!("configuring the recorder: {e}");
         }
         log::info!(
             "recorder: adapter {:?}, encoder {:?}",
-            rec.adapter_info(),
-            rec.selected_encoder()
+            rec.adapter(),
+            rec.encoder()
         );
-        if let Err(e) = rec.start_recording() {
-            let _ = rec.stop_recording();
+        if let Err(e) = rec.does(&IpcCommand::StartRecording) {
+            let _ = rec.does(&IpcCommand::StopRecording);
             let _ = rec.shutdown();
             bail!("starting the recording: {e}");
         }
         Ok(Obs { rec, path, child })
     }
 
+    /// The recorder's process. What is said to it, and in which order, is as in `libobs_recorder`,
+    /// which reads what the process writes only while it waits for an answer.
+    struct Talk(Link<IpcResponse>);
+
+    impl Talk {
+        fn start(exe: &Path) -> Result<Self> {
+            let exe = exe.canonicalize()?;
+            let mut program = Command::new(&exe);
+            program
+                .current_dir(exe.parent().unwrap_or(Path::new("\\")))
+                .creation_flags(CREATE_NO_WINDOW);
+            let log = |line| log::info!("[rec]: {line}");
+            let mut talk = Self(Link::start(&mut program, log)?);
+            talk.does(&IpcCommand::Init {
+                libobs_data_path: None,
+                plugin_bin_path: None,
+                plugin_data_path: None,
+            })?;
+            Ok(talk)
+        }
+
+        fn does(&mut self, command: &IpcCommand) -> Result<()> {
+            let done = |a: &IpcResponse| matches!(a, IpcResponse::Ok);
+            self.ask(command, None, done).map(|_| ())
+        }
+
+        /// Err, too, when it could not do it. An answer that is still owed may be such an Err.
+        fn ask(
+            &mut self,
+            command: &IpcCommand,
+            limit: Option<Duration>,
+            fits: impl Fn(&IpcResponse) -> bool,
+        ) -> Result<IpcResponse> {
+            let failed = |a: &IpcResponse| matches!(a, IpcResponse::Err(_));
+            let fits = |a: &IpcResponse, owed| fits(a) || (failed(a) && !owed);
+            match self.0.ask(command, limit, fits)? {
+                IpcResponse::Err(e) => bail!(e),
+                answer => Ok(answer),
+            }
+        }
+
+        fn adapter(&mut self) -> Result<IpcResponse> {
+            let fits = |a: &IpcResponse| matches!(a, IpcResponse::Adapter(_));
+            self.ask(&IpcCommand::Adapter, None, fits)
+        }
+
+        fn encoder(&mut self) -> Result<Encoder> {
+            let fits = |a: &IpcResponse| matches!(a, IpcResponse::Encoders { .. });
+            match self.ask(&IpcCommand::Encoders, None, fits)? {
+                IpcResponse::Encoders { selected, .. } => Ok(selected),
+                _ => bail!("no encoder"),
+            }
+        }
+
+        /// (with a limit: the end of the game must not wait behind it)
+        fn is_recording(&mut self) -> Result<bool> {
+            let fits = |a: &IpcResponse| matches!(a, IpcResponse::Recording(_));
+            let answer = self.ask(&IpcCommand::IsRecording, Some(ANSWER), fits)?;
+            Ok(matches!(answer, IpcResponse::Recording(true)))
+        }
+
+        fn shutdown(mut self) -> Result<()> {
+            self.does(&IpcCommand::Shutdown)?;
+            self.does(&IpcCommand::Exit)
+        }
+    }
+
+    impl Drop for Talk {
+        fn drop(&mut self) {
+            use IpcCommand::{Exit, Shutdown, StopRecording};
+            for last in [StopRecording, Shutdown, Exit] {
+                let _ = self.0.tell(&last);
+            }
+            self.0.leave(Duration::from_secs(3));
+        }
+    }
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    /// Shorter than what the keeper waits.
+    const ANSWER: Duration = Duration::from_secs(20);
+
     pub struct Obs {
-        rec: ObsRecorder,
+        rec: Talk,
         path: PathBuf,
         child: Arc<OnceLock<Child>>,
     }
 
     impl Process for Obs {
         fn is_recording(&mut self) -> Result<bool> {
-            self.rec.is_recording().map_err(|e| anyhow!("{e}"))
+            self.rec.is_recording()
         }
 
         fn stop(self) -> Result<()> {
@@ -576,11 +664,11 @@ mod obs {
 
     impl Steps for Obs {
         fn stop_recording(&mut self) -> Result<()> {
-            self.rec.stop_recording().map_err(|e| anyhow!("{e}"))
+            self.rec.does(&IpcCommand::StopRecording)
         }
 
         fn let_go(&mut self) -> Result<()> {
-            self.rec.release_capture().map_err(|e| anyhow!("{e}"))
+            self.rec.does(&IpcCommand::ReleaseCapture)
         }
 
         fn file_closed(&self) -> bool {
@@ -595,7 +683,7 @@ mod obs {
         }
 
         fn shut_down(self) -> Result<()> {
-            self.rec.shutdown().map_err(|e| anyhow!("{e}"))
+            self.rec.shutdown()
         }
     }
 }

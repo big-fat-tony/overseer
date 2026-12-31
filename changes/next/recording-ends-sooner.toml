@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Recordings no longer end with about ten seconds of black without sound. Once the game has said that it is over, Overseer stops one to three seconds after its window closes."
+where = "Game Recorder"
+test = "Record a game to its end and jump to the last seconds of the video. Is there hardly any black left, and is the end of the game still in it?"
+known = "Not tried in a real game yet. If League crashes, or the message about the end is missed, the recording ends as before, with the black seconds."

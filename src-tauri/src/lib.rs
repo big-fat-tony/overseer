@@ -338,12 +338,11 @@ fn version() -> &'static Version {
 fn kept_in_file(target: &str) -> bool {
     let part = target.split_once("::features::").map(|(_, part)| part);
     let recorder = ["session", "session::obs", "keeper", "worker"];
-    target.starts_with("ipc_link")
-        || part.is_some_and(|p| match p.split_once("::") {
-            Some(("recorder", part)) => recorder.contains(&part),
-            Some(("wad_swap", _)) => true,
-            _ => false,
-        })
+    part.is_some_and(|p| match p.split_once("::") {
+        Some(("recorder", part)) => recorder.contains(&part),
+        Some(("wad_swap", _)) => true,
+        _ => false,
+    })
 }
 
 /// The user's own folder is often named after them, so messages say `~` for it.
@@ -580,7 +579,6 @@ mod tests {
             &at("wad_swap::service"),
             &at("wad_swap::swap"),
             &at("wad_swap::skins::builder"),
-            "ipc_link",
         ];
         assert!(kept.iter().all(|t| kept_in_file(t)));
         let others = [&at("recorder::replay"), &at("youtube::service"), "webview"];

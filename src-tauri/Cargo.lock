@@ -3126,6 +3126,7 @@ dependencies = [
  "dashmap",
  "dirs",
  "futures-util",
+ "ipc-link",
  "keyring",
  "libobs-recorder",
  "log",

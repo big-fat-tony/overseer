@@ -166,4 +166,25 @@ mod tests {
         assert!(hit(v.from, ray(Vec3::Y * 60.), Vec3::ZERO, 60., 150.).is_some());
         assert!(hit(v.from, ray(Vec3::X * 90.), Vec3::ZERO, 60., 150.).is_none());
     }
+    #[test]
+    fn a_beam_that_goes_behind_the_camera_still_counts_as_nearer() {
+        let line = include_str!("effects.wgsl").lines().find_map(|l| l.strip_prefix("const NEAR: f32 = ")).unwrap();
+        assert_eq!(line.trim_end_matches(';').parse::<f32>().unwrap(), NEAR);
+        // the same sum as there: one end lies before the camera, one far behind it, and between them the graphics card mixes
+        for distance in [500., 1000., 2100.] {
+            let v = View::new(&Eye { distance, ..usual([0.; 3]) }, (1280, 720));
+            let half = 0.5 * v.from.y / -v.ahead.y;
+            let clip = |far: f32| v.matrix * (v.from + v.ahead * far).extend(1.);
+            let nearer = |far: f32| {
+                let (c, away) = (clip(far), clip(far).w.max(half));
+                let by = 176f32.min(0.8 * away);
+                Vec4::new(c.x, c.y, c.z - NEAR * by / (away - by), c.w)
+            };
+            let (a, b) = (nearer(distance), nearer(-2000.));
+            for far in [0.6, 0.8, 1.] {
+                let at = a.lerp(b, (1. - far) * distance / (distance + 2000.));
+                assert!(at.z > 0. && at.z / at.w < clip(far * distance).z / (far * distance) - 0.002, "{distance} {far}");
+            }
+        }
+    }
 }

@@ -53,6 +53,9 @@ pub struct Timing {
     /// ([`crate::name_hash`] of an attack, or of a spell that throws something, that of the bone its shot leaves from); by hash. They lie behind the heights.
     #[serde(skip)]
     pub starts: Vec<(u32, u32)>,
+    /// How wide it is in units, for what is larger on somebody large. 0: not known. It lies behind the starts.
+    #[serde(skip)]
+    pub wide: f32,
 }
 impl Timing {
     /// The bone the shot of this attack leaves from, in this skin. None: not known.
@@ -261,7 +264,7 @@ impl Timings {
     /// How tall everybody is, and which bones they have, goes by the models, and those are the installed ones whatever patch the numbers are of.
     pub fn as_tall_as(mut self, installed: &Timings) -> Timings {
         for c in &mut self.characters {
-            (c.heights, c.starts) = installed.of(&c.name).map_or_else(Default::default, |i| (i.heights.clone(), i.starts.clone()));
+            (c.heights, c.starts, c.wide) = installed.of(&c.name).map_or_else(Default::default, |i| (i.heights.clone(), i.starts.clone(), i.wide));
         }
         self
     }
@@ -447,4 +450,14 @@ fn how_high_the_bones_stand_is_kept_and_goes_by_the_installed_models() {
     assert_eq!(postcard::from_bytes::<Vec<Vec<(u32, f32)>>>(behind).unwrap(), [vec![]]);
     // the numbers of an older patch
     assert_eq!(of(&[(1, 5.)], &[]).as_tall_as(&all), of(&[(1, 5.)], &[(0, 34.), (9, 2.)]));
+}
+#[test]
+fn how_wide_somebody_is_lies_behind_all_the_rest() {
+    let of = |starts: Vec<(u32, u32)>, wide| Timings { patch: "1.2".into(), characters: vec![Timing { name: "x".into(), starts, wide, ..Default::default() }] };
+    for starts in [vec![], vec![(1, 2)]] {
+        let all = of(starts.clone(), 250.);
+        assert_eq!(crate::from_bytes::<Timings>(&crate::to_bytes(&all)).unwrap(), all);
+        // a file from before says nothing of it
+        assert_eq!(crate::from_bytes::<Timings>(&crate::to_bytes(&of(starts, 0.))).unwrap().characters[0].wide, 0.);
+    }
 }

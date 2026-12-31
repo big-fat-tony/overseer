@@ -1,0 +1,5 @@
+kind = "better"
+text = "The blade of Yasuo's Q has its dark shade again, along the blade and on the ground beside it, as in the game."
+where = "3D replay, spells"
+test = "Stop just as Yasuo stabs with his Q: is there a dark shade right beside the bright blade?"
+known = "The whirlwind of Yasuo's third Q has not changed. Yone's Q has a thin dark line on the ground as well; its exact place could not be compared."

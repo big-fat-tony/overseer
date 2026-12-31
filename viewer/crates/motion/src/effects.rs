@@ -14,7 +14,7 @@ use ovr_scene::effects::{Effect, Effects, Form, On, Played, Use};
 use ovr_scene::stage::{Actor, Shape, Stage};
 use ovr_scene::{name_and, name_hash, Area, Course, Kind, Timings};
 
-pub use ovr_scene::alone::SHARED;
+pub use ovr_scene::alone::{OTHER, SHARED};
 
 type At = [f64; 2];
 /// Height of the top of a turret.
@@ -317,8 +317,8 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             }
         }
     }
-    // (`look`: whose shot it looks like)
-    let mut swings = |name: &str, look: &str, file: String, id: Who, (all, filed): (&[Swing], bool), stands: &dyn Fn(f64) -> At, up: f64| {
+    // (`other`: it has the colour of the other side)
+    let mut swings = |name: &str, other: bool, file: String, id: Who, (all, filed): (&[Swing], bool), stands: &dyn Fn(f64) -> At, up: f64| {
         let k = Clips { t: o.timings.of(name), ..Default::default() };
         let key = |x: &Swing| x.hit.or(x.start).unwrap_or(0);
         let from = all.partition_point(|x| key(x) + AFTER + 2500 <= ms);
@@ -331,7 +331,8 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
                 continue;
             }
             let k = (t.min(end) - x.went) / (end - x.went);
-            if let (Some(to), Some(spell)) = (known_place(r, o, x.target, now), attack(o.timings, look, one.slot, None)) {
+            if let (Some(to), Some(spell)) = (known_place(r, o, x.target, now), attack(o.timings, name, one.slot, None)) {
+                let spell = if other { spell + OTHER } else { spell };
                 let a = stands(x.went);
                 let at = std::array::from_fn(|i| a[i] + k * (to[i] - a[i]));
                 let (from, at) = (on(o, a, up), on(o, at, sinks(r, now, o, x.target, (up, k))));
@@ -355,11 +356,11 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
     for b in r.unit_bodies(t).filter(|b| there(b.u.id) && !b.swings().is_empty()) {
         let name = unit::name(b.u);
         let look = unit::looks_like(b.u, o.colours);
-        swings(&name, &look, look.to_string(), b.u.id, (b.swings(), ovr_player::by_file(b.u.kind)), &|t| b.at(t), CHEST / 2.);
+        swings(&name, look != name, look.to_string(), b.u.id, (b.swings(), ovr_player::by_file(b.u.kind)), &|t| b.at(t), CHEST / 2.);
     }
     for (i, b) in r.tables().map_or(&[][..], |t| &t.buildings).iter().enumerate().filter(|b| b.1.kind != BuildingKind::Crystal) {
         let file = if o.colours.shown(b.team) == Team::Red { "turret_3" } else { "turret" };
-        swings("turret", "turret", file.into(), b.id, (r.building_swings(i), true), &|_| b.at.map(f64::from), TOP);
+        swings("turret", false, file.into(), b.id, (r.building_swings(i), true), &|_| b.at.map(f64::from), TOP);
     }
     out
 }
@@ -549,6 +550,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
             tied: r.place_of(x.by, t).filter(|_| r.visible_to(o.view, x.by, t)).map_or(from, |p| on(o, p, (from[1] - (o.ground)(from[0], from[2])) as f64)),
             strength: strong(x.by, x.hits),
             scale: 1.,
+            wide: 0.,
             lit: dark(r, o, x, t),
             of: Some((x.by, x.slot)).filter(|s| s.0 < PLAYERS as Who && s.1 < SLOT_OTHER).map(|s| (s.0 as u8, s.1)),
             worn: None,
@@ -698,6 +700,7 @@ fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), a
                 tied: at,
                 strength,
                 scale: 1.,
+                wide: 0.,
                 lit: 0.,
                 of: None,
                 worn: Some(a.id),
@@ -752,6 +755,7 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, (h, ours): (u8, bool), file: &dyn F
             let (from, to) = (since.max(y.since), gone.iter().chain(g).copied().min());
             uses.iter().map(move |u| (u, from, to))
         });
+        let wide = wide(r, o, h);
         for (u, since, gone) in e.of(what, On::Marks).iter().map(|u| (u, since, *gone)).chain(others) {
             // (that of a cast on the ground: Soraka's Q leaves a state of the same name on whom it hits)
             if u.goes {
@@ -778,6 +782,7 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, (h, ours): (u8, bool), file: &dyn F
                 tied: giver(by).unwrap_or(at),
                 strength: strength(by),
                 scale: 1.,
+                wide,
                 lit: 0.,
                 of: slot.map(|s| (by as u8, s)),
                 worn: Some(a.id),
@@ -786,6 +791,10 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, (h, ours): (u8, bool), file: &dyn F
         }
     }
     s.effects.extend(new);
+}
+/// How wide this player's champion is, for what is larger on somebody large. 0: not known.
+fn wide(r: &Replay, o: &Options, h: u8) -> f32 {
+    r.meta().and_then(|m| Some(o.timings.of(&m.players.get(usize::from(h))?.champion.to_lowercase())?.wide)).unwrap_or(0.)
 }
 /// The names under which the file of what belongs to nobody has the look of whoever carries this from a monster.
 pub const BOONS: [(Boon, &str); 4] = [(Boon::Red, "buff/red"), (Boon::Blue, "buff/blue"), (Boon::Baron, "buff/baron"), (Boon::Elder, "buff/elder")];
@@ -821,6 +830,7 @@ fn carries<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Op
                 tied: at,
                 strength,
                 scale: 1.,
+                wide: 0.,
                 lit: 0.,
                 of: None,
                 worn: Some(a.id),
@@ -892,6 +902,7 @@ fn spreads<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Op
                     tied: to,
                     strength: strength(by),
                     scale: 1.,
+                    wide: 0.,
                     lit: 0.,
                     of: None,
                     worn: None,
@@ -965,6 +976,7 @@ fn spent(
         tied: at,
         strength,
         scale: 1.,
+        wide: 0.,
         lit: 0.,
         pull: 0.,
         of: None,
@@ -1122,6 +1134,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
                     tied: long.map_or(left.unwrap_or(now), |l| [from[0] + sin * l, from[1], from[2] + cos * l]),
                     strength,
                     scale: 1.,
+                    wide: 0.,
                     lit: (crate::spells::cut(o, h) && (ground || left.is_some())).into(),
                     of: ground.then_some((h, c.slot)),
                     // (what stayed where it was lies on nobody any more)
@@ -1177,6 +1190,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
                 tied: at,
                 strength,
                 scale: 1.,
+                wide: 0.,
                 lit: 0.,
                 of: None,
                 worn: Some(a.id),
@@ -1245,6 +1259,7 @@ fn grounds(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), (known, our
                 tied: at,
                 strength,
                 scale: 1.,
+                wide: 0.,
                 lit: crate::spells::cut(o, h).into(),
                 of: Some((h, c.slot)),
                 worn: None,
@@ -1283,6 +1298,7 @@ fn given(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                 tied: on(o, from, CHEST),
                 strength: strength(to),
                 scale: 1.,
+                wide: 0.,
                 lit: 0.,
                 of: None,
                 worn: Some(to),
@@ -1357,6 +1373,7 @@ fn reached(
             tied: on(o, now, up),
             strength,
             scale: 1.,
+            wide: 0.,
             lit: 0.,
             of: None,
             worn: Some(to),
@@ -1437,6 +1454,7 @@ fn homeward(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects),
                     tied: at,
                     strength,
                     scale: 1.,
+                    wide: 0.,
                     lit: 0.,
                     of: None,
                     worn: Some(who),
@@ -1475,6 +1493,7 @@ fn arrives(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
                 tied: at,
                 strength,
                 scale: 1.,
+                wide: 0.,
                 lit: 0.,
                 of: None,
                 worn: Some(who),
@@ -1518,6 +1537,7 @@ fn flashes(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
                     tied: at,
                     strength,
                     scale: 1.,
+                    wide: 0.,
                     lit: 0.,
                     of: None,
                     worn: (u.on == On::Lands).then_some(who),
@@ -1646,6 +1666,7 @@ fn struck<'a>(
                 tied: on(o, from, CHEST),
                 strength: strength(to) * (1. - age / (AFTER as f32 / 1000.)).clamp(0., 0.25) * 4.,
                 scale: 1.,
+                wide: 0.,
                 lit: 0.,
                 of: None,
                 worn: Some(to),
@@ -1732,6 +1753,7 @@ fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), str
                 tied: on(o, from, CHEST),
                 strength: strength(d.to) * (1. - age / (AFTER as f32 / 1000.)).clamp(0., 0.25) * 4.,
                 scale: 1.,
+                wide: 0.,
                 lit: 0.,
                 of: None,
                 worn: Some(d.to),

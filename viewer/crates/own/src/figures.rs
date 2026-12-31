@@ -250,6 +250,7 @@ pub fn timing(name: &str) -> Timing {
         pulls: vec![],
         heights: vec![],
         starts: vec![],
+        wide: 0.,
     }
 }
 /// The numbers of all of these, as [`Timings::of`] wants them.

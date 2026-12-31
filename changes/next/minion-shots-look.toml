@@ -1,0 +1,4 @@
+kind = "better"
+text = "The shots of caster and siege minions look as in the game: a glowing ball or a small comet with a broken line behind it, blue for your team and red for the other, and a small spark where they hit."
+where = "3D replay and last-hit trainer"
+test = "Watch a wave fight, once in a game on the blue side and once on the red one. Is each side's shot easy to see and in its colour, and is the plain white streak gone?"

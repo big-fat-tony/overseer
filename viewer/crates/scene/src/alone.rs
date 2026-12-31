@@ -6,6 +6,9 @@ use std::sync::LazyLock;
 
 /// The file of what belongs to no champion, but for what [`ALONE`] has.
 pub const SHARED: &str = "shared";
+/// Behind the name of a minion's attack: its look in the colour of the other side. The game keeps the shape of a team's shots and changes only the colour,
+/// for who plays against the blue team or in the red one.
+pub const OTHER: &str = "/other";
 /// The file, and the game's names, in small letters, of what flies, is cast or lasts there. One of them in a game, and the file is needed.
 pub const ALONE: [(&str, &[&str]); 15] = [
     ("spell_smite", &["summonersmite"]),

@@ -1256,7 +1256,8 @@ fn a_shield_is_worn_as_long_as_it_lasts_and_only_where_it_is_seen() {
     let mut r = Replay::default();
     r.push(&with_lasting(file, &Lasting { names: vec!["shield".into()], on })).unwrap();
     r.finish().unwrap();
-    let (timings, index, mut e) = (timings(), Index::default(), looks());
+    let (mut timings, index, mut e) = (timings(), Index::default(), looks());
+    timings.characters.iter_mut().filter(|c| c.name == "test").for_each(|c| c.wide = 240.);
     e.uses = vec![Use { what: name_hash("shield"), on: On::Marks, effect: 0, start: 0., goes: false, at: [0., 50., 0.] }];
     let at = |t: f64, view| {
         let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
@@ -1276,6 +1277,8 @@ fn a_shield_is_worn_as_long_as_it_lasts_and_only_where_it_is_seen() {
     let file = |n: &str| if n == SHARED { Some(&e) } else { Some(&none) };
     effects(&r, 4500., &o, &Looks { file: &file, me: None, others: 1. }, &mut s);
     assert_eq!(s.effects.iter().map(|p| (p.at[0], p.file.as_str())).collect::<Vec<_>>(), [(600., SHARED), (700., SHARED)]);
+    // (for the rings that are larger on somebody large)
+    assert_eq!(s.effects.iter().map(|p| p.wide).collect::<Vec<_>>(), [240.; 2]);
     // a ring that a cast of the same name lays on the ground is not worn by whom it hits
     e.uses[0].goes = true;
     let mut s = stage(&r, 4500., &o);

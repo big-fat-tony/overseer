@@ -72,7 +72,8 @@ impl Stored for Effects {
         let edges: Vec<(u32, u32, Edge)> = all().filter_map(|p| Some((p.0, p.1, p.2.edge?))).collect();
         let turns: Vec<_> = all().filter(|p| !p.2.turns.numbers.is_empty()).map(|p| (p.0, p.1, &p.2.turns)).collect();
         let carried: Vec<(u32, u32, Carried)> = all().filter_map(|p| Some((p.0, p.1, p.2.carried?))).collect();
-        let some = [!self.coats.is_empty(), !picks.is_empty(), !self.bones.is_empty(), !edges.is_empty(), !turns.is_empty(), !carried.is_empty(), !self.paced.is_empty()];
+        let grown: Vec<(u32, u32, Grown)> = all().filter_map(|p| Some((p.0, p.1, p.2.grown?))).collect();
+        let some = [!self.coats.is_empty(), !picks.is_empty(), !self.bones.is_empty(), !edges.is_empty(), !turns.is_empty(), !carried.is_empty(), !self.paced.is_empty(), !grown.is_empty()];
         // (each of them behind the ones before, so that a viewer that knows only those reads them as before)
         let from = |n: usize| some[n..].contains(&true);
         let mut b = vec![];
@@ -97,6 +98,9 @@ impl Stored for Effects {
         if from(6) {
             b.extend(postcard::to_allocvec(&self.paced).expect("plain data"));
         }
+        if from(7) {
+            b.extend(postcard::to_allocvec(&grown).expect("plain data"));
+        }
         b
     }
     fn with_behind(mut self, behind: &[u8]) -> Self {
@@ -108,7 +112,9 @@ impl Stored for Effects {
         let (edges, rest): (Vec<(u32, u32, Edge)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
         let (turns, rest): (Vec<(u32, u32, Value)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
         let (carried, rest): (Vec<(u32, u32, Carried)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
-        self.paced = postcard::from_bytes(rest).unwrap_or_default();
+        let (paced, rest) = postcard::take_from_bytes(rest).unwrap_or_default();
+        self.paced = paced;
+        let grown: Vec<(u32, u32, Grown)> = postcard::from_bytes(rest).unwrap_or_default();
         for (effect, emitter, picks) in picks {
             if let Some(m) = self.emitter(effect, emitter) {
                 m.picks = picks;
@@ -127,6 +133,11 @@ impl Stored for Effects {
         for (effect, emitter, carried) in carried {
             if let Some(m) = self.emitter(effect, emitter) {
                 m.carried = Some(carried);
+            }
+        }
+        for (effect, emitter, grown) in grown {
+            if let Some(m) = self.emitter(effect, emitter) {
+                m.grown = Some(grown);
             }
         }
         self
@@ -637,12 +648,22 @@ pub struct Emitter {
     /// It belongs to something that stands turned or goes round, which takes it along. They lie behind the turns, so a viewer from before shows it standing.
     #[serde(skip)]
     pub carried: Option<Carried>,
+    /// It is larger on somebody large. It lies behind the effects that are paced, so a viewer from before shows it as large as it is made.
+    #[serde(skip)]
+    pub grown: Option<Grown>,
 }
+/// Times as large for each unit that the one on whom it is seen is wide; and its `offset` so many times as far.
+pub type Grown = (Option<f32>, Option<f32>);
 /// See [`Emitter::edge`].
 pub type Edge = (f32, [f32; 3]);
 /// Around the y of the effect: by how many degrees it stands turned, how many more a second, and from when on after the effect began.
 pub type Carried = (f32, f32, f32);
 impl Emitter {
+    /// How many times as large and as far it is on somebody so wide. As it is made where nobody knows that, or where it doesn't depend on it.
+    pub fn grows_to(&self, wide: f32) -> [f32; 2] {
+        let (size, far) = self.grown.filter(|_| wide > 0.).unwrap_or_default();
+        [size, far].map(|by| by.map_or(1., |by| by * wide))
+    }
     /// What a sprite is multiplied with over its life. `by`: 0-1, its own chance.
     pub fn fading(&self, by: f32) -> &Value {
         self.picks.get(((by * self.picks.len() as f32) as usize).min(self.picks.len().saturating_sub(1))).unwrap_or(&self.fades)
@@ -685,6 +706,8 @@ pub struct Played {
     /// 0-1: fainter where there is much to read.
     pub strength: f32,
     pub scale: f32,
+    /// How wide the one is on whom it is seen, see [`crate::Timing::wide`]: parts that are [as large as that](Emitter::grown) need it. 0: not known.
+    pub wide: f32,
     /// How much of it goes where the watching team does not see the ground, as for `stage::Drawn`.
     pub lit: f32,
     /// Whose spell it shows the ground of, or is what flies along it: (player, slot). None: a flash on somebody, or nothing of a spell.
@@ -952,6 +975,15 @@ mod tests {
             let known = if turns.numbers.is_empty() { vec![] } else { vec![(0, 0, turns)] };
             assert_eq!(postcard::from_bytes::<Vec<(u32, u32, Value)>>(rest).unwrap(), known);
         }
+    }
+    #[test]
+    fn what_is_as_large_as_whom_it_is_on_lies_last_and_is_as_made_if_nobody_knows() {
+        let e = Emitter { grown: Some((Some(0.1), None)), ..Default::default() };
+        for paced in [vec![], vec![0]] {
+            let all = Effects { effects: vec![Effect { emitters: vec![Emitter::default(), e.clone()], ..Default::default() }], paced, ..coated() };
+            assert_eq!(crate::from_bytes::<Effects>(&crate::to_bytes(&all)).unwrap(), all);
+        }
+        assert_eq!([e.grows_to(250.), e.grows_to(0.), Emitter::default().grows_to(250.)], [[25., 1.], [1.; 2], [1.; 2]]);
     }
     #[test]
     fn what_runs_as_fast_as_its_clip_lies_behind_all_else() {

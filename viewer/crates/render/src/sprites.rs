@@ -191,7 +191,8 @@ impl With<'_> {
         let x = if life > 0. { age / life } else { (age % 1.).clamp(0., 1.) };
         let y = ((born - e.start) / e.lasts.max(1e-3)).min(1.);
         let of = |v: &Value, n: u32, usual: [f32; 3]| Vec3::from(v.at(y, usual, |i| chance(seed, n + i as u32)));
-        let (mut from, mut speed) = (of(&e.offset, 10, [0.; 3]), of(&e.speed, 13, [0.; 3]));
+        let [larger, farther] = e.grows_to(p.wide);
+        let (mut from, mut speed) = (of(&e.offset, 10, [0.; 3]) * farther, of(&e.speed, 13, [0.; 3]));
         let by = |n: u32| chance(seed, n);
         match &e.spread {
             Spread::Point | Spread::Rides(_) => {}
@@ -246,9 +247,17 @@ impl With<'_> {
         (colour[3] > 0.004 && size.x != 0.).then(|| Sprite {
             at: base + axes * local * p.scale + way(Vec3::ZERO, pull, drag, age),
             goes: axes * goes + pace(Vec3::ZERO, pull, drag, age),
-            turn: if e.heads && (moves || !p.flies) { heading(way_of(goes)) } else { axes } * turned(turn.into()),
+            // (on a missile, what goes at a speed of its own, not just the 1 that says which way it looks, turns inside the missile's axes: the marks
+            // behind the minions' shots of both teams lie along the way in the game, though those of one go along it and those of the other to its side)
+            turn: if e.heads && p.flies && speed.length_squared() > 2. && moves {
+                axes * heading(goes.normalize())
+            } else if e.heads && (moves || !p.flies) {
+                heading(way_of(goes))
+            } else {
+                axes
+            } * turned(turn.into()),
             roll: turn.x.to_radians(),
-            size: size * p.scale,
+            size: size * p.scale * larger,
             colour,
             x,
             age,
@@ -590,6 +599,7 @@ mod tests {
             tied: [0.; 3],
             strength: 1.,
             scale: 1.,
+            wide: 0.,
             lit: 0.,
             of: None,
             worn: None,
@@ -620,6 +630,15 @@ mod tests {
         };
         let (own, round) = (middle(Emitter { rate: Value::still(&[1.]), ..e.clone() }), middle(Emitter { rate: Value::still(&[1.]), carried: Some((45., 45., 0.)), ..e }));
         assert!(own.distance(Vec3::new(0., 0., 10.)) < 0.1 && round.distance(Vec3::new(10., 0., 0.)) < 0.1, "{own} {round}");
+    }
+    #[test]
+    fn a_ring_is_as_large_as_whom_it_is_on() {
+        let e = Emitter { form: Form::Flat, burst: true, size: Value::still(&[2.; 3]), grown: Some((Some(0.1), None)), ..dots() };
+        let across = |wide| {
+            let all = drawn(e.clone(), &Played { wide, ..played(0.1, None) });
+            (0..3).map(|k| all.iter().map(|c| c.at[k]).fold(f32::MIN, f32::max) - all.iter().map(|c| c.at[k]).fold(f32::MAX, f32::min)).fold(0., f32::max)
+        };
+        assert!((across(250.) / across(0.) - 25.).abs() < 0.01 && (across(125.) / across(0.) - 12.5).abs() < 0.01);
     }
     #[test]
     fn a_mesh_shines_where_it_turns_away_from_the_eye() {
@@ -794,6 +813,23 @@ mod tests {
             let of = |top: bool| v.iter().filter(|c| (c.uv[1] < 0.5) == top).map(|c| c.at[2]).collect::<Vec<_>>();
             assert!(of(true).iter().all(|z| (z - 1060.).abs() < 1.) && of(false).iter().all(|z| (z - 940.).abs() < 1.));
         }
+    }
+    #[test]
+    fn marks_behind_a_shot_lie_along_its_way_whether_they_go_along_it_or_aside() {
+        // this one flies along z; its marks are long in x if they go to the side, and in y if they go along the way
+        let long = |speed: [f32; 3], size: [f32; 3]| {
+            let turn = Value::still(&[0., 90., 90.]);
+            let (speed, size, bound) = (Value::still(&speed), Value::still(&size), Value::still(&[1.]));
+            let one = Emitter { form: Form::Flat, heads: true, bound, speed, size, turn, ..dots() };
+            let v = drawn(one, &played(1., None));
+            let wide = |i: usize| v.iter().map(|c| c.at[i]).fold(f32::MIN, f32::max) - v.iter().map(|c| c.at[i]).fold(f32::MAX, f32::min);
+            wide(2) / wide(0).max(wide(1))
+        };
+        let (aside, along) = ([50., 5., 1.], [5., 50., 1.]);
+        for (speed, size) in [([30., 0., 0.], aside), ([-30., 0., 0.], aside), ([5., 60., 0.], along), ([5., -60., 0.], along)] {
+            assert!(long(speed, size) > 5., "{speed:?}: {}", long(speed, size));
+        }
+        assert!(long([1., 0., 0.], [50., 5., 1.]) < 1., "that is no speed: it only looks to the side");
     }
     #[test]
     fn drag_and_the_same_again() {

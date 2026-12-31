@@ -118,6 +118,7 @@ mod tests {
             tied: at,
             strength: 1.,
             scale: 1.,
+            wide: 0.,
             lit: 0.,
             of: Some((0, 0)),
             worn: None,

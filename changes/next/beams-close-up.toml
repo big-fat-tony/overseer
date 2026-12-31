@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "Broad beams such as Lux's R stay whole when you zoom in very close. Before, they were cut off in the middle of the picture."
+where = "3D replay, spells"
+test = "Pause while a Lux R goes off and zoom in as far as you can. Is the beam still whole?"

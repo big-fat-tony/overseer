@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Conqueror shows its golden wreath around the body for about a second as somebody reaches all charges, and its glow is around the body and no longer at the feet."
+where = "3D replay"
+test = "Look at somebody as they reach all charges of Conqueror: a wreath around the body that is gone again after about a second?"
+known = "The body itself turns less gold than in the game, and the wreath is a little smaller."

@@ -1016,6 +1016,18 @@ fn only_caster_minions_and_turrets_shoot_when_their_file_says() {
     assert_eq!([of(UnitKind::Caster), of(UnitKind::Siege)], [(3250., 4100.), (3350., 4200.)]);
 }
 #[test]
+fn a_minions_shot_keeps_its_teams_shape_in_the_colour_of_the_side_it_is_shown_as() {
+    let (mut timings, index) = (timings(), Index::default());
+    timings.characters.iter_mut().find(|c| c.name == "sru_chaosminionranged").unwrap().attacks[0].spell = "chaosblow".into();
+    let r = game_of(|_| (), |u| (u.kind, u.strikes, u.starts, u.windups) = (UnitKind::Caster, Marks::new([(4200, 0)]), Marks::new([(3000, 0)]), vec![350]));
+    let of = |follow| {
+        let colours = Colours::of(follow);
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours, bare: &[], lit: &|_, _| false };
+        crate::effects::shots(&r, 4000., &o, &|_| true).into_iter().find(|s| s.by == 0x4000_1000).unwrap().spell
+    };
+    assert_eq!([of(Some(0)), of(Some(5))], ["chaosblow", "chaosblow/other"]);
+}
+#[test]
 fn a_turrets_shot_ends_at_whom_it_hits_wherever_they_went() {
     // it begins at 29.0 s and hits champion 0 at 30.0 s, who walks on all the while; its file has 0.25 s
     let r = game_with(|t| (t.buildings[0].starts, t.buildings[0].windups) = (Marks::new([(29_000, 0)]), vec![350]));

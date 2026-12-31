@@ -19,6 +19,9 @@ struct Globals {
 @group(1) @binding(0) var pictures: texture_2d_array<f32>;
 @group(1) @binding(1) var smooth_repeat: sampler;
 
+// Where the picture begins, as in eye.rs.
+const NEAR: f32 = 50.0;
+
 struct Out {
     @builtin(position) clip: vec4f,
     @location(0) uv: vec2f,
@@ -34,8 +37,11 @@ struct Out {
 ) -> Out {
     var o: Out;
     o.clip = g.view * vec4f(at, 1.0);
-    let near = g.view * vec4f(at - g.ahead.xyz * (more.z + more.w * 16.0) * 255.0, 1.0);
-    o.clip.z = near.z / near.w * o.clip.w;
+    // It counts as nearer to the eye than it is. By how much is worked out for no less than half the way to the ground in the middle: a long beam has corners
+    // behind the camera, and with a depth that means nothing there the ground hid what is seen of it, as with Lux's when seen from close by.
+    let away = max(o.clip.w, 0.5 * g.eye.y / max(-g.ahead.y, 0.1));
+    let by = min((more.z + more.w * 16.0) * 255.0, 0.8 * away);
+    o.clip.z -= NEAR * by / (away - by);
     o.uv = uv;
     o.second = second;
     o.colour = colour;

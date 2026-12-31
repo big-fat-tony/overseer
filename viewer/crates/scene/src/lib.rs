@@ -72,7 +72,8 @@ impl Stored for Timings {
         let (pulls, heights) = (of(|c| &c.pulls), of(|c| &c.heights));
         let starts: Vec<_> = self.characters.iter().map(|c| &c.starts).collect();
         // (each after those that are older, so that a viewer that knows only those reads them as before)
-        let last = [pulls.iter().any(|p| !p.is_empty()), heights.iter().any(|p| !p.is_empty()), starts.iter().any(|p| !p.is_empty())].iter().rposition(|x| *x);
+        let wide: Vec<f32> = self.characters.iter().map(|c| c.wide).collect();
+        let last = [pulls.iter().any(|p| !p.is_empty()), heights.iter().any(|p| !p.is_empty()), starts.iter().any(|p| !p.is_empty()), wide.iter().any(|w| *w > 0.)].iter().rposition(|x| *x);
         let mut b = vec![];
         if last >= Some(0) {
             b.extend(postcard::to_allocvec(&pulls).expect("plain data"));
@@ -83,15 +84,20 @@ impl Stored for Timings {
         if last >= Some(2) {
             b.extend(postcard::to_allocvec(&starts).expect("plain data"));
         }
+        if last >= Some(3) {
+            b.extend(postcard::to_allocvec(&wide).expect("plain data"));
+        }
         b
     }
     fn with_behind(mut self, behind: &[u8]) -> Self {
         let (pulls, rest): (Vec<Vec<(u32, f32)>>, _) = postcard::take_from_bytes(behind).unwrap_or_default();
         let (heights, rest): (Vec<Vec<(u32, f32)>>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
-        let starts: Vec<Vec<(u32, u32)>> = postcard::from_bytes(rest).unwrap_or_default();
+        let (starts, rest): (Vec<Vec<(u32, u32)>>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
+        let wide: Vec<f32> = postcard::from_bytes(rest).unwrap_or_default();
         self.characters.iter_mut().zip(pulls).for_each(|(c, p)| c.pulls = p);
         self.characters.iter_mut().zip(heights).for_each(|(c, p)| c.heights = p);
         self.characters.iter_mut().zip(starts).for_each(|(c, p)| c.starts = p);
+        self.characters.iter_mut().zip(wide).for_each(|(c, w)| c.wide = w);
         self
     }
 }

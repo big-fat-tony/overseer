@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Exhaust shows its two pink rings, one over the head and one at the feet of whoever is exhausted. They were far too small to be seen."
+where = "3D replay"
+test = "Jump to a moment where somebody uses Exhaust: do you see both rings on them?"
+known = "Compared with the game on two champions. On very large or very small ones the rings may be a little too large or too small."

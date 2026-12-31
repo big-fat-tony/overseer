@@ -43,6 +43,7 @@ pub fn clicks(file: Option<&Effects>, all: &[Click], t: f64, ground: &dyn Fn(f32
             tied: at,
             strength: 1.,
             scale: 1.,
+            wide: 0.,
             lit: 0.,
             of: None,
             worn: None,

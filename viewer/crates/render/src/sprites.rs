@@ -69,6 +69,8 @@ impl Heap {
         self.order.len() / 3
     }
 }
+/// Of the three heaps of an effect: what lies, what flies, and this: what takes light away from the ground.
+pub const TAKEN: usize = 2;
 /// What does not change for the sprites of an emitter.
 struct With<'a> {
     e: &'a Emitter,
@@ -232,7 +234,11 @@ impl With<'_> {
         }
         let (tint, fades) =
             (e.tint.at(y, [1.; 4], |i| chance(seed, 54 + i as u32)), e.fading(chance(seed, 62)).at(x, [1.; 4], |i| chance(seed, 58 + i as u32)));
-        let mut colour: [f32; 4] = std::array::from_fn(|i| (tint[i] * fades[i]).max(0.));
+        let mut colour: [f32; 4] = std::array::from_fn(|i| tint[i] * fades[i]);
+        if e.takes() {
+            (0..3).for_each(|i| colour[i] = -colour[i]);
+        }
+        colour = colour.map(|c| c.max(0.));
         if over > 0. {
             colour[3] *= 1. - over / e.stays.max(1e-3);
         }
@@ -484,21 +490,21 @@ fn nearness(far: f32) -> u32 {
     }
 }
 /// `layer`: where a picture of the file is; None: nowhere, then what needs it is left out.
-pub fn add(p: &Played, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>, view: &View, ground: &Ground, out: &mut [Heap; 2]) {
+pub fn add(p: &Played, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>, view: &View, ground: &Ground, out: &mut [Heap; 3]) {
     add_in(p, axes(p), file, layer, view, ground, out);
 }
 /// The same of what goes with a bone and turns with it. `bone`: from its axes to the map; how large it is does not count.
-pub fn add_on(p: &Played, bone: &Matrix, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>, view: &View, ground: &Ground, out: &mut [Heap; 2]) {
+pub fn add_on(p: &Played, bone: &Matrix, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>, view: &View, ground: &Ground, out: &mut [Heap; 3]) {
     let [x, y, z, at] = [0, 1, 2, 3].map(|i| Vec3::new(bone[i], bone[i + 4], bone[i + 8]));
     let p = Played { from: at.into(), at: at.into(), ..p.clone() };
     let axes = Mat3::from_cols(x.normalize_or(Vec3::X), y.normalize_or(Vec3::Y), z.normalize_or(Vec3::Z));
     add_in(&p, axes, file, layer, view, ground, out);
 }
-fn add_in(p: &Played, own: Mat3, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>, view: &View, ground: &Ground, out: &mut [Heap; 2]) {
+fn add_in(p: &Played, own: Mat3, file: &Effects, layer: &mut dyn FnMut(u16) -> Option<u8>, view: &View, ground: &Ground, out: &mut [Heap; 3]) {
     let Some(effect) = file.effects.get(p.effect as usize) else { return };
     let ended = p.over.map_or(f32::MAX, |o| p.age - o);
     for (i, e) in effect.emitters.iter().enumerate() {
-        if out[0].triangles() + out[1].triangles() > MOST {
+        if out.iter().map(Heap::triangles).sum::<usize>() > MOST {
             return;
         }
         let seed = mixed(p.seed, i as u32 + 1);
@@ -518,7 +524,7 @@ fn add_in(p: &Played, own: Mat3, file: &Effects, layer: &mut dyn FnMut(u16) -> O
             what: [first, second.map_or(0, |s| s.0), bits | if p.lit > 0. { LIT } else { 0 } | if p.flies { FLIES } else { 0 }, (p.lit * 255.) as u8],
             axes: turned,
         };
-        let to = &mut out[usize::from(!e.lies)];
+        let to = &mut out[if e.takes() { TAKEN } else { usize::from(!e.lies) }];
         let sprites = births.iter().filter_map(|(k, b)| w.sprite(*k, *b, ended, seed));
         if let Form::Trail(tile) = e.form {
             let all: Vec<Sprite> = sprites.collect();
@@ -572,12 +578,25 @@ mod tests {
     fn drawn_with(meshes: Vec<Shell>, e: Emitter, p: &Played) -> Vec<Corner> {
         let ground = Ground { low: [0.; 2], cell: 1000., width: 2, height: 2, heights: vec![0.; 4], cells: vec![] };
         let file = Effects { effects: vec![Effect { emitters: vec![e], lasts: 9., fades: 1., faint: false }], meshes, ..Default::default() };
-        let mut out = [Heap::default(), Heap::default()];
+        let mut out = <[Heap; 3]>::default();
         add(p, &file, &mut |_| Some(0), &View::new(&crate::eye::usual([0.; 3]), (100, 100)), &ground, &mut out);
         out.iter().flat_map(|h| h.order.iter().map(|i| h.corners[*i as usize])).collect()
     }
     fn dots() -> Emitter {
         Emitter { lasts: f32::MAX, rate: Value::still(&[10.]), life: Value::still(&[0.35]), size: Value::still(&[10.; 3]), ..Default::default() }
+    }
+    #[test]
+    fn light_with_less_than_no_colour_is_taken_from_the_ground() {
+        let one = |fades: &[f32]| {
+            let e = Emitter { fades: Value::still(fades), burst: true, lies: true, ..dots() };
+            let file = Effects { effects: vec![Effect { emitters: vec![e], lasts: 9., fades: 0., faint: false }], ..Default::default() };
+            let ground = Ground { low: [0.; 2], cell: 1000., width: 2, height: 2, heights: vec![0.; 4], cells: vec![] };
+            let mut out = <[Heap; 3]>::default();
+            add(&played(0.1, None), &file, &mut |_| Some(0), &View::new(&crate::eye::usual([0.; 3]), (100, 100)), &ground, &mut out);
+            out.map(|h| h.corners.first().map(|c| c.colour))
+        };
+        assert_eq!(one(&[0., 1., 0., 1.]), [Some([0, 255, 0, 255]), None, None]);
+        assert_eq!(one(&[0., -1., 0., 1.]), [None, None, Some([0, 255, 0, 255])]);
     }
     #[test]
     fn what_another_sprite_takes_along_circles_with_it() {
@@ -598,7 +617,7 @@ mod tests {
         let e = Emitter { offset: Value::still(&[0., 0., 10.]), burst: true, ..dots() };
         let file = Effects { effects: vec![Effect { emitters: vec![e], lasts: 9., fades: 0., faint: false }], ..Default::default() };
         let ground = Ground { low: [0.; 2], cell: 1000., width: 2, height: 2, heights: vec![0.; 4], cells: vec![] };
-        let mut out = [Heap::default(), Heap::default()];
+        let mut out = <[Heap; 3]>::default();
         let p = Played { flies: false, ..played(0.1, None) };
         add_on(&p, &bone, &file, &mut |_| Some(0), &View::new(&crate::eye::usual([0.; 3]), (100, 100)), &ground, &mut out);
         let all: Vec<Vec3> = out.iter().flat_map(|h| h.corners.iter().map(|c| c.at.into())).collect();

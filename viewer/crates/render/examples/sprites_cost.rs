@@ -52,7 +52,7 @@ fn main() {
         let was = Instant::now();
         let mut n = 0;
         for _ in 0..times {
-            let mut out = <[sprites::Heap; 2]>::default();
+            let mut out = <[sprites::Heap; 3]>::default();
             sprites::add(p, &all[&p.file], &mut |_| Some(0), &view, &terrain.ground, &mut out);
             n = out[0].triangles() + out[1].triangles();
         }

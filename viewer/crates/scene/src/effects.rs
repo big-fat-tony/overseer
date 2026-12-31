@@ -518,6 +518,10 @@ impl Emitter {
     pub fn fading(&self, by: f32) -> &Value {
         self.picks.get(((by * self.picks.len() as f32) as usize).min(self.picks.len().saturating_sub(1))).unwrap_or(&self.fades)
     }
+    /// Light with less than no colour: it takes so much away from what is behind it. (A viewer that does not know that shows nothing of it.)
+    pub fn takes(&self) -> bool {
+        self.mix == Mix::Adds && self.fades.numbers.as_chunks::<4>().0.iter().any(|c| c[..3].iter().any(|x| *x < 0.))
+    }
 }
 
 /// An effect under way: one of a file, where, and since when.

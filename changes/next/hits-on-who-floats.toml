@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Hits on champions who float, such as Syndra, Kayle or Xerath, sit on their body and no longer too low."
+where = "3D replay, spells"
+test = "Watch a basic attack hit Syndra: does the flash sit on her chest?"
+known = "The height is the usual one while they stand and walk. In a leap or a spell that lifts the body it can still be a little off."

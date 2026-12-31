@@ -27,10 +27,12 @@ const CLOSE: f64 = 1500.;
 const STAYS: Ms = 4000;
 const STEP: Ms = 500;
 
-/// Whether `h` stands in a fight, as the side of `me` sees it: whom it does not see is not told by it. (`calm::busy` is about `me`, who may be dead.)
+/// Whether `h` stands in a fight, as the side of `me` sees it: whom it does not see is not told by it, `h` neither: who comes out of the dark would show
+/// where they came from. (`calm::busy` is about `me`, who may be dead.)
 fn crowded(all: &[ChampionNow], me: u8, h: u8) -> bool {
-    let Some(at) = all.iter().find(|c| c.player == h).map(|c| c.at) else { return false };
-    let there = all.iter().filter(|c| !c.dead && (c.seen_by_enemy || team_of(c.player) == team_of(me)));
+    let known = |c: &ChampionNow| c.seen_by_enemy || team_of(c.player) == team_of(me);
+    let Some(at) = all.iter().find(|c| c.player == h && known(c)).map(|c| c.at) else { return false };
+    let there = all.iter().filter(|c| !c.dead && known(c));
     there.filter(|c| (c.at[0] - at[0]).hypot(c.at[1] - at[1]) < CLOSE).count() >= MANY
 }
 
@@ -254,6 +256,12 @@ mod tests {
         assert_eq!(game(5).above(0, 5, 10_000, true).iter().map(|a| a.slot).collect::<Vec<_>>(), [3, 4, 5]);
         assert!(game(5).in_fights(0, 10_000)[1]);
         assert!(!game(2).in_fights(0, 20_000)[1], "red's five are there too, but out of sight: that must not show");
+    }
+    /// Red's 5 stands among all five of blue's, who see them until 5 s.
+    #[test]
+    fn who_was_out_of_sight_was_in_no_fight() {
+        assert_eq!([4900, 10_000].map(|t| game(5).in_fights(0, t)[5]), [true, false]);
+        assert!(game(5).in_fights(5, 10_000)[5], "their own side knows it");
     }
     /// Red's 5 is seen until 5 s and makes it five with four of blue's.
     #[test]

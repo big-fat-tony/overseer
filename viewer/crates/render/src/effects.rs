@@ -44,6 +44,8 @@ pub fn rows(layers: &[Worn], part: u32) -> impl Iterator<Item = Range<usize>> + 
 }
 pub struct Sparks {
     pipe: wgpu::RenderPipeline,
+    /// The same for what takes light away.
+    takes: wgpu::RenderPipeline,
     /// Layers on bodies, of one side and of both.
     coat: [wgpu::RenderPipeline; 2],
     skins: wgpu::Buffer,
@@ -62,8 +64,8 @@ pub struct Sparks {
     layers: Vec<(u64, u64)>,
     at: HashMap<u64, usize>,
     frame: u64,
-    /// Of `order`: what lies, what flies.
-    ranges: [Range<u32>; 2],
+    /// Of `order`: what lies, what flies, what takes light away.
+    ranges: [Range<u32>; 3],
     /// Pictures that did not go up with this frame and have to with the next.
     pub waiting: usize,
 }
@@ -106,28 +108,34 @@ impl Sparks {
         let buffers =
             [Some(wgpu::VertexBufferLayout { array_stride: size_of::<Corner>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes })];
         let blend = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
-        let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("effects"),
-            layout: Some(&whole),
-            vertex: wgpu::VertexState { module: &shader, entry_point: Some("effect_v"), compilation_options: Default::default(), buffers: &buffers },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: pipes::DEPTH,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("effect_f"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let drawn = |blend| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("effects"),
+                layout: Some(&whole),
+                vertex: wgpu::VertexState { module: &shader, entry_point: Some("effect_v"), compilation_options: Default::default(), buffers: &buffers },
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: pipes::DEPTH,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("effect_f"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let whole_light =
+            wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::ReverseSubtract };
+        let kept = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+        let (pipe, takes) = (drawn(blend), drawn(Some(wgpu::BlendState { color: whole_light, alpha: kept })));
         let on_body = module("coats", concat!(include_str!("shader.wgsl"), include_str!("mixed.wgsl"), include_str!("coat.wgsl")));
         let whole = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
@@ -170,6 +178,7 @@ impl Sparks {
         let order = crate::buffer(device, 4096, wgpu::BufferUsages::INDEX);
         Sparks {
             pipe,
+            takes,
             coat,
             skins,
             worn: vec![],
@@ -184,7 +193,7 @@ impl Sparks {
             layers: vec![],
             at: HashMap::new(),
             frame: 0,
-            ranges: [0..0, 0..0],
+            ranges: [0..0, 0..0, 0..0],
             waiting: 0,
         }
     }
@@ -246,8 +255,16 @@ impl Sparks {
     }
     /// Works out all sprites and layers on bodies and puts them up. `who`: everybody in the picture who wears something, and where the
     /// bones are that some of it goes with: without its bone it is where it says.
-    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, stage: &Stage, view: &View, ground: &Ground, (who, held): (&HashMap<u32, Wearer>, &Held)) {
-        self.ranges = [0..0, 0..0];
+    pub fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        stage: &Stage,
+        view: &View,
+        ground: &Ground,
+        (who, held): (&HashMap<u32, Wearer>, &Held),
+    ) {
+        self.ranges = [0..0, 0..0, 0..0];
         self.worn.clear();
         self.waiting = 0;
         self.frame += 1;
@@ -260,7 +277,7 @@ impl Sparks {
         let Some(texture) = &self.texture else { return };
         let (layers, at, now, waiting, pictures) = (&mut self.layers, &mut self.at, self.frame, &mut self.waiting, &self.pictures);
         let mut left = UP;
-        let mut out = <[Heap; 2]>::default();
+        let mut out = <[Heap; 3]>::default();
         let mut dressed: Vec<(Worn, Skin)> = vec![];
         // (there is an end to how many there can be: the own ones first)
         let own = stage.effects.iter().filter(|p| p.strength >= 1.);
@@ -303,12 +320,17 @@ impl Sparks {
         dressed.sort_by_key(|d| d.0.who.bone);
         let (worn, skins): (Vec<_>, Vec<_>) = dressed.into_iter().unzip();
         self.worn = worn;
-        let [mut all, above] = out;
+        let [mut all, above, taken] = out;
+        // (behind the corners of what lies)
         let low = all.order.len() as u32;
+        let from = all.corners.len() as u32;
+        all.corners.extend_from_slice(&taken.corners);
+        all.order.extend(taken.order.iter().map(|i| i + from));
+        let both = all.order.len() as u32;
         self.above = (all.corners.len() * size_of::<Corner>()) as u64;
         all.corners.extend_from_slice(&above.corners);
         all.order.extend_from_slice(&above.order);
-        self.ranges = [0..low, low..all.order.len() as u32];
+        self.ranges = [0..low, both..all.order.len() as u32, low..both];
         fill(device, queue, &mut self.corners, &all.corners);
         fill(device, queue, &mut self.order, &all.order);
         fill(device, queue, &mut self.skins, &skins);
@@ -325,15 +347,19 @@ impl Sparks {
         &self.coat[usize::from(two_sided)]
     }
     pub fn draw(&self, pass: &mut wgpu::RenderPass, flies: bool, stats: &mut Stats) {
-        let r = self.ranges[usize::from(flies)].clone();
-        let Some(group) = self.group.as_ref().filter(|_| !r.is_empty()) else { return };
-        pass.set_pipeline(&self.pipe);
-        pass.set_bind_group(1, group, &[]);
-        pass.set_vertex_buffer(0, self.corners.slice(if flies { self.above } else { 0 }..));
-        stats.draws += 1;
-        stats.triangles += r.len() as u64 / 3;
-        pass.set_index_buffer(self.order.slice(..), wgpu::IndexFormat::Uint32);
-        pass.draw_indexed(r, 0, 0..1);
+        let Some(group) = &self.group else { return };
+        // (what takes light away comes first: the light that lies there as well shines over it)
+        let all: &[(usize, &wgpu::RenderPipeline)] = if flies { &[(1, &self.pipe)] } else { &[(sprites::TAKEN, &self.takes), (0, &self.pipe)] };
+        for (n, pipe) in all.iter().filter(|x| !self.ranges[x.0].is_empty()) {
+            let r = self.ranges[*n].clone();
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(1, group, &[]);
+            pass.set_vertex_buffer(0, self.corners.slice(if flies { self.above } else { 0 }..));
+            stats.draws += 1;
+            stats.triangles += r.len() as u64 / 3;
+            pass.set_index_buffer(self.order.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(r, 0, 0..1);
+        }
     }
 }
 /// Down to 4 pixels where the pictures are in blocks.

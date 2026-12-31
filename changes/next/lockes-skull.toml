@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The skull that Locke throws with his ultimate has its proper shape. Before, its parts were joined wrongly."
+where = "3D replay, spells"
+test = "Stop while Locke's ultimate flies: a skull in blue light."
+known = "Follows League's own file; there was no picture of the game to compare with."

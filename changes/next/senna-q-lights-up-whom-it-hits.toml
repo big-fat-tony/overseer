@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Senna's Q lights up whoever it hits, as in the game. Before, nothing showed on the body."
+where = "3D replay, spells"
+test = "Stop where Senna's Q hits an enemy champion: the body glows cyan for a moment."
+known = "Compared with one picture series of the game."

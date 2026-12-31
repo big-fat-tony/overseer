@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The red circle around Mordekaiser has its dark red band, as in the game. Before, it was only a thin line."
+where = "3D replay, spells"
+test = "Stop while Mordekaiser's passive is active and an enemy is near: the ground under the circle is darker and redder."
+known = "Compared with one picture of the game."

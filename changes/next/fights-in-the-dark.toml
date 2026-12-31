@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The cooldowns over an enemy's health bar no longer tell that they stood near your team in the fog a moment ago."
+where = "3D replay, Helpers, Fights, \"Enemies' cooldowns over their bars\""
+test = "Turn it on and watch an enemy come out of the fog. Do they show all their spells at first, and only the ultimate and the summoner spells once they are in a fight of five or more in sight?"

@@ -333,6 +333,10 @@ fn version() -> &'static Version {
     VERSION.get().expect("run() sets it before all else")
 }
 
+fn is_from_wad_swap(target: &str) -> bool {
+    target.contains("::features::wad_swap::")
+}
+
 pub fn run(context: tauri::Context, version: Version) {
     let _ = VERSION.set(version);
     let (league_pub, ingame_pub) = init_core();
@@ -345,7 +349,13 @@ pub fn run(context: tauri::Context, version: Version) {
                 .targets([
                     Target::new(TargetKind::Stdout),
                     Target::new(TargetKind::Webview),
+                    Target::new(TargetKind::LogDir {
+                        file_name: Some("overseer".into()),
+                    })
+                    .filter(|line| is_from_wad_swap(line.target())),
                 ])
+                .max_file_size(1_000_000)
+                .timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal)
                 .level(log::LevelFilter::Info)
                 .build(),
         )
@@ -528,6 +538,16 @@ pub fn run(context: tauri::Context, version: Version) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_wad_swap_writes_into_the_log_file() {
+        assert!(super::is_from_wad_swap(
+            "overseer_lib::application::features::wad_swap::service"
+        ));
+        assert!(!super::is_from_wad_swap(
+            "overseer_lib::application::features::recorder::session"
+        ));
+    }
+
     /// Nightlies are built with a patched Tauri (`.github/boxed-tauri.sh`). With another version of it somebody has to look first
     /// whether the patch is still right, and then name it after that version.
     #[test]

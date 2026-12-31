@@ -974,23 +974,21 @@ impl WadSwapService {
 
         let _busy = self.busy.lock().await;
         let swapper = self.restorer();
-        let result = tokio::task::spawn_blocking(move || -> anyhow::Result<bool> {
+        let result = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
             if !swapper.is_swapped_in()? {
-                return Ok(false);
+                return Ok(None);
             }
-            swapper.swap_out()
+            Ok(Some(swapper.swap_out_and_report()))
         })
         .await;
         match result {
-            Ok(Ok(true)) => {
-                log::info!("[WAD SWAP] Match loaded: the game's own files are back on disk")
+            Ok(Ok(None)) => {}
+            Ok(Ok(Some(Ok(success)))) => log::info!("[WAD SWAP] Restore after loading: {success}"),
+            Ok(Ok(Some(Err(failure)))) => {
+                log::error!("[WAD SWAP] Restore after loading: {failure}")
             }
-            Ok(Ok(false)) => {}
-            Ok(Err(e)) => log::info!(
-                "[WAD SWAP] Could not put the originals back during the game ({e:#}): \
-                 they go back when it exits"
-            ),
-            Err(e) => log::warn!("[WAD SWAP] Swap-out failed: {e}"),
+            Ok(Err(e)) => log::error!("[WAD SWAP] Restore after loading: {e:#}"),
+            Err(e) => log::error!("[WAD SWAP] Restore after loading: {e}"),
         }
     }
 

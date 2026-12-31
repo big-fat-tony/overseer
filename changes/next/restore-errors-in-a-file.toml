@@ -1,0 +1,4 @@
+kind = "new"
+text = "When League's own files don't all go back 5 seconds after loading, Overseer now writes down which file failed, Windows' error code, which files were already back and which weren't tried. It's in overseer.log on your PC."
+where = "Skins"
+test = "Play a game with a skin, then open %LOCALAPPDATA%\\bigfatlp.overseer\\logs\\overseer.log. Is there a line \"Restore after loading\"?"

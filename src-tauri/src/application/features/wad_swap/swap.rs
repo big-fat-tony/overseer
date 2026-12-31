@@ -319,6 +319,38 @@ impl Swapper {
         Ok(true)
     }
 
+    pub fn swap_out_and_report(&self) -> std::result::Result<String, String> {
+        let mut order = self.load().map_err(|e| format!("{e:#}"))?.swapped_in;
+        champions_last(&mut order);
+        order.reverse();
+        let result = self.swap_out();
+        let Err(error) = result else {
+            return Ok(format!(
+                "{} files are back: {}",
+                order.len(),
+                order.join(", ")
+            ));
+        };
+        let still_patched = self.load().map(|s| s.swapped_in).unwrap_or_default();
+        let (not_back, back): (Vec<String>, Vec<String>) = order
+            .into_iter()
+            .partition(|rel| still_patched.contains(rel));
+        let system_error = error.chain().find_map(|e| e.downcast_ref::<io::Error>());
+        let code = system_error.and_then(io::Error::raw_os_error);
+        let (failed, not_tried) = match not_back.split_first() {
+            Some((failed, not_tried)) => (failed.as_str(), not_tried),
+            None => ("unknown file", &[][..]),
+        };
+        Err(format!(
+            "failed at {failed}, error code {}: {error:#}. Already back ({}): {}. Not tried ({}): {}",
+            code.map_or("none".into(), |c| c.to_string()),
+            back.len(),
+            back.join(", "),
+            not_tried.len(),
+            not_tried.join(", "),
+        ))
+    }
+
     /// Delete everything this keeps next to the game's files (the feature was turned off).
     /// Refused while a WAD still holds a patched file.
     /// Delete the copies kept of the WADs in `rels` (other champions', after a game); refused
@@ -559,6 +591,57 @@ mod tests {
             "annie PATCHED!"
         );
         assert!(s.swapper.is_swapped_in().unwrap());
+    }
+
+    #[test]
+    fn a_refused_file_is_reported_with_its_error_code() {
+        let s = setup();
+        let mut built = skin();
+        built.push((
+            "Champions/Ahri.wad.client".to_string(),
+            vec![(5u64, b"XY".to_vec())],
+        ));
+        let ready = s.swapper.prepare(&built).unwrap();
+        s.swapper.swap_in(&ready).unwrap();
+        let refused = s.final_dir.join("Champions/Ahri.wad.client");
+        fs::remove_file(&refused).unwrap();
+        fs::create_dir_all(refused.join("in the way")).unwrap();
+        let code = fs::rename(s.final_dir.join("Global.wad.client"), &refused)
+            .unwrap_err()
+            .raw_os_error()
+            .unwrap();
+
+        let report = s.swapper.swap_out_and_report().unwrap_err();
+
+        assert!(
+            report.starts_with(&format!(
+                "failed at Champions/Ahri.wad.client, error code {code}: "
+            )),
+            "{report}"
+        );
+        assert!(
+            report.ends_with(
+                "Already back (1): Champions/Annie.wad.client. Not tried (1): Global.wad.client"
+            ),
+            "{report}"
+        );
+        let mut still_patched = s.swapper.load().unwrap().swapped_in;
+        still_patched.sort();
+        assert_eq!(
+            still_patched,
+            ["Champions/Ahri.wad.client", "Global.wad.client"]
+        );
+    }
+
+    #[test]
+    fn a_full_restore_is_reported_with_its_number_of_files() {
+        let s = setup();
+        let ready = s.swapper.prepare(&skin()).unwrap();
+        s.swapper.swap_in(&ready).unwrap();
+        assert_eq!(
+            s.swapper.swap_out_and_report().unwrap(),
+            "2 files are back: Champions/Annie.wad.client, Global.wad.client"
+        );
     }
 
     #[test]

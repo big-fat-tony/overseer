@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The faint glow of Seraphine's E is at both her hands instead of under her feet."
+where = "3D replay, spells"
+test = "Watch Seraphine cast her E. Are her hands glowing?"

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Graves' shots leave his gun, and the flash is in front of him instead of behind. No extra streak flies to the target beside them anymore."
+where = "3D replay, basic attacks"
+test = "Watch Graves attack from the side. Do the shots and the flash start at the gun?"
+known = "Close to the gun the shots are drawn a little beside the way they really took."

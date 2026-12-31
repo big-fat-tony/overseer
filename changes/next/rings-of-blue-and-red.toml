@@ -1,0 +1,5 @@
+kind = "new"
+text = "Whoever carries the blue or the red buff has its ring around their feet, as in the game: blue stones or red flames, for as long as they have it. Of enemies you see it only while your team sees them."
+where = "3D view, any game in which somebody has the blue or the red buff"
+test = "Jump to a moment after somebody took a blue or a red buff and look at their feet. The ring turns slowly, and is gone when the buff ends or its carrier dies."
+known = "How far the ring has turned at a moment is not the same as in the game. Baron's and the Elder Dragon's look are not drawn yet."

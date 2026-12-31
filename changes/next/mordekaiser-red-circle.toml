@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The red circle of an enemy Mordekaiser's passive shows all the way round. The ground used to cut parts of it off."
+where = "3D replay, spells"
+test = "Watch an enemy Mordekaiser with his passive on. Is the circle whole?"
+known = "It is still paler than in the game."

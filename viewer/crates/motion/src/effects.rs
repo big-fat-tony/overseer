@@ -151,6 +151,34 @@ pub(crate) fn start(r: &Replay, o: &Options, h: u8, attack: &str, (fired, at): (
     let start = crate::champion::leaves(r, o, h, attack, fired, known_place(r, o, at, fired));
     start.map_or((from, CHEST), |[x, y, z]| ([x.into(), z.into()], (y - (o.ground)(x, z)).into()))
 }
+/// Whether an attack sends this out by itself, as wide as it is: the replay has each, with its own way. All other shots of attacks go to whom they are
+/// meant for.
+fn is_pellet(o: &Options, champion: &str, spell: &str) -> bool {
+    spell.contains("attack") && o.timings.of(champion).and_then(|x| x.spell(spell)).is_some_and(|s| !s.area.half.is_empty())
+}
+/// Whether the replay has the pellets of the attack of `h` that was let go at `fired`: nothing else flies then.
+pub(crate) fn pellets(r: &Replay, o: &Options, h: u8, champion: &str, fired: Ms) -> bool {
+    let all = r.recent_shots(f64::from(fired + TOGETHER), 2 * TOGETHER);
+    all.iter().any(|m| m.by == h && m.t.abs_diff(fired) <= TOGETHER && is_pellet(o, champion, &m.spell.to_lowercase()))
+}
+/// An attack and its pellets have the same moment in the replay, give or take these milliseconds.
+const TOGETHER: Ms = 5;
+/// Where the look of a shot begins and where it is. The way of a pellet begins in the middle of who shoots: it is seen to leave the gun, and comes onto
+/// its way as it flies.
+fn out_of_the_gun(r: &Replay, o: &Options, x: &Shot, there: &dyn Fn(Who) -> bool) -> ([f32; 3], [f32; 3]) {
+    let gun = || {
+        let h = u8::try_from(x.by).ok().filter(|h| (*h as usize) < PLAYERS && x.as_it_left && there(x.by))?;
+        let name = r.meta()?.players.get(h as usize)?.champion.to_lowercase();
+        let fired = is_pellet(o, &name, &x.spell).then_some(x.start)?;
+        crate::champion::leaves(r, o, h, &x.spell, fired, Some([x.at[0].into(), x.at[2].into()]))
+    };
+    gun().map_or((x.from, x.at), |g| {
+        let come = (((x.at[0] - x.from[0]).hypot(x.at[2] - x.from[2])) / ONTO_ITS_WAY).min(1.);
+        (g, std::array::from_fn(|i| x.at[i] + (1. - come) * (g[i] - x.from[i])))
+    })
+}
+/// After how many units a pellet is on its way.
+const ONTO_ITS_WAY: f32 = 300.;
 /// All that flies at `t`, and what has arrived in the last moments; of those whose shots are in the picture. `there`: who is in it.
 pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> bool) -> Vec<Shot> {
     let mut out = vec![];
@@ -168,8 +196,8 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
                 continue;
             }
             // (the shots of attacks come from the attacks)
-            let area = of.and_then(|x| x.spell(&spell)).map(|s| &s.area);
-            if spell.contains("attack") && area.is_none_or(|a| a.half.is_empty()) {
+            let pellet = is_pellet(o, name, &spell);
+            if spell.contains("attack") && !pellet {
                 continue;
             }
             let (from, to) = (m.from.map(f64::from), m.to.map(f64::from));
@@ -488,21 +516,19 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         let what = name_hash(&x.spell);
         let Some((file, e)) = of(l.file, &x.files, what) else { continue };
         let way = [x.at[0] - x.from[0], x.at[2] - x.from[2]];
+        let (from, at) = out_of_the_gun(r, o, x, &there);
         let one = Played {
             file,
             effect: 0,
             seed: seed(x.by, x.start, what),
             age: ((t - x.start) / 1000.) as f32,
             over: (t >= x.end).then_some(((t - x.end) / 1000.) as f32),
-            from: x.from,
-            at: x.at,
+            from,
+            at,
             ahead: way,
             pull: x.pull,
             flies: true,
-            tied: r
-                .place_of(x.by, t)
-                .filter(|_| r.visible_to(o.view, x.by, t))
-                .map_or(x.from, |p| on(o, p, (x.from[1] - (o.ground)(x.from[0], x.from[2])) as f64)),
+            tied: r.place_of(x.by, t).filter(|_| r.visible_to(o.view, x.by, t)).map_or(from, |p| on(o, p, (from[1] - (o.ground)(from[0], from[2])) as f64)),
             strength: strong(x.by, x.hits),
             scale: 1.,
             lit: dark(r, o, x, t),
@@ -599,6 +625,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
     for h in 0..PLAYERS as u8 {
         worn(r, t, o, (h, l.me.map(side).or(o.view).unwrap_or(Team::Blue) == side(h)), l.file, &|by| strong(by, Some(h.into())), s);
         spreads(r, t, o, h, l.file, &|by| strong(by, Some(h.into())), s);
+        carries(r, t, o, h, l.file, strong(h.into(), None), s);
     }
     s.shapes.retain(|d| match d.shape {
         Shape::Band { from, to, .. } => !tied.contains(&(from, to)),
@@ -733,6 +760,49 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, (h, ours): (u8, bool), file: &dyn F
                 of: slot.map(|s| (by as u8, s)),
                 worn: Some(a.id),
                 bone: e.bone(u),
+            });
+        }
+    }
+    s.effects.extend(new);
+}
+/// The names under which the file of what belongs to nobody has the ring of whoever carries this from a monster.
+pub const BOONS: [(Boon, &str); 2] = [(Boon::Red, "buff/red"), (Boon::Blue, "buff/blue")];
+/// The rings around the feet of a champion who is in the picture, for as long as the replay says that they carry the buff.
+fn carries<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Option<&'a Effects>, strength: f32, s: &mut Stage) {
+    let (Some(a), Some(e)) = (s.actors.iter().find(|a| a.id == h as Who), file(SHARED)) else { return };
+    let ms = t.max(0.) as Ms;
+    if r.champion_body(h, t).is_none_or(|b| b.fell(ms).is_some()) {
+        return;
+    }
+    let (sin, cos) = a.turn.sin_cos();
+    let floor = a.height.unwrap_or_else(|| (o.ground)(a.at[0], a.at[1]));
+    let mut new = vec![];
+    for (which, name) in BOONS {
+        let Some(since) = r.boon_since(h, ms, which) else { continue };
+        for u in e.of(name_hash(name), On::Marks) {
+            let age = ((t - f64::from(since)) / 1000.) as f32;
+            if age >= e.effects[u.effect as usize].lasts {
+                continue;
+            }
+            let at = [a.at[0], floor + u.at[1], a.at[1]];
+            new.push(Played {
+                file: SHARED.into(),
+                effect: u.effect,
+                seed: seed(h.into(), since.into(), u.effect),
+                age,
+                over: None,
+                from: at,
+                at,
+                ahead: [sin, cos],
+                pull: 0.,
+                flies: false,
+                tied: at,
+                strength,
+                scale: 1.,
+                lit: 0.,
+                of: None,
+                worn: Some(a.id),
+                bone: 0,
             });
         }
     }

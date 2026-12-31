@@ -603,6 +603,10 @@ impl Replay {
     pub fn boons(&self, h: u8, t: Ms) -> impl Iterator<Item = (Boon, Ms)> + '_ {
         self.shown().into_iter().flat_map(|s| &s.boons).filter(move |b| b.3 == h && b.0 <= t && t < b.1).map(move |b| (b.4, b.2.saturating_sub(t)))
     }
+    /// Since when `h` carries this one from a monster, if they do.
+    pub fn boon_since(&self, h: u8, t: Ms, which: Boon) -> Option<Ms> {
+        self.shown()?.boons.iter().filter(|b| b.3 == h && b.4 == which && b.0 <= t && t < b.1).map(|b| b.0).min()
+    }
 }
 
 /// Two things the replay tells of the same moment are not further apart.

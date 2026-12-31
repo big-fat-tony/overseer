@@ -71,6 +71,9 @@ pub fn shapes(r: &Replay, t: f64, o: &Options, (areas, hits): (Areas, bool), s: 
                     let k = (t - f as f64) / (hit - f) as f64;
                     let lit = dark(r, o, side(h), from, to, k, (hit - f) as f64, t);
                     let name = r.meta().map_or("", |m| &m.players[h as usize].champion).to_lowercase();
+                    if crate::effects::pellets(r, o, h, &name, f) {
+                        continue;
+                    }
                     let attack = attack(o.timings, &name, a.slot, a.spell).unwrap_or_default();
                     let (from, up) = start(r, o, h, &attack, (f as f64, u), from);
                     bolt(o, Flight { from, to, up: (up, CHEST), k, radius: 12., colour: colour(o.colours.shown(side(h))), lit }, s);

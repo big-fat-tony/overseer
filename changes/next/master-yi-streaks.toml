@@ -1,0 +1,4 @@
+kind = "better"
+text = "Master Yi trails yellow streaks during his ultimate, and his E begins without the bright star at the hilt."
+where = "3D replay, spells"
+test = "Watch Master Yi run with his ultimate on. Are there yellow streaks behind him?"

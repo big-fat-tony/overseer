@@ -1048,6 +1048,28 @@ fn a_shield_is_worn_as_long_as_it_lasts_and_only_where_it_is_seen() {
     effects(&r, 4500., &o, &Looks { file: &file, me: None, others: 1. }, &mut s);
     assert_eq!(s.effects.iter().map(|p| (p.at[0], p.file.as_str())).collect::<Vec<_>>(), [(600., SHARED), (700., SHARED)]);
 }
+/// Champions 6 and 7 carry the blue buff from 4 to 6 s, champion 7 Baron's as well; blue sees champion 6 until 5 s, and champion 7 never.
+#[test]
+fn the_ring_of_a_buff_lies_there_as_long_as_it_is_carried_and_only_where_that_is_seen() {
+    let champion = |i: usize| Champion { places: Places::new(&vec![[i as i16 * 100, 0]; N + 1]), seen: vec![(0, [5000, 0, 29_000][i.clamp(6, 8) - 6])], ..Default::default() };
+    let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
+    let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+    let shown = ovr_player::format::Shown { boons: vec![(4000, 6000, 9000, 6, Boon::Blue), (4000, 6000, 9000, 7, Boon::Blue), (4000, 6000, 9000, 7, Boon::Baron)], ..Default::default() };
+    let mut r = Replay::default();
+    r.push(&write(&meta, &tables, None, Some(&shown), &[Segment { champions: (0..10).map(champion).collect(), ..Default::default() }])).unwrap();
+    r.finish().unwrap();
+    let (timings, index, mut e) = (timings(), Index::default(), looks());
+    e.uses = vec![Use { what: name_hash("buff/blue"), on: On::Marks, effect: 0, start: 0., goes: false, at: [0.; 3] }];
+    e.effects[0].lasts = f32::MAX;
+    let at = |t: f64, view| {
+        let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
+        let mut s = stage(&r, t, &o);
+        effects(&r, t, &o, &Looks { file: &|n| (n == SHARED).then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| (p.at[0], p.age)).collect::<Vec<_>>()
+    };
+    assert_eq!([3900., 4500., 6100.].map(|t| at(t, None)), [vec![], vec![(600., 0.5), (700., 0.5)], vec![]]);
+    assert_eq!([4500., 5500.].map(|t| at(t, Some(Team::Blue))), [vec![(600., 0.5)], vec![]]);
+}
 /// Champion 0 hurts champion 6 with what piles up at 4, 5 and 6 s, and uses it up at 7 s, or lets it run out.
 #[test]
 fn marks_pile_up_with_every_blow_and_burst_only_with_one() {
@@ -1463,4 +1485,48 @@ fn a_shot_out_of_the_dark_begins_where_they_came_into_sight() {
     assert_eq!([5650., 5790.].map(|t| from(Some(Team::Red), t)), [0.; 2]);
     // their own side saw them all along
     assert_eq!([Some(Team::Blue), None].map(|v| from(v, 5650.)), [300.; 2]);
+}
+/// Champion 0 attacks at 5.0 s, lets go at 5.3 s and hits the minion north of him at 5.5 s; of the attack two pellets fly north-east.
+#[test]
+fn pellets_leave_the_gun_and_nothing_else_flies() {
+    let bone = |name: &str, at| ovr_scene::Bone { name: name.into(), parent: None, rest: ovr_scene::Place { at, ..Default::default() }, inverse: [0.; 12] };
+    let armed = Model { skeleton: ovr_scene::Skeleton { bones: vec![bone("Root", [0.; 3]), bone("Gun", [0., 120., 90.])] }, ..Default::default() };
+    let index = Index::default();
+    let at = |half: &[f32], t: f64, look: bool| {
+        let (r, mut k) = changed(Area::default(), None, None, vec![], |s| {
+            s.champions[0].attacks[0].hit = Some(5500);
+            let one = |x| Projectile { by: 0, slot: 0, t: 5300, from: [0, 0], to: [x, 600], speed: 1000, end: Some(5900), spell: "AttackSpread".into() };
+            s.projectiles = vec![one(600), one(500)];
+        });
+        let area = Area { kind: Kind::Line, half: half.to_vec(), flies: true, ..Default::default() };
+        k.characters[0].spells.push(Spell { name: "attackspread".into(), root: "attackspread".into(), area, ..Default::default() });
+        k.characters[0].starts = vec![(name_hash("attackspread"), name_hash("gun"))];
+        let mut e = on_spell(On::Flies);
+        e.uses = vec![Use { what: name_hash("attackspread"), ..e.uses[0].clone() }];
+        let model = |_: &str| Some(&armed);
+        let o = Options {
+            timings: &k,
+            index: &index,
+            model: &model,
+            things: &[],
+            ground: &|_, _| 0.,
+            view: None,
+            follow: None,
+            colours: Default::default(),
+            bare: &[],
+            lit: &|_, _| true,
+        };
+        let mut s = stage(&r, t, &o);
+        // (the streak to the minion: straight north, and not where he stands)
+        let streak = s.shapes.iter().filter(|d| matches!(d.shape, Shape::Bolt { at, .. } if at[0].abs() < 1. && at[2] > 1.)).count();
+        effects(&r, t, &o, &Looks { file: &|n| (look && n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
+        (streak, s.effects.iter().map(|p| (p.from, p.at)).collect::<Vec<_>>())
+    };
+    assert_eq!((at(&[], 5400., false).0, at(&[20.], 5400., false).0), (1, 0), "a missile without a width is that of the attack");
+    // both come out of the gun, and are on their way after a while
+    let first = at(&[20.], 5300., true).1;
+    assert_eq!(first.len(), 2);
+    assert!(first.iter().all(|(from, at)| from == at && (from[1] - 120.).abs() < 0.1 && (from[0].hypot(from[2]) - 90.).abs() < 0.1), "{first:?}");
+    let on = at(&[20.], 5700., true).1;
+    assert!(on.iter().any(|(_, at)| (at[0] - 282.8).abs() < 1. && (at[2] - 282.8).abs() < 1. && at[1] == 100.), "{on:?}");
 }

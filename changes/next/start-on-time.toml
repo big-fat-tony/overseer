@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Three abilities start on time in the replay: the red swing of Darius's Q comes as it hurts, Lux's light at her staff comes while she charges her R, not after the shot, and Riven's W bursts as she presses it."
+where = "3D replay, spells"
+test = "Watch a Lux R step by step. Does the light at her staff grow until the beam comes, and is it over then?"
+known = "There are no pictures from the game of these three. Their times are checked against the damage in 71 recorded games. Lux's beam itself is too faint near her, as it was before."

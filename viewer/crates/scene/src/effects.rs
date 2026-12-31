@@ -39,6 +39,9 @@ pub struct Effects {
     /// For each of `uses` [`crate::name_hash`] of the bone it sits on, 0: the game says none. Empty: none says one. They lie behind all of it.
     #[serde(skip)]
     pub bones: Vec<u32>,
+    /// Which of `effects` run as fast as the clip that shows them, in order. They lie behind everything else, so a viewer from before runs them as drawn.
+    #[serde(skip)]
+    pub paced: Vec<u32>,
 }
 /// A layer of an effect that lies on the body of who wears it, wherever that body bends: a fire all over it, say.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -67,7 +70,9 @@ impl Stored for Effects {
         let all = || self.effects.iter().enumerate().flat_map(|(n, e)| e.emitters.iter().enumerate().map(move |(k, m)| (n as u32, k as u32, m)));
         let picks: Vec<_> = all().filter(|p| !p.2.picks.is_empty()).map(|p| (p.0, p.1, &p.2.picks)).collect();
         let edges: Vec<(u32, u32, Edge)> = all().filter_map(|p| Some((p.0, p.1, p.2.edge?))).collect();
-        let some = [!self.coats.is_empty(), !picks.is_empty(), !self.bones.is_empty(), !edges.is_empty()];
+        let turns: Vec<_> = all().filter(|p| !p.2.turns.numbers.is_empty()).map(|p| (p.0, p.1, &p.2.turns)).collect();
+        let carried: Vec<(u32, u32, Carried)> = all().filter_map(|p| Some((p.0, p.1, p.2.carried?))).collect();
+        let some = [!self.coats.is_empty(), !picks.is_empty(), !self.bones.is_empty(), !edges.is_empty(), !turns.is_empty(), !carried.is_empty(), !self.paced.is_empty()];
         // (each of them behind the ones before, so that a viewer that knows only those reads them as before)
         let from = |n: usize| some[n..].contains(&true);
         let mut b = vec![];
@@ -83,6 +88,15 @@ impl Stored for Effects {
         if from(3) {
             b.extend(postcard::to_allocvec(&edges).expect("plain data"));
         }
+        if from(4) {
+            b.extend(postcard::to_allocvec(&turns).expect("plain data"));
+        }
+        if from(5) {
+            b.extend(postcard::to_allocvec(&carried).expect("plain data"));
+        }
+        if from(6) {
+            b.extend(postcard::to_allocvec(&self.paced).expect("plain data"));
+        }
         b
     }
     fn with_behind(mut self, behind: &[u8]) -> Self {
@@ -91,7 +105,10 @@ impl Stored for Effects {
         let (picks, rest): (Vec<(u32, u32, Vec<Value>)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
         let (bones, rest) = postcard::take_from_bytes(rest).unwrap_or_default();
         self.bones = bones;
-        let edges: Vec<(u32, u32, Edge)> = postcard::from_bytes(rest).unwrap_or_default();
+        let (edges, rest): (Vec<(u32, u32, Edge)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
+        let (turns, rest): (Vec<(u32, u32, Value)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
+        let (carried, rest): (Vec<(u32, u32, Carried)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
+        self.paced = postcard::from_bytes(rest).unwrap_or_default();
         for (effect, emitter, picks) in picks {
             if let Some(m) = self.emitter(effect, emitter) {
                 m.picks = picks;
@@ -100,6 +117,16 @@ impl Stored for Effects {
         for (effect, emitter, edge) in edges {
             if let Some(m) = self.emitter(effect, emitter) {
                 m.edge = Some(edge);
+            }
+        }
+        for (effect, emitter, turns) in turns {
+            if let Some(m) = self.emitter(effect, emitter) {
+                m.turns = turns;
+            }
+        }
+        for (effect, emitter, carried) in carried {
+            if let Some(m) = self.emitter(effect, emitter) {
+                m.carried = Some(carried);
             }
         }
         self
@@ -162,7 +189,7 @@ mod three {
             let meshes = self.meshes.into_iter().map(|m| super::Shell { at: m.at, uv: m.uv, corners: m.corners, ..Default::default() }).collect();
             let effect = |e: Effect| super::Effect { emitters: e.emitters.into_iter().map(|e| e.0).collect(), lasts: e.lasts, fades: e.fades, faint: e.faint };
             let effects = self.effects.into_iter().map(effect).collect();
-            super::Effects { patch: self.patch, pictures: self.pictures, sheets: self.sheets, meshes, effects, uses: self.uses, coats: vec![], bones: vec![] }
+            super::Effects { patch: self.patch, pictures: self.pictures, sheets: self.sheets, meshes, effects, uses: self.uses, coats: vec![], paced: vec![], bones: vec![] }
         }
     }
 }
@@ -341,6 +368,7 @@ pub struct Use {
     /// Counted from when the cast goes off, not from when it begins (also of what [marks](On::Marks) its ground). Of what is seen on whom it [hits](On::Hits): only the first time after each cast,
     /// what comes later under its name (its leftovers, an item that burns) shows nothing.
     /// Not for a spell that first hits more than 1 s after its cast: that is taken for one of those, and its only hit would be lost.
+    /// Of what is seen where it [lands](On::Lands) the other way round: from the press on, for its parts wait for the blow themselves.
     pub goes: bool,
     /// Where on the body, in the body's own axes (x to its right, y up, z ahead).
     pub at: [f32; 3],
@@ -602,13 +630,30 @@ pub struct Emitter {
     /// all the rest of the file, so a viewer from before shows the mesh without it.
     #[serde(skip)]
     pub edge: Option<Edge>,
+    /// How fast it turned so far besides `spin`, on the mean of its life until then: degrees a second. For one whose life never ends the first counts.
+    /// They lie behind the edges, so a viewer from before shows it without.
+    #[serde(skip)]
+    pub turns: Value,
+    /// It belongs to something that stands turned or goes round, which takes it along. They lie behind the turns, so a viewer from before shows it standing.
+    #[serde(skip)]
+    pub carried: Option<Carried>,
 }
 /// See [`Emitter::edge`].
 pub type Edge = (f32, [f32; 3]);
+/// Around the y of the effect: by how many degrees it stands turned, how many more a second, and from when on after the effect began.
+pub type Carried = (f32, f32, f32);
 impl Emitter {
     /// What a sprite is multiplied with over its life. `by`: 0-1, its own chance.
     pub fn fading(&self, by: f32) -> &Value {
         self.picks.get(((by * self.picks.len() as f32) as usize).min(self.picks.len().saturating_sub(1))).unwrap_or(&self.fades)
+    }
+    /// How far it turned over its life, besides what `spin` does: degrees around x, y, z. `x`: the share of its life that is over; `by`: as [`Value::at`].
+    pub fn turned(&self, x: f32, life: f32, age: f32, by: impl Fn(usize) -> f32) -> [f32; 3] {
+        self.turns.at(if life > 0. { x } else { 0. }, [0.; 3], by).map(|v| v * age)
+    }
+    /// How far round it was taken by what carries it, in degrees, so many seconds after the effect began.
+    pub fn round(&self, t: f32) -> f32 {
+        self.carried.map_or(0., |(turn, spin, since)| turn + spin * (t - since).max(0.))
     }
     /// Light with less than no colour: it takes so much away from what is behind it. (A viewer that does not know that shows nothing of it.)
     pub fn takes(&self) -> bool {
@@ -743,7 +788,8 @@ impl Effect {
             let there = c[3] * light * left;
             // (which way up is for it: what stands on its edge shows no ground, but a shot is seen from the side as well)
             let (turn, spin) = (three(&e.turn, 0.), three(&e.spin, 0.));
-            let [x_turn, _, z_turn] = std::array::from_fn(|i| (turn[i] + spin[i] * old).to_radians());
+            let turned = e.turned(x, life, old, |_| 0.5);
+            let [x_turn, _, z_turn] = std::array::from_fn(|i| (turn[i] + spin[i] * old + turned[i]).to_radians());
             let up = [z_turn.sin() * x_turn.cos(), z_turn.cos() * x_turn.cos(), -x_turn.sin()];
             // (as a circle that is as large)
             let circle = |area: f32| (area / std::f32::consts::PI).sqrt();
@@ -875,6 +921,63 @@ mod tests {
         }
     }
     #[test]
+    fn how_something_turns_over_its_life_lies_behind_the_edges() {
+        let turning = Emitter { turns: Value { times: vec![0., 0.5], numbers: vec![0., 90., 0., 0., 180., 0.], chance: vec![] }, ..Default::default() };
+        for edge in [None, Some((0.4, [0., 0.8, 1.]))] {
+            let all = Effects { effects: vec![Effect { emitters: vec![Emitter { edge, ..Default::default() }, turning.clone()], ..Default::default() }], ..coated() };
+            let b = crate::to_bytes(&all);
+            assert_eq!(crate::from_bytes::<Effects>(&b).unwrap(), all);
+            // a viewer from before reads the edges and no further
+            let (_, behind) = postcard::take_from_bytes::<Effects>(&b[8..]).unwrap();
+            let (_, rest) = postcard::take_from_bytes::<Vec<Coat>>(behind).unwrap();
+            let (_, rest) = postcard::take_from_bytes::<Vec<(u32, u32, Vec<Value>)>>(rest).unwrap();
+            let (_, rest) = postcard::take_from_bytes::<Vec<u32>>(rest).unwrap();
+            assert_eq!(postcard::from_bytes::<Vec<(u32, u32, Edge)>>(rest).unwrap(), edge.map(|e| (0, 0, e)).into_iter().collect::<Vec<_>>());
+        }
+    }
+    #[test]
+    fn what_is_taken_round_lies_behind_the_turns() {
+        let turns = Value::still(&[0., 90., 0.]);
+        for turns in [Value::default(), turns] {
+            let (first, second) = (Emitter { turns: turns.clone(), ..Default::default() }, Emitter { carried: Some((45., -40., 0.5)), ..Default::default() });
+            let all = Effects { effects: vec![Effect { emitters: vec![first, second], ..Default::default() }], ..coated() };
+            let b = crate::to_bytes(&all);
+            assert_eq!(crate::from_bytes::<Effects>(&b).unwrap(), all);
+            // a viewer from before reads the turns and no further
+            let (_, behind) = postcard::take_from_bytes::<Effects>(&b[8..]).unwrap();
+            let (_, rest) = postcard::take_from_bytes::<Vec<Coat>>(behind).unwrap();
+            let (_, rest) = postcard::take_from_bytes::<Vec<(u32, u32, Vec<Value>)>>(rest).unwrap();
+            let (_, rest) = postcard::take_from_bytes::<Vec<u32>>(rest).unwrap();
+            let (_, rest) = postcard::take_from_bytes::<Vec<(u32, u32, Edge)>>(rest).unwrap();
+            let known = if turns.numbers.is_empty() { vec![] } else { vec![(0, 0, turns)] };
+            assert_eq!(postcard::from_bytes::<Vec<(u32, u32, Value)>>(rest).unwrap(), known);
+        }
+    }
+    #[test]
+    fn what_runs_as_fast_as_its_clip_lies_behind_all_else() {
+        for carried in [None, Some((45., -40., 0.5))] {
+            let all = Effects { effects: vec![Effect { emitters: vec![Emitter { carried, ..Default::default() }], ..Default::default() }], paced: vec![0, 7], ..coated() };
+            assert_eq!(crate::from_bytes::<Effects>(&crate::to_bytes(&all)).unwrap(), all);
+            // a viewer from before reads what is taken round and no further
+            let without = Effects { paced: vec![], ..all.clone() };
+            let (long, short) = (all.behind(), without.behind());
+            assert!(long.len() > short.len() && long.starts_with(&short));
+        }
+    }
+    #[test]
+    fn it_is_taken_round_from_when_its_carrier_is_there() {
+        let e = Emitter { carried: Some((45., -40., 0.5)), ..Default::default() };
+        assert_eq!([e.round(0.), e.round(0.5), e.round(1.5), Emitter::default().round(9.)], [45., 45., 5., 0.]);
+    }
+    #[test]
+    fn it_turns_as_far_as_its_speed_so_far_took_it() {
+        let e = Emitter { turns: Value { times: vec![0., 0.5, 1.], numbers: vec![0., 90., 0., 0., 180., 0., 0., 90., 0.], chance: vec![] }, ..Default::default() };
+        let of = |x: f32, life: f32| e.turned(x, life, 2. * x, |_| 0.5)[1];
+        assert_eq!([of(0., 2.), of(0.5, 2.), of(1., 2.)], [0., 180., 180.], "fast at first, then it stands");
+        assert_eq!(of(0.5, -1.), 90., "always as fast if it never ends");
+        assert_eq!(Emitter::default().turned(0.5, 1., 1., |_| 0.5), [0.; 3]);
+    }
+    #[test]
     fn a_file_without_layers_on_the_body_is_the_same_as_before() {
         let plain = Effects { coats: vec![], ..coated() };
         assert_eq!(to_bytes(&plain)[8..], postcard::to_allocvec(&plain).unwrap());
@@ -930,6 +1033,7 @@ mod tests {
             uses: vec![Use { what: 5, on: On::Hits, effect: 0, start: 0.25, goes: true, at: [1., 2., 3.] }],
             coats: vec![],
             bones: vec![],
+            paced: vec![],
         };
         assert_eq!(e, wanted);
         // its parts stand still and are all there, and what is written now is read as before

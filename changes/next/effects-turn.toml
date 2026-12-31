@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Parts of spells that turn while they are there now do so, faster or slower as in the game: Soraka's ring of stars and the bands of Varus' root, among others."
+where = "3D replay, spells"
+test = "Look at Soraka's E from the moment it lands: the marks on its edge go round slowly, faster towards the end. Does any other spell now turn that should stand still?"
+known = "The bands of Varus' root are fewer and paler than in the game."

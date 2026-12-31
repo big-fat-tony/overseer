@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "One part of the glow of Yuumi's E on whoever gets it now pauses between its pulses. It was there without a break."
+where = "3D replay, spells"
+test = "Watch Yuumi press E. Does part of the glow come and go while it lasts?"
+known = "The blue bubble that the game shows is still missing."

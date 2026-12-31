@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The thrusts of Viego's and Yasuo's Q get faster with attack speed, and so does the light that goes with them: both come as early as in the game."
+where = "3D replay, spells and attacks"
+test = "Follow Viego late in a game, set the speed to a quarter and watch his Q: sword and green light strike together."

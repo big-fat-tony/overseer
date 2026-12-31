@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The swing of a minion or turret no longer hints where its target is just before that target comes into sight, or while it is out of sight for a moment."
+where = "3D replay, sight of one team"
+test = "Nothing to look for: it was one picture in 69,008, found by the check on what a team can't see."
+known = "Only swings whose start the replay does not tell are worked out backwards like this."

@@ -222,12 +222,12 @@ impl With<'_> {
             _ => self.origin(t),
         };
         let base = rides(born).lerp(rides(p.age), bound);
-        let axes = self.axes;
+        let axes = if e.carried.is_some() { self.axes * turned([0., e.round(p.age), 0.]) } else { self.axes };
         let pull = Vec3::from(e.pull);
         // (what has no speed of its own on a missile lies as the missile does)
         let moves = goes.length_squared() > 1e-6;
         let way_of = |goes: Vec3| (axes * goes).try_normalize().unwrap_or(if p.flies { axes.y_axis } else { axes.z_axis });
-        let turn = of(&e.turn, 42, [0.; 3]) + of(&e.spin, 45, [0.; 3]) * age;
+        let turn = of(&e.turn, 42, [0.; 3]) + of(&e.spin, 45, [0.; 3]) * age + Vec3::from(e.turned(x, life, age, |i| chance(seed, 63 + i as u32)));
         let mut size = of(&e.size, 48, [1.; 3]) * Vec3::from(e.grows.at(x, [1.; 3], |i| chance(seed, 51 + i as u32)));
         if e.even {
             size = Vec3::splat(size.x);
@@ -246,7 +246,7 @@ impl With<'_> {
         (colour[3] > 0.004 && size.x != 0.).then(|| Sprite {
             at: base + axes * local * p.scale + way(Vec3::ZERO, pull, drag, age),
             goes: axes * goes + pace(Vec3::ZERO, pull, drag, age),
-            turn: if e.heads && (moves || !p.flies) { heading(way_of(goes)) } else { self.axes } * turned(turn.into()),
+            turn: if e.heads && (moves || !p.flies) { heading(way_of(goes)) } else { axes } * turned(turn.into()),
             roll: turn.x.to_radians(),
             size: size * p.scale,
             colour,
@@ -608,6 +608,18 @@ mod tests {
     }
     fn dots() -> Emitter {
         Emitter { lasts: f32::MAX, rate: Value::still(&[10.]), life: Value::still(&[0.35]), size: Value::still(&[10.; 3]), ..Default::default() }
+    }
+    #[test]
+    fn what_is_carried_stands_and_goes_round_with_it() {
+        // (one that stays 10 before the middle; the second time a quarter further round, half of it by standing so and half in 1 s)
+        let e = Emitter { offset: Value::still(&[0., 0., 10.]), bound: Value::still(&[1.]), life: Value::still(&[-1.]), burst: true, ..dots() };
+        let p = Played { flies: false, from: [0.; 3], at: [0.; 3], ..played(1., None) };
+        let middle = |e: Emitter| {
+            let v = drawn(e, &p);
+            v.iter().fold(Vec3::ZERO, |a, c| a + Vec3::from(c.at)) / v.len() as f32
+        };
+        let (own, round) = (middle(Emitter { rate: Value::still(&[1.]), ..e.clone() }), middle(Emitter { rate: Value::still(&[1.]), carried: Some((45., 45., 0.)), ..e }));
+        assert!(own.distance(Vec3::new(0., 0., 10.)) < 0.1 && round.distance(Vec3::new(10., 0., 0.)) < 0.1, "{own} {round}");
     }
     #[test]
     fn a_mesh_shines_where_it_turns_away_from_the_eye() {

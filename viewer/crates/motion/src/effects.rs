@@ -261,17 +261,21 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             let end = ended(r, o, c).unwrap_or(f64::MAX).min(x.ends());
             let long = x.area.flown(((t.min(end) - x.go) / 1000.) as f32).unwrap_or(0.) as f64;
             let at = ahead(x.from, x.to, long.min(far(x.from, x.to)));
+            // (one that left out of sight only from where it came over ground they see)
+            let Some((start, from)) = f.flight_from(&x, Some(end), t) else { continue };
+            // (of several missiles each has its own look: Corki's every third is a large one)
+            let form = f.spell(&c.spell).and_then(|s| f.formed(s, c));
             let one = Shot {
                 by: h.into(),
                 slot: c.slot,
-                spell: c.spell.to_lowercase(),
+                spell: form.map_or(&c.spell, |s| &s.name).to_lowercase(),
                 files: files.clone(),
-                start: x.go,
+                start,
                 end,
-                from: on(o, x.from, CHEST),
+                from: on(o, from, CHEST),
                 at: on(o, at, CHEST),
                 hits: None,
-                as_it_left: true,
+                as_it_left: start == x.go,
                 pull: 0.,
             };
             out.push(one.lobbed(of.map_or(0., |k| k.pull(&c.spell)), x.go, x.ends(), t));
@@ -769,9 +773,9 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, (h, ours): (u8, bool), file: &dyn F
     }
     s.effects.extend(new);
 }
-/// The names under which the file of what belongs to nobody has the ring of whoever carries this from a monster.
-pub const BOONS: [(Boon, &str); 2] = [(Boon::Red, "buff/red"), (Boon::Blue, "buff/blue")];
-/// The rings around the feet of a champion who is in the picture, for as long as the replay says that they carry the buff.
+/// The names under which the file of what belongs to nobody has the look of whoever carries this from a monster.
+pub const BOONS: [(Boon, &str); 4] = [(Boon::Red, "buff/red"), (Boon::Blue, "buff/blue"), (Boon::Baron, "buff/baron"), (Boon::Elder, "buff/elder")];
+/// What a champion who is in the picture has around the feet and on the body, for as long as the replay says that they carry the buff.
 fn carries<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Option<&'a Effects>, strength: f32, s: &mut Stage) {
     let (Some(a), Some(e)) = (s.actors.iter().find(|a| a.id == h as Who), file(SHARED)) else { return };
     let ms = t.max(0.) as Ms;
@@ -961,12 +965,31 @@ fn jumps(r: &Replay, h: u8, from: f64, to: f64) -> bool {
         b.c.dashes.iter().any(|d| at(d.0)) || b.c.jumps.iter().any(|j| at(began + Ms::from(*j) * PLACE_MS))
     })
 }
+/// So near to the blow a part begins that shows it, or a look ends that leads to it, in milliseconds.
+const NEARLY: f64 = 50.;
+/// Whether a look from the press on shows the blow of its cast, or leads to it.
+fn shows_blow(x: &Effect, c: &Cast, blow: f64) -> bool {
+    let at = |s: f32| f64::from(c.t) + f64::from(s) * 1000.;
+    (at(x.lasts) - blow).abs() <= NEARLY || x.emitters.iter().any(|p| at(p.start) >= blow - NEARLY)
+}
+/// When a cast lets go or strikes: some strike before their windup is over, as Lux's R, and what goes off around him does so later.
+fn blow(f: &Of, c: &Cast) -> f64 {
+    let Some(a) = f.spell(&c.spell).map(|s| &s.area) else { return f64::from(c.t) + c.windup as f64 };
+    let later = f64::from(a.delay.unwrap_or(0.)) * 1000.;
+    f.goes(a, c) + if a.kind == Kind::Around { later } else { later.min(0.) }
+}
 /// By how many milliseconds a look that waits for the blow has to begin before the press: it waits as long as the slowest windup takes, and whoever
-/// attacks faster strikes sooner. Only of what hits all along its line at once as the windup ends: of others nobody knows what they wait for.
-fn sooner(x: &Effect, c: &Cast, s: Option<&ovr_scene::Spell>) -> f64 {
+/// attacks faster strikes sooner. Only of what hits all along its line at once as the windup ends: of others nobody knows what they wait for. A spell
+/// that is known to go as fast as they attack needs none of it: its look runs from the press on.
+fn sooner(x: &Effect, c: &Cast, of: Option<&ovr_scene::Timing>) -> f64 {
     let blow = |a: &ovr_scene::Area| a.kind == Kind::Line && a.delay.is_some() && a.speed.is_none() && a.flight.is_none();
     let waits = x.emitters.iter().map(|e| e.start).filter(|s| *s >= 0.1).reduce(f32::min).unwrap_or(0.) as f64 * 1000.;
+    let s = of.filter(|k| !k.hasted(&c.spell)).and_then(|k| k.spell(&c.spell));
     s.filter(|s| blow(&s.area)).map_or(0., |_| (waits - c.windup as f64).max(0.))
+}
+/// Whether it runs as fast as the clip that shows it.
+fn paced(e: &Effects, u: &ovr_scene::effects::Use) -> bool {
+    e.paced.binary_search(&u.effect).is_ok()
 }
 /// After how many seconds a look begins again to go on without a gap: when the first of its parts has given off all it has. None: it goes on by itself.
 fn round(x: &Effect) -> Option<f32> {
@@ -1030,15 +1053,21 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
         let fell = r.champion_body(h, t).and_then(|b| b.fell(t as Ms)).map(f64::from).filter(|d| *d >= c.t as f64);
         let stops = sprays.map(|a| f.over(a, c, f.goes(a, c)).min(fell.unwrap_or(f64::MAX)));
         let next = presses::next(r, e, c, t).map(|n| ((t - n) / 1000.) as f32);
+        let blow = blow(&f, c);
         for (u, during) in uses() {
             let x = &e.effects[u.effect as usize];
-            let began = dash.unwrap_or(c.t as f64 + if u.goes { c.windup as f64 } else { -sooner(x, c, of.and_then(|x| x.spell(&c.spell))) });
-            let first = ((t - began) / 1000.) as f32 - u.start;
+            // (a look from the press on that shows the blow itself: who falls before it does not strike any more)
+            let short = fell.filter(|d| *d < blow && !u.goes && shows_blow(x, c, blow));
+            let began = dash.unwrap_or(c.t as f64 + if u.goes { c.windup as f64 } else { -sooner(x, c, of) });
+            // (some run as fast as the clip that shows them)
+            let pace = r.champion_body(h, t).filter(|_| x.lasts <= 60. && paced(e, u)).map_or(1., |b| crate::champion::cast_times(&b, &Clips { t: of, ..Default::default() }, c).2);
+            let first = ((t - began) / 1000. * pace) as f32 - u.start;
             // one without an end of its own is over with the cast
             let done = c.until.unwrap_or(c.t + c.total.max(c.windup) as Ms).max(c.t + (stays(c) * 1000.) as Ms) as f64;
             let over = (x.lasts > 60. || c.stopped || during).then_some(((t - done) / 1000.) as f32).filter(|o| *o >= 0.);
             // (the next press ends what is left of the one before)
             let over = next.filter(|n| over.is_none_or(|o| *n > o)).or(over);
+            let over = short.map(|d| ((t - d) / 1000.) as f32).or(over);
             let again = stops.zip(round(x));
             let over = again.map_or(over, |(s, _)| Some(((t - s) / 1000.) as f32).filter(|o| *o >= 0.));
             let at = |p: At| [p[0] as f32 + cos * u.at[0] + sin * u.at[2], floor + u.at[1], p[1] as f32 - sin * u.at[0] + cos * u.at[2]];
@@ -1089,8 +1118,16 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
         let Some(what) = makes(o.timings, &name, &k, w).map(|n| name_hash(&n)) else { continue };
         for u in e.of(what, On::Casts) {
             let of_clip = w.t as f64 + u.start as f64 * 1000.;
-            let began = if instead.is_some() { of_clip } else if u.goes { blow - SWING } else { of_clip.min(blow) };
-            let (age, x) = (((t - began) / 1000.) as f32, &e.effects[u.effect as usize]);
+            let fast = r.champion_body(h, t).filter(|_| instead.is_none() && !u.goes && paced(e, u)).map(|b| crate::champion::attack_rate(&b, &k, w));
+            let began = if instead.is_some() {
+                of_clip
+            } else if u.goes {
+                blow - SWING
+            } else {
+                of_clip.min(blow)
+            };
+            let age = fast.map_or((t - began) / 1000., |f| (t - w.t as f64) / 1000. * f - f64::from(u.start)) as f32;
+            let x = &e.effects[u.effect as usize];
             if age < 0. || age >= x.lasts || x.lasts > 60. {
                 continue;
             }
@@ -1145,15 +1182,26 @@ fn grounds(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), (known, our
         for (u, later) in all {
             let look = &e.effects[u.effect as usize];
             let marks = u.on == On::Marks;
-            // (some are there only from when it has left)
-            let begins = if u.goes { x.begins.max((c.t + c.windup as Ms).into()) } else { x.begins };
-            let age = ((t - if marks { begins } else { x.hits }) / 1000.) as f32 - later;
+            // (some are there only from when it has left, and of what lands some from the press on: their parts wait for the blow themselves)
+            let begins = match (marks, u.goes) {
+                (true, true) => x.begins.max((c.t + c.windup as Ms).into()),
+                (true, false) => x.begins,
+                (false, true) => x.begins.min(x.hits),
+                (false, false) => x.hits,
+            };
+            let age = ((t - begins) / 1000.) as f32 - later;
             let over = (marks && t >= x.hits).then_some(((t - x.hits) / 1000.) as f32);
+            // (what shows from the press on ends with who falls before the blow)
+            let fell = r.champion_body(h, t).and_then(|b| b.fell(t as Ms)).map(f64::from).filter(|d| !marks && u.goes && (c.t.into()..x.hits).contains(d));
+            let over = fell.map(|d| ((t - d) / 1000.) as f32).or(over);
             if age < 0. || age >= look.lasts.min(6.) || over.is_some_and(|o| o >= look.fades) {
                 continue;
             }
             let at = on(o, x.at, u.at[1] as f64);
-            shown.push(c.t);
+            // (until the blow its area shows as before)
+            if marks || t >= x.hits {
+                shown.push(c.t);
+            }
             s.effects.push(Played {
                 file: file.into(),
                 effect: u.effect,
@@ -1461,7 +1509,8 @@ fn meanwhile(r: &Replay, t: f64, o: &Options, (h, e): (u8, &Effects), attacks: &
             if e.of(what, On::Hits).is_empty() || attacks.iter().any(|a| a.target == Some(d.to) && a.hit.is_some_and(|b| (f64::from(b) - at).abs() <= CLOSE)) {
                 continue;
             }
-            let all: Vec<&Cast> = [at - BACK as f64, at].into_iter().filter(|x| *x >= 0.).flat_map(|x| r.casts(x, BACK)).filter(|c| c.by == h && c.slot < SLOT_OTHER).collect();
+            let all: Vec<&Cast> =
+                [at - BACK as f64, at].into_iter().filter(|x| *x >= 0.).flat_map(|x| r.casts(x, BACK)).filter(|c| c.by == h && c.slot < SLOT_OTHER).collect();
             let Some(c) = all.iter().rev().find(|c| c.spell.eq_ignore_ascii_case(x.name) && !c.stopped) else { continue };
             let other = all.iter().any(|b| b.t != c.t && d.t - b.t <= AFTER);
             let inside = || r.place_of(d.to, at).and_then(|p| outside(r, o, c, at, p)).is_some_and(|x| x <= 65.);
@@ -1509,6 +1558,7 @@ fn struck<'a>(
         [Some(presses::what(r, e, c, On::Hits)), root.map(name_hash)].into_iter().flatten().find(|w| !e.of(*w, On::Hits).is_empty())
     };
     let casts: Vec<(&Cast, u32)> = recent(r, h, t).filter_map(|c| Some((c, looks(c)?))).collect();
+    let blows = found.len();
     // (a champion's damage has the name of its spell: `hits`)
     let unit = |w: Who| w >= PLAYERS as Who;
     for (c, what) in &casts {
@@ -1524,7 +1574,8 @@ fn struck<'a>(
         for d in r.dealt(h, t - AFTER as f64, t).filter(|d| unit(d.to) && d.spell.is_none()) {
             let at = d.t as f64;
             if attacks.iter().any(|a| a.target == Some(d.to) && blow(a).is_some_and(|b| (b - at).abs() <= CLOSE))
-                || found.iter().any(|f| f.0 == d.to && (f.1 - at).abs() < 400.)
+                // (one hit for wounds of a spell that follow each other; an attack before it is none of them)
+                || found[blows..].iter().any(|f| f.0 == d.to && (f.1 - at).abs() < 400.)
                 || shots.iter().any(|end| (end - at).abs() <= AT_ONCE)
             {
                 continue;

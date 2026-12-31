@@ -1,0 +1,5 @@
+kind = "new"
+text = "Nocturne's W now shows its shield: a round blue shield with a bright rim and dark bands around him."
+where = "3D replay, spells"
+test = "Watch Nocturne press W. Does a round blue shield stand around him until it ends or blocks a spell?"
+known = "Held against pictures of the game. At the start the game's is a little bluer inside."

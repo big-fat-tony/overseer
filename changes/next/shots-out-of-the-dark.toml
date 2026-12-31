@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "With one team's sight, a shot fired by a champion out of sight now shows only once it is over ground that the team sees. Before, its lane was there ahead of it if the champion came into view. This is about shots that the replay itself does not have, such as Corki's rockets."
+where = "3D replay, sight of one team"
+test = "Choose one team's sight and watch a champion of the other team who shoots from the dark and then comes into view. Does the lane begin where the shot comes into the light, and not before the shot is there?"
+known = "How far a team sees is worked out and only nearly exact, so a shot may show a moment too early or too late at the edge of the light."

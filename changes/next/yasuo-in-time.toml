@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "Yasuo's Q and E run as in the game: the thrust is as quick, its beam no longer comes too early, and on E he flies stretched out while the blue swirl flashes where he sets off."
+where = "3D replay, spells"
+test = "Follow Yasuo, set the speed to a quarter and watch a Q and an E."

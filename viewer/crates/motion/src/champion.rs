@@ -77,7 +77,7 @@ fn went(k: &Clips, a: &Attack) -> Option<f64> {
 /// Who casts something that takes no time still stops for it: his places say so only after this many milliseconds.
 const SETTLES: f64 = 2. * PLACE_MS as f64;
 /// How much faster than drawn it attacks.
-fn attack_rate(b: &ChampionBody, k: &Clips, a: &Attack) -> f64 {
+pub(crate) fn attack_rate(b: &ChampionBody, k: &Clips, a: &Attack) -> f64 {
     if k.instead(a).is_some() {
         return 1.;
     }
@@ -97,8 +97,13 @@ fn cast_clip(k: &Clips, c: &Cast) -> Option<String> {
     k.cast(&c.spell, c.slot, c.windup.max(c.total) > 0)
 }
 /// (its windup in milliseconds, the same in the clip, how much faster than drawn)
-fn cast_times(k: &Clips, c: &Cast) -> (f64, f64, f64) {
+pub(crate) fn cast_times(b: &ChampionBody, k: &Clips, c: &Cast) -> (f64, f64, f64) {
     let w = c.windup as f64;
+    // (some strike as fast as whoever casts them attacks, whatever their usual windup)
+    if let Some(rate) = b.attack_speed(c.t).filter(|_| w > 0. && k.t.is_some_and(|t| t.hasted(&c.spell))) {
+        let rate = rate.clamp(0.5, 5.);
+        return (w, w / 1000. * rate, rate);
+    }
     match k.t.and_then(|t| t.spell(&c.spell)).and_then(|s| s.cast) {
         Some(d) if d > 0. && w > 0. => {
             let rate = d as f64 * 1000. / w;
@@ -300,7 +305,7 @@ pub fn doing<'a>(b: &ChampionBody<'a>, k: &Clips, t: f64) -> Doing<'a> {
             continue;
         }
         let Some(clip) = cast_clip(k, c) else { continue };
-        let (w, _, rate) = cast_times(k, c);
+        let (w, _, rate) = cast_times(b, k, c);
         let binds = at < w || leaps || channel(k, c).is_some_and(|e| t < e);
         let goes_on = || at < k.seconds(&clip).unwrap_or(0.8) * 1000. / rate && !b.stepped(c.t as f64 + w.max(SETTLES), t, WALKS);
         if binds || (!walks && dash.is_none() && goes_on()) {
@@ -392,7 +397,7 @@ fn alone(b: &ChampionBody, k: &Clips, d: &Doing, t: f64) -> Act {
         Doing::Dash(a) => Act { loops: true, ..k.once(&["Dash", "Run_Fast", "Run", "Idle1"], since(a)) },
         Doing::Cast(c) => {
             let clip = cast_clip(k, c).unwrap_or_default();
-            let (w, cast, rate) = cast_times(k, c);
+            let (w, cast, rate) = cast_times(b, k, c);
             Act { t: moment(since(&c.t), w, cast, rate) as f32, loops: channel(k, c).is_some(), ..k.once(&[clip.as_str(), "Idle1"], 0.) }
         }
         Doing::Channel(c) => Act { loops: true, ..k.once(&[during(k, c).as_deref().unwrap_or("Idle1"), "Idle1"], since(&c.t) - c.windup as f64) },

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Corki's Q, W and R look like in the game: the bomb of his Q is a dark ball without the long streak behind it, each bomb of his W has its ring of flames, and every large rocket is the red one. His rockets also leave a little sooner, as in the game."
+where = "3D replay, spells"
+test = "Watch a Corki fly with his W step by step. Does a ring of flames spread around each bomb, and is there none where nothing fell?"
+known = "The ring where the other team's Q lands is a little too red and too faint."

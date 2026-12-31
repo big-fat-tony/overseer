@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Morgana's Q flashes as the ball leaves her, not a quarter of a second later, and her W begins as she casts it: arcs, beam and glow come when the game shows them."
+where = "3D replay, spells"
+test = "Watch a Morgana W from the press on, step by step. Does it look as in the game from the first moment on?"
+known = "The flash of her Q is at her middle. In the game it is at her hand."

@@ -1,0 +1,5 @@
+kind = "new"
+text = "Whoever has Baron's buff now has its purple ring around the feet, as with blue and red."
+where = "3D replay, champions with Baron's buff"
+test = "Go to the minutes after a Baron: is the ring under everybody who has it, and gone when it runs out or they die?"
+known = "The arcs in front of the champion are shorter than in the game."

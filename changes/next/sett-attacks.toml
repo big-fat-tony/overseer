@@ -1,0 +1,5 @@
+kind = "new"
+text = "Sett's basic attacks look like in the game: a golden streak along the fist, and a yellow flash with sparks on whom he hits."
+where = "3D replay, basic attacks"
+test = "Watch Sett hit somebody a few times. Does each punch have its streak, and the flash sit on the target?"
+known = "Held against pictures of the game. The flash comes a little less than a tenth of a second early. Critical hits show no flash yet, and the punches of his Q no streak."

@@ -319,6 +319,11 @@ impl Timing {
     /// Ends the name of an entry that says how long a spell takes until it goes off and nothing else, for programs that have no replay. A replay
     /// carries the windup of each cast, so the viewer asks for none of these.
     pub const WINDUP: &'static str = "#windup";
+    /// Ends the name of an entry that says that the clip of a spell goes as fast as whoever casts it attacks, and nothing else.
+    pub const HASTED: &'static str = "#hasted";
+    pub fn hasted(&self, spell: &str) -> bool {
+        self.spells.iter().any(|s| s.name.strip_suffix(Timing::HASTED).is_some_and(|n| n.eq_ignore_ascii_case(spell)))
+    }
     /// Seconds, without attack speed of one's own; None: `Spell::cast` is right, or nobody measured it.
     pub fn windup_without_replay(&self, spell: &str) -> Option<f32> {
         self.spell(&format!("{spell}{}", Timing::WINDUP))?.cast

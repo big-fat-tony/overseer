@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "A spell that hits a minion or a monster right after an attack on it now shows its hit, as the star of Yone's Q. It was left out before."
+where = "3D replay, spells on minions and monsters"
+test = "Follow Yone in lane: do his Qs flash on the minions they hit?"

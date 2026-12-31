@@ -1,0 +1,5 @@
+kind = "new"
+text = "Wukong's Q now bursts on whom it hits: an orange-white flash with a column of light, as in the game."
+where = "3D replay, spells"
+test = "Watch Wukong press Q and hit a champion. Is there a burst with a column of light on the target?"
+known = "Held against one picture of the game. The burst hides the target for a moment, as it does there. In some older games it may not show."

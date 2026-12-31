@@ -1,0 +1,5 @@
+kind = "new"
+text = "Rengar's W now shows its roar: a dark red dome that grows around him for a moment."
+where = "3D replay, spells"
+test = "Watch Rengar press W. Does a dark dome grow around him and fade in about half a second?"
+known = "Held against pictures of the game. Ours is a touch darker."

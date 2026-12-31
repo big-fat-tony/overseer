@@ -3,7 +3,7 @@ use super::*;
 use ovr_scene::{Course, Pet};
 
 /// Champion 0 stands at the origin, champion 1 800 north of him.
-fn plays(spells: Vec<Spell>, change: impl Fn(&mut Segment), f: impl Fn(&Replay, &Options)) {
+fn plays(spells: Vec<Spell>, change: impl Fn(&mut Segment), f: impl for<'a> Fn(&'a Replay, &Options<'a>)) {
     let stands = |z: i16| Champion { places: Places::new(&vec![[0, z]; N + 1]), look: Steps::new([(0, 900)]), ..Default::default() };
     let mut segment = Segment { t0: 0, champions: vec![stands(0), stands(800)], casts: vec![north("S", 0, 1000, 0)], ..Default::default() };
     change(&mut segment);
@@ -64,6 +64,11 @@ fn the_part_cast_with_it_says_its_form() {
     for (part, half) in [("Small", 50.), ("Big", 100.), ("Other", 10.)] {
         plays(vec![of_s("s", whole.clone()), of_s("small", line(50.)), of_s("big", line(100.))], with(part), |r, o| {
             assert_eq!(out(r, o, 1000., [200., 500.]), 200. - half, "{part}");
+        });
+        let flies = |half: f32| Area { speed: Some(1000.), ..line(half) };
+        plays(vec![of_s("s", Area { speed: Some(1000.), ..whole.clone() }), of_s("small", flies(50.)), of_s("big", flies(100.))], with(part), |r, o| {
+            let shot = crate::effects::shots(r, 1300., o, &|_| true).remove(0);
+            assert_eq!(shot.spell, if part == "Other" { "s".into() } else { part.to_lowercase() }, "it looks like that part");
         });
     }
 }

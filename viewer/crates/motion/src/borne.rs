@@ -28,15 +28,19 @@ pub type Fallen = (At, f32, f64, f64, u8);
 impl<'a> Of<'a> {
     /// The area of `c`: for a spell of several forms that of the part he cast along with it.
     pub fn form(&self, s: &'a Spell, c: &Cast) -> &'a Area {
+        self.formed(s, c).map_or(&s.area, |x| &x.area)
+    }
+    /// That part, if it has several forms.
+    pub fn formed(&self, s: &'a Spell, c: &Cast) -> Option<&'a Spell> {
         if s.area.forms.is_empty() {
-            return &s.area;
+            return None;
         }
         let (from, to) = (c.t as f64, (c.t + c.windup as Ms) as f64 + WITH);
         let mine = |x: &&Cast| x.by == self.by && x.t as f64 >= from && x.t as f64 <= to && !x.stopped;
         // (two: they may be on two sides of the border of two segments)
         let parts = [from + WITH, to].into_iter().flat_map(|t| self.r.cast_parts(t, c.windup as Ms + 2 * WITH as Ms)).filter(mine);
         let of = |x: &Cast| s.area.forms.iter().any(|f| f.eq_ignore_ascii_case(&x.spell)).then(|| self.spell(&x.spell)).flatten();
-        parts.filter_map(of).next().map_or(&s.area, |x| &x.area)
+        parts.filter_map(of).next()
     }
     /// How large it is where the missile `x` ends: its own number, or that of the spell.
     pub fn bursts<'b>(&self, a: &'b Area, x: &Projectile) -> &'b [f32]

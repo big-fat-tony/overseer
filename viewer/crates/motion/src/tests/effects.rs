@@ -1,6 +1,6 @@
 use super::*;
 use crate::effects::{effects, Looks, SHARED};
-use ovr_scene::effects::{Effect, Effects, On, Use};
+use ovr_scene::effects::{Effect, Effects, Emitter, On, Use};
 use ovr_scene::Model;
 
 fn looks() -> Effects {
@@ -390,7 +390,7 @@ fn fallen(area: Area, aim: Option<Point>, target: Option<Who>, dealt: Vec<Dealt>
 }
 fn on_spell(on: On) -> Effects {
     let mut e = looks();
-    e.uses = ["a", "s"].map(|n| Use { what: name_hash(n), on, effect: 1, start: 0., goes: true, at: [0.; 3] }).to_vec();
+    e.uses = ["a", "s"].map(|n| Use { what: name_hash(n), on, effect: 1, start: 0., goes: on != On::Lands, at: [0.; 3] }).to_vec();
     e.uses.sort_by_key(|u| (u.what, u.on));
     e
 }
@@ -435,6 +435,20 @@ fn a_hit_shows_on_a_minion() {
     // a blow of an attack, once
     let (r, k) = at_a_minion(Area::default(), None, None, vec![Dealt { t: 5300, to: 0x4000_1000, spell: None }]);
     assert_eq!((ages(&r, &k, &e, None, 5400.), ages(&r, &k, &e, None, 7400.)), (there(0.1), vec![]));
+}
+/// Yone's Q, pressed as an attack landed: the hit of the spell is no part of the blow 0.23 s before it.
+#[test]
+fn a_hit_shows_on_a_minion_that_an_attack_met_just_before() {
+    let area = Area { kind: Kind::Circle, radius: vec![200.], range: vec![900.], ..Default::default() };
+    let shown = |blow: Ms, hurt: &[Ms]| {
+        let dealt = hurt.iter().map(|t| Dealt { t: *t, to: 0x4000_1000, spell: None }).collect();
+        let (r, k) = changed(area.clone(), Some([0, 600]), None, dealt, |s| {
+            (s.champions[0].attacks[0].t, s.champions[0].attacks[0].fired, s.champions[0].attacks[0].hit) = (blow - 200, Some(blow), Some(blow));
+        });
+        ages(&r, &k, &on_spell(On::Hits), None, 1300.).iter().map(|x| x.1).filter(|x| *x < 0.15).collect::<Vec<_>>()
+    };
+    assert_eq!([shown(970, &[970, 1200]), shown(1200, &[1200])], [[0.1], [0.1]], "after the blow; the blow itself, once");
+    assert_eq!(shown(970, &[1200, 1250]), [0.1], "the next wound of the same spell is no new hit");
 }
 #[test]
 fn a_hit_can_show_only_once_after_each_cast() {
@@ -492,6 +506,20 @@ fn an_area_shows_as_it_lands() {
     let (r, k) = at_a_minion(area, Some([0, 600]), None, vec![]);
     let at = |on, t| ages(&r, &k, &on_spell(on), None, t);
     assert_eq!((at(On::Lands, 1600.), at(On::Lands, 1800.)), (vec![], vec![([0., 0., 600.], 0.1)]));
+    // a look whose parts wait for the blow themselves is there from the press on
+    let mut early = on_spell(On::Lands);
+    early.uses.iter_mut().for_each(|u| u.goes = true);
+    let there = |r: &Replay, view, t| ages(r, &k, &early, view, t);
+    assert_eq!([1300., 1350.].map(|t| there(&r, None, t)), [0.3, 0.35].map(|age| vec![([0., 0., 600.], age)]));
+    // (but not to a team that does not see who casts it, and not on when it is broken off)
+    assert_eq!(there(&r, Some(Team::Red), 1300.), vec![]);
+    let (broken, _) = changed(Area::default(), Some([0, 600]), None, vec![], |s| s.casts.iter_mut().for_each(|c| (c.stopped, c.until) = (true, Some(1200))));
+    assert_eq!([1150., 1300.].map(|t| there(&broken, None, t).len()), [1, 0]);
+    // (nor when they fall before the blow at 1.7 s, but they do not take back one that came)
+    let mut long = early.clone();
+    long.effects.iter_mut().for_each(|x| (x.lasts, x.fades) = (3., 0.1));
+    let falls = |d, t| ages(&fallen(Area::default(), Some([0, 600]), None, vec![], |_| (), Some(d)).0, &k, &long, None, t).len();
+    assert_eq!([(1200, 1150.), (1200, 1750.), (1720, 1750.)].map(|(d, t)| falls(d, t)), [1, 0, 1]);
     // and once more a second after that, where it has a look for it
     let mut then = on_spell(On::Lands);
     then.uses.truncate(1);
@@ -521,6 +549,20 @@ fn a_cast_is_whole_until_it_is_broken_off() {
     // when is not known
     assert_eq!(at(cast(true, None)), [true, true]);
     assert_eq!(at(cast(false, Some(1200))), [false, false]);
+}
+/// Thrown at 1.0 s, with a windup until 1.2 s: a look from the press on whose last part shows the blow is over with who falls before it.
+#[test]
+fn a_look_that_shows_the_blow_ends_with_who_falls_before_it() {
+    let there = |part: f32, dead, t| {
+        let (r, k) = fallen(Area::default(), None, None, vec![], |_| (), dead);
+        let mut e = on_spell(On::Casts);
+        e.uses.iter_mut().for_each(|u| u.goes = false);
+        e.effects.iter_mut().for_each(|x| (x.lasts, x.fades, x.emitters) = (3., 0.1, vec![Emitter { start: part, ..Default::default() }]));
+        ages(&r, &k, &e, None, t).len()
+    };
+    assert_eq!([1050., 1250.].map(|t| there(0.2, Some(1100), t)), [1, 0]);
+    // (it came before, or it shows only the press)
+    assert_eq!((there(0.2, Some(1210), 1350.), there(0., Some(1100), 1250.)), (1, 1));
 }
 #[test]
 fn what_is_there_while_a_cast_goes_on_ends_as_it_is_broken_off() {
@@ -933,19 +975,39 @@ fn a_look_left_behind_ends_at_the_light() {
     let (blue, red) = (Some(Team::Blue), Some(Team::Red));
     assert_eq!([cut(vec![12], red), cut(vec![], red), cut(vec![12], blue), cut(vec![12], None)], [[true], [false], [false], [false]]);
 }
-/// The spell goes off 0.2 s after it was begun at 1.0 s; its look waits 0.27 s for the blow.
+/// The spell goes off 0.2 s after it was begun at 1.0 s; its look waits 0.27 s for the blow. One that is known to go as fast as they attack waits from the
+/// press on, however soon the blow comes: so it is in stills of the game.
 #[test]
 fn a_look_waits_no_longer_for_the_blow_than_the_blow_takes() {
     let mut e = on_spell(On::Casts);
     e.uses.iter_mut().for_each(|u| u.goes = false);
     e.effects[1].emitters = [0., 0.3, 0.27].map(|start| ovr_scene::effects::Emitter { start, ..Default::default() }).to_vec();
     let thrust = Area { kind: Kind::Line, range: vec![475.], half: vec![90.], delay: Some(0.07), ..Default::default() };
-    let age = |area: Area, windup: u16| {
-        let (r, k) = changed(area, Some([0, 600]), None, vec![], |s| s.casts[0].windup = windup);
+    let age = |area: Area, windup: u16, hasted: bool| {
+        let (r, mut k) = changed(area, Some([0, 600]), None, vec![], |s| s.casts[0].windup = windup);
+        if hasted {
+            k.characters[0].spells.push(Spell { name: format!("s{}", Timing::HASTED), ..Default::default() });
+        }
         ages(&r, &k, &e, None, 1100.)[0].1
     };
-    assert_eq!([age(thrust.clone(), 200), age(thrust.clone(), 270), age(thrust.clone(), 330)], [0.17, 0.1, 0.1]);
-    assert_eq!(age(Area { speed: Some(1200.), ..thrust }, 200), 0.1, "what flies may wait for something else");
+    assert_eq!([age(thrust.clone(), 200, false), age(thrust.clone(), 270, false), age(thrust.clone(), 330, false)], [0.17, 0.1, 0.1]);
+    assert_eq!([age(thrust.clone(), 130, true), age(thrust.clone(), 200, true), age(thrust.clone(), 330, true)], [0.1; 3]);
+    assert_eq!(age(Area { speed: Some(1200.), ..thrust }, 200, false), 0.1, "what flies may wait for something else");
+}
+/// Somebody attacks 1.75 times as fast as usual, and 0.2 s after the press the clip of the spell is 0.35 s old: so is a look that goes with it, and one that
+/// does not is 0.2 s old.
+#[test]
+fn a_look_runs_as_fast_as_the_clip_that_shows_it_if_the_clip_says_so() {
+    let age = |paced: Vec<u32>, hasted: bool| {
+        let (r, mut k) = changed(Area::default(), Some([0, 600]), None, vec![], |s| s.champions[0].attack_speed = Steps::new([(0, 175)]));
+        if hasted {
+            k.characters[0].spells.push(Spell { name: format!("s{}", Timing::HASTED), ..Default::default() });
+        }
+        let mut e = Effects { paced, ..on_spell(On::Casts) };
+        e.uses.iter_mut().for_each(|u| u.goes = false);
+        ages(&r, &k, &e, None, 1200.)[0].1
+    };
+    assert_eq!([age(vec![1], true), age(vec![0], true), age(vec![1], false)], [0.35, 0.2, 0.2]);
 }
 /// Pressed at 1.3 s in the middle of a dash that ends at 1.8 s.
 fn a_spin(change: impl Fn(&mut Segment)) -> (Replay, Timings) {
@@ -1112,21 +1174,27 @@ fn the_ring_of_a_buff_lies_there_as_long_as_it_is_carried_and_only_where_that_is
     let champion = |i: usize| Champion { places: Places::new(&vec![[i as i16 * 100, 0]; N + 1]), seen: vec![(0, [5000, 0, 29_000][i.clamp(6, 8) - 6])], ..Default::default() };
     let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
     let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
-    let shown = ovr_player::format::Shown { boons: vec![(4000, 6000, 9000, 6, Boon::Blue), (4000, 6000, 9000, 7, Boon::Blue), (4000, 6000, 9000, 7, Boon::Baron)], ..Default::default() };
+    let shown = ovr_player::format::Shown { boons: vec![(4000, 6000, 9000, 6, Boon::Blue), (4000, 6000, 9000, 7, Boon::Blue), (4000, 6000, 9000, 7, Boon::Baron), (4000, 6000, 9000, 6, Boon::Elder)], ..Default::default() };
     let mut r = Replay::default();
     r.push(&write(&meta, &tables, None, Some(&shown), &[Segment { champions: (0..10).map(champion).collect(), ..Default::default() }])).unwrap();
     r.finish().unwrap();
     let (timings, index, mut e) = (timings(), Index::default(), looks());
     e.uses = vec![Use { what: name_hash("buff/blue"), on: On::Marks, effect: 0, start: 0., goes: false, at: [0.; 3] }];
     e.effects[0].lasts = f32::MAX;
-    let at = |t: f64, view| {
+    let at = |e: &Effects, t: f64, view| {
         let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
         let mut s = stage(&r, t, &o);
-        effects(&r, t, &o, &Looks { file: &|n| (n == SHARED).then_some(&e), me: None, others: 1. }, &mut s);
+        effects(&r, t, &o, &Looks { file: &|n| (n == SHARED).then_some(e), me: None, others: 1. }, &mut s);
         s.effects.iter().map(|p| (p.at[0], p.age)).collect::<Vec<_>>()
     };
-    assert_eq!([3900., 4500., 6100.].map(|t| at(t, None)), [vec![], vec![(600., 0.5), (700., 0.5)], vec![]]);
-    assert_eq!([4500., 5500.].map(|t| at(t, Some(Team::Blue))), [vec![(600., 0.5)], vec![]]);
+    assert_eq!([3900., 4500., 6100.].map(|t| at(&e, t, None)), [vec![], vec![(600., 0.5), (700., 0.5)], vec![]]);
+    assert_eq!([4500., 5500.].map(|t| at(&e, t, Some(Team::Blue))), [vec![(600., 0.5)], vec![]]);
+    // (of champion 7 blue sees nothing, so nothing of Baron's either)
+    e.uses[0].what = name_hash("buff/baron");
+    assert_eq!([None, Some(Team::Blue)].map(|view| at(&e, 4500., view)), [vec![(700., 0.5)], vec![]]);
+    // (nor of Elder's once blue has lost sight of champion 6)
+    e.uses[0].what = name_hash("buff/elder");
+    assert_eq!([4500., 5500.].map(|t| at(&e, t, Some(Team::Blue))), [vec![(600., 0.5)], vec![]]);
 }
 /// Champion 0 hurts champion 6 with what piles up at 4, 5 and 6 s, and uses it up at 7 s, or lets it run out.
 #[test]

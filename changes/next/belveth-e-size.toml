@@ -1,0 +1,5 @@
+kind = "better"
+text = "The violet ring of Bel'Veth's E is larger now, closer to its size in the game."
+where = "3D replay, spells"
+test = "Watch Bel'Veth hold E. Does the violet ring reach about as far as her slashes do?"
+known = "The game's ring is still about a quarter wider. The white slash lines and the swirl at the end are still missing."

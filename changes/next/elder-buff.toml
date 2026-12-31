@@ -1,0 +1,5 @@
+kind = "new"
+text = "Whoever has Elder Dragon's buff now has its pale blue flames at the feet."
+where = "3D replay, champions with Elder Dragon's buff"
+test = "Go to the minutes after an Elder Dragon: are the flames on everybody who has the buff, and gone when it runs out or they die?"
+known = "Held against pictures of the game, the flames are a touch weaker. The glow that runs over the body every seven seconds is not shown yet."

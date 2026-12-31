@@ -419,6 +419,16 @@ impl<'a> Of<'a> {
         };
         seen_from(self.r, m, &at, m.end.map_or(t, |e| t.min(e.into())), self.lit)
     }
+    /// The same of a shot that the replay does not have. `end`: when it was stopped, if it was by then.
+    pub(crate) fn flight_from(&self, x: &Flight, end: Option<f64>, t: f64) -> Option<(f64, At)> {
+        if self.view.is_none_or(|v| v == side(self.by)) || self.sees(self.by.into(), x.go) {
+            return Some((x.go, x.from));
+        }
+        let near = |p: At| p.map(|v| v.round() as i16);
+        let m = Projectile { by: self.by, slot: 0, t: x.go as Ms, from: near(x.from), to: near(x.to), speed: 0, end: None, spell: String::new() };
+        let flown = |t: f64| f64::from(x.area.flown(((t - x.go).max(0.) / 1000.) as f32).unwrap_or(0.)).min(far(x.from, x.to));
+        seen_from(self.r, &m, &|t| ahead(x.from, x.to, flown(t)), end.map_or(t, |e| t.min(e)), self.lit)
+    }
     /// The same of one whose champion they do not see: since when and from where it has been over ground they see without a break, and where it is, if
     /// that is seen at `t`. Asks nothing of the champion, neither where they are nor what they cast, and nothing of what is to come of it: not when it
     /// ends, not how far it goes, and not the speed in the replay if the data has one (that can be of all its way). So nothing of one that bends.
@@ -1307,18 +1317,21 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
     }
     if let Some(x) = flight.filter(|x| t >= x.go) {
         let (long, end) = (far(x.from, x.to), spell.and_then(|s| stopped(f, &x, s, t)));
+        // (one that left out of sight only from where it came over ground they see)
+        let Some((_, seen)) = f.flight_from(&x, end.map(|e| e.0), t) else { return };
         if let Some((at, way)) = end {
             // it bursts where it ended
             let radius = ranked(&a.radius, rank).unwrap_or(x.half.max(FEET));
             p.whole(&Ground::Round { at: ahead(x.from, x.to, way), radius }, t, start, at, 0.);
         } else if t < x.ends() {
             let (fast, listed) = (long / (x.ends() - x.go).max(1.), p.bare);
-            p.edge(&Ground::Lane { from: x.from, to: x.to, half: x.half }, 0.45);
-            p.flying(o, x.from, x.to, x.half, a.flown(((t - x.go) / 1000.) as f32).unwrap_or(0.) as f64 / long, &|at| if listed { 0. } else { f.hides(at, fast, t) });
+            let (gone, flown) = (far(x.from, seen), a.flown(((t - x.go) / 1000.) as f32).unwrap_or(0.) as f64);
+            p.edge(&Ground::Lane { from: seen, to: x.to, half: x.half }, 0.45);
+            p.flying(o, seen, x.to, x.half, (flown - gone) / (long - gone).max(1.), &|at| if listed { 0. } else { f.hides(at, fast, t) });
         }
         if t < until(x.go) {
             let to = end.map_or(x.to, |e| ahead(x.from, x.to, e.1));
-            p.whole(&Ground::Lane { from: x.from, to, half: x.half }, t, start, x.go, until(x.go));
+            p.whole(&Ground::Lane { from: seen, to, half: x.half }, t, start, x.go, until(x.go));
         }
         return;
     }

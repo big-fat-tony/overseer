@@ -42,6 +42,24 @@ impl Replay {
         }
         self.unit_body(who, t).is_none_or(|b| b.u.team == team || on(&b.u.seen[usize::from(team == Team::Red)]))
     }
+    /// Whether `team` sees somebody all the time from `from` to `to`, without a gap however short.
+    pub fn visible_all_along(&self, team: Option<Team>, who: Who, from: f64, to: f64) -> bool {
+        let mut t = from;
+        while t < to {
+            if !self.visible_to(team, who, t) {
+                return false;
+            }
+            let ms = t.max(0.) as Ms;
+            let end = |v: &[(Ms, Ms)]| v.iter().filter(|s| s.0 <= ms && ms < s.1).map(|s| s.1).max();
+            let end = match u8::try_from(who).ok().filter(|h| usize::from(*h) < PLAYERS) {
+                Some(h) => self.champion_body(h, t).and_then(|b| end(&b.c.seen)),
+                None => self.unit_body(who, t).and_then(|b| end(&b.u.seen[usize::from(team == Some(Team::Red))])),
+            };
+            // (who is seen without a time of it is one of their own, or has fallen in sight: they are asked about again a moment later)
+            t = end.map_or(t + PLACE_MS as f64, f64::from);
+        }
+        self.visible_to(team, who, to)
+    }
     /// The champion a building shoots at, if `team` sees it. `all`: `champions(t)`.
     pub fn shot_at<'a, 'b>(&self, b: &BuildingNow, all: &'a [ChampionNow<'b>], team: Option<Team>, t: Ms) -> Option<&'a ChampionNow<'b>> {
         all.iter().find(|c| b.target == Some(c.player.into()) && !c.dead && self.seen_by(team, c, t))

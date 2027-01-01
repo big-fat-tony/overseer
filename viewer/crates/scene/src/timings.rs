@@ -347,6 +347,14 @@ impl Timing {
     pub fn whole(&self) -> bool {
         self.spells.iter().any(|s| s.name == Timing::WHOLE)
     }
+    /// Ends the name of an entry that says that the shot of a spell leaves from its bone ([`Timing::start`]), and how long its windup is as its clip is
+    /// drawn (its `cast`): a shorter one has a faster clip, which brings the bone there and shows what it shows sooner. Without one the shot begins at
+    /// the body, for a bone alone may be a guess.
+    pub const BONE: &'static str = "#bone";
+    /// The seconds of that windup. None: nothing says that the shot leaves from its bone.
+    pub fn from_bone(&self, spell: &str) -> Option<f32> {
+        self.spell(&format!("{spell}{}", Timing::BONE))?.cast
+    }
     /// Seconds, without attack speed of one's own; None: `Spell::cast` is right, or nobody measured it.
     pub fn windup_without_replay(&self, spell: &str) -> Option<f32> {
         self.spell(&format!("{spell}{}", Timing::WINDUP))?.cast

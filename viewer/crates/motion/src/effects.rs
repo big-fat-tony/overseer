@@ -454,9 +454,11 @@ fn at_target(r: &Replay, t: f64, o: &Options, c: &Cast, files: &[String; 2]) -> 
     let end = told.unwrap_or(usual).max(go + 1.);
     let (now, k) = (t.min(end), ((t - go) / (end - go)).min(1.));
     let to = known_place(r, o, who, now)?;
+    let boned = f.known.is_some_and(|k| k.from_bone(&c.spell).is_some());
+    let (from, up) = if boned { start(r, o, c.by, &c.spell, (go, who), from) } else { (from, CHEST) };
     let at = std::array::from_fn(|i| from[i] + k * (to[i] - from[i]));
     // (its hits come from the damage, as those of all spells)
-    let (from, at) = (on(o, from, CHEST), on(o, at, sinks(r, now, o, who, (CHEST, k))));
+    let (from, at) = (on(o, from, up), on(o, at, sinks(r, now, o, who, (up, k))));
     Some(Shot {
         by: c.by.into(),
         slot: c.slot,
@@ -1154,8 +1156,17 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
             }
             let short = fell.filter(|d| *d < blow && !u.goes && shows_blow(x, c, blow));
             // (some run as fast as the clip that shows them)
-            let pace = r.champion_body(h, t).filter(|_| x.lasts <= 60. && second.is_none() && paced(e, u)).map_or(1., |b| crate::champion::cast_times(&b, &Clips { t: of, ..Default::default() }, c).2);
-            let first = ((t - began) / 1000. * pace) as f32 - u.start;
+            let clip = || r.champion_body(h, t).map_or(1., |b| crate::champion::cast_times(&b, &Clips { t: of, ..Default::default() }, c).2);
+            let pace = if x.lasts <= 60. && second.is_none() && paced(e, u) { clip() } else { 1. };
+            // (others only begin with it: what comes out of a gun as it goes off stays there, whatever the gun does then)
+            let boned = !u.goes && second.is_none() && of.is_some_and(|k| k.from_bone(&c.spell).is_some());
+            let begins = if pace == 1. && boned { u.start / clip() as f32 } else { u.start };
+            let first = ((t - began) / 1000. * pace) as f32 - begins;
+            let shown = began + f64::from(begins) * 1000.;
+            if boned && (first < 0. || !seen(r, o, h.into(), shown)) {
+                continue;
+            }
+            let gun = boned.then(|| crate::champion::leaves(r, o, h, &c.spell, shown, c.aim.map(|a| a.map(f64::from)))).flatten();
             // one without an end of its own is over with the cast
             let done = c.until.unwrap_or(c.t + c.total.max(c.windup) as Ms).max(c.t + (stays(c) * 1000.) as Ms) as f64;
             let over = (x.lasts > 60. || c.stopped || during).then_some(((t - done) / 1000.) as f32).filter(|o| *o >= 0.);
@@ -1168,6 +1179,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
             let now = at(a.at.map(f64::from));
             // (who jumps away leaves it where it was; what is held goes with him)
             let left = stood.filter(|_| x.lasts <= 60. && jumps(r, h, set_out, t)).filter(|p| far(*p, a.at.map(f64::from)) >= 600.).map(at);
+            let left = gun.or(left);
             let from = left.or(stood.filter(|p| far(*p, a.at.map(f64::from)) < 600.).map(at)).unwrap_or(now);
             for (i, age) in rounds(first, x.lasts, again.map(|a| a.1)) {
                 if over.is_some_and(|o| o >= x.fades || o > age) {
@@ -1193,7 +1205,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
                     of: ground.then_some((h, c.slot)),
                     // (what stayed where it was lies on nobody any more)
                     worn: left.is_none().then_some(a.id),
-                    bone: e.bone(u),
+                    bone: if gun.is_some() { 0 } else { e.bone(u) },
                 });
             }
         }

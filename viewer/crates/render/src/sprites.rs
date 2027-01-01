@@ -244,7 +244,8 @@ impl With<'_> {
             let q = Quat::from_euler(EulerRot::YXZ, orbit.y, orbit.x, orbit.z);
             (local, goes) = (q * local, q * goes);
         }
-        local += of(&e.place, 39, [0.; 3]);
+        // (what slides goes on along its places while it lives)
+        local += Vec3::from(e.place.at(y + e.slides * age, [0.; 3], |i| chance(seed, 39 + i as u32)));
         let bound = e.bound.at(y, [0.], |_| 0.5)[0].clamp(0., 1.);
         let rides = |t: f32| match &e.spread {
             Spread::Rides(r) => self.origin(t) + self.axes * ridden(r, t) * p.scale,
@@ -772,6 +773,17 @@ pub(crate) mod tests {
         let (own, round) =
             (middle(Emitter { rate: Value::still(&[1.]), ..e.clone() }), middle(Emitter { rate: Value::still(&[1.]), carried: Some((45., 45., 0.)), ..e }));
         assert!(own.distance(Vec3::new(0., 0., 10.)) < 0.1 && round.distance(Vec3::new(10., 0., 0.)) < 0.1, "{own} {round}");
+    }
+    #[test]
+    fn what_slides_goes_on_to_its_last_place_while_it_lives() {
+        // (from 50 ahead to 130 behind in the first tenth of its 2 s)
+        let place = Value { times: vec![0., 0.1], numbers: vec![0., 0., 50., 0., 0., -130.], chance: vec![] };
+        let e = Emitter { place, bound: Value::still(&[1.]), life: Value::still(&[2.]), rate: Value::still(&[1.]), burst: true, ..dots() };
+        let far = |slides: f32, age: f32| {
+            let v = drawn(Emitter { slides, ..e.clone() }, &Played { flies: false, from: [0.; 3], at: [0.; 3], ..played(age, None) });
+            (v.iter().map(|c| c.at[2]).sum::<f32>() / v.len() as f32).round()
+        };
+        assert_eq!([far(0.5, 0.), far(0.5, 0.1), far(0.5, 0.2), far(0.5, 1.5), far(0., 1.5)], [50., -40., -130., -130., 50.]);
     }
     #[test]
     fn a_ring_is_as_large_as_whom_it_is_on() {

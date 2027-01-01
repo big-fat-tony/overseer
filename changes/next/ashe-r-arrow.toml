@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The arrow of Ashe's R grows out behind its tip as it leaves and no longer runs ahead of it, closer to the game."
+where = "3D replay, Ashe"
+test = "Watch an Ashe R in slow motion from the moment it leaves: does the arrow grow backwards, towards her?"
+known = "Compared with the game for one arrow. In its first moments the tip is still a little further ahead than in the game, 10 to 50 units, and it begins at her body instead of her hand."

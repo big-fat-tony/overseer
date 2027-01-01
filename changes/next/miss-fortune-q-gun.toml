@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The ball of Miss Fortune's Q leaves from her gun now and no longer from her body, and there is the red cloud in front of the gun just before it. Her W no longer shows that cloud. Both are closer to the game."
+where = "3D replay, Miss Fortune"
+test = "Watch a Miss Fortune Q in slow motion: does a red cloud come out of her gun, and then the ball from the same place? And is there no red cloud beside her when she uses W?"
+known = "Compared with the game for two shots and three Ws. The cloud comes a few hundredths of a second later than in the game. Spells of other champions still begin at the body."

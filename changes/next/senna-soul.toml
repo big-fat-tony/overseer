@@ -1,0 +1,5 @@
+kind = "better"
+text = "When Senna takes a soul, a shadowy figure shows as well. It was missing before."
+where = "3D replay, Senna's passive"
+test = "Follow Senna in lane and watch her take a soul. Does a shadowy figure show for a moment?"
+known = "Drawn from League's files and only looked at, not compared with a picture of the game."

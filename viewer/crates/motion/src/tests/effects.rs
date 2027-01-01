@@ -1948,6 +1948,35 @@ fn a_shot_out_of_the_dark_begins_where_they_came_into_sight() {
     // their own side saw them all along
     assert_eq!([Some(Team::Blue), None].map(|v| from(v, 5650.)), [300.; 2]);
 }
+/// Champion 0 stands with a gun before him and casts "S" north at a minion from 1.0 to 1.2 s; its clip is drawn for 0.3 s and shows a flash after 0.15.
+#[test]
+fn a_spell_leaves_the_gun_and_flashes_with_its_clip_only_where_the_file_says_so() {
+    let bone = |name: &str, at| ovr_scene::Bone { name: name.into(), parent: None, rest: ovr_scene::Place { at, ..Default::default() }, inverse: [0.; 12] };
+    let armed = Model { skeleton: ovr_scene::Skeleton { bones: vec![bone("Root", [0.; 3]), bone("Gun", [0., 120., 90.])] }, ..Default::default() };
+    let index = Index::default();
+    let of = |on: On, (bone, said): (bool, bool), view, t: f64| {
+        let area = Area { kind: Kind::Cone, flies: true, speed: Some(1000.), ..Default::default() };
+        let (r, mut k) = changed(area, None, Some(0x4000_1000), vec![], |_| {});
+        k.characters[0].starts = if bone { vec![(name_hash("s"), name_hash("gun"))] } else { vec![] };
+        k.characters[0].spells.extend(said.then(|| Spell { name: format!("s{}", Timing::BONE), cast: Some(0.3), ..Default::default() }));
+        let mut e = on_spell(on);
+        e.uses = vec![Use { what: name_hash("s"), start: if on == On::Casts { 0.15 } else { 0. }, goes: false, ..e.uses[0].clone() }];
+        let o = Options { timings: &k, index: &index, model: &|_| Some(&armed), things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+        let mut s = stage(&r, t, &o);
+        effects(&r, t, &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| (p.from.map(f32::round), (p.age * 1000.).round())).collect::<Vec<_>>()
+    };
+    let shot = |file| of(On::Flies, file, None, 1250.);
+    let chest = [0., crate::spells::CHEST as f32, 0.];
+    // (a file from before has the bone of many a spell, and says of none that it is right)
+    assert_eq!([(true, true), (true, false), (false, true), (false, false)].map(shot), [[0., 120., 90.], chest, chest, chest].map(|p| vec![(p, 50.)]));
+    let flash = |said, t| of(On::Casts, (true, said), None, t).iter().map(|x| x.1).collect::<Vec<_>>();
+    assert_eq!([990., 1095., 1110.].map(|t| flash(true, t)), [vec![], vec![], vec![10.]], "the faster clip is there sooner");
+    assert_eq!([1110., 1160.].map(|t| flash(false, t)), [vec![], vec![10.]]);
+    assert_eq!(of(On::Casts, (true, true), None, 1110.)[0].0, [0., 120., 90.], "where the gun was");
+    // the others do not see him
+    assert!([On::Flies, On::Casts].iter().all(|on| of(*on, (true, true), Some(Team::Red), 1250.).is_empty()));
+}
 /// Champion 0 attacks at 5.0 s, lets go at 5.3 s and hits the minion north of him at 5.5 s; of the attack two pellets fly north-east.
 #[test]
 fn pellets_leave_the_gun_and_nothing_else_flies() {

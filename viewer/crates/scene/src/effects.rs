@@ -86,6 +86,7 @@ impl Stored for Effects {
         let glows: Vec<(u32, u32)> = all().filter(|p| p.2.glows).map(|p| (p.0, p.1)).collect();
         let one_sided: Vec<(u32, u32)> = all().filter(|p| p.2.one_sided).map(|p| (p.0, p.1)).collect();
         let sharp: Vec<(u32, u32)> = all().filter(|p| p.2.sharp).map(|p| (p.0, p.1)).collect();
+        let slides: Vec<(u32, u32, f32)> = all().filter(|p| p.2.slides != 0.).map(|p| (p.0, p.1, p.2.slides)).collect();
         let some = [
             !self.coats.is_empty(),
             !picks.is_empty(),
@@ -101,6 +102,7 @@ impl Stored for Effects {
             !glows.is_empty(),
             !one_sided.is_empty(),
             !sharp.is_empty(),
+            !slides.is_empty(),
         ];
         // (each of them behind the ones before, so that a viewer that knows only those reads them as before)
         let from = |n: usize| some[n..].contains(&true);
@@ -147,6 +149,9 @@ impl Stored for Effects {
         if from(13) {
             b.extend(postcard::to_allocvec(&sharp).expect("plain data"));
         }
+        if from(14) {
+            b.extend(postcard::to_allocvec(&slides).expect("plain data"));
+        }
         b
     }
     fn with_behind(mut self, behind: &[u8]) -> Self {
@@ -167,7 +172,13 @@ impl Stored for Effects {
         let (facing, rest): (Vec<(u32, u32, Facing)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
         let (glows, rest): (Vec<(u32, u32)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
         let (one_sided, rest): (Vec<(u32, u32)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
-        let sharp: Vec<(u32, u32)> = postcard::from_bytes(rest).unwrap_or_default();
+        let (sharp, rest): (Vec<(u32, u32)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
+        let slides: Vec<(u32, u32, f32)> = postcard::from_bytes(rest).unwrap_or_default();
+        for (effect, emitter, slides) in slides {
+            if let Some(m) = self.emitter(effect, emitter) {
+                m.slides = slides;
+            }
+        }
         for (effect, emitter) in sharp {
             if let Some(m) = self.emitter(effect, emitter) {
                 m.sharp = true;
@@ -757,6 +768,10 @@ pub struct Emitter {
     /// has one side; for a viewer from before its edges are soft.
     #[serde(skip)]
     pub sharp: bool,
+    /// How much further along its `place` a sprite is for each second it lives; 0: it stays at the one it began at. It lies behind what is sharp, so for a
+    /// viewer from before it stays there.
+    #[serde(skip)]
+    pub slides: f32,
     /// What has more is drawn over what has less, whichever effects they belong to; the same: as they come. It lies behind what changes its colour, so for a
     /// viewer from before each effect lies whole over the one before it.
     #[serde(skip)]
@@ -1177,6 +1192,18 @@ mod tests {
             assert_eq!(crate::from_bytes::<Effects>(&crate::to_bytes(&all)).unwrap(), all);
             let mut without = all.clone();
             without.effects[0].emitters[1].sharp = false;
+            let (long, short) = (all.behind(), without.behind());
+            assert!(long.len() > short.len() && long.starts_with(&short));
+        }
+    }
+    #[test]
+    fn what_slides_is_told_behind_what_is_sharp() {
+        for sharp in [false, true] {
+            let emitters = vec![Emitter { sharp, ..Default::default() }, Emitter { slides: 0.05, ..Default::default() }];
+            let all = Effects { effects: vec![Effect { emitters, ..Default::default() }], ..coated() };
+            assert_eq!(crate::from_bytes::<Effects>(&crate::to_bytes(&all)).unwrap(), all);
+            let mut without = all.clone();
+            without.effects[0].emitters[1].slides = 0.;
             let (long, short) = (all.behind(), without.behind());
             assert!(long.len() > short.len() && long.starts_with(&short));
         }

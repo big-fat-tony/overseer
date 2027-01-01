@@ -108,6 +108,10 @@ pub(crate) fn cast_times(b: &ChampionBody, k: &Clips, c: &Cast) -> (f64, f64, f6
         let rate = rate.clamp(0.5, 5.);
         return (w, w / 1000. * rate, rate);
     }
+    if let Some(drawn) = k.t.and_then(|t| t.from_bone(&c.spell)).filter(|d| *d > 0. && w > 0.) {
+        let rate = (f64::from(drawn) * 1000. / w).clamp(0.5, 5.);
+        return (w, w / 1000. * rate, rate);
+    }
     match k.t.and_then(|t| t.spell(&c.spell)).and_then(|s| s.cast) {
         Some(d) if d > 0. && w > 0. => {
             let rate = d as f64 * 1000. / w;

@@ -513,6 +513,34 @@ fn an_area_he_blinks_into_goes_with_him() {
     assert_eq!(seen(vec![], 5000.), Some([0., 1000.]), "he walked there: it lies where it was cast");
 }
 #[test]
+fn a_lane_does_not_tell_of_a_flash_before_it() {
+    // cast at 1.0 s at a place 1000 north; he flashes 400 east at 1.3 s, and the shot leaves from there at 1.5 s
+    let lane_at = |flash: Option<usize>, t: f64| {
+        let at = |i: usize| [if flash.is_some_and(|f| i >= f) { 400 } else { 0 }, 0];
+        let me = Champion { places: Places::new(&(0..=N).map(at).collect::<Vec<_>>()), jumps: flash.map(|f| f as u16).into_iter().collect(), ..Default::default() };
+        let mut c = north("S", 0, 1000, 500);
+        c.aim = Some([0, 1000]);
+        let (from, to) = if flash.is_some() { ([400, 0], [-343, 1857]) } else { ([0, 0], [0, 2000]) };
+        let shot = Projectile { by: 0, slot: 0, t: 1500, from, to, speed: 1000, end: Some(3500), spell: "SMis".into() };
+        let segment = Segment { t0: 0, champions: vec![me], casts: vec![c], projectiles: vec![shot], ..Default::default() };
+        let meta = Meta { end: 30_000, players: vec![Player { champion: "A".into(), ..Default::default() }], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &[segment])).unwrap();
+        let area = |flies| Area { kind: Kind::Line, range: vec![2000.], half: vec![60.], flies, ..Default::default() };
+        let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", area(false)), of_s("smis", area(true))], ..Default::default() }] };
+        let index = Index::default();
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        let s = stage_with(&r, t, &o, Areas::Usual, false);
+        let whole = s.areas.iter().find_map(|a| if let [Shape::Band { from, to, .. }] = a.whole[..] { Some([from, to].map(|p| p.map(f32::round))) } else { None });
+        whole.unwrap()
+    };
+    // (the replay may have the new place only a step after the shot left)
+    for step in [13, 16] {
+        assert_eq!([1010., 1200.].map(|t| lane_at(Some(step), t)), [1010., 1200.].map(|t| lane_at(None, t)), "before the flash all is as if there were none");
+    }
+    assert_eq!([1350., 1490.].map(|t| lane_at(Some(13), t)), [[[400., 0.], [-343., 1857.]]; 2], "after it, as the shot will fly");
+}
+#[test]
 fn cones_beyond_the_aim_and_sizes_by_rank() {
     let cone = |by: f32| Area { kind: Kind::Cone, range: vec![500., 700.], angle: Some(30.), radius: vec![by], ..Default::default() };
     leaps_and_casts(vec![of_s("s", cone(-125.))], vec![north("S", 0, 3000, 0)], vec![(0, 0, 1), (2000, 0, 2)], |r, o| {
@@ -1163,6 +1191,27 @@ fn a_shot_at_an_inhibitor_or_a_nexus_flies_to_where_the_file_says_it_stands() {
     };
     assert_eq!([at(CRYSTAL), at(CORE)], [(true, Some([0., 3400.])), (true, Some([0., 3500.]))]);
     assert_eq!(at(0x4000_0fff), (false, None), "and nothing flies to what nobody knows");
+}
+#[test]
+fn a_nexus_has_the_number_that_the_file_has_for_it() {
+    let (timings, index) = (timings(), Index::default());
+    const CORE: Who = 0x4000_0072;
+    let thing = |model: &str, x| Thing { model: model.into(), name: "T".into(), at: [x, 7., 5000.], turn: 0., scale: 1. };
+    let things = [thing("unit/turret", 5010.), thing("unit/nexus", 900.)];
+    let ids = |told: bool| {
+        let mut r = game();
+        let turret = r.tables().unwrap().buildings[0].clone();
+        if told {
+            let core = Building { id: CORE, kind: BuildingKind::Core, at: [890, 5000], ..turret.clone() };
+            r.push(&ovr_player::format::with_structures(vec![], &Structures { nexuses: vec![core], open: vec![] })).unwrap();
+        }
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &things, ground: &|_, _| 0., view: Some(Team::Red), follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        let of = |s: Stage| ["turret", "nexus"].map(|m| s.actors.iter().find(|a| a.model.ends_with(m)).unwrap().id);
+        assert_eq!(of(stage(&r, 1000., &o)), of(bodies(&r, 1000., &o, &|_| true)));
+        (of(stage(&r, 1000., &o)), turret.id)
+    };
+    let ((new, turret), (old, _)) = (ids(true), ids(false));
+    assert_eq!((new, old), ([turret, CORE], [turret, 1001]), "in games that do not tell it, one that nobody else has");
 }
 #[test]
 fn who_is_seen_and_what_only_stands_there() {

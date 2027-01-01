@@ -1,7 +1,7 @@
 //! Minions, monsters, wards, pets and buildings: simpler than champions, and many.
 use crate::clips::{moment, Clips, Gait, Gaits, Stand};
 use crate::{blended, far, mixed, towards, turned, Options, BLEND, BLEND_QUICK};
-use ovr_player::format::{Building, Ms, Team, Unit, UnitKind, Who, AROUND_MS, PLAYERS};
+use ovr_player::format::{Building, BuildingKind, Ms, Team, Unit, UnitKind, Who, AROUND_MS, PLAYERS};
 use ovr_player::{by_file, shot_leaves, Colours, Replay, Swing, UnitBody};
 use ovr_scene::stage::{Actor, Drawn, Shape, Stage};
 use std::borrow::Cow;
@@ -496,8 +496,10 @@ pub fn buildings(r: &Replay, t: f64, o: &Options, only: Option<&dyn Fn([f64; 2])
         let near = |b: &Building| far(b.at.map(f64::from), at);
         let i = (0..all.len()).filter(|i| near(&all[*i]) < SAME).min_by(|a, b| near(&all[*a]).total_cmp(&near(&all[*b])));
         let file = thing_look(&thing.model, o.colours);
-        // (ids of units lie above 0x4000_0000, champions below 10)
-        let id = i.map_or(1000 + n as u32, |i| all[i].id);
+        // (the nexuses are not among `all`; their number is the one that blows call them by, if the file tells it. Without one: above the champions and below
+        // the units)
+        let core = || r.all_buildings().find(|b| b.kind == BuildingKind::Core && near(b) < SAME);
+        let id = i.map(|i| &all[i]).or_else(core).map_or(1000 + n as u32, |b| b.id);
         if only.is_some() {
             s.actors.push(Actor { id, model: file.into_owned(), at: at.map(|x| x as f32), height: Some(thing.at[1]), scale: thing.scale, ..Default::default() });
             continue;

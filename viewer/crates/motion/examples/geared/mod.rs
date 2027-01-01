@@ -94,6 +94,27 @@ pub fn said(r: &Replay, team: Team, t: Ms, s: &Stage) -> Vec<(&'static str, Stri
         ("gear: carried from monsters", carried),
     ]
 }
+/// What Press the Attack piles up on somebody, and what whoever has the rune gets as it bursts, at most so long after (ms).
+const BURSTS: (&str, &str, Ms) = ("presstheattackstack", "presstheattack/goes off", 40);
+/// Who got theirs, and when, for a burst on somebody `sees` says is seen: it is on them, so the team knows of it wherever it came from. Without it the changed
+/// game would have what piled up end with no burst, which never is.
+fn seen_bursts(g: &Gear, sees: &dyn Fn(Who, Ms) -> bool) -> Vec<(usize, Ms)> {
+    let named = |e: &&Worn, n: &str| g.names.get(usize::from(e.name)).is_some_and(|x| x == n);
+    let each = || g.on.iter().enumerate().flat_map(|(h, on)| on.iter().map(move |e| (h, e)));
+    let ends: Vec<(Who, Ms)> =
+        each().filter(|(h, e)| named(e, BURSTS.0) && sees(*h as Who, e.t + e.lasts)).filter_map(|(_, e)| Some((e.by?, e.t + e.lasts))).collect();
+    let got = each().filter(|(_, e)| named(e, BURSTS.1));
+    got.filter(|(h, e)| ends.iter().any(|x| x.0 == *h as Who && x.1.abs_diff(e.t) <= BURSTS.2)).map(|(h, e)| (h, e.t)).collect()
+}
+#[test]
+fn only_a_burst_on_somebody_seen_is_known_from_the_dark() {
+    let worn = |t, lasts, name, by| Worn { t, lasts, name, by, counts: vec![] };
+    let mut on = vec![vec![]; PLAYERS];
+    (on[0], on[1]) = (vec![worn(1000, 500, 0, Some(6))], vec![worn(3000, 500, 0, Some(6))]);
+    on[6] = vec![worn(1510, 5000, 1, None), worn(2500, 5000, 1, None), worn(3500, 5000, 1, None)];
+    let g = Gear { names: vec![BURSTS.0.into(), BURSTS.1.into()], on, ..Default::default() };
+    assert_eq!(seen_bursts(&g, &|w, _| w == 0), [(6, 1510)], "not one on somebody unseen, nor one without anything piled up");
+}
 /// What the enemies did while `team` did not see them was something else: who is out of sight has everything on that there is in this game, and is larger;
 /// what came and went in the dark never was, or ended at another time; items used in the dark were others, and whoever was met there stood elsewhere. Gives how
 /// much of it there is.
@@ -104,6 +125,7 @@ pub fn elsewhere(r: &Replay, team: Team, t: Ms, more: &mut [Section]) -> usize {
     for s in more {
         let Section::Gear(g) = s else { continue };
         let names = g.names.len() as u16;
+        let bursts = seen_bursts(g, &sees);
         for h in 0..PLAYERS {
             let Some(on) = g.on.get_mut(h) else { continue };
             let since = r.last_sight(h as u8, t).unwrap_or(0);
@@ -112,7 +134,7 @@ pub fn elsewhere(r: &Replay, team: Team, t: Ms, more: &mut [Section]) -> usize {
                     continue;
                 }
                 n += 1;
-                for e in on.iter_mut().filter(|e| e.t + e.lasts > since) {
+                for e in on.iter_mut().filter(|e| e.t + e.lasts > since && !bursts.contains(&(h, e.t))) {
                     *(if e.t > since { &mut e.t } else { &mut e.lasts }) += LATER;
                 }
                 on.extend((0..names).map(|name| Worn { t: since + 1, lasts: t - since + 5000, name, by: Some(h as Who), counts: vec![(0, 7)] }));
@@ -135,8 +157,9 @@ pub fn elsewhere(r: &Replay, team: Team, t: Ms, more: &mut [Section]) -> usize {
                     n += 1;
                 }
             }
-            // (whose it is, if they were out of sight as it began)
-            for e in on.iter_mut().filter(|e| e.t <= t && e.by.is_some_and(|w| !sees(w, e.t))) {
+            // (whose it is, if they were out of sight as it began: but what burst is told by the burst)
+            let burst = |e: &Worn| e.by.is_some_and(|w| bursts.iter().any(|b| b.0 == w as usize && b.1.abs_diff(e.t + e.lasts) <= BURSTS.2));
+            for e in on.iter_mut().filter(|e| e.t <= t && e.by.is_some_and(|w| !sees(w, e.t)) && !burst(e)) {
                 e.by = None;
                 n += 1;
             }

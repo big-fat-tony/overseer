@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The line of a skill shot no longer gives away a Flash before it happens. When somebody flashed while casting, like Senna with her W, the line already began where they would land."
+where = "3D replay"
+test = "Watch somebody press a skill shot and flash before it flies, in slow motion: does the line start at them until the Flash, and only then at their new place?"
+known = "It takes a Flash or leap shortly before the shot leaves, up to 0.4 seconds. We found about a dozen with a Flash in 71 games."

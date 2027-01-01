@@ -19,6 +19,10 @@ const LIT: u8 = 64;
 const FLIES: u8 = 128;
 /// The last number of `Corner::more` counts for so many of the one before.
 const COARSE: f32 = 16.;
+/// A colour of 1 in the files as a [`Corner`] carries it. It can be up to [`BRIGHT`] times as much: a dark picture times that is as light as it should be,
+/// and only what comes out of both ends at 1. `mixed.wgsl` has the other way round.
+const FULL: f32 = 8191.;
+const BRIGHT: f32 = 8.;
 /// What reaches deeper under the ground than this is cut off by it, as the lower half of a beam from the sky.
 const DEEP: f32 = 200.;
 
@@ -28,7 +32,7 @@ pub struct Corner {
     pub at: [f32; 3],
     pub uv: [f32; 2],
     pub second: [f32; 2],
-    pub colour: [u8; 4],
+    pub colour: [u16; 4],
     /// Layers of the pictures; bits: 1 adds, 2 solid, 4 the second erodes, 8 there is no second, 16 the picture ends at its edge, 32 the second
     /// one does, [`LIT`], [`FLIES`]; of 127 how much of it goes without light, and [`DYED`].
     pub what: [u8; 4],
@@ -46,7 +50,7 @@ pub struct Skin {
     pub along: [f32; 4],
     pub down: [f32; 4],
     /// As in [`Corner`].
-    pub colour: [u8; 4],
+    pub colour: [u16; 4],
     pub what: [u8; 4],
     pub more: [u8; 4],
     /// Light at its edge, and the number the files give with it; 0: none.
@@ -59,8 +63,21 @@ pub struct Skin {
 pub struct Heap {
     pub corners: Vec<Corner>,
     pub order: Vec<u32>,
+    /// Where in `order` the triangles of a part begin, and its [`Emitter::order`].
+    parts: Vec<(i16, u32)>,
 }
 impl Heap {
+    /// What is put in from now on belongs to a part with this order.
+    fn begin(&mut self, order: i16) {
+        self.parts.push((order, self.order.len() as u32));
+    }
+    /// The triangles of all effects, those of parts with less order first, else as they came.
+    pub fn sorted(&self) -> Vec<u32> {
+        let ends = self.parts.iter().skip(1).map(|p| p.1).chain([self.order.len() as u32]);
+        let mut parts: Vec<_> = self.parts.iter().zip(ends).map(|(p, end)| (p.0, p.1 as usize..end as usize)).collect();
+        parts.sort_by_key(|p| p.0);
+        parts.into_iter().flat_map(|p| &self.order[p.1]).copied().collect()
+    }
     /// `all`: a, b, c, d; the triangles a b c and c b d.
     fn quad(&mut self, all: [Corner; 4]) {
         let n = self.corners.len() as u32;
@@ -107,7 +124,7 @@ struct Paint {
     turn2: Vec2,
     scale2: Vec2,
     from2: Vec2,
-    colour: [u8; 4],
+    colour: [u16; 4],
     what: [u8; 4],
     more: [u8; 4],
 }
@@ -156,6 +173,13 @@ fn turned(degrees: [f32; 3]) -> Mat3 {
 fn heading(z: Vec3) -> Mat3 {
     let x = Vec3::Y.cross(z).try_normalize().unwrap_or(Vec3::X);
     Mat3::from_cols(x, z.cross(x), z)
+}
+/// The axes of what turns towards the eye.
+fn facing(how: Facing, v: &View) -> Mat3 {
+    match how {
+        Facing::All => Mat3::from_cols(v.right, v.up, v.ahead),
+        Facing::Around => heading(Vec3::new(-v.right.z, 0., v.right.x)),
+    }
 }
 /// Seconds it has been on its way.
 fn moved(p: &Played) -> f32 {
@@ -245,13 +269,15 @@ impl With<'_> {
         if over > 0. {
             colour[3] *= 1. - over / e.stays.max(1e-3);
         }
-        colour[3] = colour[3].min(1.) * p.strength;
+        colour[3] = colour[3].min(BRIGHT) * p.strength;
         (colour[3] > 0.004 && size.x != 0.).then(|| Sprite {
             at: base + axes * local * p.scale + way(Vec3::ZERO, pull, drag, age),
             goes: axes * goes + pace(Vec3::ZERO, pull, drag, age),
             // (on a missile, what goes at a speed of its own, not just the 1 that says which way it looks, turns inside the missile's axes: the marks
             // behind the minions' shots of both teams lie along the way in the game, though those of one go along it and those of the other to its side)
-            turn: if e.heads && p.flies && speed.length_squared() > 2. && moves {
+            turn: if let Some(how) = e.facing {
+                facing(how, self.view)
+            } else if e.heads && p.flies && speed.length_squared() > 2. && moves {
                 axes * heading(goes.normalize())
             } else if e.heads && (moves || !p.flies) {
                 heading(way_of(goes))
@@ -276,6 +302,7 @@ impl With<'_> {
     fn paint(&self, s: &Sprite) -> Paint {
         let e = self.e;
         let v = |v: &Value, n: u32, usual: f32| Vec2::from(v.at(0., [usual; 2], |i| chance(s.seed, n + i as u32)));
+        let scale = |v: &Value, n: u32| Vec2::from(v.at(s.x, [1.; 2], |i| chance(s.seed, n + i as u32)));
         // (a speed that changes says how fast it was so far, by the share of the life)
         let goes = |v: &Value, n: u32| Vec2::from(v.at(s.x, [0.; 2], |i| chance(s.seed, n + i as u32))) * s.age;
         let turned = |v: &Value, n: u32| Vec2::from_angle(v.at(0., [0.], |_| chance(s.seed, n))[0].to_radians());
@@ -289,13 +316,13 @@ impl With<'_> {
         });
         Paint {
             turn: turned(&e.uv_turn, 72),
-            scale: v(&e.uv_scale, 73, 1.),
+            scale: scale(&e.uv_scale, 73),
             from: v(&e.uv_from, 62, 0.) + goes(&e.uv_goes, 64),
             cell,
             turn2: turned(&e.second_turn, 77),
-            scale2: v(&e.second_scale, 75, 1.),
+            scale2: scale(&e.second_scale, 75),
             from2: v(&e.second_from, 67, 0.) + goes(&e.second_goes, 69),
-            colour: s.colour.map(|c| (c.clamp(0., 1.) * 255.) as u8),
+            colour: s.colour.map(|c| (c.clamp(0., BRIGHT) * FULL) as u16),
             what: self.what,
             more: [
                 (e.gone.at(s.x, [0.], |_| chance(s.seed, 71))[0].clamp(0., 1.) * 255.) as u8,
@@ -431,7 +458,7 @@ impl With<'_> {
         let first = out.corners.len();
         out.corners.extend(m.posed(s.age).iter().zip(&m.uv).enumerate().map(|(i, (p, uv))| {
             let mut c = paint.corner(place((*p).into()), (*uv).into());
-            c.colour[3] = (c.colour[3] as f32 * m.solid_at(i)) as u8;
+            c.colour[3] = (c.colour[3] as f32 * m.solid_at(i)) as u16;
             c
         }));
         if let Some((narrow, light)) = self.e.edge.filter(|_| self.e.second.is_none()) {
@@ -577,6 +604,7 @@ fn add_in(p: &Played, own: Mat3, file: &Effects, layer: &mut dyn FnMut(u16) -> O
             axes: turned,
         };
         let to = &mut out[if e.takes() { TAKEN } else { usize::from(!e.lies) }];
+        to.begin(e.order);
         let sprites = births.iter().filter_map(|(k, b)| w.sprite(*k, *b, ended, seed));
         if let Form::Trail(tile) = e.form {
             let all: Vec<Sprite> = sprites.collect();
@@ -639,6 +667,36 @@ mod tests {
         Emitter { lasts: f32::MAX, rate: Value::still(&[10.]), life: Value::still(&[0.35]), size: Value::still(&[10.; 3]), ..Default::default() }
     }
     #[test]
+    fn what_has_more_order_lies_over_what_has_less_of_any_effect() {
+        let mut h = Heap::default();
+        for (order, n) in [(100, 0), (-90, 1), (0, 2), (-90, 3), (0, 4)] {
+            h.begin(order);
+            h.order.extend([n; 3]);
+        }
+        assert_eq!(h.sorted().iter().step_by(3).copied().collect::<Vec<_>>(), [1, 3, 2, 4, 0]);
+    }
+    #[test]
+    fn what_turns_towards_the_eye_has_its_axes_whoever_it_is_on() {
+        let v = View::new(&ovr_scene::stage::Eye { yaw: 1., ..crate::eye::usual([0.; 3]) }, (100, 100));
+        let near = |a: Vec3, b: Vec3| assert!(a.distance(b) < 1e-4, "{a} {b}");
+        let (all, around) = (facing(Facing::All, &v), facing(Facing::Around, &v));
+        near(all.z_axis, v.ahead);
+        near(all.x_axis, v.right);
+        near(around.x_axis, v.right);
+        near(around.y_axis, Vec3::Y);
+        near(around.z_axis, Vec3::new(v.ahead.x, 0., v.ahead.z).normalize());
+    }
+    #[test]
+    fn a_picture_grows_over_the_life_of_what_shows_it() {
+        // (one that lives 1 s; the smaller the number, the less of the picture goes over it)
+        let e = Emitter { form: Form::Flat, burst: true, lasts: 1., life: Value::still(&[1.]), uv_scale: Value { times: vec![0., 0.5], numbers: vec![2., 0.1, 2., 1.], chance: vec![] }, ..dots() };
+        let high = |age: f32| {
+            let v: Vec<f32> = drawn(e.clone(), &played(age, None)).iter().map(|c| c.uv[1]).collect();
+            v.iter().copied().fold(f32::MIN, f32::max) - v.iter().copied().fold(f32::MAX, f32::min)
+        };
+        assert!((high(0.25) - 0.55).abs() < 1e-3 && (high(0.6) - 1.).abs() < 1e-3, "{} {}", high(0.25), high(0.6));
+    }
+    #[test]
     fn what_is_carried_stands_and_goes_round_with_it() {
         // (one that stays 10 before the middle; the second time a quarter further round, half of it by standing so and half in 1 s)
         let e = Emitter { offset: Value::still(&[0., 0., 10.]), bound: Value::still(&[1.]), life: Value::still(&[-1.]), burst: true, ..dots() };
@@ -686,8 +744,10 @@ mod tests {
             add(&played(0.1, None), &file, &mut |_| Some(0), &View::new(&crate::eye::usual([0.; 3]), (100, 100)), &ground, &mut out);
             out.map(|h| h.corners.first().map(|c| c.colour))
         };
-        assert_eq!(one(&[0., 1., 0., 1.]), [Some([0, 255, 0, 255]), None, None]);
-        assert_eq!(one(&[0., -1., 0., 1.]), [None, None, Some([0, 255, 0, 255])]);
+        assert_eq!(one(&[0., 1., 0., 1.]), [Some([0, 8191, 0, 8191]), None, None]);
+        // (as light as the record says, for a dark picture)
+        assert_eq!(one(&[0., 2., 9., 1.]), [Some([0, 16382, 65528, 8191]), None, None]);
+        assert_eq!(one(&[0., -1., 0., 1.]), [None, None, Some([0, 8191, 0, 8191])]);
     }
     #[test]
     fn what_another_sprite_takes_along_circles_with_it() {
@@ -729,7 +789,7 @@ mod tests {
         };
         let whole = of(&[]);
         assert!(whole.len() == 3 && whole[0] > 0 && whole.iter().all(|a| *a == whole[0]), "{whole:?}");
-        assert_eq!(of(&[255, 0, 128]), [whole[0], 0, (whole[0] as f32 * 128. / 255.) as u8]);
+        assert_eq!(of(&[255, 0, 128]), [whole[0], 0, (whole[0] as f32 * 128. / 255.) as u16]);
     }
     #[test]
     fn a_layer_on_a_body_is_there_as_long_as_the_effect_and_no_more_solid_than_the_body() {
@@ -743,9 +803,9 @@ mod tests {
             out
         };
         let one = on(1., None, 1.);
-        assert_eq!((one.len(), one[0].1.bone, one[0].1.colour[3]), (1, 7, 255));
+        assert_eq!((one.len(), one[0].1.bone, one[0].1.colour[3]), (1, 7, 8191));
         assert_eq!((one[0].1.corner[0], one[0].1.along[0], one[0].1.down[1]), (0.5, 1., 1.), "its picture has gone on by half");
-        assert_eq!(on(1., None, 0.3)[0].1.colour[3], 76);
+        assert_eq!(on(1., None, 0.3)[0].1.colour[3], 2457);
         assert!(on(9., Some(1.), 1.).is_empty());
     }
     #[test]
@@ -764,7 +824,7 @@ mod tests {
         let p = played(1.2, Some(0.2));
         assert!(drawn(dots(), &p).is_empty());
         let v = drawn(Emitter { stays: 9., ..dots() }, &p);
-        assert!(v.len() == 2 * 6 && v[0].colour[3] < 255);
+        assert!(v.len() == 2 * 6 && v[0].colour[3] < 8191);
     }
     #[test]
     fn the_farthest_comes_first() {

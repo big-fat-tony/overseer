@@ -503,7 +503,11 @@ impl Replay {
     /// A building by its number, a nexus too: the one that blows and shots call it by. (Games made before data number 7 have other numbers for the inhibitors and
     /// the nexuses, which no blow has.)
     pub fn building(&self, who: Who) -> Option<&Building> {
-        self.tables.iter().flat_map(|x| &x.t.buildings).chain(self.nexuses.iter().map(|n| &n.0)).find(|b| b.id == who)
+        self.all_buildings().find(|b| b.id == who)
+    }
+    /// Every building the file knows, the nexuses last, if it knows them.
+    pub fn all_buildings(&self) -> impl Iterator<Item = &Building> {
+        self.tables.iter().flat_map(|x| &x.t.buildings).chain(self.nexuses.iter().map(|n| &n.0))
     }
     /// Whether this inhibitor or nexus can be attacked, which everybody knows: what stands before it has fallen. Not known: no.
     pub fn is_open(&self, who: Who, t: Ms) -> bool {

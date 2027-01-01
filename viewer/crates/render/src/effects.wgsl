@@ -85,7 +85,8 @@ fn dyed(c: vec4f) -> vec4f {
     }
     if (bits & 2u) != 0u {
         if t.a < 0.5 { discard; }
-        return vec4f(c.rgb * i.colour.a, i.colour.a);
+        let a = min(i.colour.a * FULL, 1.0);
+        return vec4f(c.rgb * a, a);
     }
     return vec4f(c.rgb * c.a, select(c.a, 0.0, (bits & 1u) != 0u));
 }

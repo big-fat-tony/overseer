@@ -179,7 +179,15 @@ pub fn felt(r: &Replay, areas: &[Area], by: usize, team: Team, d: &Dealt) -> boo
     let its = d.spell.as_ref().is_some_and(|n| THESE_HURT.iter().any(|x| x.0 == name && n.to_lowercase().starts_with(x.1)));
     its && (d.to as usize) < PLAYERS && (d.to < 5) == (team == Team::Blue) && areas.iter().any(|a| usize::from(a.by) == by && a.went <= d.t.into())
 }
-/// Whether `c` is the cast of one of `areas`, or one that sets it off.
+/// Whether `c` is the cast of one of `areas`, or one that sets it off. (Not the next one: of that they know nothing by an area that is over.)
 pub fn is_of(areas: &[Area], c: &Cast) -> bool {
-    areas.iter().any(|a| a.by == c.by && a.slot == c.slot && c.t >= a.cast)
+    areas.iter().any(|a| a.by == c.by && a.slot == c.slot && (a.cast..=a.cast.max(a.over as Ms)).contains(&c.t))
+}
+
+/// Of an area that is over nobody knows the next cast on the same key: with it, but without its shot, the changed game had it come down at another time.
+#[test]
+fn the_next_cast_is_not_of_an_area_that_is_over() {
+    let area = Area { may: true, by: 5, slot: 0, cast: 1000, went: 1250., lies: 1800., at: [0.; 2], aim: [0.; 2], reach: 250., radius: 200., hits: 1800., over: 2500. };
+    let cast = |t| Cast { by: 5, slot: 0, t, aim: None, target: None, stopped: false, spell: "S".into(), windup: 250, total: 250, until: None };
+    assert_eq!([900, 1000, 2400, 5000].map(|t| is_of(std::slice::from_ref(&area), &cast(t))), [false, true, true, false]);
 }

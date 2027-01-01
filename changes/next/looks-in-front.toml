@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Spells that overlap now cover each other as in the game: the splash of Twitch's W shines over its pool instead of being hidden by it. Several looks are brighter, and some shields and bursts face the camera."
+where = "3D replay, Dodge trainer and Last hit trainer"
+test = "Watch Twitch throw W in a replay: is the splash in the middle bright green?"
+known = "Only seen with the League models. A few spells are still paler than in the game."

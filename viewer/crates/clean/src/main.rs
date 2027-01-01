@@ -227,6 +227,10 @@ fn git(args: &[&str]) -> Result<Vec<u8>> {
     ensure!(o.status.success(), "git {} failed", args.join(" "));
     Ok(o.stdout)
 }
+/// What `git ls-tree` says of all files of this tree, with their names from the top of the repository, wherever in it `dir` is.
+fn files_of(dir: &str, tree: &str) -> Result<String> {
+    Ok(String::from_utf8_lossy(&git(&["-C", dir, "ls-tree", "-r", "-z", "--full-tree", tree])?).into_owned())
+}
 fn repo(base: Option<&str>) -> Result<(usize, Vec<String>)> {
     ensure!(String::from_utf8(git(&["rev-parse", "--is-shallow-repository"])?)?.trim() == "false", "only a part of the history is here: fetch all of it first");
     let range = base.map_or("HEAD".to_string(), |b| format!("{b}..HEAD"));
@@ -253,7 +257,7 @@ fn repo(base: Option<&str>) -> Result<(usize, Vec<String>)> {
     })?;
     let mut tests = vec![];
     // the current files, all of them, whatever BASE is; under every name: above, git names files with the same content only once
-    let tree = String::from_utf8_lossy(&git(&["ls-tree", "-r", "-z", staged.trim()])?).into_owned();
+    let tree = files_of(".", staged.trim())?;
     let now: Vec<(&str, &str)> = tree.split('\0').filter_map(|l| l.split_once('\t')).filter_map(|(head, name)| Some((head.split(' ').nth(2)?, name))).collect();
     blobs(&now, |id, name, b| {
         bad.extend(wrong(name, b).map(|w| format!("{name} ({}): {w}", &id[..10])));
@@ -266,7 +270,7 @@ fn repo(base: Option<&str>) -> Result<(usize, Vec<String>)> {
         }
     })?;
     if let Some(base) = base {
-        let tree = String::from_utf8_lossy(&git(&["ls-tree", "-r", "-z", base])?).into_owned();
+        let tree = files_of(".", base)?;
         let then: Vec<(&str, &str)> = tree.split('\0').filter_map(|l| l.split_once('\t')).filter_map(|(head, name)| Some((head.split(' ').nth(2)?, name))).collect();
         let mut known = vec![];
         blobs(&then, |_, name, b| known.extend(unit_numbers(name, b).iter().map(|u| u.2)))?;
@@ -451,6 +455,24 @@ mod tests {
         assert!(unit_numbers("a/tests/b.rs", code.as_bytes()).iter().all(|u| u.0));
         assert!(unit_numbers("a/b.png", code.as_bytes()).is_empty());
         assert!(unit_numbers(OURS[1].0, b"0x4000_0011").is_empty());
+    }
+    #[test]
+    fn names_files_from_the_top_wherever_it_is_started() {
+        let top = std::env::temp_dir().join(format!("ovr-clean-top-{}", std::process::id()));
+        let inner = top.join("viewer");
+        std::fs::create_dir_all(&inner).unwrap();
+        for file in [top.join("a.rs"), inner.join("b.rs")] {
+            std::fs::write(file, "x").unwrap();
+        }
+        let top_name = top.to_str().unwrap();
+        for args in [&["init", "-q"][..], &["add", "."]] {
+            git(&[&["-C", top_name][..], args].concat()).unwrap();
+        }
+        let tree = String::from_utf8(git(&["-C", top_name, "write-tree"]).unwrap()).unwrap();
+        let names = |dir: &Path| files_of(dir.to_str().unwrap(), tree.trim()).unwrap().split('\0').filter_map(|l| Some(l.split_once('\t')?.1.to_string())).collect::<Vec<_>>();
+        assert_eq!(names(&inner), ["a.rs", "viewer/b.rs"]);
+        assert_eq!(names(&inner), names(&top));
+        std::fs::remove_dir_all(&top).unwrap();
     }
     #[test]
     fn lets_the_viewer_itself_through() {

@@ -16,7 +16,7 @@ use ovr_motion::thing_look;
 use ovr_player::{floats, ChampionNow, Colours, Replay};
 use ovr_render::{Options, Renderer, Target};
 use ovr_scene::sight::Cover;
-use ovr_scene::stage::{Actor, Drawn, Eye, Shape as Solid, Stage};
+use ovr_scene::stage::{Drawn, Eye, Shape as Solid, Stage};
 use ovr_own::figures::{self, Building as Own};
 use ovr_scene::land::{Afar, Land, THINGS};
 use ovr_scene::{Index, Thing, Timings};
@@ -704,8 +704,7 @@ impl World {
             for (n, b) in r.structures(t as Ms).enumerate().filter(|(_, b)| b.standing && b.building.hp_max.is_some() && has_bar(b)) {
                 // (the tip of its bar points at the height the game's data has for it: as in three recorded frames with turrets)
                 let [x, z] = b.building.at.map(f32::from);
-                let is = |a: &&Actor| a.id == b.building.id || b.building.kind == BuildingKind::Core && a.model.contains("/nexus") && (a.at[0] - x).hypot(a.at[1] - z) < 500.;
-                let bar = self.stage.actors.iter().find(is).and_then(|a| self.renderer.bar(a));
+                let bar = self.stage.actors.iter().find(|a| a.id == b.building.id).and_then(|a| self.renderer.bar(a));
                 if let Some(p) = view.pixel(bar.unwrap_or([x, self.renderer.ground(x, z) + BUILDING_UP, z]).into()) {
                     let mut at = p.map(|v| v as f64 / ratio);
                     use BuildingKind::*;

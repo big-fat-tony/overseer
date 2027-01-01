@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Mel's W shield no longer begins as an opaque dark ball: you see her in it from the start."
+where = "3D replay"
+test = "Pause just after Mel presses W. Can you see her inside the shield?"
+known = "Only seen with the League models."

@@ -114,7 +114,7 @@ impl Sparks {
             bind_group_layouts: &[Some(frame), Some(&layout)],
             immediate_size: 0,
         });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x2, 3 => Unorm8x4, 4 => Uint8x4, 5 => Unorm8x4];
+        let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x2, 3 => Unorm16x4, 4 => Uint8x4, 5 => Unorm8x4];
         let buffers =
             [Some(wgpu::VertexBufferLayout { array_stride: size_of::<Corner>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes })];
         let blend = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
@@ -150,7 +150,7 @@ impl Sparks {
             bind_group_layouts: &[Some(frame), Some(pipes.material_layout()), Some(&layout)],
             immediate_size: 0,
         });
-        let skin = wgpu::vertex_attr_array![5 => Uint32, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Unorm8x4, 10 => Uint8x4, 11 => Unorm8x4,
+        let skin = wgpu::vertex_attr_array![5 => Uint32, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Unorm16x4, 10 => Uint8x4, 11 => Unorm8x4,
             12 => Float32x4, 13 => Float32x4];
         let buffers = [
             Some(wgpu::VertexBufferLayout { array_stride: MODEL_STRIDE as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &pipes::BODY }),
@@ -337,14 +337,15 @@ impl Sparks {
         self.worn = worn;
         let [mut all, above, taken] = out;
         // (behind the corners of what lies)
+        all.order = all.sorted();
         let low = all.order.len() as u32;
         let from = all.corners.len() as u32;
         all.corners.extend_from_slice(&taken.corners);
-        all.order.extend(taken.order.iter().map(|i| i + from));
+        all.order.extend(taken.sorted().iter().map(|i| i + from));
         let both = all.order.len() as u32;
         self.above = (all.corners.len() * size_of::<Corner>()) as u64;
         all.corners.extend_from_slice(&above.corners);
-        all.order.extend_from_slice(&above.order);
+        all.order.extend(above.sorted());
         self.ranges = [0..low, both..all.order.len() as u32, low..both];
         fill(device, queue, &mut self.corners, &all.corners);
         fill(device, queue, &mut self.order, &all.order);

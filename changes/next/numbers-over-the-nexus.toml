@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Damage numbers now also show over the nexus when you watch with one team's vision."
+where = "3D replay"
+test = "Turn on the damage numbers of all champions, choose the attacking team's vision and pause while they hit a nexus. Are the numbers there?"
+known = "Only with the vision of the team that attacks it. Games prepared before nightly 151 show it once they are made again."

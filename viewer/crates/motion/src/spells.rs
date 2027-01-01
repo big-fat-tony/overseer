@@ -755,6 +755,31 @@ impl<'a> Of<'a> {
             v
         }
     }
+    /// From where to where a shot of `c` will fly, as far as that is known before it leaves. The replay has where it really starts: for one who flashes or
+    /// leaps until then that would tell of it. So long it starts where they stand now, turned to the same aim. None: as in the replay.
+    fn not_yet(&self, c: &Cast, m: &Projectile, t: f64) -> Option<(At, At)> {
+        let left = f64::from(m.t);
+        // (the replay has a new place only at its next step: whoever flashed just before stands there by then, where the shot starts)
+        let begins = m.from.map(f64::from);
+        let by_then = [left, left + f64::from(ovr_player::format::PLACE_MS)].into_iter().filter_map(|x| Some((x, self.place(x)?)));
+        let (stands, there) = by_then.min_by(|a, b| far(a.1, begins).total_cmp(&far(b.1, begins)))?;
+        let here = self.place(t)?;
+        // (all the way: who flashes and leaps back at once ends up near; and from one moment to the next: a Flash late in a long windup is no further than
+        // they could have walked by then)
+        let far_off = |x: f64, p: At| far(here, p) > STEP + WALKS * (x - t);
+        let sudden = |x: f64| self.place(x).is_some_and(|p| far_off(x, p) || self.place((x - GLANCE).max(t)).is_some_and(|q| far(p, q) > STEP));
+        if t >= left || !(1..).map(|i| t + f64::from(i) * GLANCE).take_while(|x| *x < stands).chain([stands]).any(sudden) {
+            return None;
+        }
+        let [from, to] = [m.from, m.to].map(|p| p.map(f64::from));
+        let turn = |a: At, b: At| (b[0] - a[0]).atan2(b[1] - a[1]);
+        let by = c.aim.map(|a| a.map(f64::from)).map_or(0., |a| turn(here, a) - turn(there, a));
+        let turned = |v: At| [v[0] * by.cos() + v[1] * by.sin(), v[1] * by.cos() - v[0] * by.sin()];
+        let begins = turned([0, 1].map(|i| from[i] - there[i]));
+        let way = turned([0, 1].map(|i| to[i] - from[i]));
+        let from = [0, 1].map(|i| here[i] + begins[i]);
+        Some((from, [0, 1].map(|i| from[i] + way[i])))
+    }
     /// Does another part of the spell throw a missile a while after its cast went off? For a circle without a windup, of which nothing else says when
     /// it lands.
     fn throws_later(&self, c: &Cast, root: &str) -> bool {
@@ -826,6 +851,9 @@ const CLOSE_BY: f64 = 200.;
 const GLANCE: f64 = 25.;
 /// A missile that leaves this long after its cast goes off, in milliseconds, leaves with it.
 const IN_TIME: Ms = 60;
+/// Nobody walks further than so many units a millisecond, and a little more for where the replay has them: who does flashes or leaps.
+const WALKS: f64 = 0.8;
+const STEP: f64 = 50.;
 /// So long after its cast goes off, in milliseconds, a leap belongs to it.
 const LEAPS: f64 = 300.;
 /// So long before its cast is told may a leap have begun that stops at whom it meets.
@@ -1315,7 +1343,8 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
     if flies {
         for (x, half) in shots.iter().filter(|s| s.1 > 0.) {
             let Some((_, from)) = f.comes_from(x, t) else { continue };
-            let g = Ground::Lane { from, to: x.to.map(f64::from), half: *half };
+            let (from, to) = f.not_yet(c, x, t).filter(|_| from == x.from.map(f64::from)).unwrap_or((from, x.to.map(f64::from)));
+            let g = Ground::Lane { from, to, half: *half };
             if t < go {
                 p.whole(&g, t, start, go, 0.);
             } else if t < until(go) {

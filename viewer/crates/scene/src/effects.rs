@@ -81,6 +81,8 @@ impl Stored for Effects {
         let carried: Vec<(u32, u32, Carried)> = all().filter_map(|p| Some((p.0, p.1, p.2.carried?))).collect();
         let grown: Vec<(u32, u32, Grown)> = all().filter_map(|p| Some((p.0, p.1, p.2.grown?))).collect();
         let dyed: Vec<(u32, u32)> = all().filter(|p| p.2.dyed).map(|p| (p.0, p.1)).collect();
+        let orders: Vec<(u32, u32, i16)> = all().filter(|p| p.2.order != 0).map(|p| (p.0, p.1, p.2.order)).collect();
+        let facing: Vec<(u32, u32, Facing)> = all().filter_map(|p| Some((p.0, p.1, p.2.facing?))).collect();
         let some = [
             !self.coats.is_empty(),
             !picks.is_empty(),
@@ -91,6 +93,8 @@ impl Stored for Effects {
             !self.paced.is_empty(),
             !grown.is_empty(),
             !dyed.is_empty(),
+            !orders.is_empty(),
+            !facing.is_empty(),
         ];
         // (each of them behind the ones before, so that a viewer that knows only those reads them as before)
         let from = |n: usize| some[n..].contains(&true);
@@ -122,6 +126,12 @@ impl Stored for Effects {
         if from(8) {
             b.extend(postcard::to_allocvec(&(dyed, self.dye)).expect("plain data"));
         }
+        if from(9) {
+            b.extend(postcard::to_allocvec(&orders).expect("plain data"));
+        }
+        if from(10) {
+            b.extend(postcard::to_allocvec(&facing).expect("plain data"));
+        }
         b
     }
     fn with_behind(mut self, behind: &[u8]) -> Self {
@@ -136,8 +146,20 @@ impl Stored for Effects {
         let (paced, rest) = postcard::take_from_bytes(rest).unwrap_or_default();
         self.paced = paced;
         let (grown, rest): (Vec<(u32, u32, Grown)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
-        let (dyed, dye): (Vec<(u32, u32)>, Dye) = postcard::from_bytes(rest).unwrap_or_default();
+        let ((dyed, dye), rest): ((Vec<(u32, u32)>, Dye), _) = postcard::take_from_bytes(rest).unwrap_or_default();
         self.dye = dye;
+        let (orders, rest): (Vec<(u32, u32, i16)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
+        let facing: Vec<(u32, u32, Facing)> = postcard::from_bytes(rest).unwrap_or_default();
+        for (effect, emitter, facing) in facing {
+            if let Some(m) = self.emitter(effect, emitter) {
+                m.facing = Some(facing);
+            }
+        }
+        for (effect, emitter, order) in orders {
+            if let Some(m) = self.emitter(effect, emitter) {
+                m.order = order;
+            }
+        }
         for (effect, emitter) in dyed {
             if let Some(m) = self.emitter(effect, emitter) {
                 m.dyed = true;
@@ -682,6 +704,20 @@ pub struct Emitter {
     /// Its colour changes as [`Effects::dye`] says.
     #[serde(skip)]
     pub dyed: bool,
+    /// What has more is drawn over what has less, whichever effects they belong to; the same: as they come. It lies behind what changes its colour, so for a
+    /// viewer from before each effect lies whole over the one before it.
+    #[serde(skip)]
+    pub order: i16,
+    /// A mesh that turns towards the eye. It lies behind the orders, so for a viewer from before it stands as whom it is on.
+    #[serde(skip)]
+    pub facing: Option<Facing>,
+}
+/// How a mesh takes over the axes of the eye, z into the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Facing {
+    /// It stays upright.
+    Around,
+    All,
 }
 /// Times as large for each unit that the one on whom it is seen is wide; and its `offset` so many times as far.
 pub type Grown = (Option<f32>, Option<f32>);
@@ -1025,6 +1061,30 @@ mod tests {
             // a viewer from before reads what grows with whom it is on and no further
             let mut without = all.clone();
             without.effects[0].emitters[1].dyed = false;
+            let (long, short) = (all.behind(), without.behind());
+            assert!(long.len() > short.len() && long.starts_with(&short));
+        }
+    }
+    #[test]
+    fn what_lies_over_what_is_told_last_of_all() {
+        for dyed in [false, true] {
+            let emitters = vec![Emitter { dyed, ..Default::default() }, Emitter { order: -90, ..Default::default() }];
+            let all = Effects { effects: vec![Effect { emitters, ..Default::default() }], ..coated() };
+            assert_eq!(crate::from_bytes::<Effects>(&crate::to_bytes(&all)).unwrap(), all);
+            let mut without = all.clone();
+            without.effects[0].emitters[1].order = 0;
+            let (long, short) = (all.behind(), without.behind());
+            assert!(long.len() > short.len() && long.starts_with(&short));
+        }
+    }
+    #[test]
+    fn what_turns_towards_the_eye_is_told_behind_the_orders() {
+        for order in [0, 7] {
+            let emitters = vec![Emitter { order, ..Default::default() }, Emitter { facing: Some(Facing::All), ..Default::default() }];
+            let all = Effects { effects: vec![Effect { emitters, ..Default::default() }], ..coated() };
+            assert_eq!(crate::from_bytes::<Effects>(&crate::to_bytes(&all)).unwrap(), all);
+            let mut without = all.clone();
+            without.effects[0].emitters[1].facing = None;
             let (long, short) = (all.behind(), without.behind());
             assert!(long.len() > short.len() && long.starts_with(&short));
         }

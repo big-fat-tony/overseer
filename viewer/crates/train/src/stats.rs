@@ -5,7 +5,7 @@
 //! both read for patch 16.24. Health, growth and gold of minions, and what their blows take from each other, were checked against real games of 16.24.
 //! What nobody publishes says "assumed".
 use ovr_format::UnitKind;
-use ovr_scene::Timings;
+use ovr_scene::{Timing, Timings};
 
 /// A new wave comes so often, and one minion after the other, in ms (wiki, and the games).
 pub const WAVE_MS: u32 = 30_000;
@@ -172,11 +172,18 @@ pub fn champion(id: &str, level: u32, t: &Timings) -> Body {
     // (without a pack: a usual one of a marksman, made up)
     let usual = Arm { windup: 300., period: 1540., missile: (b.range > MELEE).then_some(2000.), range: b.range, ad: at(b.ad) + BLADE[0] };
     let arm = arm_of(&id.to_lowercase(), usual, t);
-    // (a share of the speed it begins with, or of another one that a few champions have for it; the windup gets as much shorter. Wiki, "Attack speed")
-    let of = t.of(&id.to_lowercase()).filter(|x| x.attack_ratio > 0. && x.attack_speed > 0.).map_or(1., |x| f64::from(x.attack_ratio / x.attack_speed));
+    // (a share of the speed it begins with, or of another one that a few champions have for it. Wiki, "Attack speed")
+    let times = t.of(&id.to_lowercase());
+    let of = times.filter(|x| x.attack_ratio > 0. && x.attack_speed > 0.).map_or(1., |x| f64::from(x.attack_ratio / x.attack_speed));
     let faster = 1. + of * at([0., b.faster]) / 100.;
-    let arm = Arm { windup: arm.windup / faster, period: arm.period / faster, ..arm };
+    // (the windup gets as much shorter, for some only a share of it. Senna's share does not fit when her shots leave in real games: as without one)
+    let share = times.filter(|_| id != "Senna").map_or(1., Timing::windup_share);
+    let arm = Arm { windup: shortened(arm.windup, share, faster), period: arm.period / faster, ..arm };
     Body { arm, resist: at(b.resist), hp: at(b.hp) + BLADE[1], armour: at(b.armour) }
+}
+/// A windup of which only this share gets shorter for who attacks `faster` times as fast.
+fn shortened(windup: f64, share: f64, faster: f64) -> f64 {
+    windup * (1. - share) + windup / faster * share
 }
 /// What is left of a blow, or of a spell with magic resist (wiki, "Armor", "Magic resistance").
 pub fn through(armour: f64) -> f64 {
@@ -188,7 +195,7 @@ mod tests {
     use super::*;
     use crate::book::PLAYED;
     use UnitKind::*;
-    use ovr_scene::{Strike, Timing};
+    use ovr_scene::{Spell, Strike};
 
     #[test]
     fn minions_are_as_in_the_first_waves_of_real_games() {
@@ -214,6 +221,22 @@ mod tests {
         };
         let faster = |r| 1000. / champion("Ashe", 9, &of(r)).arm.period - 1.;
         assert!((faster(0.5) * 2. - faster(1.)).abs() < 1e-6 && (faster(0.) - faster(1.)).abs() < 1e-9 && faster(1.) > 0.1);
+    }
+    #[test]
+    fn of_some_windups_only_a_share_gets_shorter() {
+        let at = |id: &str, level, share: Option<f32>| {
+            let strike = Strike { spell: "blow".into(), cast: 0.25, total: 1.5, ..Default::default() };
+            let spells = share.map(|s| Spell { name: format!("blow{}", Timing::SHARE), cast: Some(s), ..Default::default() }).into_iter().collect();
+            let who = Timing { name: id.to_lowercase(), attack_speed: 1., attacks: vec![strike], spells, ..Default::default() };
+            champion(id, level, &Timings { characters: vec![who], ..Default::default() }).arm
+        };
+        for id in ["Kalista", "Thresh", "Ashe"] {
+            let [first, usual, all, none, half] = [(1, Some(0.5)), (9, None), (9, Some(1.)), (9, Some(0.)), (9, Some(0.5))].map(|(l, s)| at(id, l, s));
+            assert_eq!((all, first.windup, none.windup), (usual, 250., 250.), "{id}");
+            assert!(usual.windup < 240. && (half.windup - (250. + usual.windup) / 2.).abs() < 1e-9, "{id}");
+            assert_eq!([all, none, half].map(|a| a.period), [usual.period; 3], "{id}: the time between attacks stays");
+        }
+        assert_eq!(at("Senna", 9, Some(0.5)), at("Senna", 9, None));
     }
     #[test]
     fn everybody_one_can_play_is_known() {

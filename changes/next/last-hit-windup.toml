@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "In the last hit game Kalista and Thresh as the enemy now wind up their attacks as long as in League when they gain levels. Before, their shots left a little too early."
+where = "Dodge trainer, Last hit, with Kalista or Thresh as the enemy"
+test = "Play against Kalista to level 6 or more: does her spear leave as her arm lets go?"
+known = "Both were checked against recordings of games, not by eye. Senna stays as she was, because her time in the files does not fit the recordings."

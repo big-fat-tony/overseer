@@ -1,0 +1,5 @@
+kind = "better"
+text = "Yasuo's attacks leave the teal crescent of his sword now. It was missing before."
+where = "3D replay, Yasuo's attacks"
+test = "Follow Yasuo while he attacks. Does a thin teal crescent sweep around him with each swing?"
+known = "One of his four swings was compared with pictures of the game; it is a little larger than there. The other three use the same picture."

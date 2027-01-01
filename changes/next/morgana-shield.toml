@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Morgana's shield is half the size now and stands around the body, purple above and teal below, closer to the game. It was too large before and covered everybody nearby."
+where = "3D replay, Morgana's E"
+test = "Watch Morgana shield somebody. Is the ball just large enough for that champion, and can you still see who is inside?"
+known = "Compared with two pictures of the game."

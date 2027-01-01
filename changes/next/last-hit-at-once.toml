@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "In the last hit game the basic attacks of Thresh, Senna, Vel'Koz, Zeri, Rakan, Nautilus, Leona and Braum as the enemy now land at once, as in League. Before, they came up to half a second late. Seraphine's now fly instead of landing at once."
+where = "Dodge trainer, Last hit, with one of them as the enemy"
+test = "Play against Thresh: does a minion take the damage as the chain strikes, also from far away?"
+known = "Checked against recordings of games, not by eye. It needs the new game files for the trainer."

@@ -1,0 +1,5 @@
+kind = "better"
+text = "Nocturne's stronger attack shows its pink crescent around him. It was missing."
+where = "3D replay, Nocturne's passive"
+test = "Follow Nocturne and wait for the attack that heals him. Does a pink crescent spin around him as it lands?"
+known = "Compared with three pictures of one game. The blue burst on whom he hits is still missing."

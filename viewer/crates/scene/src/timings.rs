@@ -342,6 +342,18 @@ impl Timing {
         let said = self.attacks.first().and_then(|a| self.spell(&format!("{}{}", a.spell, Timing::SHARE))?.cast);
         said.map_or(1., f64::from)
     }
+    /// Ends the name of an entry that says how long the windup of an attack is at the first level (its `cast`) and at the 18th (its `total`), without
+    /// attack speed of one's own, and nothing else.
+    pub const LEVELS: &'static str = "#levels";
+    /// Seconds from the start of an ordinary attack until the shot leaves or the blow lands, for somebody of this level who attacks `faster` times as
+    /// fast as with no attack speed of their own. None: nothing is known of their attacks.
+    pub fn windup(&self, level: u32, faster: f64) -> Option<f64> {
+        let a = self.attacks.first().filter(|a| a.cast > 0.)?;
+        let levels = self.spell(&format!("{}{}", a.spell, Timing::LEVELS)).and_then(|s| s.cast.zip(s.total));
+        let slow = levels.map_or(f64::from(a.cast), |(a, b)| f64::from(a) + f64::from(b - a) * f64::from(level.clamp(1, 18) - 1) / 17.);
+        let share = self.windup_share();
+        Some(slow * (1. - share + share / faster.max(0.1)))
+    }
     /// The name of an entry that says that the shots of their attacks are whole from the start and do not grow out of the hand, and nothing else.
     pub const WHOLE: &'static str = "#whole";
     pub fn whole(&self) -> bool {
@@ -370,6 +382,17 @@ impl Timing {
     }
 }
 
+#[test]
+fn a_windup_goes_by_level_and_by_the_share_of_attack_speed() {
+    let entry = |end: &str, cast, total| Spell { name: format!("blow{end}"), cast: Some(cast), total, ..Default::default() };
+    let of = |spells| Timing { attacks: vec![Strike { spell: "blow".into(), cast: 0.4, total: 1.6, ..Default::default() }], spells, ..Default::default() };
+    let ms = |t: &Timing, level, faster| t.windup(level, faster).map(|s| (s * 1000.).round());
+    let (plain, half) = (of(vec![]), of(vec![entry(Timing::SHARE, 0.5, None)]));
+    assert_eq!([ms(&plain, 1, 1.), ms(&plain, 18, 2.), ms(&half, 18, 2.)], [Some(400.), Some(200.), Some(300.)]);
+    let levels = of(vec![entry(Timing::SHARE, 0.5, None), entry(Timing::LEVELS, 0.51, Some(0.34))]);
+    assert_eq!([ms(&levels, 1, 1.), ms(&levels, 2, 1.), ms(&levels, 18, 2.), ms(&levels, 30, 1.)], [Some(510.), Some(500.), Some(255.), Some(340.)]);
+    assert_eq!(ms(&Timing::default(), 1, 1.), None);
+}
 #[test]
 fn a_game_of_another_patch_gets_no_areas() {
     let spell =

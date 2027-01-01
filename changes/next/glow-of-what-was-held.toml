@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "A white glow no longer hangs around Janna for some seconds after Q, and the green wisps of Viego's W end when he lets go."
+where = "3D replay, Janna's Q and Viego's W"
+test = "Follow Janna and let them use Q without holding it. Is there no white glow around their feet once the tornado flies?"
+known = "While Janna holds Q to charge it, nothing glows yet."

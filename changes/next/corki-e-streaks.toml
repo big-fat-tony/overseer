@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The streaks from Corki's guns (E) are fine lines now instead of broad beams, closer to the game."
+where = "3D replay, Corki"
+test = "Watch a Corki E in slow motion: are the streaks thin and pale?"
+known = "Compared with the game at two moments of one E. The fire may begin a little too early, and as Corki walks it can run a little ahead of the barrel."

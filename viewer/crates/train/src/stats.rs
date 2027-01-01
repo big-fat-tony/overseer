@@ -261,4 +261,11 @@ mod tests {
         let m = minion(Caster, 0, &t);
         assert_eq!((m.arm.period, m.speed, m.hp), (1250., 300., 284.));
     }
+    /// A pack that knows somebody and no shot of theirs says that the blow lands at once, however far they reach. Only who it does not know has a usual shot.
+    #[test]
+    fn who_has_no_shot_in_the_pack_hits_at_once() {
+        let of = |missile| Timing { name: "ashe".into(), attacks: vec![Strike { cast: 0.2, total: 1., missile, ..Default::default() }], ..Default::default() };
+        let shot = |characters| champion("Ashe", 1, &Timings { characters, ..Default::default() }).arm.missile;
+        assert_eq!([shot(vec![of(None)]), shot(vec![of(Some(1700.))]), shot(vec![])], [None, Some(1700.), Some(2000.)]);
+    }
 }

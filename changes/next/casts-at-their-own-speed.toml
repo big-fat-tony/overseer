@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "While casting, champions move in time with how long the ability really takes, for many abilities that were played too fast or too slow. Jarvan's Q and Xin Zhao's W show it well."
+where = "3D replay, champions' abilities"
+test = "Watch a Jarvan Q or a Xin Zhao W in slow motion: does the thrust come when the ability goes off?"
+known = "Only Jarvan's Q and Xin Zhao's W were compared with pictures of the game. Over half of the other times were checked in recorded games; the rest follow League's own number."

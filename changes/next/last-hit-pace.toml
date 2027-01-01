@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "In the last hit game Xayah, Bard and Zeri now attack about 5 % faster and Neeko about 3 % slower, as in League. Their attacks came as often as the animation is long, not as often as the champion really attacks."
+where = "Dodge trainer, Last hit, as Xayah or with Bard, Zeri or Neeko in the lane"
+test = "Play Xayah at level 1: does the rhythm of her attacks feel like in League?"
+known = "Checked against recordings of games, not by eye."

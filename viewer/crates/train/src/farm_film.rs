@@ -3,7 +3,7 @@
 use crate::farm::{Event, Farm};
 use crate::fight::{FOE, Laner, ME, Minion, Swing};
 use crate::film::{Track, along, cast, point, shot, turn};
-use crate::game::Past;
+use crate::game::{Past, STEP};
 use crate::spells::Kind;
 use crate::turret::Turret;
 use ovr_format::{
@@ -140,13 +140,19 @@ fn forgotten(s: &Swing, all: &[Swing], now: Ms) -> bool {
     let broken = all.last().is_some_and(|l| l.stopped.is_some() && l.begins > s.begins);
     broken && s.landed && s.lands.is_some_and(|t| arrives(t) + HEARD_MS < now)
 }
+/// The step in which something that is due at `t` happens.
+fn in_step(t: f64) -> Ms {
+    (t / f64::from(STEP)).ceil() as Ms * STEP
+}
 fn attack(s: &Swing) -> Attack {
+    // (nothing flies: as a recording has it, which says only when such a blow lands. With a start too there would be a shot for a moment, and its sound)
+    let at_once = s.lands == Some(s.fires);
     Attack {
         t: s.begins as Ms,
         target: Some(s.on),
         // (told before it does: the clip is drawn so that it goes off then, and not as fast as the file has it until it jumps there)
-        fired: s.stopped.is_none().then_some(s.fires as Ms),
-        hit: s.lands.filter(|_| s.fired).map(arrives),
+        fired: (s.stopped.is_none() && !at_once).then_some(s.fires as Ms),
+        hit: if at_once { Some(in_step(s.fires)) } else { s.lands.filter(|_| s.fired).map(arrives) },
         stopped: s.stopped.map(|t| t as Ms),
         slot: Some(SLOT_ATTACK + s.which),
         spell: None,
@@ -341,6 +347,38 @@ mod tests {
     }
     fn mine(f: &Film, g: &Farm) -> Vec<Attack> {
         f.segment(g).champions[0].attacks.clone()
+    }
+    /// Somebody who reaches far and has no shot, as the pack says of some.
+    #[test]
+    fn a_blow_without_a_shot_is_told_as_one_that_only_lands() {
+        let (mut g, mut f, on) = duel();
+        g.fight.me.body.arm = crate::stats::Arm { windup: 301.3, missile: None, ..g.fight.me.body.arm };
+        let (mut told, mut hurt) = (vec![], 1);
+        while g.fight.me.swings.len() < 3 {
+            f.go_on(&mut g, 1.);
+            let (v, hps) = (mine(&f, &g), &g.fight.minion(on).unwrap().hps);
+            assert!(v.iter().all(|a| a.fired.is_none() && a.hit.is_some()), "{v:?}");
+            told.extend(v.iter().filter_map(|a| a.hit));
+            // (in the very picture in which it hurts)
+            assert_eq!(v.iter().filter(|a| a.hit.is_some_and(|h| f64::from(h) <= g.shown())).count(), hps.len() - 1);
+            hurt = hps.len();
+        }
+        told.sort_unstable();
+        told.dedup();
+        // (the third has only begun)
+        let hps: Vec<Ms> = g.fight.minion(on).unwrap().hps[1..].iter().map(|h| h.0).collect();
+        assert!(hurt == 3 && told.len() == 3 && hps == told[..2], "{told:?} {hps:?}");
+    }
+    #[test]
+    fn a_blow_without_a_shot_at_who_died_before_never_lands() {
+        let (mut g, mut f, on) = duel();
+        g.fight.me.body.arm.missile = None;
+        f.go_on(&mut g, 200.);
+        assert!(mine(&f, &g)[0].hit.is_some());
+        g.fight.minions.iter_mut().find(|m| m.id == on).unwrap().gone = Some((g.fight.now, None));
+        f.go_on(&mut g, 400.);
+        let a = mine(&f, &g)[0].clone();
+        assert!(a.hit.is_none() && a.fired.is_none() && a.stopped.is_some_and(|t| t < 250), "{a:?}");
     }
     #[test]
     fn when_a_shot_will_leave_is_told_from_the_start() {

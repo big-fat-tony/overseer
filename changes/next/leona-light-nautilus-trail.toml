@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Leona's mark is a light on the chest of whoever carries it, and stays visible over the body. One of Nautilus's attacks draws its trail round his right side instead of his left."
+where = "3D replay, Leona and Nautilus"
+test = "Watch somebody with Leona's mark: is there a light on their chest? Follow Nautilus as he attacks: does the trail fit his swing?"
+known = "Compared with a few pictures of the game. The exact pink of the mark and the moment it ends are not."

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "In the trainers, Braum's Q and Ziggs's E go off after 250 ms, as measured in recorded games. Before it was 389 and 375 ms, so you have less time to react now."
+where = "Dodge trainer and last hit game, against Braum or Ziggs"
+test = "Play against Braum: does his Q come as fast as you know it from the game?"
+known = "Checked by the numbers and with simulated rounds, nobody has played it by hand yet."

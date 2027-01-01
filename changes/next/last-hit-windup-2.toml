@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "In the last hit game, enemies whose basic attacks hit at once, like Thresh, Senna, Leona and Zeri, no longer show or sound like a shot for a moment. Senna winds up as in League, and Jhin's attacks get faster as he gains levels."
+where = "Dodge trainer, Last hit: with Senna or Thresh as the enemy, or playing Jhin"
+test = "Play Jhin to level 6 or more: do his attacks come faster than at level 1?"
+known = "Jhin's pace and Senna's windup were checked against recordings of games. It needs the new game files for the trainer."

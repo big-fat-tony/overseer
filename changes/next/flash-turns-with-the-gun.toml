@@ -1,0 +1,5 @@
+kind = "better"
+text = "The flash of a shot sits at the end of the gun and turns with it: Caitlyn's Q, E and headshot, Twitch's attacks and ultimate, Zeri's Q, Miss Fortune's Q, and Tristana's attacks and ultimate."
+where = "3D replay, champions who shoot, in their default look"
+test = "Watch Caitlyn shoot a headshot or Twitch in his ultimate. Is the flash at the gun, and does it point where they shoot?"
+known = "Only Miss Fortune's Q was compared with a picture of the game, for one shot. In another shot the red cloud in front of her gun is missing, and the ball still starts at her body instead of the gun."

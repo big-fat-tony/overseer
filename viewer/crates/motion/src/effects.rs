@@ -137,7 +137,11 @@ pub(crate) fn on(o: &Options, p: At, up: f64) -> [f32; 3] {
 /// How high a look of a hit sits on this one: at the bone the game says, as high as that is on their body.
 fn sits(r: &Replay, t: f64, o: &Options, e: &Effects, u: &ovr_scene::effects::Use, who: Who) -> f64 {
     let body = unit::of_whom(r, t, o, who);
-    body.and_then(|n| o.timings.of(&n)?.height(e.bone(u))).map_or(CHEST, f64::from)
+    up_to(body.and_then(|n| o.timings.of(&n)?.height(e.bone(u))), e.bone(u))
+}
+/// As high as it is `known`, else before the chest; what is told to sit on the ground does so on everybody.
+pub(crate) fn up_to(known: Option<f32>, bone: u32) -> f64 {
+    known.map_or(if bone == name_hash(ovr_scene::GROUND) { 0. } else { CHEST }, f64::from)
 }
 /// How high a shot is that left at `up` and has `k` of its way behind it, 0-1: it arrives where a hit sits on whom it flies at.
 fn sinks(r: &Replay, t: f64, o: &Options, who: Who, (up, k): (f64, f64)) -> f64 {
@@ -1369,20 +1373,19 @@ const HEALED: i32 = 15;
 /// So far outside of what is drawn of a spell, in units, it still heals: in 71 games 110 of 163 who stood up to here beside it got back health just then,
 /// and 6 of 88 up to twice as far.
 const MENDS: f64 = 150.;
-/// What is seen on a friend whom a spell heals, when its shot arrives. The replay names no heal: the cast says for whom it was, and their health has to
-/// rise between it and the end of the shot (League gives it at the cast already). The team has to see who gives it, as with [`given`].
+/// What is seen on a friend whom a spell heals, from when the replay tells that their health rises, but not before the shot leaves. The replay names no
+/// heal: the cast says for whom it was, and the health has to rise between it and the end of the shot. In 72 games 375 of 387 such heals came 0.035 s
+/// after the cast in the middle, 0.23 s before the shot arrived. The team has to see who gives it, as with [`given`].
 fn heals(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: &dyn Fn(Who) -> Strong, there: &dyn Fn(Who) -> bool, s: &mut Stage) {
     let friend = |w: Who| w < PLAYERS as Who && w != Who::from(h) && side(w as u8) == side(h);
     for m in r.recent_shots(t, AFTER).into_iter().filter(|m| m.by == h) {
         let uses = e.of(name_and(name_hash(&m.spell), HEALS), On::Hits);
-        let Some(end) = m.end.filter(|x| !uses.is_empty() && f64::from(*x) <= t) else { continue };
+        let Some(end) = m.end.filter(|_| !uses.is_empty()) else { continue };
         let cast = recent(r, h, m.t.into()).filter(|c| c.target.is_some()).max_by_key(|c| c.t);
         let Some((c, to)) = cast.and_then(|c| Some((c, c.target.filter(|w| friend(*w))?))) else { continue };
-        let at = f64::from(end);
-        if !there(to) || !seen(r, o, to, at) || !seen(r, o, h.into(), c.t.into()) {
-            continue;
-        }
-        if !rises(r, to as u8, c.t, end + SOON_AFTER) && !paid(r, (h, to as u8), c.t) {
+        let told = if paid(r, (h, to as u8), c.t) { Some(c.t) } else { back_at(r, to as u8, c.t, end + SOON_AFTER) };
+        let Some(at) = told.map(|x| f64::from(x.max(m.t))).filter(|at| *at <= t) else { continue };
+        if !there(to) || !seen(r, o, to, at) || ![c.t.into(), at].iter().all(|x| seen(r, o, h.into(), *x)) {
             continue;
         }
         // (always the same way: turned to an end it would tell where it came from)
@@ -1473,9 +1476,12 @@ fn ends(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), str
 }
 /// The replay tells health a moment late.
 const SOON_AFTER: Ms = 100;
-/// Does this champion get back [`HEALED`] or more at once between the two moments?
+/// When this champion first gets back [`HEALED`] or more at once between the two moments.
+fn back_at(r: &Replay, h: u8, from: Ms, to: Ms) -> Option<Ms> {
+    [from, to].iter().filter_map(|t| r.champion_body(h, f64::from(*t))?.heals_at(from, to, HEALED)).min()
+}
 fn rises(r: &Replay, h: u8, from: Ms, to: Ms) -> bool {
-    [from, to].iter().filter_map(|t| r.champion_body(h, f64::from(*t))).any(|b| b.healed(from, to) >= HEALED)
+    back_at(r, h, from, to).is_some()
 }
 /// So long before a cast the replay may tell what the cast did to health: both are from one step of the game. In 48 of 386 heals it was only then.
 const JUST_BEFORE: Ms = 5;

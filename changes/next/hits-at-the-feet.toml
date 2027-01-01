@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The flash on whom some attacks and abilities hit now shows on the body, at about the hips or lower, closer to the game. Before it sat too high, often at the head or above it: Soraka's attack, Jhin's Q, Ezreal's ultimate, Swain's W and more."
+where = "3D replay, attacks and abilities that hit"
+test = "Watch Soraka attack, or Jhin hit with his Q. Does the flash show on the body, at the hips or lower, instead of up at the head?"
+known = "Senna's and Soraka's attacks and Jhin's Q follow pictures of the game. The others follow the same rule in League's files and were only looked at."

@@ -943,6 +943,19 @@ pub(crate) mod tests {
         assert_eq!(of(&[255, 0, 128]), [whole[0], 0, (whole[0] as f32 * 128. / 255.) as u16]);
     }
     #[test]
+    fn a_picture_that_moves_across_stays_in_its_own() {
+        let at = |t| {
+            let m = Shell { at: vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], uv: vec![[0.; 2], [1., 0.], [0., 1.]], corners: vec![0, 1, 2], ..Default::default() };
+            let e = Emitter { form: Form::Mesh(0), burst: true, rate: Value::still(&[1.]), life: Value::still(&[9.]), picture: 1, ..dots() };
+            // a quarter of it is seen, and it goes by 0.4 of it a second
+            let e = Emitter { uv_scale: Value::still(&[1., 0.25]), uv_goes: Value::still(&[0., 0.4]), ..e };
+            drawn_with(vec![m], e, &played(t, None)).iter().map(|c| (c.uv[1], c.what[0])).collect::<Vec<_>>()
+        };
+        let (first, later) = (at(0.5), at(4.5));
+        assert!(first.len() == 3 && first.iter().chain(&later).all(|c| c.1 == first[0].1), "never another picture: {first:?} {later:?}");
+        assert!(first.iter().zip(&later).all(|(a, b)| (b.0 - a.0 - 1.6).abs() < 0.01), "it repeats in itself: {first:?} {later:?}");
+    }
+    #[test]
     fn a_layer_on_a_body_is_there_as_long_as_the_effect_and_no_more_solid_than_the_body() {
         let e = Emitter { form: Form::Face, burst: true, rate: Value::still(&[1.]), life: Value::still(&[-1.]), ..Default::default() };
         let coat = Coat { effect: 0, emitter: Emitter { uv_goes: Value::still(&[0.5, 0.]), ..e }, rim: None, parts: vec![] };

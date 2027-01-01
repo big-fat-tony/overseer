@@ -16,7 +16,7 @@
 //! newest first. Nobody waits for them: the old file can be watched until the new one is there,
 //! and stays if that one can't be made or has less in it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -29,7 +29,8 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use super::decoder_update::Version;
-use super::made::{nothing_lost, List, Older};
+use super::made::{decoded, nothing_lost, List, Older, Round, Stays};
+use super::service::complete_replay_version;
 use crate::domain::sync_ext::LockExt;
 
 /// How often it looks whether a game has started, or is over.
@@ -49,6 +50,9 @@ pub trait DecodeHost: Send + Sync {
     fn games(&self) -> PathBuf;
     /// Replays to decode without being asked: game id and file, newest first.
     fn new_replays(&self) -> Vec<(i64, PathBuf)>;
+    /// More replays that are here, for games that are decoded already: an older decoder's may be
+    /// made again from them.
+    fn other_replays(&self) -> Vec<(i64, PathBuf)>;
     /// The champion the user played, by its number.
     fn champion(&self, game_id: i64) -> Option<i64>;
     /// Also while a game is recorded or its video saved.
@@ -81,6 +85,7 @@ struct Jobs {
     /// Asked for when the drive was too full. It is made by itself when there is room, if it is new.
     no_room: HashMap<i64, String>,
     held: bool,
+    round: Round,
 }
 
 pub struct Decoder {
@@ -157,6 +162,11 @@ enum Next {
     Nothing,
 }
 
+/// A replay that is still being copied, perhaps: it is tried again after the next start.
+fn cut_off(replay: &Path) -> bool {
+    replay.is_file() && complete_replay_version(replay).is_none()
+}
+
 /// Takes away what was left of games that were stopped in the middle.
 fn clear(games: &Path) {
     let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
@@ -175,6 +185,8 @@ enum End {
     /// The user asked for another one.
     GivesWay,
     Failed(String),
+    /// The new one of an older game lacks something that the old one has.
+    LessInIt,
     /// It is made, but can't take its place now.
     NotSaved(String),
 }
@@ -233,11 +245,9 @@ impl Decoder {
             return Next::Game(id, file, Why::Asked);
         }
         let mut replays = self.host.new_replays();
-        {
-            let jobs = self.jobs.lock_or_recover();
-            replays.retain(|(id, _)| !jobs.failed.contains_key(id));
-        }
-        let new = replays.iter().find(|(id, _)| !self.file(*id).is_file());
+        let failed: HashSet<i64> = (self.jobs.lock_or_recover().failed.keys().copied()).collect();
+        let mut left = replays.iter().filter(|(id, _)| !failed.contains(id));
+        let new = left.find(|(id, _)| !self.file(*id).is_file());
         if let Some((id, file)) = new.cloned() {
             return Next::Game(id, file, Why::New);
         }
@@ -247,10 +257,29 @@ impl Decoder {
         let Some(data) = Version::data(tool) else {
             return Next::Nothing;
         };
-        match List::read(&self.host.games()).older(replays, data) {
-            Older::Game(id, file) => Next::Game(id, file, Why::Older),
+        let mut others = self.host.other_replays();
+        others.retain(|(id, _)| !replays.iter().any(|r| r.0 == *id));
+        replays.extend(others);
+        replays.retain(|(id, _)| self.file(*id).is_file());
+        replays.sort_by_key(|r| std::cmp::Reverse(r.0));
+        let (games, with) = (self.host.games(), replays.len());
+        replays.retain(|(id, _)| !failed.contains(id));
+        let older = List::read(&games).older(replays, data);
+        let without = || decoded(&games).saturating_sub(with);
+        match older {
+            Older::Game(id, file) => {
+                let without = without();
+                let mut jobs = self.jobs.lock_or_recover();
+                jobs.round.begins(with, without, data);
+                Next::Game(id, file, Why::Older)
+            }
             Older::Look => Next::Soon,
-            Older::None => Next::Nothing,
+            Older::None => {
+                let without = without();
+                let mut jobs = self.jobs.lock_or_recover();
+                jobs.round.over(with, without, data);
+                Next::Nothing
+            }
         }
     }
 
@@ -265,6 +294,9 @@ impl Decoder {
             return next;
         };
         if *why != Why::Asked {
+            if *why == Why::Older {
+                self.jobs.lock_or_recover().round.no_room();
+            }
             return Next::Nothing;
         }
         let mut jobs = self.jobs.lock_or_recover();
@@ -312,12 +344,26 @@ impl Decoder {
         // (the decoder may be another one by the time it is done)
         let data = Version::data(tool);
         let end = self.decode(tool, id, file, why).await;
-        let tried = matches!(end, End::Done) || older && matches!(end, End::Failed(_));
+        let tried = match end {
+            End::Done => true,
+            End::Failed(_) => older && !cut_off(file),
+            End::LessInIt => older,
+            _ => false,
+        };
         if let Some(data) = data.filter(|_| tried) {
             List::read(&self.host.games()).set(id, data);
         }
         let mut jobs = self.jobs.lock_or_recover();
         jobs.now = None;
+        if older {
+            match &end {
+                End::Done => jobs.round.made(),
+                End::Failed(_) => jobs.round.stays(Stays::NotDecoded),
+                End::LessInIt => jobs.round.stays(Stays::LessInIt),
+                End::NotSaved(_) => jobs.round.stays(Stays::NotSaved),
+                End::GameStarted | End::GivesWay => {}
+            }
+        }
         match end {
             End::GameStarted => {
                 jobs.held = true;
@@ -326,6 +372,10 @@ impl Decoder {
             }
             End::GivesWay => return,
             End::Done => log::info!("replays: game {id} is decoded"),
+            End::LessInIt => {
+                log::warn!("replays: game {id} stays as it was: the new one has less in it");
+                jobs.failed.insert(id, "the new one has less in it".into());
+            }
             End::Failed(e) | End::NotSaved(e) => {
                 log::warn!("replays: game {id} could not be decoded: {e}");
                 jobs.failed.insert(id, e);
@@ -355,7 +405,7 @@ impl Decoder {
                     return End::Failed(format!("the decoder's file can't be opened: {e}"));
                 }
                 if why == Why::Older && !nothing_lost(&old, &new) {
-                    return End::Failed("the new one has less in it".into());
+                    return End::LessInIt;
                 }
                 swap(&new, &old).map_or_else(End::NotSaved, |()| End::Done)
             });
@@ -614,8 +664,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[derive(Default)]
     struct Fake {
         folder: PathBuf,
+        others: Vec<(i64, PathBuf)>,
         new: Vec<(i64, PathBuf)>,
         playing: Arc<AtomicBool>,
         full: Arc<AtomicBool>,
@@ -633,6 +685,9 @@ mod tests {
         }
         fn new_replays(&self) -> Vec<(i64, PathBuf)> {
             self.new.clone()
+        }
+        fn other_replays(&self) -> Vec<(i64, PathBuf)> {
+            self.others.clone()
         }
         fn champion(&self, _: i64) -> Option<i64> {
             None
@@ -657,6 +712,7 @@ mod tests {
             new: vec![(3, "3".into()), (2, "2".into())],
             playing: playing.clone(),
             full: Arc::default(),
+            ..Fake::default()
         }));
         let tool = dir.join("not-there");
         assert_eq!(d.next(&tool), Next::Game(2, "2".into(), Why::New));
@@ -700,6 +756,7 @@ mod tests {
             new: vec![(2, "2".into())],
             playing: Arc::default(),
             full: full.clone(),
+            ..Fake::default()
         }));
         let tool = dir.join("not-there");
         let new = Next::Game(2, "2".into(), Why::New);
@@ -716,6 +773,34 @@ mod tests {
         full.store(false, Ordering::SeqCst);
         assert_eq!(d.if_it_fits(d.next(&tool)), new);
         assert_eq!(d.state(1), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn older_games_are_also_made_again_from_replays_in_other_folders() {
+        let dir = std::env::temp_dir().join(format!("overseer-others-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = r#"{"viewer":"a","training":"b","data":2}"#;
+        std::fs::write(dir.join("programs.json"), text).unwrap();
+        for id in [1, 2, 3] {
+            std::fs::write(dir.join(format!("{id}.ovr")), game().0).unwrap();
+        }
+        let d = Decoder::new(Box::new(Fake {
+            folder: dir.clone(),
+            new: vec![(2, "own".into())],
+            // (9 is not decoded, and nobody asked for it)
+            others: vec![(9, "9".into()), (3, "3".into()), (2, "other".into())],
+            ..Fake::default()
+        }));
+        let tool = dir.join("not-there");
+        for (id, replay) in [(3, "3"), (2, "own")] {
+            assert_eq!(d.next(&tool), Next::Game(id, replay.into(), Why::Older));
+            List::read(&dir).set(id, 2);
+        }
+        // 1 has no replay: it stays as it is
+        assert_eq!(d.next(&tool), Next::Nothing);
+        assert_eq!(opens(&d.file(1), true), Ok(()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -743,6 +828,7 @@ mod tests {
             new: vec![(1, "1".into())],
             playing: Arc::default(),
             full: Arc::default(),
+            ..Fake::default()
         }));
         let older = Next::Game(1, "1".into(), Why::Older);
         // (a decoder that doesn't say what it is makes nothing again)
@@ -758,12 +844,62 @@ mod tests {
 
         data(2);
         assert_eq!(d.next(&tool), older);
+        // (half of the replay: it may be there later)
+        let half = dir.join("half.rofl");
+        std::fs::write(&half, "RIOT").unwrap();
+        d.one(&tool, 1, &half, Why::Older).await;
+        d.jobs.lock().unwrap().failed.clear();
+        assert_eq!(d.next(&tool), older);
         let new = ovr_format::with(old.clone(), &Section::Ranks(Default::default()));
         std::fs::write(dir.join("made"), &new).unwrap();
         program("cp \"${0%/*}/made\" \"$4/1.ovr\"");
         d.one(&tool, 1, Path::new("1"), Why::Older).await;
         assert_eq!(std::fs::read(&file).unwrap(), new);
         assert_eq!((d.next(&tool), d.state(1)), (Next::Nothing, None));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A game of League starts while an older game is made again: that stops, no other begins, and
+    /// all goes on when it is over.
+    // (paused: it looks at once whether a game has started)
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn older_games_wait_while_a_game_is_played() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("overseer-played-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tool = dir.join("ovr");
+        let program = "#!/bin/sh\ntouch \"${0%/*}/begun\"; sleep 30\n";
+        std::fs::write(&tool, program).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let text = r#"{"viewer":"a","training":"b","data":2}"#;
+        std::fs::write(dir.join("programs.json"), text).unwrap();
+        let old = game().0;
+        for id in [1, 2] {
+            std::fs::write(dir.join(format!("{id}.ovr")), &old).unwrap();
+        }
+        let playing = Arc::new(AtomicBool::new(false));
+        let d = Decoder::new(Box::new(Fake {
+            folder: dir.clone(),
+            others: vec![(2, "2".into()), (1, "1".into())],
+            playing: playing.clone(),
+            ..Fake::default()
+        }));
+        let first = Next::Game(2, "2".into(), Why::Older);
+        assert_eq!(d.next(&tool), first);
+        let (one, program) = (d.clone(), tool.clone());
+        let work =
+            tokio::spawn(async move { one.one(&program, 2, Path::new("2"), Why::Older).await });
+        while !dir.join("begun").is_file() {
+            tokio::task::yield_now().await;
+        }
+        playing.store(true, Ordering::SeqCst);
+        work.await.unwrap();
+        assert_eq!(d.next(&tool), Next::Nothing, "none begins");
+        assert!(d.state(2).is_none() && std::fs::read(d.file(2)).unwrap() == old);
+        playing.store(false, Ordering::SeqCst);
+        assert_eq!(d.next(&tool), first, "the same one once more");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -791,6 +927,7 @@ mod tests {
                 new: [3, 2, 1].map(|id| (id, id.to_string().into())).to_vec(),
                 playing: Arc::default(),
                 full: Arc::default(),
+                ..Fake::default()
             }))
         };
         // (cut off in a part that the old one doesn't have: what the old one has is all there)
@@ -834,6 +971,7 @@ mod tests {
                 new: vec![(1, "1".into())],
                 playing: Arc::default(),
                 full: Arc::default(),
+                ..Fake::default()
             }))
         };
         let d = start();
@@ -872,6 +1010,7 @@ mod tests {
                 new: vec![(2, "2".into()), (1, "1".into())],
                 playing: Arc::default(),
                 full: Arc::default(),
+                ..Fake::default()
             }))
         };
 

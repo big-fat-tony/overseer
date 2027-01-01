@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Older games are now made again from every replay in the folders beside the decoded games. Before, only replays that Overseer had downloaded itself were used, so most older games stayed without the newer details."
+where = "3D replay, older games"
+test = "Leave Overseer open for a while without playing. Does its log say that older games are made again, and later how many were?"
+known = "It pauses while you play. A game without a replay on this PC keeps its old file, which can still be watched."

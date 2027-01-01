@@ -770,7 +770,8 @@ impl World {
             let [cx, cz] = x.at.map(|v| v as f32);
             let ends = [[bx, self.renderer.ground(bx, bz) + 480., bz], [cx, self.renderer.ground(cx, cz) + 90., cz]].map(|p| view.pixel(p.into()).map(|p| p.map(|v| v as f64 / ratio)));
             if let [Some(a), Some(b)] = ends {
-                over::line(c, a, b, "rgba(255,110,80,0.75)", 2.5 * k);
+                let strengths = ovr_motion::aims::strengths((bx - cx).hypot(bz - cz).into(), t);
+                over::beam(c, [a, b], "255,95,45", &strengths, 1.6 * k)?;
             }
         }
         for g in r.pings_for(sight.team(), t, PING_MS) {

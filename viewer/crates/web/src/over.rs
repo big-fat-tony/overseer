@@ -301,6 +301,26 @@ pub fn line(c: &Ctx, a: [f64; 2], b: [f64; 2], colour: &str, width: f64) {
     c.set_line_width(width);
     c.stroke();
 }
+/// A line of light: `strengths` from its start to its end, its colour without how strong it is ("255,255,255").
+pub fn beam(c: &Ctx, [a, b]: [[f64; 2]; 2], colour: &str, strengths: &[f64], width: f64) -> Result<(), JsValue> {
+    if is_aside() {
+        return Ok(());
+    }
+    // (a soft edge: a wide faint line under a narrow one)
+    for (wide, much) in [(width * 2.5, 0.15), (width, 0.35)] {
+        let g = c.create_linear_gradient(a[0], a[1], b[0], b[1]);
+        for (i, s) in strengths.iter().enumerate() {
+            g.add_color_stop((i as f32 / (strengths.len() - 1).max(1) as f32).min(1.), &format!("rgba({colour},{:.3})", s * much))?;
+        }
+        c.begin_path();
+        c.move_to(a[0], a[1]);
+        c.line_to(b[0], b[1]);
+        c.set_stroke_style_canvas_gradient(&g);
+        c.set_line_width(wide);
+        c.stroke();
+    }
+    Ok(())
+}
 pub fn ring(c: &Ctx, at: [f64; 2], r: f64, colour: &str, width: f64) -> Result<(), JsValue> {
     c.begin_path();
     c.arc(at[0], at[1], r, 0., std::f64::consts::TAU)?;

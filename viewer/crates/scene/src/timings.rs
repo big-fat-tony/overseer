@@ -68,6 +68,8 @@ impl Timing {
         [bone, 0].iter().find_map(|b| self.heights.iter().find(|h| h.0 == *b)).map(|h| h.1)
     }
 }
+/// The bone at the feet: who has no body of their own in the pack (a ward) is hit there on the ground all the same.
+pub const GROUND: &str = "Buffbone_Glb_Ground_Loc";
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Strike {
     /// Lower case: "jinxbasicattack2"
@@ -334,6 +336,11 @@ impl Timing {
     pub fn sped(&self, attack: &str, faster: f64) -> Option<f64> {
         let share = f64::from(self.spell(&format!("{attack}{}", Timing::SHARE))?.cast?);
         Some(1. / (1. - share + share / faster.max(0.1)))
+    }
+    /// With which share of attack speed the windup of their ordinary attacks gets shorter; 1, with all of it: nothing says another one.
+    pub fn windup_share(&self) -> f64 {
+        let said = self.attacks.first().and_then(|a| self.spell(&format!("{}{}", a.spell, Timing::SHARE))?.cast);
+        said.map_or(1., f64::from)
     }
     /// The name of an entry that says that the shots of their attacks are whole from the start and do not grow out of the hand, and nothing else.
     pub const WHOLE: &'static str = "#whole";

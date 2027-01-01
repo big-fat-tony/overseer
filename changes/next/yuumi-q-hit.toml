@@ -1,0 +1,5 @@
+kind = "new"
+text = "Yuumi's Q bursts in yellow light where it hits a champion now."
+where = "3D replay, spells"
+test = "Watch Yuumi hit somebody with Q. Is there a yellow burst on them?"
+known = "The shot itself still does not fly: the replay does not say how it was steered. The upper light of the burst sits a little too high."

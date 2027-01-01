@@ -26,7 +26,7 @@ fn a_hit_does_not_follow_into_the_fog() {
 }
 /// Champion 1 heals champion 0 of their side: the cast at 2.0 s, the shot from 2.25 to 2.5 s.
 #[test]
-fn a_heal_shows_on_whom_it_was_for_once_the_shot_is_there() {
+fn a_heal_shows_on_whom_it_was_for_from_when_their_health_rises() {
     let whole = |[hp, pays]: [&[(Ms, i32)]; 2], target: Option<Who>, [seen, giver]: [(Ms, Ms); 2], from: Point, view, t: f64| {
         let mut champions: Vec<Champion> = (0..6).map(|h| Champion { places: Places::new(&vec![[0, h * 300]; N + 1]), ..Default::default() }).collect();
         (champions[0].hp, champions[1].hp) = (Steps::new(hp.to_vec()), Steps::new(pays.to_vec()));
@@ -44,21 +44,24 @@ fn a_heal_shows_on_whom_it_was_for_once_the_shot_is_there() {
         effects(&r, t, &o, &Looks { file: &|n| (n == "a_0").then_some(&e), me: None, others: 1. }, &mut s);
         s.effects
     };
-    let (up, all, on) = ([(0, 500), (2010, 620)], (0, 30_000), Some(0));
+    let (up, all, on) = ([(0, 500), (2300, 620)], (0, 30_000), Some(0));
     let look = |hp: &[(Ms, i32)], target, seen, view, t| {
         whole([hp, &[]], target, [seen, all], [0, 300], view, t).iter().map(|p| (p.worn, (p.age * 1000.).round())).collect::<Vec<_>>()
     };
-    assert_eq!(look(&up, on, all, None, 2600.), [(on, 100.)]);
-    // not before it arrives, not for what they get back by themselves or lose, not for an enemy or nobody
-    assert!(look(&up, on, all, None, 2450.).is_empty());
+    // (while the shot still flies, as soon as the replay tells of it and not a moment before)
+    assert_eq!([2290., 2310., 2600.].map(|t| look(&up, on, all, None, t)), [vec![], vec![(on, 10.)], vec![(on, 300.)]]);
+    // not before the shot leaves, and later if the health comes later than the shot; not for what they get back by themselves or lose, not for an enemy or nobody
+    assert_eq!(look(&[(0, 500), (2010, 620)], on, all, None, 2300.), [(on, 50.)]);
+    assert_eq!([2530., 2600.].map(|t| look(&[(0, 500), (2550, 620)], on, all, None, t)), [vec![], vec![(on, 50.)]]);
     assert!(look(&[(0, 500), (2010, 505)], on, all, None, 2600.).is_empty() && look(&[(0, 500), (2010, 400)], on, all, None, 2600.).is_empty());
     assert!(look(&up, Some(5), all, None, 2600.).is_empty() && look(&up, None, all, None, 2600.).is_empty());
     // the other team sees it only on whom it sees
     let red = Some(Team::Red);
-    assert_eq!((look(&up, on, all, red, 2600.).len(), look(&up, on, (0, 2400), red, 2600.).len()), (1, 0));
+    let shown = [all, (0, 2400), (2400, 30_000)].map(|seen| look(&up, on, seen, red, 2600.).len());
+    assert_eq!(shown, [1, 0, 0], "nor on whom it sees only after that moment");
     // and only while it sees who gives it, never from where
     let given = |giver, from| whole([&up, &[]], on, [all, giver], from, red, 2600.);
-    assert!(given((2100, 30_000), [0, 300]).is_empty() && given((0, 2400), [0, 300]).is_empty());
+    assert!([(2100, 30_000), (0, 2100), (0, 2400)].iter().all(|seen| given(*seen, [0, 300]).is_empty()));
     assert!(!given(all, [0, 300]).is_empty() && given(all, [0, 300]) == given(all, [700, 0]));
     // told a moment before the cast it is this heal if whoever gives it pays for it just then, and no other
     let early = |t, pays: &[(Ms, i32)]| whole([&[(0, 500), (t, 620)], pays], on, [all, all], [0, 300], None, 2600.).len();
@@ -1988,4 +1991,9 @@ fn pellets_leave_the_gun_and_nothing_else_flies() {
     assert!(first.iter().all(|(from, at)| from == at && (from[1] - 120.).abs() < 0.1 && (from[0].hypot(from[2]) - 90.).abs() < 0.1), "{first:?}");
     let on = at(&[20.], 5700., true).1;
     assert!(on.iter().any(|(_, at)| (at[0] - 282.8).abs() < 1. && (at[2] - 282.8).abs() < 1. && at[1] == 100.), "{on:?}");
+}
+#[test]
+fn what_sits_on_the_ground_does_so_on_a_ward_too() {
+    let ground = ovr_scene::name_hash(ovr_scene::GROUND);
+    assert_eq!([(None, ground), (None, 0), (Some(130.), ground)].map(|(known, bone)| crate::effects::up_to(known, bone)), [0., 100., 130.]);
 }

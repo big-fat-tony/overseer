@@ -1023,6 +1023,19 @@ fn the_clip_of_an_attack_goes_faster_by_the_share_that_its_record_says() {
     assert_eq!([at("strong/attack", 1.), at("strong/attack", 1.5), at("strong/attack", 2.)], [Some(100.), Some(120.), Some(133.)]);
     assert_eq!(at("other/attack", 2.), None, "it goes as drawn");
 }
+/// The recording says when an ordinary shot leaves; what the share is for has none.
+#[test]
+fn the_share_of_an_ordinary_attack_changes_nothing_in_a_replay() {
+    let strike = Strike { spell: "slowbasicattack".into(), clip: "Attack1".into(), cast: 0.3, total: 1.5, missile: None };
+    let share = Spell { name: format!("slowbasicattack{}", Timing::SHARE), cast: Some(0.25), ..Default::default() };
+    let without = Timing { attacks: vec![strike], attack_speed: 0.7, ..Default::default() };
+    let with = Timing { spells: vec![share], ..without.clone() };
+    assert_eq!((without.windup_share(), with.windup_share()), (1., 0.25));
+    let r = game();
+    let b = r.champion_body(0, 1100.).unwrap();
+    let rate = |t: &Timing| crate::champion::attack_rate(&b, &clips::Clips { t: Some(t), ..Default::default() }, &b.c.attacks[0]);
+    assert_eq!(rate(&without), rate(&with));
+}
 #[test]
 fn an_attack_begun_under_a_state_is_the_one_the_state_says() {
     let own = Spell { name: "strong/attack".into(), clip: "Special".into(), ..Default::default() };
@@ -1034,6 +1047,13 @@ fn an_attack_begun_under_a_state_is_the_one_the_state_says() {
     let t = Timings { characters: vec![Timing { name: "a".into(), attacks: vec![Strike { spell: "plain".into(), ..Default::default() }], ..Default::default() }], ..Default::default() };
     let makes = |t0| crate::effects::makes(&t, "a", &k, &Attack { t: t0, target: None, fired: None, hit: Some(t0 + 300), stopped: None, slot: Some(64), spell: None }).unwrap();
     assert_eq!([makes(1500), makes(2100)], ["strong/attack", "plain"]);
+}
+#[test]
+fn an_attack_with_a_name_of_its_own_goes_off_at_the_usual_time() {
+    // (its record says 0.48 s, the usual one is 0.25 s)
+    let at = |came| clips::goes_off(0.48, 0.25, came);
+    assert_eq!([at(None), at(Some(0.23)), at(Some(0.3)), at(Some(0.6))], [0.25, 0.25, 0.3, 0.48]);
+    assert_eq!([None, Some(0.1), Some(0.4)].map(|c| clips::goes_off(0.25, 0.38, c)), [0.38, 0.25, 0.38], "nor is it always later");
 }
 #[test]
 fn an_attack_plays_the_clip_of_its_slot_or_name() {

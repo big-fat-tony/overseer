@@ -334,13 +334,15 @@ fn version() -> &'static Version {
 }
 
 /// What stays in Overseer's log file (`overseer.log` in its log folder, begun anew once it is over a
-/// megabyte): the messages of the recorder, of its process and of the skins. None names a player.
+/// megabyte): the messages of the recorder, of its process, of the skins
+/// and of older games that are made again. None names a player or a game.
 fn kept_in_file(target: &str) -> bool {
     let part = target.split_once("::features::").map(|(_, part)| part);
     let recorder = ["session", "session::obs", "keeper", "worker"];
     part.is_some_and(|p| match p.split_once("::") {
         Some(("recorder", part)) => recorder.contains(&part),
         Some(("wad_swap", _)) => true,
+        Some(("replays", part)) => part == "made",
         _ => false,
     })
 }
@@ -579,9 +581,15 @@ mod tests {
             &at("wad_swap::service"),
             &at("wad_swap::swap"),
             &at("wad_swap::skins::builder"),
+            &at("replays::made"),
         ];
         assert!(kept.iter().all(|t| kept_in_file(t)));
-        let others = [&at("recorder::replay"), &at("youtube::service"), "webview"];
+        let others = [
+            &at("recorder::replay"),
+            &at("replays::decode"),
+            &at("youtube::service"),
+            "webview",
+        ];
         assert!(!others.iter().any(|t| kept_in_file(t)));
     }
 

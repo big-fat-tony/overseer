@@ -14,7 +14,7 @@
 //! program in `tool`.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
@@ -225,16 +225,10 @@ impl ViewerFiles {
         v.and_then(|v| v.as_bool()).unwrap_or(true)
     }
 
-    /// A whole replay of this game in a folder of replays beside the decoded games, or in one
-    /// inside of that.
+    /// A whole replay of this game in a folder of replays beside the decoded games.
     fn in_library(&self, id: i64) -> Option<PathBuf> {
-        let games = self.games();
-        let library = games.parent()?;
-        let folders = std::fs::read_dir(library).ok()?.flatten();
-        folders
-            .map(|f| f.path())
-            .filter(|f| f.is_dir() && *f != games)
-            .find_map(|f| replay_in(&f, id))
+        let folders = beside(&self.games());
+        folders.iter().find_map(|f| replay_in(f, id))
     }
 
     /// Where this decoded game is, if it is here.
@@ -412,7 +406,7 @@ fn notes(path: &Path) -> Option<Counts> {
     if coach.plan.is_empty() {
         return None;
     }
-    let mut all = std::collections::BTreeMap::<String, [usize; 2]>::new();
+    let mut all = BTreeMap::<String, [usize; 2]>::new();
     for m in coach.moments {
         match m.mark {
             Mark::Good => all.entry(m.name).or_default()[0] += 1,
@@ -729,6 +723,47 @@ pub fn viewer_link_video(
     files.settings.save().map_err(|e| e.to_string())
 }
 
+/// How deep folders of replays are looked through.
+const DEEP: usize = 3;
+
+/// The folders beside the decoded games, and those inside of them.
+fn beside(games: &Path) -> Vec<PathBuf> {
+    let inside = |at: &Path| {
+        let all = std::fs::read_dir(at).into_iter().flatten().flatten();
+        // (also one that is a link)
+        let folders = all.map(|f| f.path()).filter(|f| f.is_dir());
+        folders.collect::<Vec<_>>()
+    };
+    let mut all = vec![];
+    let mut level = games.parent().map(inside).unwrap_or_default();
+    level.retain(|f| f != games);
+    for _ in 0..DEEP {
+        let next = level.iter().flat_map(|f| inside(f)).collect();
+        all.append(&mut level);
+        level = next;
+    }
+    all
+}
+
+/// The replays in these folders by their games: of two of one game the larger file.
+fn replays_in(folders: &[PathBuf]) -> BTreeMap<i64, PathBuf> {
+    let mut all = BTreeMap::<i64, (u64, PathBuf)>::new();
+    let files = folders.iter().filter_map(|f| std::fs::read_dir(f).ok());
+    for file in files.flatten().flatten() {
+        let name = file.file_name();
+        let id = (name.to_str())
+            .and_then(|n| n.strip_suffix(".rofl"))
+            .and_then(|n| n.rsplit(['-', '_']).next()?.parse().ok());
+        let (Some(id), Ok(about)) = (id, file.metadata()) else {
+            continue;
+        };
+        if all.get(&id).is_none_or(|a| a.0 < about.len()) {
+            all.insert(id, (about.len(), file.path()));
+        }
+    }
+    all.into_iter().map(|(id, (_, path))| (id, path)).collect()
+}
+
 /// The complete replay of a game in this folder, whatever the server in its name.
 fn replay_in(folder: &Path, id: i64) -> Option<PathBuf> {
     let (a, b) = (format!("-{id}.rofl"), format!("_{id}.rofl"));
@@ -906,6 +941,13 @@ impl DecodeHost for AppDecodeHost {
             .map(|(id, path)| (id, PathBuf::from(path)))
             .filter(|(_, path)| path.is_file())
             .collect()
+    }
+    fn other_replays(&self) -> Vec<(i64, PathBuf)> {
+        if !self.files.decode_new() {
+            return vec![];
+        }
+        let all = replays_in(&beside(&self.games()));
+        all.into_iter().rev().collect()
     }
     fn champion(&self, game_id: i64) -> Option<i64> {
         self.store.champion(game_id).ok().flatten()
@@ -1252,6 +1294,33 @@ mod tests {
         // the list beside the games has the last word
         std::fs::write(dir.join(WHOSE), r#"{"1":{"whose":"other","rank":null}}"#).unwrap();
         assert_eq!(told(6).as_array().unwrap().len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn replays_are_found_in_the_folders_beside_the_decoded_games() {
+        let dir = folder("library");
+        let games = dir.join("viewer");
+        for at in ["viewer/inside", "mine", "top/a/b/too-deep"] {
+            std::fs::create_dir_all(dir.join(at)).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("by-tier/gold")).unwrap();
+        let put = |at: &str, size: usize| std::fs::write(dir.join(at), vec![0; size]).unwrap();
+        put("mine/EUW1-11.rofl", 1);
+        put("by-tier/gold/EUW1_12.rofl", 1);
+        put("by-tier/EUW1-11.rofl", 2);
+        for at in ["viewer/EUW1-13.rofl", "viewer/inside/EUW1-14.rofl"] {
+            put(at, 1);
+        }
+        put("top/a/b/EUW1-15.rofl", 1);
+        put("top/a/b/too-deep/EUW1-16.rofl", 1);
+        put("mine/notes.txt", 1);
+        let want = [
+            (11, dir.join("by-tier/EUW1-11.rofl")),
+            (12, dir.join("by-tier/gold/EUW1_12.rofl")),
+            (15, dir.join("top/a/b/EUW1-15.rofl")),
+        ];
+        assert_eq!(replays_in(&beside(&games)), BTreeMap::from(want));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

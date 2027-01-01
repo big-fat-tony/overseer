@@ -23,9 +23,9 @@ impl<'a> ChampionBody<'a> {
         let i = (s as usize).min(self.r.places.len().saturating_sub(1));
         (i, (s - i as f64).min(1.))
     }
-    /// The most health it got back at once between the two moments, in this part of the game.
-    pub fn healed(&self, from: Ms, to: Ms) -> i32 {
-        self.r.hp.windows(2).filter(|w| from <= w[1].0 && w[1].0 <= to).map(|w| w[1].1 - w[0].1).max().unwrap_or(0)
+    /// When it first got back `least` health or more at once between the two moments, in this part of the game.
+    pub fn heals_at(&self, from: Ms, to: Ms, least: i32) -> Option<Ms> {
+        self.r.hp.windows(2).find(|w| from <= w[1].0 && w[1].0 <= to && w[1].1 - w[0].1 >= least).map(|w| w[1].0)
     }
     /// Has it lost health between the two moments, in this part of the game?
     pub fn hurt(&self, from: Ms, to: Ms) -> bool {

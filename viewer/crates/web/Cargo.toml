@@ -31,7 +31,7 @@ serde = { workspace = true }
 version = "0.3"
 features = [
     "AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioParam", "AudioScheduledSourceNode", "BaseAudioContext", "Blob", "GainNode", "HtmlInputElement", "ImageData", "OfflineAudioContext", "StereoPannerNode", "Url",
-    "CanvasRenderingContext2d", "TextMetrics", "CanvasWindingRule", "CssStyleDeclaration", "Document", "DomRect", "DomTokenList", "Element", "Event", "EventTarget",
+    "CanvasGradient", "CanvasRenderingContext2d", "TextMetrics", "CanvasWindingRule", "CssStyleDeclaration", "Document", "DomRect", "DomTokenList", "Element", "Event", "EventTarget",
     "HtmlCanvasElement", "HtmlCollection", "HtmlElement", "HtmlImageElement", "HtmlSelectElement", "KeyboardEvent", "MouseEvent", "Node", "NodeList", "Path2d", "Performance", "PointerEvent",
     "ReadableStream", "ReadableStreamDefaultReader", "Response", "Storage", "WheelEvent", "Window", "console",
 ]

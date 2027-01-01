@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Two slow swings of Bel'Veth's attack are not shown any more: they hung beside whom she hits."
+where = "3D replay, attacks"
+test = "Watch Bel'Veth attack. Is nothing left hanging in the air beside her target?"
+known = "Her other swings are as before. The two come back once there is a picture of the game to compare them with."

@@ -252,6 +252,18 @@ impl<'a> Clips<'a> {
         let cast = |c: Option<f32>| c.filter(|c| *c > 0.).or(usual.map(|s| s.cast)).unwrap_or(0.25);
         known.filter(|k| self.has(k.0)).map(|k| (k.0, cast(k.1))).or(usual.map(|s| (s.clip.as_str(), s.cast)))
     }
+    /// The usual time in the clip at which an attack goes off, for one that is a spell of its own (Jhin's fourth shot): its record has the time of a cast,
+    /// which an attack seldom keeps. None: it is one of the ordinary ones.
+    pub fn usual(&self, spell: Option<u32>) -> Option<f32> {
+        let (t, h) = (self.t?, spell?);
+        let ordinary = t.attacks.iter().chain(&t.crits).any(|s| elf(&s.spell) == h);
+        self.strike(false, 0).filter(|_| !ordinary).map(|s| s.cast)
+    }
+}
+/// After how many seconds of its clip such an attack goes off: when the clip has come there as fast as they attack (`came`), but neither before nor after
+/// both the time its record says and the usual one. Of the attacks of 30 games nearly all go off at the usual one.
+pub fn goes_off(record: f64, usual: f64, came: Option<f64>) -> f64 {
+    came.unwrap_or(usual).clamp(record.min(usual), record.max(usual))
 }
 
 /// The game's 28-bit hash of a spell's name (ELF, lower case).

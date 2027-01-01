@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The light at Senna's gun and the green mist behind her come a moment later now, closer to the game."
+where = "3D replay, attacks"
+test = "Watch Senna attack, slowed down. Is the white streak along her gun there as the shot leaves, and then the mist behind her?"
+known = "Compared with the game for one attack. The small smoke at the end of her gun is still missing."

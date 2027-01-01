@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The green light on whoever Soraka's W heals comes with the health now, about 0.2 seconds earlier, closer to the game. Until now it waited for her star to arrive."
+where = "3D replay, Soraka"
+test = "Watch a Soraka W in slow motion: does her friend light up just as their health bar jumps?"
+known = "Compared with the game for one heal. The green still lasts a little longer than in the game."

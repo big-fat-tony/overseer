@@ -1,0 +1,5 @@
+kind = "new"
+text = "Lux's W shows its bubble now, in all colours first, on her and on the teammates it shields."
+where = "3D replay, spells"
+test = "Watch Lux cast W. Is there a coloured bubble around her, and around a teammate the staff reaches?"
+known = "The staff itself does not fly yet. The colours come a little sooner than in the game. A shield that lasts longer than about 3 seconds loses its bubble. On a teammate nothing shows if Lux was out of sight when she gave it."

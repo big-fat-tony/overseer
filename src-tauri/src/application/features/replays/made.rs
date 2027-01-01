@@ -52,6 +52,78 @@ pub(super) enum Older {
     None,
 }
 
+/// Why an older game keeps its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Stays {
+    NotDecoded,
+    LessInIt,
+    NotSaved,
+}
+
+/// What became of the older games since overseer started, for its log: only how many, never which.
+#[derive(Default)]
+pub(super) struct Round {
+    begun: bool,
+    /// The number that all was done for.
+    told: Option<u32>,
+    no_room: bool,
+    made: usize,
+    stay: BTreeMap<Stays, usize>,
+}
+
+impl Round {
+    pub fn begins(&mut self, with_replay: usize, without: usize, data: u32) {
+        self.no_room = false;
+        if !std::mem::replace(&mut self.begun, true) {
+            log::info!("older games are made again for number {data}: {with_replay} decoded games have a replay, {without} have none and stay as they are");
+        }
+    }
+    pub fn made(&mut self) {
+        self.made += 1;
+    }
+    pub fn stays(&mut self, why: Stays) {
+        *self.stay.entry(why).or_default() += 1;
+    }
+    /// Said once until there is room again.
+    pub fn no_room(&mut self) {
+        if !std::mem::replace(&mut self.no_room, true) {
+            log::warn!("older games wait: too little room on the drive");
+        }
+    }
+    /// Nothing is left to do. Said once for each number.
+    pub fn over(&mut self, with_replay: usize, without: usize, data: u32) {
+        if self.told == Some(data) && !self.begun {
+            return;
+        }
+        log::info!("{}", self.summary(with_replay, without, data));
+        *self = Round {
+            told: Some(data),
+            ..Round::default()
+        };
+    }
+    fn summary(&self, with_replay: usize, without: usize, data: u32) -> String {
+        let stay = |why| self.stay.get(&why).copied().unwrap_or(0);
+        format!(
+            "older games are done for number {data}: {} made again, {} kept as they were (not decoded {}, less in the new one {}, not saved {}); {with_replay} decoded games have a replay, {without} have none",
+            self.made,
+            self.stay.values().sum::<usize>(),
+            stay(Stays::NotDecoded),
+            stay(Stays::LessInIt),
+            stay(Stays::NotSaved),
+        )
+    }
+}
+
+/// How many decoded games are in this folder.
+pub(super) fn decoded(folder: &Path) -> usize {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let game = |name: &str| {
+        let id = name.strip_suffix(".ovr");
+        id.is_some_and(|id| id.parse::<i64>().is_ok())
+    };
+    (files.filter(|f| f.file_name().to_str().is_some_and(game))).count()
+}
+
 impl List {
     /// One that is missing or can't be read is empty: the files are read again.
     pub fn read(folder: &Path) -> Self {
@@ -175,6 +247,33 @@ mod tests {
         // another file in its place is looked at anew
         put(9, b"something else");
         assert_eq!(older(1), game(9));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_log_says_how_many_and_why() {
+        let mut round = Round::default();
+        round.begins(5, 2, 7);
+        round.made();
+        round.made();
+        round.stays(Stays::NotDecoded);
+        round.stays(Stays::LessInIt);
+        round.stays(Stays::LessInIt);
+        assert_eq!(
+            round.summary(5, 2, 7),
+            "older games are done for number 7: 2 made again, 3 kept as they were (not decoded 1, less in the new one 2, not saved 0); 5 decoded games have a replay, 2 have none"
+        );
+        round.over(5, 2, 7);
+        assert!(round.told == Some(7) && !round.begun && round.made == 0);
+    }
+
+    #[test]
+    fn only_decoded_games_are_counted() {
+        let dir = folder("count");
+        for name in ["1.ovr", "23.ovr", "made.json", "x.ovr", "4.rofl"] {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        assert_eq!(decoded(&dir), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

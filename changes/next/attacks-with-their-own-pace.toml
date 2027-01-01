@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Special attacks no longer run ahead of their shot or blow. Jhin was already bent down when his fourth shot left. The same goes for Caitlyn's headshot, Vayne's Q, Nasus's Q, Varus, Quinn, Kindred, Kog'Maw's W and more."
+where = "3D replay, attacks that are stronger than the usual ones"
+test = "Watch Jhin's fourth shot: does he stand upright until it leaves, and bend down after it?"
+known = "Jhin was compared with six pictures of the game. The others follow from when the recording says their attacks go off. Rek'Sai's Q is better, but still a little early."

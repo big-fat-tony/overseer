@@ -1,5 +1,5 @@
 //! The ten champions.
-use crate::clips::{moment, Clips, Gait, Gaits, Stand};
+use crate::clips::{goes_off, moment, Clips, Gait, Gaits, Stand};
 use crate::{blended, mixed, turned, Options, BLEND, BLEND_QUICK};
 use ovr_player::format::{Attack, Cast, Ms, Team, Who, PLACE_MS, PLAYERS, SEGMENT_MS, SLOT_OTHER};
 use ovr_player::{ChampionBody, Replay};
@@ -434,6 +434,8 @@ fn alone(b: &ChampionBody, k: &Clips, d: &Doing, t: f64) -> Act {
         Doing::Attack(a) => {
             let rate = attack_rate(b, k, a);
             let (clip, cast) = drawn(k, b.player, a);
+            let usual = k.usual(a.spell).filter(|_| k.instead(a).is_none());
+            let cast = usual.map_or(cast, |u| goes_off(cast, u.into(), went(k, a).map(|w| w / 1000. * rate)));
             let w = went(k, a).unwrap_or(cast * 1000. / rate);
             // (the one a state makes goes at one pace from its start on, whenever its wounds are counted)
             let at = if k.instead(a).is_some() { since(&a.t) / 1000. * rate } else { moment(since(&a.t), w, cast, rate) };

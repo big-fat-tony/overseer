@@ -1,0 +1,5 @@
+kind = "better"
+text = "The line from a turret to whom it shoots at is thin, orange and uneven now, closer to the game."
+where = "3D replay, turrets"
+test = "Go to a moment when a turret shoots at a champion. Is the line thin, and no longer one even pink stroke?"
+known = "The line on the small map is as before."

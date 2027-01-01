@@ -6,7 +6,7 @@ use crate::far;
 use crate::fog::seen;
 use crate::spells::{cut, rank, side, Of, BACK};
 use crate::Options;
-use ovr_player::format::{Cast, Ms, Projectile, SLOT_OTHER};
+use ovr_player::format::{Cast, Ms, Projectile, BODY_MS, PLAYERS, SLOT_OTHER};
 use ovr_scene::effects::{Effects, On, Played, Use};
 use ovr_scene::stage::Stage;
 use ovr_scene::{name_hash, Course, Kind};
@@ -17,11 +17,19 @@ pub const LAID: &str = "/laid";
 pub const HELD: &str = "/held";
 /// After the name of a missile: what stays where it arrived, for [`Use::start`] seconds or until it hurts somebody.
 pub const LEFT: &str = "/left";
+/// After the name of a missile: what lies where it will set out from, as Thresh's souls before they are picked up. It comes from somebody of the others who fell
+/// near there.
+pub const LIES: &str = "/lies";
 /// After the name of a missile: what comes up around the place its caster set it out from, [`Use::start`] seconds after that. [`Use::at`]: where, with z the
 /// way the missile flies.
 pub const AROUND: &str = "/around";
 /// So far from who is hurt, in units, what hurt them lay at most.
 const BESIDE: f64 = 250.;
+/// What comes from who fell lies so far from them at most, in units, and nobody picks it up sooner than so many milliseconds after they did (435 of the 441 picked up in 71 games).
+const FROM_FALLEN: f64 = 170.;
+const LANDS: Ms = 1190;
+/// And then it lies there for so long at most.
+const STAYS: Ms = 8000;
 /// Nothing is held longer, in milliseconds.
 const LONGEST: f64 = 30_000.;
 /// So many milliseconds between two pieces: of who walks, of who rushes (measured in pictures of the game), and of what falls into a circle.
@@ -233,6 +241,58 @@ pub(crate) fn left(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
                 flies: false,
                 tied: at,
                 strength: strength.0 * left,
+                mine: strength.1,
+                scale: 1.,
+                wide: 0.,
+                lit: cut(o, f.by).into(),
+                of: Some((f.by, m.slot)),
+                worn: None,
+                bone: 0,
+            });
+        }
+    }
+}
+/// When the last of the others fell from whom what lies at `at` can have come, if it is picked up at `taken`.
+fn fell_by(f: &Of, at: At, taken: Ms) -> Option<Ms> {
+    let (from, to) = (taken.saturating_sub(LANDS + STAYS), taken.checked_sub(LANDS)?);
+    let near = |p: At| far(p, at) <= FROM_FALLEN;
+    let units = (from..=to).step_by(BODY_MS as usize / 2).chain([to]).flat_map(|x| f.r.unit_bodies(x.into()));
+    let units = units.filter(|b| b.u.team != side(f.by)).filter_map(|b| Some((b.u.gone.filter(|z| (from..=to).contains(z) && b.u.killer.is_some())?, b)));
+    let units = units.filter(|(z, b)| near(b.at(f64::from(*z)))).map(|x| x.0);
+    let fell = |h: u8| f.r.champion_body(h, taken.into()).into_iter().flat_map(|b| b.dead).map(|d| d.0).filter(move |z| (from..=to).contains(z)).map(move |z| (h, z));
+    let champions = (0..PLAYERS as u8).filter(|h| side(*h) != side(f.by)).flat_map(fell);
+    let champions = champions.filter(|(h, z)| f.r.place_of(u32::from(*h), f64::from(*z)).is_some_and(near)).map(|x| x.1);
+    units.chain(champions).max()
+}
+/// What lies where a missile will set out from: see [`LIES`]. Where several fell it is there from when it is certain, after the last of them. What nobody picks up the
+/// replay does not have. Only over ground the watching team sees, whoever it is for.
+/// And because only what is picked up is known, it would tell the others that somebody comes for it, even while they see who does: only the own team has it, and who watches without the eyes of one.
+pub(crate) fn lies(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), ours: bool, strength: Strong, s: &mut Stage) {
+    if o.view.is_some_and(|v| v != side(f.by)) {
+        return;
+    }
+    for m in f.r.recent_shots(t + f64::from(STAYS), STAYS).into_iter().filter(|m| m.by == f.by && f64::from(m.t) > t) {
+        let at = m.from.map(f64::from);
+        let uses = of(e, &format!("{}{LIES}", m.spell.to_lowercase()), ours);
+        if uses.is_empty() || o.view.is_some() && !(o.lit)(t, at) {
+            continue;
+        }
+        let Some(since) = fell_by(f, at, m.t).map(|z| f64::from(z + LANDS)).filter(|x| *x <= t) else { continue };
+        for u in uses {
+            let at = on(o, at, u.at[1] as f64);
+            s.effects.push(Played {
+                file: file.into(),
+                effect: u.effect,
+                seed: seed(f.by.into(), m.t.into(), u.effect),
+                age: ((t - since) / 1000.) as f32,
+                over: None,
+                from: at,
+                at,
+                ahead: [0., 1.],
+                pull: 0.,
+                flies: false,
+                tied: at,
+                strength: strength.0,
                 mine: strength.1,
                 scale: 1.,
                 wide: 0.,

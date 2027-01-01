@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Whoever Soraka's W heals now lights up in green nearly every time. About one heal in eight showed nothing."
+where = "3D replay, spells"
+test = "Watch Soraka heal a few times with W. Does the one she heals turn green each time?"
+known = "A heal still shows nothing if the one healed gets no health back in the replay just then, for example because they are hit at that moment."

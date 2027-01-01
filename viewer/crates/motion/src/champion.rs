@@ -81,8 +81,9 @@ fn went(k: &Clips, a: &Attack) -> Option<f64> {
 const SETTLES: f64 = 2. * PLACE_MS as f64;
 /// How much faster than drawn it attacks.
 pub(crate) fn attack_rate(b: &ChampionBody, k: &Clips, a: &Attack) -> f64 {
-    if k.instead(a).is_some() {
-        return 1.;
+    // (the one a state makes as its own record says, or as drawn)
+    if let Some(s) = k.instead(a) {
+        return k.t.zip(b.attack_speed(a.t)).and_then(|(t, faster)| t.sped(&s.name, faster)).unwrap_or(1.);
     }
     let (Some(t), Some(s)) = (k.t, k.strike(false, 0)) else { return 1. };
     let Some(mult) = b.attack_speed(a.t) else { return went(k, a).map_or(1., |w| s.cast as f64 * 1000. / w).clamp(0.5, 5.) };
@@ -434,8 +435,8 @@ fn alone(b: &ChampionBody, k: &Clips, d: &Doing, t: f64) -> Act {
             let rate = attack_rate(b, k, a);
             let (clip, cast) = drawn(k, b.player, a);
             let w = went(k, a).unwrap_or(cast * 1000. / rate);
-            // (the one a state makes goes as drawn from its start on, whenever its wounds are counted)
-            let at = if k.instead(a).is_some() { since(&a.t) / 1000. } else { moment(since(&a.t), w, cast, rate) };
+            // (the one a state makes goes at one pace from its start on, whenever its wounds are counted)
+            let at = if k.instead(a).is_some() { since(&a.t) / 1000. * rate } else { moment(since(&a.t), w, cast, rate) };
             Act { t: at as f32, ..k.once(&[clip, "Attack1", "Attack2", "Idle1"], 0.) }
         }
         Doing::Recall(a, false) => k.once(&["Recall", "Channel", "Idle1"], since(a)),

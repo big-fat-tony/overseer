@@ -188,3 +188,34 @@ fn pieces_come_up_around_where_a_missile_set_out() {
     // and only while they see whose it is: not if that one threw it out of sight, or has gone since
     assert_eq!([(1050, 30_000), (0, 1050), (0, 30_000)].map(|s| seen(s, Some(Team::Red), true, 1100.).len()), [0, 0, 1]);
 }
+/// A minion and, 0.8 s later, one more of red fall beside where a missile of blue sets out at 6.0 s; one of blue falls there too, and one of red far off.
+/// Red sees who picks it up from 3.0 to 3.5 s and again from 5.0 s on, and never what lies there.
+#[test]
+fn what_is_picked_up_lies_there_since_the_last_it_can_have_come_from() {
+    let there = |view: Option<Team>, lit: bool, t: f64| {
+        let unit = |id, team, x, gone| Unit { id, kind: UnitKind::Caster, team, name: None, owner: None, born: 100, gone: Some(gone), killer: Some(0), legs: vec![Leg { t: 100, speed: 0, path: vec![[x, 1000]], dash: false }], hp: Steps::default(), hp_max: Steps::default(), strikes: Marks::default(), starts: Marks::default(), slots: vec![], windups: vec![], walked: 0, seen: Default::default() };
+        let units = vec![unit(0x4000_1000, Team::Red, 1100, 1000), unit(0x4000_1001, Team::Red, 900, 1800), unit(0x4000_1002, Team::Blue, 1000, 3000), unit(0x4000_1003, Team::Red, 1400, 3500), unit(0x4000_1004, Team::Red, 1000, 5500)];
+        let shot = Projectile { by: 0, slot: 9, t: 6000, from: [1000, 1000], to: [0, 0], speed: 400, end: Some(6500), spell: "S3".into() };
+        let champions = (0..10).map(|_| Champion { places: Places::new(&vec![[0, 0]; N + 1]), seen: vec![(3000, 3500), (5000, 5900)], ..Default::default() }).collect();
+        let segment = Segment { t0: 0, champions, units, projectiles: vec![shot], ..Default::default() };
+        let players = (0..10).map(|_| Player { champion: "A".into(), ..Default::default() }).collect();
+        let mut r = Replay::default();
+        let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+        r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
+        let (timings, index) = (Timings::default(), Index::default());
+        let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| lit };
+        let one = |n: &str, effect| Use { what: name_hash(n), on: On::Marks, effect, start: 0., goes: false, at: [0.; 3] };
+        let mut uses = vec![one("s3/lies", 0), one("s3/lies/foe", 1)];
+        uses.sort_by_key(|u| (u.what, u.on));
+        let look = || Effect { emitters: vec![], lasts: f32::MAX, fades: 0., faint: false };
+        let e = Effects { effects: vec![look(), look()], uses, ..Default::default() };
+        let mut s = stage(&r, t, &o);
+        effects(&r, t, &o, &Looks { file: &|n| (n == "a_0").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| (p.effect, p.at[0], (p.age * 10.).round())).collect::<Vec<_>>()
+    };
+    // (who falls half a second before is not the one: it takes longer to come down)
+    assert_eq!([2900., 3100., 5900., 6100.].map(|t| there(None, false, t)), [vec![], vec![(0, 1000., 1.)], vec![(0, 1000., 29.)], vec![]]);
+    assert_eq!([true, false].map(|lit| there(Some(Team::Blue), lit, 3100.).iter().map(|p| p.0).collect::<Vec<_>>()), [vec![0], vec![]]);
+    // (only what is picked up is known: it would say to the others that somebody comes for it, whether they see who does or not)
+    assert_eq!([3100., 4000., 5100.].map(|t| [Team::Red, Team::Blue].map(|v| there(Some(v), true, t).len())), [[0, 1]; 3]);
+}

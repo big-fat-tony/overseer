@@ -85,6 +85,7 @@ impl Stored for Effects {
         let facing: Vec<(u32, u32, Facing)> = all().filter_map(|p| Some((p.0, p.1, p.2.facing?))).collect();
         let glows: Vec<(u32, u32)> = all().filter(|p| p.2.glows).map(|p| (p.0, p.1)).collect();
         let one_sided: Vec<(u32, u32)> = all().filter(|p| p.2.one_sided).map(|p| (p.0, p.1)).collect();
+        let sharp: Vec<(u32, u32)> = all().filter(|p| p.2.sharp).map(|p| (p.0, p.1)).collect();
         let some = [
             !self.coats.is_empty(),
             !picks.is_empty(),
@@ -99,6 +100,7 @@ impl Stored for Effects {
             !facing.is_empty(),
             !glows.is_empty(),
             !one_sided.is_empty(),
+            !sharp.is_empty(),
         ];
         // (each of them behind the ones before, so that a viewer that knows only those reads them as before)
         let from = |n: usize| some[n..].contains(&true);
@@ -142,6 +144,9 @@ impl Stored for Effects {
         if from(12) {
             b.extend(postcard::to_allocvec(&one_sided).expect("plain data"));
         }
+        if from(13) {
+            b.extend(postcard::to_allocvec(&sharp).expect("plain data"));
+        }
         b
     }
     fn with_behind(mut self, behind: &[u8]) -> Self {
@@ -161,7 +166,13 @@ impl Stored for Effects {
         let (orders, rest): (Vec<(u32, u32, i16)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
         let (facing, rest): (Vec<(u32, u32, Facing)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
         let (glows, rest): (Vec<(u32, u32)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
-        let one_sided: Vec<(u32, u32)> = postcard::from_bytes(rest).unwrap_or_default();
+        let (one_sided, rest): (Vec<(u32, u32)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
+        let sharp: Vec<(u32, u32)> = postcard::from_bytes(rest).unwrap_or_default();
+        for (effect, emitter) in sharp {
+            if let Some(m) = self.emitter(effect, emitter) {
+                m.sharp = true;
+            }
+        }
         for (effect, emitter) in one_sided {
             if let Some(m) = self.emitter(effect, emitter) {
                 m.one_sided = true;
@@ -742,6 +753,10 @@ pub struct Emitter {
     /// lies over the other.
     #[serde(skip)]
     pub one_sided: bool,
+    /// Its picture is always drawn from its largest level, as the game draws one whose file has no others: hard edges where it is small. It lies behind what
+    /// has one side; for a viewer from before its edges are soft.
+    #[serde(skip)]
+    pub sharp: bool,
     /// What has more is drawn over what has less, whichever effects they belong to; the same: as they come. It lies behind what changes its colour, so for a
     /// viewer from before each effect lies whole over the one before it.
     #[serde(skip)]
@@ -859,9 +874,12 @@ pub fn births(e: &Emitter, seed: u32, t: f32, ended: f32) -> Vec<(u32, f32)> {
         return (first..).map(|k| (k, e.start + k as f32 * every)).take_while(|b| b.1 <= to).take(200).collect();
     }
     let (mut v, mut b, mut k) = (vec![], e.start, 0);
+    // (so few that it's a pause, unless there are never more: those are rare, and come all the same)
+    let most = e.rate.times.iter().map(|x| usual(*x)).fold(0., f32::max);
+    let pause = if most < 0.5 { (most / 10.).max(1e-3) } else { 0.5 };
     while b <= to && k < 1000 {
         let rate = usual((b - e.start) / e.lasts.max(1e-3));
-        if rate < 0.5 {
+        if rate < pause {
             b += 0.05;
             continue;
         }
@@ -965,6 +983,16 @@ mod tests {
         // (so it read: the content, and no word of what lies behind it)
         let before: Effects = postcard::from_bytes(&to_bytes(&coated())[8..]).unwrap();
         assert_eq!(before, Effects { coats: vec![], ..coated() });
+    }
+    #[test]
+    fn what_is_rare_all_along_comes_once_and_a_pause_stays_one() {
+        let born = |rate: [f32; 2]| {
+            let rate = Value { times: vec![0., 1.], numbers: rate.to_vec(), chance: vec![] };
+            births(&Emitter { rate, lasts: 2., life: Value::still(&[9.]), ..Default::default() }, 1, 2., 9.)
+        };
+        assert_eq!(born([0.1, 0.3]), [(0, 0.)]);
+        assert!(born([0., 0.]).is_empty());
+        assert!(born([0., 2.])[0].1 > 0.4, "often later, so it waits");
     }
     /// A picture of many blocks, each solid in another way: these colours one after the other, the last of them for all the rest.
     fn picture(id: u64, colours: &[u8]) -> Sheet {
@@ -1137,6 +1165,18 @@ mod tests {
             assert_eq!(crate::from_bytes::<Effects>(&crate::to_bytes(&all)).unwrap(), all);
             let mut without = all.clone();
             without.effects[0].emitters[1].one_sided = false;
+            let (long, short) = (all.behind(), without.behind());
+            assert!(long.len() > short.len() && long.starts_with(&short));
+        }
+    }
+    #[test]
+    fn a_sharp_picture_is_told_behind_what_has_one_side() {
+        for one_sided in [false, true] {
+            let emitters = vec![Emitter { one_sided, ..Default::default() }, Emitter { sharp: true, ..Default::default() }];
+            let all = Effects { effects: vec![Effect { emitters, ..Default::default() }], ..coated() };
+            assert_eq!(crate::from_bytes::<Effects>(&crate::to_bytes(&all)).unwrap(), all);
+            let mut without = all.clone();
+            without.effects[0].emitters[1].sharp = false;
             let (long, short) = (all.behind(), without.behind());
             assert!(long.len() > short.len() && long.starts_with(&short));
         }

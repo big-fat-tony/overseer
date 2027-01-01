@@ -64,14 +64,16 @@ fn dyed(c: vec4f) -> vec4f {
     let bits = i.what.z;
     let uv = inside(i.uv, (bits & 16u) != 0u);
     let second = inside(i.second, (bits & 32u) != 0u);
-    let t = textureSample(pictures, smooth_repeat, uv, i32(i.what.x));
+    // (what is sharp: from its largest level alone)
+    let sharp = (bits & 64u) == 0u && (i.what.w & 1u) != 0u;
+    let t = textureSampleBias(pictures, smooth_repeat, uv, i32(i.what.x), select(0.0, -15.0, sharp));
     let s = textureSample(pictures, smooth_repeat, second, i32(i.what.y));
     let shines = (bits & 12u) == 12u;
     var c = mixed(t, s, i.colour, select(bits, bits & ~4u, shines), i.more);
     if shines {
         // (how much light there is at its edge, and its colour as `packed` in sprites.rs made one number of it)
         let light = vec3f((vec3u(u32(i.second.y + 0.5)) >> vec3u(12u, 6u, 0u)) & vec3u(63u)) / 63.0;
-        c = vec4f(c.rgb + light * i.second.x, c.a);
+        c = vec4f(c.rgb + light * i.second.x * min(i.colour.rgb * FULL, vec3f(1.0)), c.a);
     }
     // (the colour of what glows counts whole, however thin its picture is)
     let glows = (bits & 3u) == 3u;

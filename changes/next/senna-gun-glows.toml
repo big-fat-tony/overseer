@@ -1,0 +1,5 @@
+kind = "new"
+text = "Senna's gun lights up as she shoots, with green mist around it, close to the game."
+where = "3D replay, attacks"
+test = "Watch Senna attack: is there a bright flash in her gun as the shot leaves?"
+known = "The flash comes about 0.04 seconds early, and the small smoke afterwards is missing."

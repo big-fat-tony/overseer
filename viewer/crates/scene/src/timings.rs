@@ -327,6 +327,14 @@ impl Timing {
     pub fn hasted(&self, spell: &str) -> bool {
         self.spells.iter().any(|s| s.name.strip_suffix(Timing::HASTED).is_some_and(|n| n.eq_ignore_ascii_case(spell)))
     }
+    /// Ends the name of an entry that says with which share of attack speed the windup of an attack gets shorter (its `cast`), and nothing else.
+    pub const SHARE: &'static str = "#share";
+    /// How much faster than drawn the clip of this attack goes for somebody who attacks `faster` times as fast as with no attack speed of their own.
+    /// None: nothing says it.
+    pub fn sped(&self, attack: &str, faster: f64) -> Option<f64> {
+        let share = f64::from(self.spell(&format!("{attack}{}", Timing::SHARE))?.cast?);
+        Some(1. / (1. - share + share / faster.max(0.1)))
+    }
     /// The name of an entry that says that the shots of their attacks are whole from the start and do not grow out of the hand, and nothing else.
     pub const WHOLE: &'static str = "#whole";
     pub fn whole(&self) -> bool {

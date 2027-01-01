@@ -1,0 +1,4 @@
+kind = "new"
+text = "Nautilus's W shows its teal shell, and Locket of the Iron Solari its golden shield."
+where = "3D replay, spells and items"
+test = "Watch somebody use Locket: does a golden shield appear on them?"

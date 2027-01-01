@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Milio's E on himself shows the shield that is his own, not the one his teammates get."
+where = "3D replay, Milio"
+test = "Watch Milio shield himself and then a teammate: do the two shields look different?"
+known = "Neither shield is compared with the game yet."

@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The three blows after Pantheon's W and their arcs come at the game's pace. They were about 0.05 seconds late."
+where = "3D replay, Pantheon"
+test = "Watch Pantheon leap with his W and attack, in slow motion: does each arc come together with its sparks?"

@@ -1014,6 +1014,15 @@ fn units_outside_an_area() {
     let far = |p| outside(&r, &o, &c, 4500., p).unwrap().round();
     assert_eq!((far([40., 100.]), far([80., 100.]), far([0., 600.]), far([80., 540.])), (0., 30., 100., 50.));
 }
+/// An attack of 0.29 s is 0.24 s long for somebody who attacks 1.5 times as fast, if half of it counts.
+#[test]
+fn the_clip_of_an_attack_goes_faster_by_the_share_that_its_record_says() {
+    let half = Spell { name: format!("strong/attack{}", Timing::SHARE), cast: Some(0.5), ..Default::default() };
+    let t = Timing { spells: vec![half], ..Default::default() };
+    let at = |who: &str, faster: f64| t.sped(who, faster).map(|x| (x * 100.).round());
+    assert_eq!([at("strong/attack", 1.), at("strong/attack", 1.5), at("strong/attack", 2.)], [Some(100.), Some(120.), Some(133.)]);
+    assert_eq!(at("other/attack", 2.), None, "it goes as drawn");
+}
 #[test]
 fn an_attack_begun_under_a_state_is_the_one_the_state_says() {
     let own = Spell { name: "strong/attack".into(), clip: "Special".into(), ..Default::default() };

@@ -34,7 +34,7 @@ pub struct Corner {
     pub second: [f32; 2],
     pub colour: [u16; 4],
     /// Layers of the pictures; bits: 1 adds, 2 solid, 4 the second erodes, 8 there is no second, 16 the picture ends at its edge, 32 the second
-    /// one does, [`LIT`], [`FLIES`]; of 127 how much of it goes without light, and [`DYED`].
+    /// one does, [`LIT`], [`FLIES`]; of 127 how much of it goes without light, or [`SHARP`] for what is not [`LIT`], and [`DYED`].
     pub what: [u8; 4],
     /// Of 255: how much is gone, how soft its edge is; how much nearer to the eye it counts, in units and in steps of [`COARSE`].
     pub more: [u8; 4],
@@ -469,22 +469,37 @@ impl With<'_> {
             self.shine(&mut out.corners[first..], &m.corners, narrow, packed(light));
         }
         let all = &out.corners[first..];
+        let faces = m.corners.as_chunks::<3>().0;
+        let order = |i: u16| first as u32 + i as u32;
+        // (looked up once for the whole mesh: what has both sides and no wrong number goes in as it is)
+        let right = (faces.as_flattened().iter().fold(0, |most, i| most.max(*i)) as usize) < all.len();
         let shows = |f: &[u16; 3]| {
+            if !right && f.iter().any(|i| *i as usize >= all.len()) {
+                return false;
+            }
             let [a, b, c] = f.map(|i| Vec3::from(all[i as usize].at));
             !self.e.one_sided || (b - a).cross(c - a).dot(self.view.from - a) * front > 0.
         };
-        let faces = m.corners.as_chunks::<3>().0.iter().filter(|f| f.iter().all(|i| (*i as usize) < all.len()) && shows(f));
-        let order = |f: &[u16; 3]| f.map(|i| first as u32 + i as u32);
         if self.e.mix == Mix::Adds {
-            return out.order.extend(faces.flat_map(order));
+            if right && !self.e.one_sided {
+                return out.order.extend(faces.as_flattened().iter().map(|i| order(*i)));
+            }
+            // (each is written, and the next one over it if it does not show: that costs less than a list that grows)
+            let mut n = out.order.len();
+            out.order.resize(n + faces.len() * 3, 0);
+            for f in faces {
+                out.order[n..n + 3].copy_from_slice(&f.map(order));
+                n += 3 * usize::from(shows(f));
+            }
+            return out.order.truncate(n);
         }
         // nothing here is told how far away it is: the farthest first
         let far: Vec<f32> = all.iter().map(|c| Vec3::from(c.at).dot(self.view.ahead)).collect();
-        let faces: Vec<&[u16; 3]> = faces.collect();
-        let mut keys: Vec<u64> =
-            faces.iter().enumerate().map(|(n, f)| u64::from(nearness(f.iter().map(|i| far[*i as usize]).sum())) << 32 | n as u64).collect();
+        let mut keys: Vec<u64> = Vec::with_capacity(faces.len());
+        let shown = faces.iter().enumerate().filter(|(_, f)| shows(f));
+        keys.extend(shown.map(|(n, f)| u64::from(nearness(f.iter().map(|i| far[*i as usize]).sum())) << 32 | n as u64));
         keys.sort_unstable();
-        out.order.extend(keys.iter().flat_map(|k| order(faces[*k as u32 as usize])));
+        out.order.extend(keys.iter().flat_map(|k| faces[*k as u32 as usize].map(order)));
     }
     /// Light at the edge of a mesh: the more of it, the more its surface turns away from the eye. It goes along in the place of the second picture.
     fn shine(&self, all: &mut [Corner], faces: &[u16], narrow: f32, light: f32) {
@@ -506,6 +521,8 @@ impl With<'_> {
 const EDGE: u8 = 4 | 8;
 /// The highest bit of the last of the four: it changes its colour as its file says.
 const DYED: u8 = 128;
+/// The same: its first picture is drawn from the largest level alone.
+const SHARP: u8 = 1;
 /// A colour in one number that a corner can carry, 64 steps for each part of it; `effect_f` takes it apart.
 fn packed(light: [f32; 3]) -> f32 {
     light.iter().fold(0., |n, c| n * 64. + (c.clamp(0., 1.) * 63.).round())
@@ -612,7 +629,7 @@ fn add_in(p: &Played, own: Mat3, file: &Effects, layer: &mut dyn FnMut(u16) -> O
                 first,
                 second.map_or(0, |s| s.0),
                 bits | if p.lit > 0. { LIT } else { 0 } | if p.flies { FLIES } else { 0 },
-                (p.lit * 127.) as u8 | if e.dyed { DYED } else { 0 },
+                if p.lit > 0. { (p.lit * 127.) as u8 } else { u8::from(e.sharp) * SHARP } | if e.dyed { DYED } else { 0 },
             ],
             axes: turned,
         };
@@ -783,6 +800,11 @@ pub(crate) mod tests {
         assert!(two.iter().all(|c| c.what[2] & EDGE == 0));
     }
     #[test]
+    fn a_sharp_picture_says_so_where_no_light_falls_on_it() {
+        let what = |sharp, lit| drawn_with(vec![], Emitter { sharp, dyed: true, burst: true, rate: Value::still(&[1.]), ..dots() }, &Played { lit, ..played(0.1, None) })[0].what[3];
+        assert_eq!([what(false, 0.), what(true, 0.), what(true, 1.)], [DYED, DYED | SHARP, DYED | 127]);
+    }
+    #[test]
     fn light_with_less_than_no_colour_is_taken_from_the_ground() {
         let one = |fades: &[f32]| {
             let e = Emitter { fades: Value::still(fades), burst: true, lies: true, ..dots() };
@@ -851,6 +873,47 @@ pub(crate) mod tests {
         let size = |size: [f32; 3]| sides(Emitter { size: Value::still(&size), ..dots() }, &still, None);
         assert_eq!([[1.; 3], [-1., 1., 1.], [1., 1., -1.], [-1., 1., -1.]].map(size), [3, 0, 0, 3]);
         assert_eq!([[1.; 3], [-1., 1., 1.], [-1., 1., -1.]].map(|b| sides(dots(), &still, Some(b))), [3, 0, 3]);
+    }
+    #[test]
+    fn the_triangles_of_a_mesh_are_those_that_one_looks_up_one_by_one() {
+        // a ball with both sides of some faces, its middle away from ours; what the last face names is not there
+        let (round, high) = (12u16, 7u16);
+        let at = |i: u16| {
+            let (a, b) = ((i % round) as f32 * 0.55, (i / round) as f32 * 0.5);
+            [a.cos() * b.sin() * 40. + 15., b.cos() * 30., a.sin() * b.sin() * 50. - 9.]
+        };
+        let near = |i: u16| [[i, i + 1, i + round], [i + 1, i + round + 1, i + round], [i + round, i + 1, i]];
+        let faces: Vec<[u16; 3]> = (0..round * (high - 1) - 1).flat_map(near).chain([[0, 1, round * high], [2, 3, 20]]).collect();
+        let whole = faces.iter().filter(|f| f.iter().all(|i| *i < round * high)).copied().collect::<Vec<_>>();
+        let (view, ground) = (View::new(&crate::eye::usual([0.; 3]), (100, 100)), Ground { low: [0.; 2], cell: 1000., width: 2, height: 2, heights: vec![0.; 4], cells: vec![] });
+        let p = played(0.1, None);
+        for (faces, one_sided, mix, front) in [&faces, &whole]
+            .into_iter()
+            .flat_map(|f| [false, true].map(|s| (f, s)))
+            .flat_map(|(f, s)| [Mix::Adds, Mix::Covers].map(|m| (f, s, m)))
+            .flat_map(|(f, s, m)| [1., -1.].map(|k| (f, s, m, k)))
+        {
+            let m = Shell { at: (0..round * high).map(at).collect(), uv: vec![[0.; 2]; (round * high) as usize], corners: faces.concat(), ..Default::default() };
+            let e = Emitter { one_sided, mix, ..dots() };
+            let w = With { e: &e, p: &p, view: &view, ground: &ground, what: [0; 4], axes: Mat3::IDENTITY };
+            let s = Sprite { at: Vec3::ZERO, goes: Vec3::ZERO, turn: Mat3::IDENTITY, roll: 0., size: Vec3::ONE, colour: [1.; 4], x: 0., age: 0., seed: 1 };
+            // (something is there before it)
+            let mut out = Heap { corners: vec![w.paint(&s).corner(Vec3::ZERO, Vec2::ZERO); 5], order: vec![4, 2, 0], ..Default::default() };
+            w.mesh(&s, &m, |p| p, front, &mut out);
+            let all = &out.corners[5..];
+            let place = |i: u16| Vec3::from(all[i as usize].at);
+            let shows = |f: &[u16; 3]| {
+                let [a, b, c] = f.map(place);
+                !one_sided || (b - a).cross(c - a).dot(view.from - a) * front > 0.
+            };
+            let mut old: Vec<&[u16; 3]> = faces.iter().filter(|f| f.iter().all(|i| (*i as usize) < all.len()) && shows(f)).collect();
+            assert!(!old.is_empty() && (old.len() < whole.len()) == one_sided);
+            if mix != Mix::Adds {
+                old.sort_by_key(|f| nearness(f.iter().map(|i| place(*i).dot(view.ahead)).sum()));
+            }
+            let old: Vec<u32> = [4, 2, 0].into_iter().chain(old.into_iter().flatten().map(|i| 5 + *i as u32)).collect();
+            assert!(out.order == old, "one side {one_sided}, {mix:?}, {front}");
+        }
     }
     #[test]
     fn our_own_axes_never_mirror_a_mesh() {

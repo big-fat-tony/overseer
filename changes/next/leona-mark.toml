@@ -1,0 +1,5 @@
+kind = "new"
+text = "Champions that Leona hits with an ability carry her mark, and it bursts in a flash of light when a teammate of hers hits them."
+where = "3D replay, Leona"
+test = "Watch Leona stun somebody and a teammate hit them: is there a flash on them at that hit?"
+known = "The mark itself is not compared with the game yet, only the flash. Marks on minions and monsters don't show."

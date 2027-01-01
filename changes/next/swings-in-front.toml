@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The arc of a swing runs in front of the champion who strikes. For many champions it lay behind them, half a turn off: for example Diana, Ekko and Viego."
+where = "3D replay, champions in their default look"
+test = "Watch fighters hit something up close: does the arc run through whom they hit?"
+known = "Checked against pictures of the game for Diana, Ekko, Viego, Locke and Tryndamere's E. A few looks keep their old side until a picture shows which is right, among them Ashe's Q, Warwick's critical swipe and Smolder's W."

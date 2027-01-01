@@ -1,0 +1,5 @@
+kind = "new"
+text = "Attacks that an ability or passive changes have their own swing, shot or hit: for example Teemo's poison, Twisted Fate's cards, Sett's Q and Swain's strands."
+where = "3D replay, champions in their default look"
+test = "Watch a fight with one of them: is there an attack that looks wrong, or one that still shows nothing?"
+known = "Many were checked only against League's files, not against a picture. Left out until there is one: an attack each of Nocturne, Udyr, Zaahen, Shyvana, Vayne, Gwen, Camille, Jayce, Senna, Ambessa, Katarina, Kha'Zix, Nasus, Rek'Sai, Rengar, Shen, Mordekaiser, Tryndamere, Warwick and Zed."

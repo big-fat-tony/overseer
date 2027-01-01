@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Single parts of five effects no longer go missing now and then, such as the roots in Maokai's ultimate and the bubbles of Nami's Q and Fizz's E."
+where = "3D replay"
+test = "If you have a game with Maokai: does each wave of his ultimate show roots?"
+known = "Maokai's has fewer roots than League's, so that a fight stays smooth."

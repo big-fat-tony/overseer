@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The arrows of the click marker are as crisp as in the game: sharp tips and a thin dark line around each, where they had smoky edges."
+where = "Dodge trainer, Last hit trainer and 3D replay"
+test = "Click around in a trainer game: do the arrows have clean edges?"
+known = "Only seen with the League models. Compared with a series of stills of one click, and two of the ring."

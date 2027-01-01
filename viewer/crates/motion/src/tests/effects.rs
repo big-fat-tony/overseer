@@ -27,9 +27,9 @@ fn a_hit_does_not_follow_into_the_fog() {
 /// Champion 1 heals champion 0 of their side: the cast at 2.0 s, the shot from 2.25 to 2.5 s.
 #[test]
 fn a_heal_shows_on_whom_it_was_for_once_the_shot_is_there() {
-    let whole = |hp: &[(Ms, i32)], target: Option<Who>, [seen, giver]: [(Ms, Ms); 2], from: Point, view, t: f64| {
+    let whole = |[hp, pays]: [&[(Ms, i32)]; 2], target: Option<Who>, [seen, giver]: [(Ms, Ms); 2], from: Point, view, t: f64| {
         let mut champions: Vec<Champion> = (0..6).map(|h| Champion { places: Places::new(&vec![[0, h * 300]; N + 1]), ..Default::default() }).collect();
-        champions[0].hp = Steps::new(hp.to_vec());
+        (champions[0].hp, champions[1].hp) = (Steps::new(hp.to_vec()), Steps::new(pays.to_vec()));
         (champions[0].seen, champions[1].seen) = (vec![seen], vec![giver]);
         let shot = Projectile { by: 1, slot: 1, t: 2250, from, to: [0, 0], speed: 1200, end: Some(2500), spell: "Mend".into() };
         let segment = Segment { champions, projectiles: vec![shot], casts: vec![Cast { by: 1, target, ..north("W", 1, 2000, 250) }], ..Default::default() };
@@ -46,7 +46,7 @@ fn a_heal_shows_on_whom_it_was_for_once_the_shot_is_there() {
     };
     let (up, all, on) = ([(0, 500), (2010, 620)], (0, 30_000), Some(0));
     let look = |hp: &[(Ms, i32)], target, seen, view, t| {
-        whole(hp, target, [seen, all], [0, 300], view, t).iter().map(|p| (p.worn, (p.age * 1000.).round())).collect::<Vec<_>>()
+        whole([hp, &[]], target, [seen, all], [0, 300], view, t).iter().map(|p| (p.worn, (p.age * 1000.).round())).collect::<Vec<_>>()
     };
     assert_eq!(look(&up, on, all, None, 2600.), [(on, 100.)]);
     // not before it arrives, not for what they get back by themselves or lose, not for an enemy or nobody
@@ -57,9 +57,13 @@ fn a_heal_shows_on_whom_it_was_for_once_the_shot_is_there() {
     let red = Some(Team::Red);
     assert_eq!((look(&up, on, all, red, 2600.).len(), look(&up, on, (0, 2400), red, 2600.).len()), (1, 0));
     // and only while it sees who gives it, never from where
-    let given = |giver, from| whole(&up, on, [all, giver], from, red, 2600.);
+    let given = |giver, from| whole([&up, &[]], on, [all, giver], from, red, 2600.);
     assert!(given((2100, 30_000), [0, 300]).is_empty() && given((0, 2400), [0, 300]).is_empty());
     assert!(!given(all, [0, 300]).is_empty() && given(all, [0, 300]) == given(all, [700, 0]));
+    // told a moment before the cast it is this heal if whoever gives it pays for it just then, and no other
+    let early = |t, pays: &[(Ms, i32)]| whole([&[(0, 500), (t, 620)], pays], on, [all, all], [0, 300], None, 2600.).len();
+    let paid = [(0, 500), (1997, 450)];
+    assert_eq!([early(1997, &paid), early(1997, &[(0, 500)]), early(1997, &[(0, 500), (1900, 450)]), early(1990, &paid)], [1, 0, 0, 0]);
 }
 /// Champion 0 heals along a line to the north at 1.2 s, aimed at a minion: 1 stands in it, 2 far beside it, 3 in it but gets nothing back.
 #[test]
@@ -1640,6 +1644,28 @@ fn two_states_together_may_have_a_look_of_their_own() {
     e.uses = vec![of("testq", 0), of("testq/foe", 1)];
     e.uses.sort_by_key(|u| (u.what, u.on));
     assert_eq!([Team::Blue, Team::Red].map(|v| which(&r, &timings(), &e, Some(v), 4200.)), [vec![0], vec![1]]);
+}
+/// Champion 0 has a shield from `by` from 1 to 3 s. It has another look on whoever gave it to themselves.
+#[test]
+fn a_shield_of_their_own_may_look_otherwise_than_one_from_a_teammate() {
+    let worn = |by| {
+        let mut on = vec![vec![]; 10];
+        on[0] = vec![ovr_player::format::Effect { t: 1000, t1: 3000, name: 0, by }];
+        let champion = |_| Champion { places: Places::new(&vec![[0, 0]; N + 1]), seen: vec![(0, 29_000)], ..Default::default() };
+        let meta = Meta { end: 30_000, players: vec![Player { champion: "Test".into(), ..Default::default() }; 10], ..Default::default() };
+        let tables = Tables { players: vec![PlayerTable::default(); 10], ..Default::default() };
+        let file = write(&meta, &tables, None, None, &[Segment { champions: (0..10).map(champion).collect(), ..Default::default() }]);
+        let mut r = Replay::default();
+        r.push(&with_lasting(file, &Lasting { names: vec!["teste".into()], on })).unwrap();
+        r.finish().unwrap();
+        let mut e = looks();
+        e.effects = vec![ovr_scene::effects::Effect { lasts: 9., ..Default::default() }; 2];
+        let of = |name: &str, effect| Use { what: name_hash(name), on: On::Marks, effect, start: 0., goes: false, at: [0.; 3] };
+        e.uses = vec![of("teste", 0), of("teste/self", 1)];
+        e.uses.sort_by_key(|u| (u.what, u.on));
+        which(&r, &timings(), &e, None, 2000.)
+    };
+    assert_eq!([Some(0), Some(1)].map(worn), [vec![1], vec![0]]);
 }
 /// Briar's R from 0, 0 north at 1.2 s, 1000 a second, marks champion 5, who stands 500 north, at 1.7 s; blue sees them until `seen`.
 #[test]

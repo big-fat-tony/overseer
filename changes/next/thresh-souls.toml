@@ -1,0 +1,5 @@
+kind = "new"
+text = "Thresh's souls lie on the ground until he picks them up."
+where = "3D replay, spells"
+test = "Watch a lane with Thresh, with his team's eyes. Does a soul lie where a minion fell, and does it go as he takes it?"
+known = "Only souls that Thresh picks up later are shown, because the recording holds no others, and only his own team sees them: to the enemy they would give away that he comes. Where several minions fell at once, a soul can show a little late."

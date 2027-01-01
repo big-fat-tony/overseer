@@ -2,7 +2,7 @@
 //! of its own loses its streak; whatever has none keeps it. The ground of the spells stays as `spells` draws it.
 use crate::clips::{elf, Clips};
 use crate::fog::{alive, known_place, seen};
-use crate::laid::{around, held, laid, left};
+use crate::laid::{around, held, laid, left, lies};
 use crate::presses;
 use crate::spells::{ahead, broken, burst_at, chain, ended, far_flying, missile_at, outside, reaches, shown, thrown, Of, Shown, CHAIN, CHEST, NEAR};
 use crate::step::BODY;
@@ -35,6 +35,8 @@ pub(crate) const PART: &str = "/part";
 const DASHES: &str = "/dash";
 /// After the name of a thing: its look to the other team.
 pub const FOE: &str = "/foe";
+/// After the name of what lasts: its look on whoever gave it to themselves, where that is another than on a teammate.
+const SELF: &str = "/self";
 /// Behind the name of a spell: what is seen where it landed once more, [`Use::start`](ovr_scene::effects::Use::start) seconds after that.
 const THEN: &str = "/then";
 /// Casts are looked for this far back, twice: what the replay can be asked for at once.
@@ -632,6 +634,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         let f = Of { r, known: r.meta().and_then(|m| o.timings.of(&m.players[h as usize].champion.to_lowercase())), by: h, view: o.view, lit: o.lit };
         laid(&f, t, o, (&file, e), ally == side(h), strong(h.into(), None), s);
         left(&f, t, o, (&file, e), ally == side(h), strong(h.into(), None), s);
+        lies(&f, t, o, (&file, e), ally == side(h), strong(h.into(), None), s);
         around(&f, t, o, (&file, e), ally == side(h), strong(h.into(), None), s);
         held(&f, t, o, (&file, e), ally == side(h), strong(h.into(), None), s);
         s.shapes.retain(|d| !matches!(d.shape, Shape::Disc { at, radius, .. } if marks.contains(&(at, radius))));
@@ -763,7 +766,9 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, (h, ours): (u8, bool), file: &dyn F
         let own = own.filter(|(e, _)| !e.of(what, On::Marks).is_empty());
         let foe = name_hash(&format!("{}{FOE}", x.name));
         let theirs = !ours && what == plain && own.as_ref().is_some_and(|(e, _)| !e.of(foe, On::Marks).is_empty());
-        let what = if theirs { foe } else { what };
+        let myself = name_hash(&format!("{}{SELF}", x.name));
+        let alone = !theirs && what == plain && by == Some(h.into()) && own.as_ref().is_some_and(|(e, _)| !e.of(myself, On::Marks).is_empty());
+        let what = if theirs { foe } else if alone { myself } else { what };
         // (Ignite and runes belong to no champion, and show whether or not anybody knows who gave them)
         let Some((e, name)) = own.or_else(|| nobodys(file, what, |e| !e.of(what, On::Marks).is_empty()).map(|(f, e)| (e, f.into()))) else { continue };
         let by = by.unwrap_or(h.into());
@@ -1205,7 +1210,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
         let Some(what) = makes(o.timings, &name, &k, w).map(|n| name_hash(&n)) else { continue };
         for u in e.of(what, On::Casts) {
             // (the faster they attack, the sooner their clip is where it shows this)
-            let rate = r.champion_body(h, t).filter(|_| instead.is_none() && !u.goes).map(|b| crate::champion::attack_rate(&b, &k, w));
+            let rate = r.champion_body(h, t).filter(|_| !u.goes).map(|b| crate::champion::attack_rate(&b, &k, w));
             let of_clip = w.t as f64 + u.start as f64 * 1000. / rate.unwrap_or(1.);
             let fast = rate.filter(|_| paced(e, u));
             let began = if instead.is_some() {
@@ -1374,7 +1379,10 @@ fn heals(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
         let cast = recent(r, h, m.t.into()).filter(|c| c.target.is_some()).max_by_key(|c| c.t);
         let Some((c, to)) = cast.and_then(|c| Some((c, c.target.filter(|w| friend(*w))?))) else { continue };
         let at = f64::from(end);
-        if !there(to) || !seen(r, o, to, at) || !seen(r, o, h.into(), c.t.into()) || !rises(r, to as u8, c.t, end + SOON_AFTER) {
+        if !there(to) || !seen(r, o, to, at) || !seen(r, o, h.into(), c.t.into()) {
+            continue;
+        }
+        if !rises(r, to as u8, c.t, end + SOON_AFTER) && !paid(r, (h, to as u8), c.t) {
             continue;
         }
         // (always the same way: turned to an end it would tell where it came from)
@@ -1468,6 +1476,13 @@ const SOON_AFTER: Ms = 100;
 /// Does this champion get back [`HEALED`] or more at once between the two moments?
 fn rises(r: &Replay, h: u8, from: Ms, to: Ms) -> bool {
     [from, to].iter().filter_map(|t| r.champion_body(h, f64::from(*t))).any(|b| b.healed(from, to) >= HEALED)
+}
+/// So long before a cast the replay may tell what the cast did to health: both are from one step of the game. In 48 of 386 heals it was only then.
+const JUST_BEFORE: Ms = 5;
+/// Was this heal told just before its cast? Somebody else's can be too, so whoever gives it has to lose health in that moment: it is what they pay.
+fn paid(r: &Replay, (by, to): (u8, u8), cast: Ms) -> bool {
+    let from = cast.saturating_sub(JUST_BEFORE);
+    rises(r, to, from, cast) && falls(r, by, from, cast)
 }
 /// Does this champion lose health between the two moments?
 fn falls(r: &Replay, h: u8, from: Ms, to: Ms) -> bool {

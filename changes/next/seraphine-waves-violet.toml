@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Seraphine's E has more waves behind the front one, and they turn violet at the back. That is closer to the game."
+where = "3D replay, spells"
+test = "Watch a Seraphine E fly: do many waves follow the first one, bright blue in front and violet behind?"
+known = "The waves in front are a little stronger in colour than in the game, where they are paler."

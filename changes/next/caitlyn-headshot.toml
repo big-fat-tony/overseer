@@ -1,0 +1,5 @@
+kind = "new"
+text = "Caitlyn's headshot has its own look, a large shot, where it looked like any other of her attacks."
+where = "3D replay, games with Caitlyn in her default look"
+test = "Watch Caitlyn in lane: does every headshot stand out from her other shots as it does in the game?"
+known = "Made from League's own files. Nobody has compared it with a picture of the game yet. The flash at her rifle is still missing."

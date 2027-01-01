@@ -1,7 +1,7 @@
 //! The ten champions.
 use crate::clips::{moment, Clips, Gait, Gaits, Stand};
 use crate::{blended, mixed, turned, Options, BLEND, BLEND_QUICK};
-use ovr_player::format::{Attack, Cast, Ms, Team, Who, PLACE_MS, PLAYERS, SLOT_OTHER};
+use ovr_player::format::{Attack, Cast, Ms, Team, Who, PLACE_MS, PLAYERS, SEGMENT_MS, SLOT_OTHER};
 use ovr_player::{ChampionBody, Replay};
 use ovr_scene::name_hash;
 use ovr_scene::stage::{Act, Actor, Stage};
@@ -36,6 +36,8 @@ pub enum Doing<'a> {
     /// Held, and whether it flies through the air.
     Held(Ms, bool),
     Dash(Ms),
+    /// A spell's second dash, after a blow that came between: since when.
+    Again(&'a Cast, Ms),
     Cast(&'a Cast),
     /// The spell goes on after its windup, with a clip of its own.
     Channel(&'a Cast),
@@ -61,6 +63,7 @@ impl Doing<'_> {
             Doing::Run => (8, 0),
             Doing::Idle => (9, 0),
             Doing::Channel(c) => (10, c.t),
+            Doing::Again(_, t) => (11, *t),
         }
     }
 }
@@ -123,6 +126,25 @@ fn channel(k: &Clips, c: &Cast) -> Option<f64> {
     (c.total as f64 > usual.max(c.windup as f64) + 100.).then_some(c.t as f64 + c.windup as f64 + c.total as f64 - usual)
 }
 
+/// Whose spells have a second dash, see [`second_dash`]: only those of whom stills of the game show it. Everybody else keeps the clip of the cast.
+const DASH_AGAIN: [&str; 1] = ["locke"];
+/// When the dash began that is the second press of a spell, under way at `t` or over by then: one that comes after a blow that began since the cast, or after
+/// the cast set its champion down elsewhere. The replay does not name such a press: with another
+/// cast in between that has a clip the dash is that one's.
+pub(crate) fn second_dash(b: &ChampionBody, k: &Clips, c: &Cast, t: f64) -> Option<Ms> {
+    k.t.filter(|x| DASH_AGAIN.contains(&x.name.as_str()))?;
+    let began = t.max(0.) as Ms / SEGMENT_MS * SEGMENT_MS;
+    let since = |x: Ms, d: Ms| c.t < x && x <= d;
+    // (a place is that of the end of its step: a dash does not count as a jump of its own)
+    let elsewhere = |d: Ms| b.c.jumps.iter().any(|j| since(began + Ms::from(*j) * PLACE_MS, d.saturating_sub(PLACE_MS)));
+    let between = |d: Ms| b.c.attacks.iter().any(|a| since(a.t, d)) || elsewhere(d);
+    let other = |d: Ms| b.casts().any(|x| x.slot < SLOT_OTHER && since(x.t, d + PLACE_MS) && cast_clip(k, x).is_some());
+    b.c.dashes.iter().find(|d| !d.2 && c.t < d.0 && d.0 <= c.t + LEAP && d.0 as f64 <= t && between(d.0) && !other(d.0)).map(|d| d.0)
+}
+/// The clip in which a spell dashes, by its name ("Spell3", "Spell3_Dash"), if it has one.
+fn dashes(k: &Clips, c: &Cast) -> Option<String> {
+    Some(format!("{}_Dash", cast_clip(k, c)?)).filter(|n| k.has(n))
+}
 /// The clip of a spell while it goes on: as the files say, or the one that is named as going on after its own ("Spell3_Cast", "Spell3_Loop").
 fn during(k: &Clips, c: &Cast) -> Option<String> {
     let said = || k.t?.spell(&c.spell)?.during.clone().filter(|n| k.has(n));
@@ -305,6 +327,12 @@ pub fn doing<'a>(b: &ChampionBody<'a>, k: &Clips, t: f64) -> Doing<'a> {
             continue;
         }
         let Some(clip) = cast_clip(k, c) else { continue };
+        // (Locke dives into the ground, comes up elsewhere, lifts his arm, and dashes at whom he strikes: with the clip of the dive he would be down there again)
+        // (and one that turns on the way is two in the replay)
+        if let Some(d) = second_dash(b, k, c, t).filter(|_| leaps && dashes(k, c).is_some()) {
+            take(true, d, Doing::Again(c, d));
+            continue;
+        }
         let (w, _, rate) = cast_times(b, k, c);
         let binds = at < w || leaps || channel(k, c).is_some_and(|e| t < e);
         let goes_on = || at < k.seconds(&clip).unwrap_or(0.8) * 1000. / rate && !b.stepped(c.t as f64 + w.max(SETTLES), t, WALKS);
@@ -395,6 +423,7 @@ fn alone(b: &ChampionBody, k: &Clips, d: &Doing, t: f64) -> Act {
         Doing::Held(a, true) => Act { loops: true, ..k.once(&["Knockup", "Stunned", "Stun", "Idle1"], since(a)) },
         Doing::Held(a, false) => Act { loops: true, ..k.once(&["Stunned", "Stun", "Idle1"], since(a)) },
         Doing::Dash(a) => Act { loops: true, ..k.once(&["Dash", "Run_Fast", "Run", "Idle1"], since(a)) },
+        Doing::Again(c, since_then) => k.once(&[dashes(k, c).as_deref().unwrap_or("Idle1"), "Idle1"], since(since_then)),
         Doing::Cast(c) => {
             let clip = cast_clip(k, c).unwrap_or_default();
             let (w, cast, rate) = cast_times(b, k, c);
@@ -471,7 +500,7 @@ fn champion(r: &Replay, t: f64, o: &Options, acts: bool, h: u8) -> Option<Actor>
     let long = |was: &State, s: &State| match (was.doing, s.doing) {
         // (it is somewhere else now, not the body that lay there)
         (Doing::Dead(_), _) | (_, Doing::Arrive(_)) => 1.,
-        (_, Doing::Attack(_) | Doing::Cast(_)) => BLEND_QUICK,
+        (_, Doing::Attack(_) | Doing::Cast(_) | Doing::Again(..)) => BLEND_QUICK,
         _ => BLEND,
     };
     let before = |t: f64| state(r, h as u8, &k, &gaits, &walk, t);

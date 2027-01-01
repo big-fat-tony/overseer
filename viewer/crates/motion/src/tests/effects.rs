@@ -694,6 +694,19 @@ fn a_swing_does_not_tell_when_its_blow_comes() {
     };
     assert_eq!([at(7400, 7200.), at(7250, 7200.), at(7250, 7250.)], [Some(0.02), Some(0.02), Some(0.12)]);
 }
+/// What the clip shows 0.18 s in, whoever attacks twice as fast as it was drawn shows after 0.09 s: so it is in stills of the game.
+#[test]
+fn a_swing_shows_its_look_where_the_clip_has_it_however_fast() {
+    let at = |faster: u32, t| {
+        let (r, mut k) = changed(Area::default(), None, None, vec![], |s| s.champions[0].attack_speed = Steps::new([(0, faster as _)]));
+        k.characters[0].attacks[0].clip = "Attack1".into();
+        (k.characters[0].attack_speed, k.characters[0].attack_ratio) = (1. / 1.2, 1. / 1.2);
+        let mut e = on_spell(On::Casts);
+        e.uses.iter_mut().for_each(|u| (u.goes, u.start) = (false, 0.18));
+        ages(&r, &k, &e, None, t).first().map(|x| x.1)
+    };
+    assert_eq!([at(100, 7100.), at(100, 7200.), at(200, 7080.), at(200, 7100.)], [None, Some(0.02), None, Some(0.01)]);
+}
 #[test]
 fn a_thing_has_another_look_to_the_other_team() {
     let (r, k) = changed(Area::default(), None, None, vec![], |s| {
@@ -806,11 +819,16 @@ fn what_is_held_and_then_thrown_has_its_look() {
 }
 /// Two shots leave at 1.2 s, 1000 a second to the north, and the replay only has the one that begins so far east of whoever casts.
 fn along(name: &str, east: i16, seen: Vec<(Ms, Ms)>) -> (Replay, Timings, Effects) {
+    along_as(name, east, seen, |_| {})
+}
+/// The same, with something else about whoever casts.
+fn along_as(name: &str, east: i16, seen: Vec<(Ms, Ms)>, change: impl Fn(&mut Champion)) -> (Replay, Timings, Effects) {
     let area = Area { kind: Kind::Line, half: vec![60.], range: vec![900.], speed: Some(1000.), ..Default::default() };
     let shot = Projectile { by: 0, slot: SLOT_PART, t: 1200, from: [east, 0], to: [east, 900], speed: 1000, end: None, spell: name.into() };
     let (r, mut k) = changed(area.clone(), Some([0, 900]), None, vec![], |s| {
         s.projectiles.push(shot.clone());
         s.champions[0].seen = seen.clone();
+        change(&mut s.champions[0]);
     });
     k.characters[0].spells.push(Spell { name: name.into(), root: "s".into(), area: Area { flies: true, ..area }, ..Default::default() });
     let mut e = on_spell(On::Flies);
@@ -829,6 +847,33 @@ fn what_flies_along_does_not_stand_for_ones_own_shot() {
     assert_eq!(there("luluqmissiletwo", 20, &[], None), [[20., 500.]], "from the same place: one");
     let own = |seen, view| there("luluqmissiletwo", 300, seen, view).contains(&[0., 500.]);
     assert_eq!([own(&[], Some(Team::Blue)), own(&[(0, 29_000)], Some(Team::Red)), own(&[], Some(Team::Red))], [true, true, false], "nobody is told of one unseen");
+}
+#[test]
+fn both_lanes_do_not_tell_of_a_flash_before_it() {
+    // (they leave at 1.2 s; she flashes 400 east at 1.1 s)
+    let index = Index::default();
+    let lanes = |flash: bool, east: i16, t: f64| {
+        let (mut r, k, _) = along("luluqmissiletwo", east, vec![]);
+        if flash {
+            r = along_as("luluqmissiletwo", east, vec![], |c| {
+                c.places = Places::new(&(0..=N).map(|i| [if i >= 11 { 400 } else { 0 }, 0]).collect::<Vec<_>>());
+                c.jumps = vec![11];
+            })
+            .0;
+        }
+        let o = Options { timings: &k, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+        let band = |s: &Shape| if let Shape::Band { from, half, .. } = s { (*half > 50.).then_some(from[0].round() as i32) } else { None };
+        let mut v: Vec<i32> = crate::stage(&r, t, &o).shapes.iter().filter_map(|d| band(&d.shape)).collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    // the other one comes from beside her, from elsewhere, and from where she will be
+    for east in [20, 250, 400] {
+        assert_eq!(lanes(true, east, 1050.), lanes(false, east, 1050.), "{east}");
+    }
+    assert_eq!((lanes(true, 20, 1050.), lanes(true, 400, 1050.)), (vec![20], vec![0, 400]));
+    assert_eq!((lanes(true, 20, 1150.), lanes(true, 400, 1150.)), (vec![20, 400], vec![400]), "after it, from where she is");
 }
 #[test]
 fn both_shots_have_their_ground() {
@@ -1181,6 +1226,25 @@ fn a_spin_has_its_look_where_and_when_the_dash_ends() {
     e.uses.sort_by_key(|u| (u.what, u.on));
     let (r, k) = a_spin(|_| {});
     assert_eq!([1400., 1700., 1900., 2300.].map(|t| ages(&r, &k, &e, None, t)), [vec![], vec![], vec![([0., 0., 300.], 0.1)], vec![]]);
+}
+/// Cast at 1.0 s; a dash from 1.5 s. Only after a blow in between is that the second press of the spell, with a look of its own.
+#[test]
+fn a_second_dash_has_its_look_from_where_it_begins() {
+    let mut e = on_spell(On::Casts);
+    e.uses = vec![Use { what: name_hash("s/dash"), effect: 1, goes: false, ..e.uses[0].clone() }];
+    let ages = |blow: Ms, t: f64| {
+        let (r, k) = changed(Area::default(), Some([0, 600]), None, vec![], |s| {
+            s.champions[0].dashes = vec![(1500, 1900, false)];
+            s.champions[0].attacks = vec![Attack { t: blow, target: None, fired: None, hit: None, stopped: Some(1500), slot: None, spell: None }];
+        });
+        let (mut r, mut k) = (r, k);
+        let mut meta = r.meta().unwrap().clone();
+        meta.players[0].champion = "Locke".into();
+        r.take(Section::Meta(meta));
+        k.characters[0].name = "locke".into();
+        ages_of("locke_0", &r, &k, &e, None, t).iter().map(|x| x.1).collect::<Vec<_>>()
+    };
+    assert_eq!([ages(1400, 1450.), ages(1400, 1600.), ages(900, 1600.)], [vec![], vec![0.1], vec![]]);
 }
 #[test]
 fn a_spin_goes_out_with_who_is_lost_from_sight() {

@@ -505,8 +505,16 @@ fn packed(light: [f32; 3]) -> f32 {
     light.iter().fold(0., |n, c| n * 64. + (c.clamp(0., 1.) * 63.).round())
 }
 fn bits(e: &Emitter, second: Option<Second>) -> u8 {
-    let all =
-        [(1, e.mix == Mix::Adds), (2, e.mix == Mix::Solid), (4, second == Some(Second::Erodes)), (8, second.is_none()), (16, e.clamp), (32, e.second_clamp)];
+    // (1 and 2 together: it covers and glows)
+    let glows = e.glows && e.mix == Mix::Covers;
+    let all = [
+        (1, glows || e.mix == Mix::Adds),
+        (2, glows || e.mix == Mix::Solid),
+        (4, second == Some(Second::Erodes)),
+        (8, second.is_none()),
+        (16, e.clamp),
+        (32, e.second_clamp),
+    ];
     all.iter().filter(|b| b.1).map(|b| b.0).sum()
 }
 /// Layers of one kind on a body at once, at most.
@@ -715,7 +723,14 @@ pub(crate) mod tests {
     #[test]
     fn a_picture_grows_over_the_life_of_what_shows_it() {
         // (one that lives 1 s; the smaller the number, the less of the picture goes over it)
-        let e = Emitter { form: Form::Flat, burst: true, lasts: 1., life: Value::still(&[1.]), uv_scale: Value { times: vec![0., 0.5], numbers: vec![2., 0.1, 2., 1.], chance: vec![] }, ..dots() };
+        let e = Emitter {
+            form: Form::Flat,
+            burst: true,
+            lasts: 1.,
+            life: Value::still(&[1.]),
+            uv_scale: Value { times: vec![0., 0.5], numbers: vec![2., 0.1, 2., 1.], chance: vec![] },
+            ..dots()
+        };
         let high = |age: f32| {
             let v: Vec<f32> = drawn(e.clone(), &played(age, None)).iter().map(|c| c.uv[1]).collect();
             v.iter().copied().fold(f32::MIN, f32::max) - v.iter().copied().fold(f32::MAX, f32::min)
@@ -731,7 +746,8 @@ pub(crate) mod tests {
             let v = drawn(e, &p);
             v.iter().fold(Vec3::ZERO, |a, c| a + Vec3::from(c.at)) / v.len() as f32
         };
-        let (own, round) = (middle(Emitter { rate: Value::still(&[1.]), ..e.clone() }), middle(Emitter { rate: Value::still(&[1.]), carried: Some((45., 45., 0.)), ..e }));
+        let (own, round) =
+            (middle(Emitter { rate: Value::still(&[1.]), ..e.clone() }), middle(Emitter { rate: Value::still(&[1.]), carried: Some((45., 45., 0.)), ..e }));
         assert!(own.distance(Vec3::new(0., 0., 10.)) < 0.1 && round.distance(Vec3::new(10., 0., 0.)) < 0.1, "{own} {round}");
     }
     #[test]

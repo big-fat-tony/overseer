@@ -73,17 +73,26 @@ fn dyed(c: vec4f) -> vec4f {
         let light = vec3f((vec3u(u32(i.second.y + 0.5)) >> vec3u(12u, 6u, 0u)) & vec3u(63u)) / 63.0;
         c = vec4f(c.rgb + light * i.second.x, c.a);
     }
-    if (i.what.w & 128u) != 0u { c = dyed(c); }
+    // (the colour of what glows counts whole, however thin its picture is)
+    let glows = (bits & 3u) == 3u;
+    let solid = (bits & 3u) == 2u;
+    var whole = mixed(vec4f(t.rgb, 1.0), select(vec4f(s.rgb, 1.0), s, (bits & 4u) != 0u), i.colour, bits, i.more);
+    if (i.what.w & 128u) != 0u {
+        c = dyed(c);
+        whole = dyed(whole);
+    }
     if (bits & 64u) != 0u && g.vision.w > 0.0 {
         // an area of the other team, only where the ground is seen (`light` in shader.wgsl)
         var v = textureSampleLevel(seen, smooth_clamp, (i.at - g.vision.xy) * g.vision.z, 0.0).r;
         // (a shot shows a little beyond the edge, as in shader.wgsl)
         if (bits & 128u) != 0u { v = min(v * 4.0, 1.0); }
         v = mix(1.0, v, f32(i.what.w & 127u) / 127.0);
-        if (bits & 2u) != 0u && v < 0.5 { discard; }
+        if solid && v < 0.5 { discard; }
         c.a *= v;
+        whole.a *= v;
     }
-    if (bits & 2u) != 0u {
+    if glows { return vec4f(whole.rgb * whole.a, c.a); }
+    if solid {
         if t.a < 0.5 { discard; }
         let a = min(i.colour.a * FULL, 1.0);
         return vec4f(c.rgb * a, a);

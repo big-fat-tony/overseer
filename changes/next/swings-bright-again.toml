@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Bright parts of many abilities and attacks no longer all but disappear: the green arcs of Nautilus's and Thresh's swings are as bright as in the game."
+where = "3D replay, Nautilus and Thresh attacking"
+test = "Follow a game with Nautilus or Thresh and watch them attack somebody: a broad green arc follows the anchor or the hook."
+known = "About 85 looks change. Only Nautilus and Thresh were measured against pictures of the game: as bright as there, but Thresh's arc is still too blue."

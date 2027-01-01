@@ -31,6 +31,8 @@ const SWING: f64 = 120.;
 const WORN: Ms = 1000;
 /// After the name of a part that a champion casts by itself: its look where they stand then, the way it is aimed.
 pub(crate) const PART: &str = "/part";
+/// After the name of a spell: its look from its second dash on, see [`crate::champion::second_dash`].
+const DASHES: &str = "/dash";
 /// After the name of a thing: its look to the other team.
 pub const FOE: &str = "/foe";
 /// Behind the name of a spell: what is seen where it landed once more, [`Use::start`](ovr_scene::effects::Use::start) seconds after that.
@@ -267,7 +269,7 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             let Some((start, from)) = f.flight_from(&x, Some(end), t) else { continue };
             // (of several missiles each has its own look: Corki's every third is a large one)
             let form = f.spell(&c.spell).and_then(|s| f.formed(s, c));
-            let own = f.spell(&c.spell).and_then(|s| crate::spells::own(&f, &s.area, c, crate::spells::rank(&f, c, x.go), &f.launched(c, &s.root))).map(|x| x.1);
+            let own = f.spell(&c.spell).and_then(|s| crate::spells::own(&f, &s.area, c, crate::spells::rank(&f, c, x.go), &f.launched(c, &s.root), f64::MAX)).map(|x| x.1);
             let one = Shot {
                 by: h.into(),
                 slot: c.slot,
@@ -1088,11 +1090,17 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
     let parts = r
         .cast_parts(t, BACK)
         .filter(|c| c.by == h)
-        .map(|c| (c, Some(name_and(name_hash(&c.spell), PART))))
-        .filter(|(_, n)| n.is_some_and(|n| !e.of(n, On::Casts).is_empty()));
-    for (c, part) in held.filter(|c| c.by == h && c.slot < SLOT_OTHER).map(|c| (c, None)).chain(parts) {
+        .map(|c| (c, Some(name_and(name_hash(&c.spell), PART)), None))
+        .filter(|(_, n, _)| n.is_some_and(|n| !e.of(n, On::Casts).is_empty()));
+    let clips = Clips { t: of, ..Default::default() };
+    let second = r.casts(t, BACK).filter(|c| c.by == h && c.slot < SLOT_OTHER).filter_map(|c| {
+        let name = name_and(name_hash(&c.spell), DASHES);
+        let d = (!e.of(name, On::Casts).is_empty()).then(|| crate::champion::second_dash(&r.champion_body(h, t)?, &clips, c, t))??;
+        Some((c, None, Some((name, f64::from(d)))))
+    });
+    for (c, part, second) in held.filter(|c| c.by == h && c.slot < SLOT_OTHER).map(|c| (c, None, None)).chain(parts).chain(second) {
         let what = name_hash(&c.spell);
-        let looks = part.unwrap_or_else(|| presses::what(r, e, c, On::Casts, t as Ms));
+        let looks = part.or(second.map(|a| a.0)).unwrap_or_else(|| presses::what(r, e, c, On::Casts, t as Ms));
         // (what is there only while it goes on, which the other team can see otherwise)
         let during = name_and(looks, WHILE);
         let foe = if ours { &[][..] } else { e.of(name_and(during, FOE), On::Casts) };
@@ -1102,14 +1110,14 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
             continue;
         }
         // (a spin comes as his dash ends, and where: that is when the replay has the part of the spell that hits)
-        let dash = crate::spells::in_dash(r, c).filter(|_| looks == name_and(what, "#spin"));
+        let dash = second.map(|a| a.1).or_else(|| crate::spells::in_dash(r, c).filter(|_| looks == name_and(what, "#spin")));
         let set_out = dash.unwrap_or(c.t.into());
         if set_out > t {
             continue;
         }
         let stood = r.place_of(h.into(), set_out).filter(|_| seen(r, o, h.into(), set_out));
         // (what is cast in a direction keeps it, however he turns after it)
-        let kind = of.and_then(|x| x.spell(&c.spell)).map(|s| s.area.kind);
+        let kind = of.and_then(|x| x.spell(&c.spell)).map(|s| s.area.kind).filter(|_| second.is_none());
         let aimed = part.is_some() || matches!(kind, Some(Kind::Line | Kind::Cone));
         // (such a look is the ground it hits, from him on: it ends at the light as that does, and so does what he left behind)
         let ground = aimed || kind == Some(Kind::Around);
@@ -1137,7 +1145,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
             }
             let short = fell.filter(|d| *d < blow && !u.goes && shows_blow(x, c, blow));
             // (some run as fast as the clip that shows them)
-            let pace = r.champion_body(h, t).filter(|_| x.lasts <= 60. && paced(e, u)).map_or(1., |b| crate::champion::cast_times(&b, &Clips { t: of, ..Default::default() }, c).2);
+            let pace = r.champion_body(h, t).filter(|_| x.lasts <= 60. && second.is_none() && paced(e, u)).map_or(1., |b| crate::champion::cast_times(&b, &Clips { t: of, ..Default::default() }, c).2);
             let first = ((t - began) / 1000. * pace) as f32 - u.start;
             // one without an end of its own is over with the cast
             let done = c.until.unwrap_or(c.t + c.total.max(c.windup) as Ms).max(c.t + (stays(c) * 1000.) as Ms) as f64;
@@ -1196,8 +1204,10 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
         }
         let Some(what) = makes(o.timings, &name, &k, w).map(|n| name_hash(&n)) else { continue };
         for u in e.of(what, On::Casts) {
-            let of_clip = w.t as f64 + u.start as f64 * 1000.;
-            let fast = r.champion_body(h, t).filter(|_| instead.is_none() && !u.goes && paced(e, u)).map(|b| crate::champion::attack_rate(&b, &k, w));
+            // (the faster they attack, the sooner their clip is where it shows this)
+            let rate = r.champion_body(h, t).filter(|_| instead.is_none() && !u.goes).map(|b| crate::champion::attack_rate(&b, &k, w));
+            let of_clip = w.t as f64 + u.start as f64 * 1000. / rate.unwrap_or(1.);
+            let fast = rate.filter(|_| paced(e, u));
             let began = if instead.is_some() {
                 of_clip
             } else if u.goes {

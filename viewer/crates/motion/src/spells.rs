@@ -759,6 +759,10 @@ impl<'a> Of<'a> {
     /// leaps until then that would tell of it. So long it starts where they stand now, turned to the same aim. None: as in the replay.
     fn not_yet(&self, c: &Cast, m: &Projectile, t: f64) -> Option<(At, At)> {
         let left = f64::from(m.t);
+        // (what somebody else sends along leaves from where that one is, wherever the champion goes)
+        if sent_along(m).is_some() {
+            return None;
+        }
         // (the replay has a new place only at its next step: whoever flashed just before stands there by then, where the shot starts)
         let begins = m.from.map(f64::from);
         let by_then = [left, left + f64::from(ovr_player::format::PLACE_MS)].into_iter().filter_map(|x| Some((x, self.place(x)?)));
@@ -1091,13 +1095,17 @@ fn flight<'a>(f: &Of, a: &'a Area, c: &Cast, rank: usize) -> Option<Flight<'a>> 
 }
 /// Shots that others send along with one of the champion's own, which the replay does not have: (what the replay has, the champion's own).
 const ALONG: [(&str, &str); 1] = [("luluqmissiletwo", "luluqmissile")];
+/// The name of the champion's own shot that this one is sent along with.
+fn sent_along(m: &Projectile) -> Option<&'static str> {
+    ALONG.iter().find(|a| m.spell.eq_ignore_ascii_case(a.0)).map(|a| a.1)
+}
 /// The champion's own shot next to `shots`, what the replay has of `c`, and its name. None: it is among them, or comes from the same place as one of them:
-/// then the two are one.
-pub(crate) fn own<'a>(f: &Of, a: &'a Area, c: &Cast, rank: usize, shots: &[(&Projectile, f32)]) -> Option<(Flight<'a>, &'static str)> {
-    let name = |x: &(&Projectile, f32)| ALONG.iter().find(|a| x.0.spell.eq_ignore_ascii_case(a.0)).map(|a| a.1);
-    let own = name(shots.first()?).filter(|n| shots.iter().all(|x| name(x) == Some(n)))?;
+/// then the two are one. Before it leaves that goes by where the champion stands at `t`: a Flash until then would tell of itself.
+pub(crate) fn own<'a>(f: &Of, a: &'a Area, c: &Cast, rank: usize, shots: &[(&Projectile, f32)], t: f64) -> Option<(Flight<'a>, &'static str)> {
+    let own = sent_along(shots.first()?.0).filter(|n| shots.iter().all(|x| sent_along(x.0) == Some(n)))?;
     let x = flight(f, a, c, rank)?;
-    shots.iter().all(|s| far(s.0.from.map(f64::from), x.from) > x.half as f64).then_some((x, own))
+    let from = if t < x.go { f.place(t)? } else { x.from };
+    shots.iter().all(|s| far(s.0.from.map(f64::from), from) > x.half as f64).then_some((x, own))
 }
 /// What a shot does to the one it stops at instead of hurting them: (its spell, what is on them from then on).
 const MARKS: [(&str, &str); 1] = [("briarr", "briarrvictim")];
@@ -1365,7 +1373,7 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
                 burst.iter().for_each(|g| p.whole(g, t, start, hits, 0.));
             }
         }
-        if let Some((x, _)) = own(f, a, c, rank, &shots) {
+        if let Some((x, _)) = own(f, a, c, rank, &shots, t) {
             if t < go {
                 grounds(f, a, c, rank, t, go).iter().for_each(|g| p.whole(g, t, start, go, 0.));
             } else {
@@ -1731,7 +1739,7 @@ fn one(f: &Of, c: &Cast, t: f64, p: At) -> Option<f64> {
             let lane = Ground::Lane { from, to, half: *half }.outside(p);
             bursts(f, a, c, x, rank).map_or(lane, |b| b.0.iter().map(|g| g.outside(p)).fold(lane, f64::min))
         };
-        let own = own(f, a, c, rank, &shots).into_iter().flat_map(|x| flown(f, &x.0, s, rank, t)).map(|g| g.outside(p));
+        let own = own(f, a, c, rank, &shots, t).into_iter().flat_map(|x| flown(f, &x.0, s, rank, t)).map(|g| g.outside(p));
         return shots.iter().filter(|x| x.1 > 0.).map(one).chain(own).reduce(f64::min);
     }
     if let Some(x) = flight(f, a, c, rank) {
@@ -1762,7 +1770,7 @@ pub fn shown<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<Shown<'a>> 
     }
     let rank = rank(&f, c, go);
     if a.kind == Kind::Line && shots.iter().any(|x| x.1 > 0.) {
-        return own(&f, a, c, rank, &shots).map(|x| Shown::Flies(x.0));
+        return own(&f, a, c, rank, &shots, f64::MAX).map(|x| Shown::Flies(x.0));
     }
     if let Some(x) = flight(&f, a, c, rank) {
         // (asked of those that have left)

@@ -1,0 +1,4 @@
+kind = "fixed"
+text = "The arc of an attack now comes with the swing when a champion attacks fast. It used to come late."
+where = "3D replay, champions with high attack speed"
+test = "Late in a game, slow down and watch somebody with much attack speed attack: the arc follows the weapon."

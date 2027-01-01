@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Whoever Senna's Q hits flashes cyan all over, as in the game. Before, only parts of the body did, and paler."
+where = "3D replay, spells"
+test = "Watch a Senna Q hit a dragon or a champion, slowed down. Is the whole body cyan for a moment?"
+known = "Compared with the game for one hit on a dragon. In the game the cyan also seems to drift a little away from Senna, and on small targets it lies over the rings of the hit. Neither is done yet."

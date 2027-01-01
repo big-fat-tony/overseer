@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The lanes of Lulu's Q no longer give away a Flash before it happens. Whether one or two lanes were drawn went by where she would land."
+where = "3D replay"
+test = "Watch Lulu press Q and flash before the bolts fly, in slow motion: does her lane start at her until the Flash?"
+known = "Found in the code, not in a game: in the three recorded games with Lulu she never flashed during her Q."

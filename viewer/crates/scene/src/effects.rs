@@ -83,6 +83,7 @@ impl Stored for Effects {
         let dyed: Vec<(u32, u32)> = all().filter(|p| p.2.dyed).map(|p| (p.0, p.1)).collect();
         let orders: Vec<(u32, u32, i16)> = all().filter(|p| p.2.order != 0).map(|p| (p.0, p.1, p.2.order)).collect();
         let facing: Vec<(u32, u32, Facing)> = all().filter_map(|p| Some((p.0, p.1, p.2.facing?))).collect();
+        let glows: Vec<(u32, u32)> = all().filter(|p| p.2.glows).map(|p| (p.0, p.1)).collect();
         let some = [
             !self.coats.is_empty(),
             !picks.is_empty(),
@@ -95,6 +96,7 @@ impl Stored for Effects {
             !dyed.is_empty(),
             !orders.is_empty(),
             !facing.is_empty(),
+            !glows.is_empty(),
         ];
         // (each of them behind the ones before, so that a viewer that knows only those reads them as before)
         let from = |n: usize| some[n..].contains(&true);
@@ -132,6 +134,9 @@ impl Stored for Effects {
         if from(10) {
             b.extend(postcard::to_allocvec(&facing).expect("plain data"));
         }
+        if from(11) {
+            b.extend(postcard::to_allocvec(&glows).expect("plain data"));
+        }
         b
     }
     fn with_behind(mut self, behind: &[u8]) -> Self {
@@ -149,7 +154,13 @@ impl Stored for Effects {
         let ((dyed, dye), rest): ((Vec<(u32, u32)>, Dye), _) = postcard::take_from_bytes(rest).unwrap_or_default();
         self.dye = dye;
         let (orders, rest): (Vec<(u32, u32, i16)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
-        let facing: Vec<(u32, u32, Facing)> = postcard::from_bytes(rest).unwrap_or_default();
+        let (facing, rest): (Vec<(u32, u32, Facing)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
+        let glows: Vec<(u32, u32)> = postcard::from_bytes(rest).unwrap_or_default();
+        for (effect, emitter) in glows {
+            if let Some(m) = self.emitter(effect, emitter) {
+                m.glows = true;
+            }
+        }
         for (effect, emitter, facing) in facing {
             if let Some(m) = self.emitter(effect, emitter) {
                 m.facing = Some(facing);
@@ -458,7 +469,15 @@ impl Effects {
     pub fn measure(&mut self, picture: impl Fn(u64) -> Option<Vec<[u8; 4]>>) {
         let all: Vec<Option<Vec<[u8; 4]>>> = self.pictures.iter().map(|id| picture(*id)).collect();
         for e in self.effects.iter_mut().flat_map(|e| &mut e.emitters) {
-            let value = |p: &[u8; 4]| f32::from(p[3]) / 255. * if e.mix == Mix::Adds { f32::from(p[0].max(p[1]).max(p[2])) / 255. } else { 1. };
+            let (adds, glows) = (e.mix == Mix::Adds, e.glows);
+            let value = |p: &[u8; 4]| {
+                let (solid, light) = (f32::from(p[3]) / 255., f32::from(p[0].max(p[1]).max(p[2])) / 255.);
+                match (adds, glows) {
+                    (true, _) => solid * light,
+                    (_, true) => solid.max(light),
+                    _ => solid,
+                }
+            };
             let of = |n: u16| all.get(n as usize)?.as_ref();
             let Some(own) = of(e.picture) else { continue };
             // (how the second one lies over it changes: about as much of it everywhere)
@@ -704,6 +723,10 @@ pub struct Emitter {
     /// Its colour changes as [`Effects::dye`] says.
     #[serde(skip)]
     pub dyed: bool,
+    /// Of what covers: all of its colour is added, and its picture only says how much of what is behind is left. It lies behind what turns towards the eye,
+    /// so for a viewer from before it covers like the others, and where its picture is thin hardly anything is seen of it.
+    #[serde(skip)]
+    pub glows: bool,
     /// What has more is drawn over what has less, whichever effects they belong to; the same: as they come. It lies behind what changes its colour, so for a
     /// viewer from before each effect lies whole over the one before it.
     #[serde(skip)]
@@ -1080,6 +1103,18 @@ mod tests {
         }
     }
     #[test]
+    fn what_covers_and_glows_is_told_last() {
+        for facing in [None, Some(Facing::All)] {
+            let emitters = vec![Emitter { facing, ..Default::default() }, Emitter { glows: true, ..Default::default() }];
+            let all = Effects { effects: vec![Effect { emitters, ..Default::default() }], ..coated() };
+            assert_eq!(crate::from_bytes::<Effects>(&crate::to_bytes(&all)).unwrap(), all);
+            let mut without = all.clone();
+            without.effects[0].emitters[1].glows = false;
+            let (long, short) = (all.behind(), without.behind());
+            assert!(long.len() > short.len() && long.starts_with(&short));
+        }
+    }
+    #[test]
     fn what_turns_towards_the_eye_is_told_behind_the_orders() {
         for order in [0, 7] {
             let emitters = vec![Emitter { order, ..Default::default() }, Emitter { facing: Some(Facing::All), ..Default::default() }];
@@ -1239,6 +1274,8 @@ mod tests {
         near(of(sprite(Mix::Adds, 1.), true, 0.5), 0.5);
         near(of(sprite(Mix::Covers, 1.), true, 0.5), 1.);
         near(of(sprite(Mix::Adds, 0.05), true, 0.5), 0.);
+        // (what glows is as bright where its picture is thin)
+        near(of(Emitter { picture: 1, glows: true, ..sprite(Mix::Covers, 1.) }, true, 0.5), 1.);
         // one that lies there, and one on its edge
         let flat = |x: f32| Emitter { form: Form::Flat, turn: still(&[x, 0., 0.]), ..sprite(Mix::Covers, 1.) };
         near(of(flat(90.), true, 0.5), 1.);

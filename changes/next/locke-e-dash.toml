@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Locke no longer vanishes when he strikes out of his E: he flies at his target, with the white sickle ahead of him."
+where = "3D replay, spells"
+test = "Watch a Locke E up to the dash at the end. Is he there the whole way, and does the sickle look as in the game?"
+known = "The replay does not name this dash. It is told by the attack before it, or by where he came up."

@@ -193,6 +193,38 @@ fn casts_dashes_and_what_breaks_them() {
         assert!(plays(&a(20_500.), "Stunned"));
     });
 }
+/// A spell first takes its caster into the ground; the dash is its second press, which the replay does not name. Only a blow between both tells, or that it came up elsewhere, and no other cast.
+/// Somebody else with the same clip and the same dash keeps the one of the cast: a hop after an attack, or a jump of the spell before, says nothing of theirs.
+#[test]
+fn the_dash_after_a_blow_has_the_spells_own_clip_for_it() {
+    let clip_of = |name: &str, more: Vec<Cast>, blow: Option<Ms>, jumps: Vec<u16>, own: bool| {
+        let attacks = blow.iter().map(|t| Attack { t: *t, target: None, fired: None, hit: None, stopped: Some(1500), slot: None, spell: None }).collect();
+        let me = Champion { places: Places::new(&(0..=N).map(|i| [i as i16 * 30, 0]).collect::<Vec<_>>()), jumps, dashes: vec![(1500, 1550, false), (1560, 1900, false)], attacks, ..Default::default() };
+        let segment = Segment { t0: 0, champions: vec![me], casts: [vec![north("TestQ", 0, 1000, 100)], more].concat(), ..Default::default() };
+        let meta = Meta { end: 30_000, players: vec![Player { champion: name.into(), ..Default::default() }], ..Default::default() };
+        let mut r = Replay::default();
+        r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &[segment])).unwrap();
+        let (mut k, index) = (timings(), Index::default());
+        k.characters.retain(|c| c.name == "test");
+        k.characters[0].name = name.to_lowercase();
+        if own {
+            k.characters.iter_mut().for_each(|c| c.clips.push((name_hash("Spell1_Dash"), 0.4)));
+            k.characters.iter_mut().for_each(|c| c.clips.sort_by_key(|c| c.0));
+        }
+        let o = Options { timings: &k, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
+        let now = who(&stage(&r, 1600., &o), 0).now.clone();
+        (now.clips[0], (now.t * 10.).round())
+    };
+    let clip_with = |more, blow, jumps, own| clip_of("Locke", more, blow, jumps, own);
+    let clip = |blow, jumps, own| clip_with(vec![], blow, jumps, own);
+    let (dive, dash) = (name_hash("Spell1"), name_hash("Spell1_Dash"));
+    assert_eq!(clip(Some(1400), vec![], true), (dash, 1.), "from where it begins");
+    assert_eq!(clip(None, vec![12], true), (dash, 1.));
+    let other = |slot: u8, windup| clip_with(vec![Cast { total: windup, ..north("TestQ2", slot, 1450, windup) }], Some(1400), vec![], true).0;
+    assert!(other(0, 100) != dash && other(1, 0) == dash, "the dash of a cast with a clip; one without has nothing to do with it");
+    assert_eq!([clip(None, vec![], true), clip(Some(900), vec![9, 15], true), clip(Some(1400), vec![12], false)].map(|c| c.0), [dive; 3]);
+    assert_eq!([clip_of("Kalista", vec![], Some(1400), vec![], true), clip_of("Zed", vec![], None, vec![12], true)].map(|c| c.0), [dive; 2]);
+}
 #[test]
 fn a_windup_for_programs_without_a_replay_changes_no_picture() {
     let (r, index) = (game(), Index::default());

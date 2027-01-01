@@ -84,6 +84,7 @@ impl Stored for Effects {
         let orders: Vec<(u32, u32, i16)> = all().filter(|p| p.2.order != 0).map(|p| (p.0, p.1, p.2.order)).collect();
         let facing: Vec<(u32, u32, Facing)> = all().filter_map(|p| Some((p.0, p.1, p.2.facing?))).collect();
         let glows: Vec<(u32, u32)> = all().filter(|p| p.2.glows).map(|p| (p.0, p.1)).collect();
+        let one_sided: Vec<(u32, u32)> = all().filter(|p| p.2.one_sided).map(|p| (p.0, p.1)).collect();
         let some = [
             !self.coats.is_empty(),
             !picks.is_empty(),
@@ -97,6 +98,7 @@ impl Stored for Effects {
             !orders.is_empty(),
             !facing.is_empty(),
             !glows.is_empty(),
+            !one_sided.is_empty(),
         ];
         // (each of them behind the ones before, so that a viewer that knows only those reads them as before)
         let from = |n: usize| some[n..].contains(&true);
@@ -137,6 +139,9 @@ impl Stored for Effects {
         if from(11) {
             b.extend(postcard::to_allocvec(&glows).expect("plain data"));
         }
+        if from(12) {
+            b.extend(postcard::to_allocvec(&one_sided).expect("plain data"));
+        }
         b
     }
     fn with_behind(mut self, behind: &[u8]) -> Self {
@@ -155,7 +160,13 @@ impl Stored for Effects {
         self.dye = dye;
         let (orders, rest): (Vec<(u32, u32, i16)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
         let (facing, rest): (Vec<(u32, u32, Facing)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
-        let glows: Vec<(u32, u32)> = postcard::from_bytes(rest).unwrap_or_default();
+        let (glows, rest): (Vec<(u32, u32)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
+        let one_sided: Vec<(u32, u32)> = postcard::from_bytes(rest).unwrap_or_default();
+        for (effect, emitter) in one_sided {
+            if let Some(m) = self.emitter(effect, emitter) {
+                m.one_sided = true;
+            }
+        }
         for (effect, emitter) in glows {
             if let Some(m) = self.emitter(effect, emitter) {
                 m.glows = true;
@@ -727,6 +738,10 @@ pub struct Emitter {
     /// so for a viewer from before it covers like the others, and where its picture is thin hardly anything is seen of it.
     #[serde(skip)]
     pub glows: bool,
+    /// Of a mesh: what looks away from the eye is not drawn. It lies behind what glows, so for a viewer from before its light counts twice where one side
+    /// lies over the other.
+    #[serde(skip)]
+    pub one_sided: bool,
     /// What has more is drawn over what has less, whichever effects they belong to; the same: as they come. It lies behind what changes its colour, so for a
     /// viewer from before each effect lies whole over the one before it.
     #[serde(skip)]
@@ -1110,6 +1125,18 @@ mod tests {
             assert_eq!(crate::from_bytes::<Effects>(&crate::to_bytes(&all)).unwrap(), all);
             let mut without = all.clone();
             without.effects[0].emitters[1].glows = false;
+            let (long, short) = (all.behind(), without.behind());
+            assert!(long.len() > short.len() && long.starts_with(&short));
+        }
+    }
+    #[test]
+    fn a_mesh_with_one_side_is_told_behind_what_glows() {
+        for glows in [false, true] {
+            let emitters = vec![Emitter { glows, ..Default::default() }, Emitter { one_sided: true, ..Default::default() }];
+            let all = Effects { effects: vec![Effect { emitters, ..Default::default() }], ..coated() };
+            assert_eq!(crate::from_bytes::<Effects>(&crate::to_bytes(&all)).unwrap(), all);
+            let mut without = all.clone();
+            without.effects[0].emitters[1].one_sided = false;
             let (long, short) = (all.behind(), without.behind());
             assert!(long.len() > short.len() && long.starts_with(&short));
         }

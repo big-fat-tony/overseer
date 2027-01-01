@@ -430,7 +430,7 @@ impl With<'_> {
             }
             Form::Mesh(i) => {
                 let Some(m) = meshes.get(i as usize) else { return };
-                self.mesh(&s, m, |p| s.at + s.turn * (p * s.size), out);
+                self.mesh(&s, m, |p| s.at + s.turn * (p * s.size), 1., out);
             }
             Form::Chain(i) => {
                 let Some(m) = meshes.get(i as usize) else { return };
@@ -444,7 +444,8 @@ impl With<'_> {
                     let k = (p[axis] - low[axis]) / (high[axis] - low[axis]).max(1e-3);
                     a.lerp(b, k) + (side * p[(axis + 1) % 3] + up * p[(axis + 2) % 3]) * s.size.x
                 };
-                self.mesh(&s, m, at, out);
+                // (`side` lies the other way than in the file)
+                self.mesh(&s, m, at, -1., out);
             }
             Form::Beam(tile) => {
                 let (a, b) = (Vec3::from(self.p.tied), s.at);
@@ -455,7 +456,8 @@ impl With<'_> {
             Form::Trail(_) => {}
         }
     }
-    fn mesh(&self, s: &Sprite, m: &Shell, place: impl Fn(Vec3) -> Vec3, out: &mut Heap) {
+    /// `front`: 1, or -1 where `place` mirrors it. A size below nothing turns the other side to the eye, as in the game.
+    fn mesh(&self, s: &Sprite, m: &Shell, place: impl Fn(Vec3) -> Vec3, front: f32, out: &mut Heap) {
         let paint = self.paint(s);
         let first = out.corners.len();
         out.corners.extend(m.posed(s.age).iter().zip(&m.uv).enumerate().map(|(i, (p, uv))| {
@@ -467,7 +469,11 @@ impl With<'_> {
             self.shine(&mut out.corners[first..], &m.corners, narrow, packed(light));
         }
         let all = &out.corners[first..];
-        let faces = m.corners.as_chunks::<3>().0.iter().filter(|f| f.iter().all(|i| (*i as usize) < all.len()));
+        let shows = |f: &[u16; 3]| {
+            let [a, b, c] = f.map(|i| Vec3::from(all[i as usize].at));
+            !self.e.one_sided || (b - a).cross(c - a).dot(self.view.from - a) * front > 0.
+        };
+        let faces = m.corners.as_chunks::<3>().0.iter().filter(|f| f.iter().all(|i| (*i as usize) < all.len()) && shows(f));
         let order = |f: &[u16; 3]| f.map(|i| first as u32 + i as u32);
         if self.e.mix == Mix::Adds {
             return out.order.extend(faces.flat_map(order));
@@ -815,6 +821,46 @@ pub(crate) mod tests {
         add_on(&p, &bone, &file, &mut |_| Some(0), &View::new(&crate::eye::usual([0.; 3]), (100, 100)), &ground, &mut out);
         let all: Vec<Vec3> = out.iter().flat_map(|h| h.corners.iter().map(|c| c.at.into())).collect();
         assert_eq!((all.iter().sum::<Vec3>() / all.len() as f32).round().to_array(), [17., 50., 9.]);
+    }
+    /// How many corners are drawn of a mesh with one side, whose only face looks up.
+    fn sides(e: Emitter, p: &Played, bone: Option<[f32; 3]>) -> usize {
+        let (x, z) = ([9., 0., 0.], [0., 0., 90.]);
+        let flat = Shell { at: vec![[0.; 3], z, x], uv: vec![[0.; 2]; 3], corners: vec![0, 1, 2], ..Default::default() };
+        let e = Emitter { form: if e.form == Form::Chain(0) { e.form } else { Form::Mesh(0) }, burst: true, rate: Value::still(&[1.]), one_sided: true, ..e };
+        let Some([x, y, z]) = bone else { return drawn_with(vec![flat], e, p).len() };
+        let file = Effects { effects: vec![Effect { emitters: vec![e], lasts: 9., fades: 1., faint: false }], meshes: vec![flat], ..Default::default() };
+        let ground = Ground { low: [0.; 2], cell: 1000., width: 2, height: 2, heights: vec![0.; 4], cells: vec![] };
+        let (view, mut out) = (View::new(&crate::eye::usual([0.; 3]), (100, 100)), <[Heap; 3]>::default());
+        add_on(p, &[x, 0., 0., 0., 0., y, 0., 0., 0., 0., z, 0.], &file, &mut |_| Some(0), &view, &ground, &mut out);
+        out.iter().map(|h| h.order.len()).sum()
+    }
+    #[test]
+    fn of_a_mesh_with_one_side_only_what_looks_to_the_eye_is_drawn() {
+        let still = Played { flies: false, ..played(0.1, None) };
+        let turned = |turn: [f32; 3]| sides(Emitter { turn: Value::still(&turn), ..dots() }, &still, None);
+        assert_eq!([[0.; 3], [0., 90., 0.], [180., 0., 0.], [0., 0., 180.]].map(turned), [3, 3, 0, 0]);
+        // without a word about it both are there
+        let m = Shell { at: vec![[0.; 3], [0., 0., 9.], [9., 0., 0.]], uv: vec![[0.; 2]; 3], corners: vec![0, 1, 2, 0, 2, 1], ..Default::default() };
+        let both =
+            |one_sided| drawn_with(vec![m.clone()], Emitter { form: Form::Mesh(0), burst: true, rate: Value::still(&[1.]), one_sided, ..dots() }, &still).len();
+        assert_eq!([false, true].map(both), [6, 3]);
+    }
+    #[test]
+    fn a_mirrored_size_or_bone_turns_the_other_side_of_a_mesh_to_the_eye() {
+        let still = Played { flies: false, ..played(0.1, None) };
+        let size = |size: [f32; 3]| sides(Emitter { size: Value::still(&size), ..dots() }, &still, None);
+        assert_eq!([[1.; 3], [-1., 1., 1.], [1., 1., -1.], [-1., 1., -1.]].map(size), [3, 0, 0, 3]);
+        assert_eq!([[1.; 3], [-1., 1., 1.], [-1., 1., -1.]].map(|b| sides(dots(), &still, Some(b))), [3, 0, 3]);
+    }
+    #[test]
+    fn our_own_axes_never_mirror_a_mesh() {
+        let v = View::new(&crate::eye::usual([0.; 3]), (100, 100));
+        let (flies, stands) = (played(0.1, None), Played { flies: false, ..played(0.1, None) });
+        let all = [facing(Facing::All, &v), facing(Facing::Around, &v), heading(Vec3::new(3., 4., 1.).normalize()), axes(&flies), axes(&stands)];
+        assert!(all.iter().all(|m| (m.determinant() - 1.).abs() < 0.01), "{all:?}");
+        // (between two places it is turned by hand)
+        let far = Played { tied: [0., 100., -900.], ..stands };
+        assert_eq!(sides(Emitter { form: Form::Chain(0), ..dots() }, &far, None), 3);
     }
     #[test]
     fn a_mesh_fades_to_its_clear_corners() {

@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Effects that were too bright or showed their far side now look closer to the game. Thresh's swing, for example, is green instead of pale blue."
+where = "3D replay, Thresh attacking, shields of Lulu, Malzahar and others"
+test = "Follow a game with Thresh and watch him attack: the arc behind his hook is green with streaks in it, not a bright blue patch."
+known = "Many looks change a little, and most were not compared with the game. Of Morgana's E, Kog'Maw's E, Aurelion Sol's Q and Elise's W there was no picture of the game."

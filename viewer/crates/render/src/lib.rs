@@ -938,13 +938,15 @@ impl Renderer {
             let body = &self.bodies[who.body];
             pass.set_vertex_buffer(0, body.mesh.vertices.slice(..));
             pass.set_index_buffer(body.mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
-            for &i in body.order.iter().filter(|&&i| i >= 128 || who.shown >> i & 1 == 1) {
+            let always = layers.iter().any(|l| l.always);
+            let shows = |i: usize| i >= 128 || who.shown >> i & 1 == 1;
+            for &i in body.order.iter().filter(|i| always || shows(**i)) {
                 let part = &body.model.parts[i];
                 let u = &body.mesh.paint.all[part.material as usize];
                 if u.kind.blended() {
                     continue;
                 }
-                for r in effects::rows(layers, ovr_scene::name_hash(&part.name)) {
+                for r in effects::rows(layers, ovr_scene::name_hash(&part.name), shows(i)) {
                     pass.set_pipeline(self.sparks.coat(u.kind.two_sided()));
                     self.sparks.dress(pass, from + r.start..from + r.end);
                     pass.set_bind_group(1, &u.group, &[]);

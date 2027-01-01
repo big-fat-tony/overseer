@@ -1,0 +1,5 @@
+kind = "better"
+text = "Whoever recalls begins to move for it half a second earlier, as in the game: as they press the button, not when the blue ring comes."
+where = "Any replay, at the start of a recall."
+test = "Go slowly through the start of a recall: the champion already moves for it before the ring shows. Some, like Nunu, stand still for a moment first."
+known = "Held against pictures of the game for six champions. A recall broken off within that half second is not in the recording, so it shows nothing."

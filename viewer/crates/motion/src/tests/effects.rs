@@ -608,6 +608,35 @@ fn what_is_there_while_a_cast_goes_on_ends_as_it_is_broken_off() {
     assert_eq!(at(Some(Team::Red), None, 1390.), [0], "the other team has a look of its own");
 }
 #[test]
+fn what_only_their_own_team_may_see_of_a_cast_is_not_there_for_the_other() {
+    let at = |view| {
+        let (r, timings) = changed(Area::default(), None, None, vec![], |s| s.champions[0].seen = vec![(0, 9000)]);
+        let mut e = on_spell(On::Casts);
+        e.effects.iter_mut().for_each(|x| (x.lasts, x.fades) = (9., 0.));
+        e.uses = [("s", 0), ("s/ours", 1)].map(|(n, effect)| Use { what: name_hash(n), effect, goes: false, ..e.uses[0].clone() }).to_vec();
+        e.uses.sort_by_key(|u| u.what);
+        let index = Index::default();
+        let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+        let mut s = stage(&r, 1300., &o);
+        effects(&r, 1300., &o, &Looks { file: &|n| (n == "test_0").then_some(&e), me: None, others: 1. }, &mut s);
+        s.effects.iter().map(|p| p.effect).collect::<Vec<_>>()
+    };
+    assert_eq!([Some(Team::Blue), None].map(at), [[0, 1], [0, 1]]);
+    assert_eq!(at(Some(Team::Red)), [0], "though they see who casts");
+}
+/// The flash of whoever goes unseen as their cast goes off.
+#[test]
+fn what_only_their_own_team_may_see_as_a_cast_goes_off_is_never_there_for_the_other() {
+    let times = |view, seen: u32| {
+        let (r, timings) = changed(Area::default(), None, None, vec![], |s| s.champions[0].seen = vec![(0, seen)]);
+        let mut e = on_spell(On::Casts);
+        e.uses = vec![Use { what: name_hash("s/ours"), goes: true, ..e.uses[0].clone() }];
+        (0..40).map(|i| f64::from(i) * 100.).filter(|t| !ages(&r, &timings, &e, view, *t).is_empty()).count()
+    };
+    assert!([Some(Team::Blue), None].iter().all(|v| times(*v, 9000) > 0), "their own team, and who looks on without a team");
+    assert_eq!([9000, 1300, 1].map(|seen| times(Some(Team::Red), seen)), [0; 3], "seen all along, lost on the way, never seen");
+}
+#[test]
 fn a_shot_does_not_tell_how_far_one_is_who_is_out_of_sight() {
     // hit at 3.0 s, out of blue's sight since 1.5 s; the shot has no start of its own
     let went = |far, view| {
@@ -1031,6 +1060,92 @@ fn the_way_home_shows_as_long_as_they_are_seen() {
     // (who comes home is seen by their own. On the way it does not tell whether they get there)
     assert_eq!([there(2000, true, None, 1400.), there(2000, true, red, 1400.)], [there(2000, false, None, 1400.), there(2000, false, red, 1400.)]);
     assert_eq!([there(2000, true, blue, 2100.).contains(&3000.), there(2000, true, red, 2100.).contains(&3000.)], [true, false]);
+}
+#[test]
+fn what_a_champion_shows_on_the_way_home_is_seen_with_them_and_stays_behind() {
+    // (told from 1.0 to 2.0 s, and seen by the others until 1.5 s; the look begins 0.2 s later)
+    let ages = |done, view, t| {
+        let (r, timings) = changed(Area::default(), None, None, vec![], |s| {
+            s.casts.clear();
+            (s.champions[0].recall, s.champions[0].seen) = (vec![(1000, 2000, done, false)], vec![(0, 1500)]);
+        });
+        let mut e = on_spell(On::Casts);
+        (e.effects[1].lasts, e.effects[1].fades) = (5., 0.5);
+        (e.uses[0].what, e.uses[0].start) = (name_hash("home/part"), 0.2);
+        ages(&r, &timings, &e, view, t)
+    };
+    let (blue, red) = (Some(Team::Blue), Some(Team::Red));
+    assert_eq!([1100., 1300., 1700.].map(|t| ages(false, blue, t).len()), [0, 1, 1]);
+    assert_eq!([1400., 1700.].map(|t| ages(false, red, t).len()), [1, 0], "as long as they are seen");
+    assert_eq!([2300., 2600.].map(|t| ages(false, blue, t).len()), [1, 0], "broken off, it fades");
+    assert_eq!(ages(true, blue, 2300.).len(), 0, "not where they come home");
+}
+/// Broken off at 2.0 s and fading until 2.5 s: who sees them only from 2.1 s on is not told that they were on their way a moment ago.
+#[test]
+fn a_way_home_broken_off_unseen_does_not_show_as_it_fades() {
+    let shows = |from: Ms, view| {
+        let (r, timings) = changed(Area::default(), None, None, vec![], |s| {
+            s.casts.clear();
+            (s.champions[0].recall, s.champions[0].seen) = (vec![(1000, 2000, false, false)], vec![(from, 9000)]);
+        });
+        let mut e = on_spell(On::Casts);
+        (e.effects[1].lasts, e.effects[1].fades, e.uses[0].what) = (5., 0.5, name_hash("home/part"));
+        ages(&r, &timings, &e, Some(view), 2300.).len()
+    };
+    assert_eq!([shows(2100, Team::Red), shows(1900, Team::Red), shows(2100, Team::Blue)], [0, 1, 1]);
+}
+/// Told from 1.0 s on: the body of whose timings say so begins half a second before, but not before it stands still, and only for who sees it then.
+#[test]
+fn a_way_home_begins_before_it_is_told_only_for_whom_that_is_known() {
+    // (until when they walk, whether it is a teleport, when it is over, what red sees)
+    let set = |walks: usize, teleport, to: Ms, seen: Ms, known: bool| {
+        let (r, mut k) = changed(Area::default(), None, None, vec![], |s| {
+            s.casts.clear();
+            s.champions[0].attacks.clear();
+            s.champions[0].places = Places::new(&(0..=N).map(|i| [0, 30 * i.min(walks) as i16]).collect::<Vec<_>>());
+            (s.champions[0].recall, s.champions[0].seen) = (vec![(1000, to, false, teleport)], vec![(seen, 9000)]);
+        });
+        if known {
+            k.characters[0].spells.insert(0, Spell { name: Timing::SETS_OUT.into(), cast: Some(0.5), ..Spell::default() });
+        }
+        (r, k)
+    };
+    let began = |walks, teleport, to, known, t: f64| {
+        let (r, k) = set(walks, teleport, to, 0, known);
+        match crate::champion::doing(&r.champion_body(0, t).unwrap(), &crate::clips::Clips { t: k.of("test"), ..Default::default() }, t) {
+            crate::champion::Doing::Recall(from, _) => Some(from),
+            _ => None,
+        }
+    };
+    let since = |walks, teleport, to, t| began(walks, teleport, to, true, t);
+    assert_eq!([950., 1050.].map(|t| began(0, false, 9000, false, t)), [None, Some(1000)], "nothing says when they begin");
+    for to in [9000, 5000, 1100] {
+        assert_eq!([450., 550., 1050.].map(|t| since(0, false, to, t)), [None, Some(500), Some(500)], "as long as it may take");
+        assert_eq!([650., 750., 1050.].map(|t| since(7, false, to, t)), [None, Some(700), Some(700)], "walks until 0.7 s");
+    }
+    assert_eq!([950., 1050.].map(|t| since(0, true, 9000, t)), [None, Some(1000)], "not known of a teleport");
+    let mut e = on_spell(On::Casts);
+    (e.effects[1].lasts, e.uses[0].what) = (5., name_hash("home/part"));
+    let shows = |view, t| {
+        let (r, k) = set(0, false, 9000, 1000, true);
+        ages(&r, &k, &e, Some(view), t).len()
+    };
+    assert_eq!([900., 1100.].map(|t| (shows(Team::Red, t), shows(Team::Blue, t))), [(0, 1), (1, 1)], "red sees them from 1.0 s on");
+}
+/// Broken off at 2.0 s and told again from 2.2 s on: the second begins no sooner than the first is over.
+#[test]
+fn a_way_home_pressed_again_begins_when_the_last_is_over() {
+    let (r, mut k) = changed(Area::default(), None, None, vec![], |s| {
+        s.casts.clear();
+        s.champions[0].attacks.clear();
+        s.champions[0].recall = vec![(1000, 2000, false, false), (2200, 2500, false, false)];
+    });
+    k.characters[0].spells.insert(0, Spell { name: Timing::SETS_OUT.into(), cast: Some(0.5), ..Spell::default() });
+    let since = |t: f64| match crate::champion::doing(&r.champion_body(0, t).unwrap(), &crate::clips::Clips { t: k.of("test"), ..Default::default() }, t) {
+        crate::champion::Doing::Recall(from, _) => Some(from),
+        _ => None,
+    };
+    assert_eq!([1950., 2050., 2300., 2600.].map(since), [Some(500), Some(2000), Some(2000), None]);
 }
 /// On the way home from 1.0 s on, at 0 as they begin and at 600 from 1.2 s on, where red sees them only from 1.4 s on.
 #[test]

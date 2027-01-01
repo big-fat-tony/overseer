@@ -39,10 +39,13 @@ pub struct Worn {
     pub who: Wearer,
     /// The parts of the body it lies on; none: on all that show.
     pub parts: Vec<u32>,
+    /// Also where such a part is hidden.
+    pub always: bool,
 }
 /// The layers of one body, by turns in a row with those that lie on this part of it: each row goes up in one draw, which mixes them in their order.
-pub fn rows(layers: &[Worn], part: u32) -> impl Iterator<Item = Range<usize>> + '_ {
-    let on = move |w: &Worn| w.parts.is_empty() || w.parts.contains(&part);
+/// `shows`: the part is there itself.
+pub fn rows(layers: &[Worn], part: u32, shows: bool) -> impl Iterator<Item = Range<usize>> + '_ {
+    let on = move |w: &Worn| if shows { w.parts.is_empty() || w.parts.contains(&part) } else { w.always && w.parts.contains(&part) };
     let mut at = 0;
     layers.chunk_by(move |a, b| on(a) == on(b)).filter_map(move |c| {
         at += c.len();
@@ -334,7 +337,7 @@ impl Sparks {
                 let mut new = vec![];
                 sprites::coats(p, f, (who.bone, who.alpha), &mut layer, (view, ground), &mut new);
                 for (i, skin) in new {
-                    dressed.push(((who.bone, turn), (Worn { who: *who, parts: f.coats[i].parts.clone() }, skin)));
+                    dressed.push(((who.bone, turn), (Worn { who: *who, parts: f.coats[i].parts.clone(), always: f.coats[i].always }, skin)));
                 }
             }
         }
@@ -420,7 +423,7 @@ fn up(queue: &wgpu::Queue, to: &wgpu::Texture, layer: u32, t: &Texture) {
 mod tests {
     use super::*;
     fn layer(parts: &[u32]) -> Worn {
-        Worn { who: Wearer { body: 0, shown: 1, bone: 0, alpha: 1. }, parts: parts.to_vec() }
+        Worn { who: Wearer { body: 0, shown: 1, bone: 0, alpha: 1. }, parts: parts.to_vec(), always: false }
     }
     #[test]
     fn what_takes_light_leaves_a_share_and_never_black_edges() {
@@ -439,9 +442,15 @@ mod tests {
     #[test]
     fn layers_on_the_same_part_go_up_together() {
         let all = [layer(&[]), layer(&[7]), layer(&[7, 8])];
-        let of = |from: usize, part| rows(&all[from..], part).map(|r| (r.start, r.end)).collect::<Vec<_>>();
+        let of = |from: usize, part| rows(&all[from..], part, true).map(|r| (r.start, r.end)).collect::<Vec<_>>();
         assert_eq!(of(0, 7), [(0, 3)]);
         assert_eq!(of(0, 8), [(0, 1), (2, 3)]);
         assert_eq!(of(1, 9), []);
+    }
+    #[test]
+    fn on_a_hidden_part_lies_only_what_stands_for_it() {
+        let all = [layer(&[]), layer(&[7]), Worn { always: true, ..layer(&[7]) }, Worn { always: true, ..layer(&[]) }];
+        let of = |part, shows| rows(&all, part, shows).map(|r| (r.start, r.end)).collect::<Vec<_>>();
+        assert_eq!([of(7, true), of(7, false), of(8, false)], [vec![(0, 4)], vec![(2, 3)], vec![]]);
     }
 }

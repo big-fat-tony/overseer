@@ -35,6 +35,9 @@ pub(crate) const PART: &str = "/part";
 const DASHES: &str = "/dash";
 /// After the name of a thing: its look to the other team.
 pub const FOE: &str = "/foe";
+/// After the name of a spell: what only the team of whoever casts it may see of it, as it tells where they are or that they go unseen. Nobody else gets it, and
+/// an older page knows no such name and shows nothing.
+const OURS: &str = "/ours";
 /// After the name of what lasts: its look on whoever gave it to themselves, where that is another than on a teammate.
 const SELF: &str = "/self";
 /// Behind the name of a spell: what is seen where it landed once more, [`Use::start`](ovr_scene::effects::Use::start) seconds after that.
@@ -636,6 +639,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         let Some((file, e)) = files(r, h).and_then(|f| first(l, &f)) else { continue };
         let ally = l.me.map(side).or(o.view).unwrap_or(Team::Blue);
         casts(r, t, o, (h, &file, e), ally == side(h), strong(h.into(), None), s);
+        sets_out(r, t, o, (h, &file, e), strong(h.into(), None), s);
         let marks = bodies(r, t, o, (h, &file, e), ally, strong(h.into(), None), s);
         let f = Of { r, known: r.meta().and_then(|m| o.timings.of(&m.players[h as usize].champion.to_lowercase())), by: h, view: o.view, lit: o.lit };
         laid(&f, t, o, (&file, e), ally == side(h), strong(h.into(), None), s);
@@ -1116,7 +1120,8 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
         let during = name_and(looks, WHILE);
         let foe = if ours { &[][..] } else { e.of(name_and(during, FOE), On::Casts) };
         let during = if foe.is_empty() { e.of(during, On::Casts) } else { foe };
-        let uses = || e.of(looks, On::Casts).iter().map(|u| (u, false)).chain(during.iter().map(|u| (u, true)));
+        let own = if ours { e.of(name_and(looks, OURS), On::Casts) } else { &[] };
+        let uses = || e.of(looks, On::Casts).iter().chain(own).map(|u| (u, false)).chain(during.iter().map(|u| (u, true)));
         if uses().next().is_none() {
             continue;
         }
@@ -1548,6 +1553,53 @@ fn homeward(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects),
             }
         }
     }
+}
+/// The name under which a champion's own file has what its clip shows on the way home.
+const OWN_WAY: &str = "home/part";
+/// What a champion who is in the picture shows of their own on the way home. Who breaks off sees it fade; who gets there left it behind.
+fn sets_out(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: Strong, s: &mut Stage) {
+    let uses = e.of(name_hash(OWN_WAY), On::Casts);
+    let Some(a) = s.actors.iter().find(|a| a.id == Who::from(h)).filter(|_| !uses.is_empty()) else { return };
+    let Some(b) = r.champion_body(h, t) else { return };
+    let of = r.meta().and_then(|m| o.timings.of(&m.players[h as usize].champion.to_lowercase()));
+    let (sin, cos) = a.turn.sin_cos();
+    let floor = a.height.unwrap_or_else(|| (o.ground)(a.at[0], a.at[1]));
+    let mut new = vec![];
+    let ways = b.c.recall.iter().filter(|c| !c.3 && (t < f64::from(c.1) || !c.2 && t < f64::from(c.1 + BACK)));
+    // (who did not see it broken off is not told of it: they may come into sight while it fades)
+    let ways = ways.filter(|c| t < f64::from(c.1) || seen(r, o, a.id, f64::from(c.1) - 1.));
+    for (from, to) in ways.map(|c| (crate::champion::recall_begins(&b, of, c), c.1)).filter(|w| f64::from(w.0) <= t) {
+        let over = (t >= f64::from(to)).then(|| ((t - f64::from(to)) / 1000.) as f32);
+        for u in uses {
+            let (look, age) = (&e.effects[u.effect as usize], ((t - f64::from(from)) / 1000.) as f32 - u.start);
+            if age < over.unwrap_or(0.) || age >= look.lasts || over.is_some_and(|x| x >= look.fades) {
+                continue;
+            }
+            let at = [a.at[0] + cos * u.at[0] + sin * u.at[2], floor + u.at[1], a.at[1] - sin * u.at[0] + cos * u.at[2]];
+            new.push(Played {
+                file: file.into(),
+                effect: u.effect,
+                seed: seed(h.into(), from.into(), u.effect),
+                age,
+                over,
+                from: at,
+                at,
+                ahead: [sin, cos],
+                pull: 0.,
+                flies: false,
+                tied: at,
+                strength: strength.0,
+                mine: strength.1,
+                scale: 1.,
+                wide: 0.,
+                lit: 0.,
+                of: None,
+                worn: Some(a.id),
+                bone: e.bone(u),
+            });
+        }
+    }
+    s.effects.extend(new);
 }
 /// The name under which the look of a teleport's end is in the shared file; it is no spell of its own.
 const TELEPORT: &str = "teleport";

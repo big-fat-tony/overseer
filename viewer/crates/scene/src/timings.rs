@@ -367,6 +367,12 @@ impl Timing {
     pub fn from_bone(&self, spell: &str) -> Option<f32> {
         self.spell(&format!("{spell}{}", Timing::BONE))?.cast
     }
+    /// The name of an entry that says how many seconds before the recording tells of a recall the body begins to move for it (its `cast`), and nothing else.
+    pub const SETS_OUT: &'static str = "#recall";
+    /// 0: as the recording tells it.
+    pub fn sets_out(&self) -> f32 {
+        self.spell(Timing::SETS_OUT).and_then(|s| s.cast).unwrap_or(0.)
+    }
     /// Seconds, without attack speed of one's own; None: `Spell::cast` is right, or nobody measured it.
     pub fn windup_without_replay(&self, spell: &str) -> Option<f32> {
         self.spell(&format!("{spell}{}", Timing::WINDUP))?.cast

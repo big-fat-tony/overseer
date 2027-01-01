@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The smoke of Vayne's Q and what Ahri's R and Yunara's E leave behind now show where they set out as soon as the ability is pressed, and no longer only after the dash."
+where = "3D replay, Vayne, Ahri and Yunara"
+test = "Watch Ahri's R in slow motion: do the blue sparks show where she starts while she is still dashing? Is it the same with Vayne's smoke?"
+known = "Each compared with one or a few pictures of the game. Ahri's trail from the start to her and the orange streaks behind Yunara are still missing."

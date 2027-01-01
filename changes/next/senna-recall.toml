@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "On Senna's way home her gun stays in her hands, breaks into white slabs, and they circle around her with the lines and lights between them. Before, her gun was gone at once and she vanished too early."
+where = "Any replay with Senna, when she recalls where you see her."
+test = "Stop about five seconds into her recall: the slabs stand in a ring around her."
+known = "Only held against pictures of her normal look. The yellow light sits a little lower than in the game, and the bright flash as she vanishes is missing."

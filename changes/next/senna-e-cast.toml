@@ -1,0 +1,5 @@
+kind = "new"
+text = "When Senna casts her E, she goes dark in green smoke, and a white flash follows just before it goes off. Before, she just vanished for a moment."
+where = "Any replay with Senna, when the player you follow is on her team."
+test = "Go slowly through a cast of Senna's E: a white ball shows just before it goes off."
+known = "A second, wider flash as it goes off is still missing, as are some of the smoke, the mist around her afterwards and her ghostly shape. From the other team's view her E shows as before; what they see of it in the game was not compared. Held against pictures of one cast of her normal look."

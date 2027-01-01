@@ -61,6 +61,10 @@ pub struct Coat {
     pub rim: Option<(f32, [f32; 3])>,
     /// By [`crate::name_hash`] of their names: the parts of the body it lies on. None: on all that show.
     pub parts: Vec<u32>,
+    /// It is there as well where a clip hides those parts: it stands for them then. It lies behind all the rest of the file, so a viewer from before shows
+    /// it only on what shows.
+    #[serde(skip)]
+    pub always: bool,
 }
 impl Stored for EffectList {
     const VERSION: u32 = 4;
@@ -87,6 +91,7 @@ impl Stored for Effects {
         let one_sided: Vec<(u32, u32)> = all().filter(|p| p.2.one_sided).map(|p| (p.0, p.1)).collect();
         let sharp: Vec<(u32, u32)> = all().filter(|p| p.2.sharp).map(|p| (p.0, p.1)).collect();
         let slides: Vec<(u32, u32, f32)> = all().filter(|p| p.2.slides != 0.).map(|p| (p.0, p.1, p.2.slides)).collect();
+        let always: Vec<u32> = (0..).zip(&self.coats).filter(|c| c.1.always).map(|c| c.0).collect();
         let some = [
             !self.coats.is_empty(),
             !picks.is_empty(),
@@ -103,6 +108,7 @@ impl Stored for Effects {
             !one_sided.is_empty(),
             !sharp.is_empty(),
             !slides.is_empty(),
+            !always.is_empty(),
         ];
         // (each of them behind the ones before, so that a viewer that knows only those reads them as before)
         let from = |n: usize| some[n..].contains(&true);
@@ -152,6 +158,9 @@ impl Stored for Effects {
         if from(14) {
             b.extend(postcard::to_allocvec(&slides).expect("plain data"));
         }
+        if from(15) {
+            b.extend(postcard::to_allocvec(&always).expect("plain data"));
+        }
         b
     }
     fn with_behind(mut self, behind: &[u8]) -> Self {
@@ -173,7 +182,13 @@ impl Stored for Effects {
         let (glows, rest): (Vec<(u32, u32)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
         let (one_sided, rest): (Vec<(u32, u32)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
         let (sharp, rest): (Vec<(u32, u32)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
-        let slides: Vec<(u32, u32, f32)> = postcard::from_bytes(rest).unwrap_or_default();
+        let (slides, rest): (Vec<(u32, u32, f32)>, _) = postcard::take_from_bytes(rest).unwrap_or_default();
+        let always: Vec<u32> = postcard::from_bytes(rest).unwrap_or_default();
+        for i in always {
+            if let Some(c) = self.coats.get_mut(i as usize) {
+                c.always = true;
+            }
+        }
         for (effect, emitter, slides) in slides {
             if let Some(m) = self.emitter(effect, emitter) {
                 m.slides = slides;
@@ -986,7 +1001,7 @@ mod tests {
     use super::*;
     use crate::{from_bytes, to_bytes};
     fn coated() -> Effects {
-        let coat = Coat { effect: 3, emitter: Emitter { rate: Value::still(&[7.]), ..Default::default() }, rim: Some((0.1, [1., 0.5, 0.])), parts: vec![5] };
+        let coat = Coat { effect: 3, emitter: Emitter { rate: Value::still(&[7.]), ..Default::default() }, rim: Some((0.1, [1., 0.5, 0.])), parts: vec![5], always: false };
         Effects { patch: "16.24".into(), pictures: vec![9], coats: vec![coat], ..Default::default() }
     }
     #[test]
@@ -1193,6 +1208,17 @@ mod tests {
             let mut without = all.clone();
             without.effects[0].emitters[1].sharp = false;
             let (long, short) = (all.behind(), without.behind());
+            assert!(long.len() > short.len() && long.starts_with(&short));
+        }
+    }
+    #[test]
+    fn a_layer_on_what_is_hidden_is_told_last() {
+        for slides in [0., 0.05] {
+            let mut all = Effects { effects: vec![Effect { emitters: vec![Emitter { slides, ..Default::default() }], ..Default::default() }], ..coated() };
+            let short = all.behind();
+            all.coats[0].always = true;
+            assert_eq!(crate::from_bytes::<Effects>(&crate::to_bytes(&all)).unwrap(), all);
+            let long = all.behind();
             assert!(long.len() > short.len() && long.starts_with(&short));
         }
     }

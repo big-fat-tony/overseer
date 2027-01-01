@@ -3,7 +3,7 @@ use crate::clips::{goes_off, moment, Clips, Gait, Gaits, Stand};
 use crate::{blended, mixed, turned, Options, BLEND, BLEND_QUICK};
 use ovr_player::format::{Attack, Cast, Ms, Team, Who, PLACE_MS, PLAYERS, SEGMENT_MS, SLOT_OTHER};
 use ovr_player::{ChampionBody, Replay};
-use ovr_scene::name_hash;
+use ovr_scene::{name_hash, Timing};
 use ovr_scene::stage::{Act, Actor, Stage};
 use std::rc::Rc;
 
@@ -281,6 +281,28 @@ fn clips<'a>(r: &Replay, o: &Options<'a>, name: &str, file: &str, b: &ChampionBo
     Clips { t: of, model: (o.model)(file), shape: shape.map_or("", |s| s.2), instead }
 }
 
+/// How long before the recording tells of it somebody sets out on a recall. They stand still for it then, but when the body begins to move is not the same
+/// for all of them: 0 for whom it is not known.
+fn sets_out(of: Option<&Timing>) -> Ms {
+    of.map_or(0, |k| (k.sets_out() * 1000.) as Ms)
+}
+/// When the body begins what a recall (from, to, done, teleport) shows: so long before, but never before it stands still and is done with what it did.
+/// Of a teleport it is not known.
+pub(crate) fn recall_begins(b: &ChampionBody, of: Option<&Timing>, c: &(Ms, Ms, bool, bool)) -> Ms {
+    let from = c.0;
+    let first = from.saturating_sub(sets_out(of));
+    if c.3 || first == from {
+        return from;
+    }
+    let mut begins = from;
+    while begins > first && b.walked(f64::from(begins - 1)).1 <= WALKS {
+        begins = ((begins - 1) / PLACE_MS * PLACE_MS).max(first);
+    }
+    let casts = b.casts().map(|c| c.t + Ms::from(c.windup));
+    let over = b.c.dashes.iter().map(|d| d.1).chain(b.c.control.iter().map(|c| c.1)).chain(b.c.recall.iter().map(|c| c.1)).chain(casts);
+    over.filter(|z| *z <= from).fold(begins, Ms::max)
+}
+
 pub fn doing<'a>(b: &ChampionBody<'a>, k: &Clips, t: f64) -> Doing<'a> {
     let ms = t.max(0.) as Ms;
     let on = |a: Ms, z: Ms| a <= ms && ms < z;
@@ -353,10 +375,13 @@ pub fn doing<'a>(b: &ChampionBody<'a>, k: &Clips, t: f64) -> Doing<'a> {
         _ => {}
     }
     if let Some(c) = b.c.recall.iter().find(|c| on(c.0, c.1)) {
-        return Doing::Recall(c.0, c.3);
+        return Doing::Recall(recall_begins(b, k.t, c), c.3);
     }
     if walks {
         return Doing::Run;
+    }
+    if let Some(from) = b.c.recall.iter().filter(|c| on(c.0.saturating_sub(sets_out(k.t)), c.0)).map(|c| recall_begins(b, k.t, c)).find(|from| *from <= ms) {
+        return Doing::Recall(from, false);
     }
     let lasts = |from: Ms, clip: &str| k.seconds(clip).is_some_and(|s| t < from as f64 + s * 1000.);
     if let Some(back) = b.dead.iter().rev().find_map(|d| d.1.filter(|b| *b <= ms)).filter(|b| lasts(*b, "Respawn")) {

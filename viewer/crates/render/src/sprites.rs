@@ -970,7 +970,7 @@ pub(crate) mod tests {
     #[test]
     fn a_layer_on_a_body_is_there_as_long_as_the_effect_and_no_more_solid_than_the_body() {
         let e = Emitter { form: Form::Face, burst: true, rate: Value::still(&[1.]), life: Value::still(&[-1.]), ..Default::default() };
-        let coat = Coat { effect: 0, emitter: Emitter { uv_goes: Value::still(&[0.5, 0.]), ..e }, rim: None, parts: vec![] };
+        let coat = Coat { effect: 0, emitter: Emitter { uv_goes: Value::still(&[0.5, 0.]), ..e }, rim: None, parts: vec![], always: false };
         let file = Effects { effects: vec![Effect::default()], coats: vec![coat], ..Default::default() };
         let on = |age, over, alpha| {
             let mut out = vec![];

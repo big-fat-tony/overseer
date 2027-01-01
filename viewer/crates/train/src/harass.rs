@@ -396,6 +396,23 @@ mod tests {
         f.minions[0].hp = ad + 5.;
         assert!(falls_to(&f, f.foe.as_ref().unwrap(), &f.minions[0], 500.), "the blow takes the rest");
     }
+    /// Between the two moments a blow of its side takes what is too much for it alone.
+    #[test]
+    fn reckons_with_a_flight_only_where_something_flies() {
+        let (mut f, _) = lane(-3000., 500.);
+        let ad = f.foe.as_ref().unwrap().body.arm.ad;
+        let mine = put(&mut f, UnitKind::Melee, false, along(0.), ad + 5.);
+        put(&mut f, UnitKind::Melee, true, along(100.), 400.);
+        let mut blow = Swing::new(mine, 0., &f.minions[1].stats.arm, 0.);
+        let windup = f.foe.as_ref().unwrap().body.arm.windup;
+        blow.lands = Some(windup + 100.);
+        f.minions[1].swings.push(blow);
+        let falls = [Some(1000.), None].map(|missile| {
+            f.foe.as_mut().unwrap().body.arm.missile = missile;
+            falls_to(&f, f.foe.as_ref().unwrap(), &f.minions[0], 500.)
+        });
+        assert_eq!(falls, [true, false]);
+    }
     #[test]
     fn goes_for_as_many_last_hits_as_its_difficulty_says() {
         let share = |difficulty| {

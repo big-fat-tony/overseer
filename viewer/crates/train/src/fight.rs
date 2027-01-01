@@ -904,6 +904,24 @@ pub(crate) mod tests {
         run(&mut f, 3000);
         assert_eq!((f.me.swings.len(), f.me.order), (1, Order::Stand));
     }
+    /// As the pack has it for some who reach far.
+    #[test]
+    fn without_a_shot_it_hurts_at_the_end_of_the_windup() {
+        let mut f = Fight::new(ashe([1000., 1000.]), None, Timings::default());
+        f.me.body.arm.missile = None;
+        let m = put(&mut f, Caster, true, [1500., 1000.], 200.);
+        f.me.tell(Order::Attack(m), 0.);
+        run(&mut f, 200);
+        // (it walks away meanwhile, out of reach)
+        f.minions[0].legs.push(Stretch { t: 200, from: [1500., 1000.], to: [3000., 1000.] });
+        f.minions[0].stats.speed = 5000.;
+        assert_eq!(run(&mut f, 100), []);
+        assert_eq!(run(&mut f, 5), [Deed::Fired { by: ME, on: m }, Deed::Hit { by: ME, on: m, took: 69. }]);
+        let s = f.me.swings[0];
+        assert!(s.landed && !s.flies() && s.lands == Some(s.fires) && f.missiles.is_empty() && f.minion(m).unwrap().hps.len() == 2, "{s:?}");
+        f.me.tell(Order::Stand, f.t());
+        assert_eq!(run(&mut f, 1000), [], "once");
+    }
     #[test]
     fn walking_breaks_a_windup_off_and_costs_nothing_else() {
         let mut f = Fight::new(ashe([1000., 1000.]), None, Timings::default());
@@ -1071,17 +1089,20 @@ pub(crate) mod tests {
     }
     #[test]
     fn whoever_attacks_a_champion_under_the_turret_is_shot_at() {
-        let foe = Laner { id: FOE, ..ashe(beside(600.)) };
-        let mut f = towers();
-        f.foe = Some(foe);
-        f.minions.clear();
-        put(&mut f, Siege, true, beside(500.), 835.);
-        run(&mut f, 100);
-        assert_eq!(f.turrets[0].target(), Some(f.minions[0].id));
-        f.foe.as_mut().unwrap().tell(Order::Attack(ME), 100.);
-        let v = run(&mut f, 3000);
-        assert_eq!(f.turrets[0].target(), Some(FOE));
-        assert!(v.iter().any(|d| matches!(d, Deed::Hit { by, on: FOE, .. } if *by == turret::IDS[0])));
+        for missile in [Some(2000.), None] {
+            let mut foe = Laner { id: FOE, ..ashe(beside(600.)) };
+            foe.body.arm.missile = missile;
+            let mut f = towers();
+            f.foe = Some(foe);
+            f.minions.clear();
+            put(&mut f, Siege, true, beside(500.), 835.);
+            run(&mut f, 100);
+            assert_eq!(f.turrets[0].target(), Some(f.minions[0].id));
+            f.foe.as_mut().unwrap().tell(Order::Attack(ME), 100.);
+            let v = run(&mut f, 3000);
+            assert_eq!(f.turrets[0].target(), Some(FOE));
+            assert!(v.iter().any(|d| matches!(d, Deed::Hit { by, on: FOE, .. } if *by == turret::IDS[0])));
+        }
     }
     #[test]
     fn a_fallen_turret_lets_them_through() {

@@ -104,7 +104,7 @@ struct Base {
     faster: f64,
 }
 type Row = (&'static str, [f64; 2], [f64; 2], [f64; 2], f64, [f64; 2], f64);
-/// Everybody one can play, and who comes to the bottom lane to harass.
+/// Everybody one can play, and who comes to the bottom lane to harass. (Jhin's attacks get faster by level although the published number is 0: so in the games.)
 #[allow(clippy::approx_constant)] // (3.14 is Vel'Koz's, not pi)
 const ROWS: [Row; 38] = [
     ("Ahri", [590., 104.], [21., 4.2], [53., 3.], 550., [30., 1.3], 2.2),
@@ -115,7 +115,7 @@ const ROWS: [Row; 38] = [
     ("Braum", [610., 112.], [35., 5.], [55., 3.2], 125., [32., 2.05], 3.5),
     ("Caitlyn", [580., 107.], [27., 4.7], [62., 3.8], 650., [33., 1.1], 4.),
     ("Ezreal", [600., 102.], [24., 4.2], [60., 3.75], 550., [33., 1.1], 2.5),
-    ("Jhin", [655., 107.], [24., 4.7], [61., 4.4], 550., [33., 1.1], 0.),
+    ("Jhin", [655., 107.], [24., 4.7], [61., 4.4], 550., [33., 1.1], 3.),
     ("Jinx", [610., 105.], [26., 4.2], [59., 3.], 525., [33., 1.1], 1.),
     ("Kaisa", [640., 102.], [25., 4.2], [59., 2.6], 525., [33., 1.1], 1.8),
     ("Kalista", [560., 114.], [24., 5.2], [57., 4.75], 525., [33., 1.1], 4.5),
@@ -245,6 +245,12 @@ mod tests {
     fn everybody_one_can_play_is_known() {
         assert!(PLAYED.iter().all(|p| known(p.0)) && !known("Zed"));
         assert!(ROWS.is_sorted_by_key(|r| r.0));
+    }
+    /// At level 11 about 1.27 s between his attacks, at the 18th 1.07 (the games).
+    #[test]
+    fn jhin_gets_faster_by_level_too() {
+        let pace = |l| champion("Jhin", 1, &Timings::default()).arm.period / champion("Jhin", l, &Timings::default()).arm.period;
+        assert!((pace(11) - 1.263).abs() < 0.01 && (pace(18) - 1.5).abs() < 0.02, "{} {}", pace(11), pace(18));
     }
     #[test]
     fn levels_add_up() {

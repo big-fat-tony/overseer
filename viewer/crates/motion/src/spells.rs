@@ -1089,6 +1089,16 @@ fn flight<'a>(f: &Of, a: &'a Area, c: &Cast, rank: usize) -> Option<Flight<'a>> 
     let bursts = !a.radius.is_empty() && matches!(a.stops, Stops::Unknown | Stops::Never);
     Some(Flight { set_off: if bursts { f.sets_off(c, go, x.ends()) } else { None }, ..x })
 }
+/// Shots that others send along with one of the champion's own, which the replay does not have: (what the replay has, the champion's own).
+const ALONG: [(&str, &str); 1] = [("luluqmissiletwo", "luluqmissile")];
+/// The champion's own shot next to `shots`, what the replay has of `c`, and its name. None: it is among them, or comes from the same place as one of them:
+/// then the two are one.
+pub(crate) fn own<'a>(f: &Of, a: &'a Area, c: &Cast, rank: usize, shots: &[(&Projectile, f32)]) -> Option<(Flight<'a>, &'static str)> {
+    let name = |x: &(&Projectile, f32)| ALONG.iter().find(|a| x.0.spell.eq_ignore_ascii_case(a.0)).map(|a| a.1);
+    let own = name(shots.first()?).filter(|n| shots.iter().all(|x| name(x) == Some(n)))?;
+    let x = flight(f, a, c, rank)?;
+    shots.iter().all(|s| far(s.0.from.map(f64::from), x.from) > x.half as f64).then_some((x, own))
+}
 /// What a shot does to the one it stops at instead of hurting them: (its spell, what is on them from then on).
 const MARKS: [(&str, &str); 1] = [("briarr", "briarrvictim")];
 /// The hit that ended a shot, if it was before `t`: when, and how far along its way.
@@ -1355,26 +1365,17 @@ fn cast(f: &Of, c: &Cast, came: &Came, t: f64, rank: usize, o: &Options, p: &mut
                 burst.iter().for_each(|g| p.whole(g, t, start, hits, 0.));
             }
         }
+        if let Some((x, _)) = own(f, a, c, rank, &shots) {
+            if t < go {
+                grounds(f, a, c, rank, t, go).iter().for_each(|g| p.whole(g, t, start, go, 0.));
+            } else {
+                flies_on(f, a, spell, &x, (start, until(x.go)), rank, t, o, p);
+            }
+        }
         return;
     }
     if let Some(x) = flight.filter(|x| t >= x.go) {
-        let (long, end) = (far(x.from, x.to), spell.and_then(|s| stopped(f, &x, s, t)));
-        // (one that left out of sight only from where it came over ground they see)
-        let Some((_, seen)) = f.flight_from(&x, end.map(|e| e.0), t) else { return };
-        if let Some((at, way)) = end {
-            // it bursts where it ended
-            let radius = ranked(&a.radius, rank).unwrap_or(x.half.max(FEET));
-            p.whole(&Ground::Round { at: ahead(x.from, x.to, way), radius }, t, start, at, 0.);
-        } else if t < x.ends() {
-            let (fast, listed) = (long / (x.ends() - x.go).max(1.), p.bare);
-            let (gone, flown) = (far(x.from, seen), a.flown(((t - x.go) / 1000.) as f32).unwrap_or(0.) as f64);
-            p.edge(&Ground::Lane { from: seen, to: x.to, half: x.half }, 0.45);
-            p.flying(o, seen, x.to, x.half, (flown - gone) / (long - gone).max(1.), &|at| if listed { 0. } else { f.hides(at, fast, t) });
-        }
-        if t < until(x.go) {
-            let to = end.map_or(x.to, |e| ahead(x.from, x.to, e.1));
-            p.whole(&Ground::Lane { from: seen, to, half: x.half }, t, start, x.go, until(x.go));
-        }
+        flies_on(f, a, spell, &x, (start, until(x.go)), rank, t, o, p);
         return;
     }
     let struck = matches!(a.course, Course::Struck | Course::Strikes);
@@ -1472,6 +1473,27 @@ pub(crate) fn way(a: Option<&Area>, m: &Projectile, t: f64) -> (At, At, f64) {
 pub(crate) fn burst_at(m: &Projectile) -> At {
     let (from, to, k) = m.end.map_or_else(|| way(None, m, f64::MAX), |e| way(None, m, e as f64));
     ahead(from, to, far(from, to) * k)
+}
+/// A shot that the replay does not have, from when it leaves on. `ends`: since when it is announced, and until when its lane stays.
+#[allow(clippy::too_many_arguments)]
+fn flies_on(f: &Of, a: &Area, spell: Option<&Spell>, x: &Flight, (start, ends): (f64, f64), rank: usize, t: f64, o: &Options, p: &mut Paint) {
+    let (long, end) = (far(x.from, x.to), spell.and_then(|s| stopped(f, x, s, t)));
+    // (one that left out of sight only from where it came over ground they see)
+    let Some((_, seen)) = f.flight_from(x, end.map(|e| e.0), t) else { return };
+    if let Some((at, way)) = end {
+        // it bursts where it ended
+        let radius = ranked(&a.radius, rank).unwrap_or(x.half.max(FEET));
+        p.whole(&Ground::Round { at: ahead(x.from, x.to, way), radius }, t, start, at, 0.);
+    } else if t < x.ends() {
+        let (fast, listed) = (long / (x.ends() - x.go).max(1.), p.bare);
+        let (gone, flown) = (far(x.from, seen), a.flown(((t - x.go) / 1000.) as f32).unwrap_or(0.) as f64);
+        p.edge(&Ground::Lane { from: seen, to: x.to, half: x.half }, 0.45);
+        p.flying(o, seen, x.to, x.half, (flown - gone) / (long - gone).max(1.), &|at| if listed { 0. } else { f.hides(at, fast, t) });
+    }
+    if t < ends {
+        let to = end.map_or(x.to, |e| ahead(x.from, x.to, e.1));
+        p.whole(&Ground::Lane { from: seen, to, half: x.half }, t, start, x.go, ends);
+    }
 }
 /// When the drawn shot of a cast ends at somebody it hits, if it does.
 pub fn ended<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<f64> {
@@ -1709,7 +1731,8 @@ fn one(f: &Of, c: &Cast, t: f64, p: At) -> Option<f64> {
             let lane = Ground::Lane { from, to, half: *half }.outside(p);
             bursts(f, a, c, x, rank).map_or(lane, |b| b.0.iter().map(|g| g.outside(p)).fold(lane, f64::min))
         };
-        return shots.iter().filter(|x| x.1 > 0.).map(one).reduce(f64::min);
+        let own = own(f, a, c, rank, &shots).into_iter().flat_map(|x| flown(f, &x.0, s, rank, t)).map(|g| g.outside(p));
+        return shots.iter().filter(|x| x.1 > 0.).map(one).chain(own).reduce(f64::min);
     }
     if let Some(x) = flight(f, a, c, rank) {
         return flown(f, &x, s, rank, t).iter().map(|g| g.outside(p)).reduce(f64::min);
@@ -1731,18 +1754,16 @@ pub fn shown<'a>(r: &'a Replay, o: &Options<'a>, c: &Cast) -> Option<Shown<'a>> 
     let s = f.spell(&c.spell)?;
     let a = f.form(s, c);
     let (go, shots) = (f.goes(a, c), f.launched(c, &s.root));
-    if a.charged
-        || c.stopped
-        || matches!(a.course, Course::Struck | Course::Strikes | Course::Fell | Course::Sent)
-        || f.waits(a)
-        || (a.kind == Kind::Line && shots.iter().any(|x| x.1 > 0.))
-    {
+    if a.charged || c.stopped || matches!(a.course, Course::Struck | Course::Strikes | Course::Fell | Course::Sent) || f.waits(a) {
         return None;
     }
     if a.course == Course::Comes && a.kind == Kind::Around {
         return f.comes(a, c).map(|x| Shown::At(x.2));
     }
     let rank = rank(&f, c, go);
+    if a.kind == Kind::Line && shots.iter().any(|x| x.1 > 0.) {
+        return own(&f, a, c, rank, &shots).map(|x| Shown::Flies(x.0));
+    }
     if let Some(x) = flight(&f, a, c, rank) {
         // (asked of those that have left)
         if f.fell_before(c, &s.root, x.go, x.go) {

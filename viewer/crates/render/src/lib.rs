@@ -21,6 +21,8 @@ mod pictures;
 mod pipes;
 mod shapes;
 #[doc(hidden)]
+pub mod room;
+#[doc(hidden)]
 pub mod sprites;
 use effects::Wearer;
 use eye::View;
@@ -750,7 +752,7 @@ impl Renderer {
         let low = corners.len() as u32;
         stage.shapes.iter().filter(|d| !shapes::on_ground(&d.shape)).for_each(|d| shapes::add(d, &self.ground, &v, &mut corners));
         fill(&self.device, &self.queue, &mut self.corners, &corners);
-        self.sparks.prepare(&self.device, &self.queue, stage, &v, &self.ground, (&wearers, &self.held));
+        self.sparks.prepare(&self.device, &self.queue, (stage, stage.about.unwrap_or([eye.at[0], eye.at[2]])), &v, &self.ground, (&wearers, &self.held));
         stats.waiting += self.sparks.waiting;
         self.tell(stage, eye, &v);
 

@@ -1,0 +1,4 @@
+kind = "better"
+text = "Rengar's W darkens the ground as strongly as in the game: a dark ring first, then a dark red fan. Before, both were hardly to be seen."
+where = "3D replay"
+test = "Watch Rengar use W: does the ground around him turn dark red?"

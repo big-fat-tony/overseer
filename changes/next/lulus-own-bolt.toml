@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Lulu's Q shows both bolts now, hers and the one from Pix, each with its lane on the ground. Before, only the one from Pix flew."
+where = "3D replay"
+test = "Watch Lulu use Q while Pix is away from her: do two bolts fly?"
+known = "Her own bolt is worked out from the cast, as the recording only has the one from Pix."

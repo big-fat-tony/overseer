@@ -55,6 +55,7 @@ fn of(a: &Actor, t: f64, o: &Options, l: &Looks, how: &str, began: Ms) -> Vec<Pl
             flies: false,
             tied: at,
             strength: l.others,
+            mine: false,
             scale: a.scale,
             wide: 0.,
             lit: 0.,

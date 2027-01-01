@@ -2,6 +2,7 @@
 //! everybody. Their pictures are layers of one texture; one that is needed takes the place of the one that was not for longest.
 use crate::eye::View;
 use crate::packed::Packed;
+use crate::room::Room;
 use crate::sprites::{self, Corner, Heap, Skin};
 use crate::{fill, pictures, pipes, Stats};
 use ovr_scene::act::Matrix;
@@ -75,6 +76,7 @@ pub struct Sparks {
     frame: u64,
     /// Of `order`: what lies, what flies, what takes light away.
     ranges: [Range<u32>; 3],
+    chosen: Room,
     /// Pictures that did not go up with this frame and have to with the next.
     pub waiting: usize,
 }
@@ -205,6 +207,7 @@ impl Sparks {
             at: HashMap::new(),
             frame: 0,
             ranges: [0..0, 0..0, 0..0],
+            chosen: Room::default(),
             waiting: 0,
         }
     }
@@ -274,7 +277,7 @@ impl Sparks {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        stage: &Stage,
+        (stage, about): (&Stage, [f32; 2]),
         view: &View,
         ground: &Ground,
         (who, held): (&HashMap<u32, Wearer>, &Held),
@@ -293,14 +296,17 @@ impl Sparks {
         let (layers, at, now, waiting, pictures) = (&mut self.layers, &mut self.at, self.frame, &mut self.waiting, &self.pictures);
         let mut left = UP;
         let mut out = <[Heap; 3]>::default();
-        let mut dressed: Vec<(Worn, Skin)> = vec![];
-        // (there is an end to how many there can be: the own ones first)
-        let own = stage.effects.iter().filter(|p| p.strength >= 1.);
-        for p in own.chain(stage.effects.iter().filter(|p| p.strength < 1.)) {
+        let mut dressed: Vec<((u32, usize), (Worn, Skin))> = vec![];
+        for turn in self.chosen.turns(&stage.effects, about) {
+            let p = &stage.effects[turn];
             let Some(f) = self.files.get(&p.file) else { continue };
             if !view.sees(p.at.into(), REACH) && !view.sees(p.from.into(), REACH) {
                 continue;
             }
+            if !self.chosen.takes(turn, p, out.iter().map(Heap::triangles).sum()) {
+                continue;
+            }
+            out.iter_mut().for_each(|h| h.turn = turn);
             let mut layer = |n: u16| {
                 let id = *f.pictures.get(n as usize)?;
                 if let Some(&i) = at.get(&id) {
@@ -328,12 +334,12 @@ impl Sparks {
                 let mut new = vec![];
                 sprites::coats(p, f, (who.bone, who.alpha), &mut layer, (view, ground), &mut new);
                 for (i, skin) in new {
-                    dressed.push((Worn { who: *who, parts: f.coats[i].parts.clone() }, skin));
+                    dressed.push(((who.bone, turn), (Worn { who: *who, parts: f.coats[i].parts.clone() }, skin)));
                 }
             }
         }
-        dressed.sort_by_key(|d| d.0.who.bone);
-        let (worn, skins): (Vec<_>, Vec<_>) = dressed.into_iter().unzip();
+        dressed.sort_by_key(|d| d.0);
+        let (worn, skins): (Vec<_>, Vec<_>) = dressed.into_iter().map(|d| d.1).unzip();
         self.worn = worn;
         let [mut all, above, taken] = out;
         // (behind the corners of what lies)

@@ -772,6 +772,8 @@ pub struct Played {
     pub tied: [f32; 3],
     /// 0-1: fainter where there is much to read.
     pub strength: f32,
+    /// It is of whom the picture follows, or at them: it is never left out to have less to draw.
+    pub mine: bool,
     pub scale: f32,
     /// How wide the one is on whom it is seen, see [`crate::Timing::wide`]: parts that are [as large as that](Emitter::grown) need it. 0: not known.
     pub wide: f32,

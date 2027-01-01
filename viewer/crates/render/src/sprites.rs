@@ -5,7 +5,7 @@ use ovr_scene::act::Matrix;
 use ovr_scene::effects::*;
 use ovr_scene::Ground;
 
-/// No more triangles than these in one picture; what comes later is left out. (The largest of 71 games needs 33,000.)
+/// About so many triangles in one picture; which effects are left out then says `room.rs`.
 pub const MOST: usize = 40_000;
 /// Points of a ribbon.
 const POINTS: usize = 40;
@@ -64,17 +64,19 @@ pub struct Heap {
     pub corners: Vec<Corner>,
     pub order: Vec<u32>,
     /// Where in `order` the triangles of a part begin, and its [`Emitter::order`].
-    parts: Vec<(i16, u32)>,
+    parts: Vec<(i16, usize, u32)>,
+    /// The number of the effect that is put in now.
+    pub turn: usize,
 }
 impl Heap {
     /// What is put in from now on belongs to a part with this order.
     fn begin(&mut self, order: i16) {
-        self.parts.push((order, self.order.len() as u32));
+        self.parts.push((order, self.turn, self.order.len() as u32));
     }
-    /// The triangles of all effects, those of parts with less order first, else as they came.
+    /// The triangles of all effects, those of parts with less order first, else by their turn.
     pub fn sorted(&self) -> Vec<u32> {
-        let ends = self.parts.iter().skip(1).map(|p| p.1).chain([self.order.len() as u32]);
-        let mut parts: Vec<_> = self.parts.iter().zip(ends).map(|(p, end)| (p.0, p.1 as usize..end as usize)).collect();
+        let ends = self.parts.iter().skip(1).map(|p| p.2).chain([self.order.len() as u32]);
+        let mut parts: Vec<_> = self.parts.iter().zip(ends).map(|(p, end)| ((p.0, p.1), p.2 as usize..end as usize)).collect();
         parts.sort_by_key(|p| p.0);
         parts.into_iter().flat_map(|p| &self.order[p.1]).copied().collect()
     }
@@ -578,9 +580,6 @@ fn add_in(p: &Played, own: Mat3, file: &Effects, layer: &mut dyn FnMut(u16) -> O
     let Some(effect) = file.effects.get(p.effect as usize) else { return };
     let ended = p.over.map_or(f32::MAX, |o| p.age - o);
     for (i, e) in effect.emitters.iter().enumerate() {
-        if out.iter().map(Heap::triangles).sum::<usize>() > MOST {
-            return;
-        }
         let seed = mixed(p.seed, i as u32 + 1);
         let births = births(e, seed, p.age, ended);
         if births.is_empty() {
@@ -629,9 +628,9 @@ fn add_in(p: &Played, own: Mat3, file: &Effects, layer: &mut dyn FnMut(u16) -> O
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    fn played(age: f32, over: Option<f32>) -> Played {
+    pub(crate) fn played(age: f32, over: Option<f32>) -> Played {
         Played {
             file: String::new(),
             effect: 0,
@@ -645,6 +644,7 @@ mod tests {
             flies: true,
             tied: [0.; 3],
             strength: 1.,
+            mine: false,
             scale: 1.,
             wide: 0.,
             lit: 0.,
@@ -669,11 +669,37 @@ mod tests {
     #[test]
     fn what_has_more_order_lies_over_what_has_less_of_any_effect() {
         let mut h = Heap::default();
-        for (order, n) in [(100, 0), (-90, 1), (0, 2), (-90, 3), (0, 4)] {
+        for (order, turn, n) in [(100, 0, 0), (-90, 1, 1), (0, 4, 2), (-90, 3, 3), (0, 2, 4)] {
+            h.turn = turn;
             h.begin(order);
             h.order.extend([n; 3]);
         }
-        assert_eq!(h.sorted().iter().step_by(3).copied().collect::<Vec<_>>(), [1, 3, 2, 4, 0]);
+        assert_eq!(h.sorted().iter().step_by(3).copied().collect::<Vec<_>>(), [1, 3, 4, 2, 0]);
+    }
+    #[test]
+    fn who_is_drawn_goes_by_distance_and_what_lies_over_what_by_order() {
+        let at = |x: f32, mine| Played { at: [x, 0., 0.], from: [x, 0., 0.], mine, ..played(1., None) };
+        // (effect: how far, whether ones own, the order of its parts)
+        let all = [(900., false, [5, 9]), (100., false, [9, 0]), (400., false, [0, 9]), (300., true, [5, 0])];
+        let stage: Vec<_> = all.iter().enumerate().map(|(i, a)| Played { seed: i as u32, ..at(a.0, a.1) }).collect();
+        let drawn = |each: usize| {
+            let (mut room, mut h) = (crate::room::Room::default(), Heap::default());
+            for turn in room.turns(&stage, [0.; 2]) {
+                if room.takes(turn, &stage[turn], h.triangles()) {
+                    h.turn = turn;
+                    for order in all[turn].2 {
+                        h.begin(order);
+                        h.order.extend(std::iter::repeat_n(turn as u32 * 10 + order as u32, each * 3));
+                    }
+                }
+            }
+            let mut out = h.sorted();
+            out.dedup();
+            out
+        };
+        assert_eq!(drawn(1), [10, 20, 30, 5, 35, 9, 19, 29], "all of them: by order, then as they are in the stage");
+        // (ones own, the nearest and the next fill it: the farthest is missing, the others lie as before)
+        assert_eq!(drawn(MOST / 6 + 1), [10, 20, 30, 35, 19, 29]);
     }
     #[test]
     fn what_turns_towards_the_eye_has_its_axes_whoever_it_is_on() {

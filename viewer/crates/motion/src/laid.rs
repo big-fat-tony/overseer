@@ -1,7 +1,7 @@
 //! Looks that are not over with the cast: laid in pieces over the ground a spell covers, each where it was put and as old as it is, and what is held on
 //! its caster for as long as its record says. Both by names of their own in a champion's file: the spell's with [`LAID`] or [`HELD`].
 use crate::course::PAID;
-use crate::effects::{on, seed, FOE};
+use crate::effects::{on, seed, Strong, FOE};
 use crate::far;
 use crate::fog::seen;
 use crate::spells::{cut, rank, side, Of, BACK};
@@ -99,7 +99,7 @@ impl<'a> Of<'a> {
     }
 }
 /// `ours`: is the caster one of the team that is looked at from?
-pub(crate) fn laid(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), ours: bool, strength: f32, s: &mut Stage) {
+pub(crate) fn laid(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), ours: bool, strength: Strong, s: &mut Stage) {
     let casts = f.long_casts(t);
     let trails: Vec<_> = f.trails(t).into_iter().filter(|c| casts.iter().all(|x| (x.t, x.slot) != (c.t, c.slot))).collect();
     for c in trails.into_iter().chain(casts).filter(|c| c.t as f64 <= t && !c.stopped) {
@@ -125,7 +125,8 @@ pub(crate) fn laid(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
                     pull: 0.,
                     flies: false,
                     tied: at,
-                    strength: strength * left,
+                    strength: strength.0 * left,
+                    mine: strength.1,
                     scale: 1.,
                     wide: 0.,
                     lit: cut(o, f.by).into(),
@@ -139,7 +140,7 @@ pub(crate) fn laid(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
 }
 /// What comes up around where a missile set out, piece by piece, as the rings of Nautilus' E: the replay has one missile for all of them. Those of the
 /// others are there only over ground the team sees, and only while it sees who they belong to: they lie in rings around that one.
-pub(crate) fn around(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), ours: bool, strength: f32, s: &mut Stage) {
+pub(crate) fn around(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), ours: bool, strength: Strong, s: &mut Stage) {
     for m in f.r.recent_shots(t, LONGEST as Ms / 2).into_iter().filter(|m| m.by == f.by) {
         let uses = of(e, &format!("{}{AROUND}", m.spell.to_lowercase()), ours);
         let Some(mid) = f.place(f64::from(m.t)).filter(|_| !uses.is_empty()) else { continue };
@@ -169,7 +170,8 @@ pub(crate) fn around(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), o
                 pull: 0.,
                 flies: false,
                 tied: at,
-                strength,
+                strength: strength.0,
+                mine: strength.1,
                 scale: 1.,
                 wide: 0.,
                 lit: cut(o, f.by).into(),
@@ -183,7 +185,7 @@ pub(crate) fn around(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), o
 /// What lies where a missile arrived, as Ziggs' mines: only places that the replay has. One of them is gone with each damage of its spell that the team saw
 /// beside it, on ground they see: the nearest. That somebody they do not see has set one off, the picture does not tell. Those of the others are there
 /// only over ground the team sees.
-pub(crate) fn left(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), ours: bool, strength: f32, s: &mut Stage) {
+pub(crate) fn left(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), ours: bool, strength: Strong, s: &mut Stage) {
     let look = |m: &Projectile| of(e, &format!("{}{LEFT}", m.spell.to_lowercase()), ours);
     let lit = |x: f64, at: At| o.view.is_none() || (o.lit)(x, at);
     let lie: Vec<_> =
@@ -230,7 +232,8 @@ pub(crate) fn left(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
                 pull: 0.,
                 flies: false,
                 tied: at,
-                strength: strength * left,
+                strength: strength.0 * left,
+                mine: strength.1,
                 scale: 1.,
                 wide: 0.,
                 lit: cut(o, f.by).into(),
@@ -242,7 +245,7 @@ pub(crate) fn left(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
     }
 }
 /// What the caster wears since a cast, as long as its record says or until they fall.
-pub(crate) fn held(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), ours: bool, strength: f32, s: &mut Stage) {
+pub(crate) fn held(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), ours: bool, strength: Strong, s: &mut Stage) {
     let Some(a) = s.actors.iter().find(|a| a.id == f.by as u32) else { return };
     let (sin, cos) = a.turn.sin_cos();
     let floor = a.height.unwrap_or_else(|| (o.ground)(a.at[0], a.at[1]));
@@ -283,7 +286,8 @@ pub(crate) fn held(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
                 pull: 0.,
                 flies: false,
                 tied: at,
-                strength,
+                strength: strength.0,
+                mine: strength.1,
                 scale: 1.,
                 wide: 0.,
                 lit: 0.,

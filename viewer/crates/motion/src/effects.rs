@@ -53,6 +53,8 @@ pub struct Looks<'a> {
     pub me: Option<u8>,
     pub others: f32,
 }
+/// How strong a look is, and whether it is of whom the picture follows, or at them.
+pub(crate) type Strong = (f32, bool);
 /// Something that flies, or has just arrived.
 #[derive(Clone, Debug)]
 pub struct Shot {
@@ -265,10 +267,11 @@ pub fn shots<'a>(r: &'a Replay, t: f64, o: &Options<'a>, there: &dyn Fn(Who) -> 
             let Some((start, from)) = f.flight_from(&x, Some(end), t) else { continue };
             // (of several missiles each has its own look: Corki's every third is a large one)
             let form = f.spell(&c.spell).and_then(|s| f.formed(s, c));
+            let own = f.spell(&c.spell).and_then(|s| crate::spells::own(&f, &s.area, c, crate::spells::rank(&f, c, x.go), &f.launched(c, &s.root))).map(|x| x.1);
             let one = Shot {
                 by: h.into(),
                 slot: c.slot,
-                spell: form.map_or(&c.spell, |s| &s.name).to_lowercase(),
+                spell: own.unwrap_or_else(|| form.map_or(&c.spell, |s| &s.name)).to_lowercase(),
                 files: files.clone(),
                 start,
                 end,
@@ -521,11 +524,12 @@ fn out(r: &Replay, o: &Options, x: &Shot, e: &Effects, effect: u32) -> f32 {
 pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut Stage) {
     let ids: std::collections::HashSet<Who> = s.actors.iter().map(|a| a.id).collect();
     let there = |w: Who| ids.contains(&w);
+    s.about = l.me.and_then(|me| s.actors.iter().find(|a| a.id == Who::from(me))).map(|a| a.at);
     let mine = |w: Option<Who>| w.is_some() && w == l.me.map(Who::from);
     let strong = |by: Who, on: Option<Who>| match () {
-        _ if mine(Some(by)) || mine(on) => 1.,
-        _ if by < PLAYERS as Who => l.others,
-        _ => 0.8 * l.others,
+        _ if mine(Some(by)) || mine(on) => (1., true),
+        _ if by < PLAYERS as Who => (l.others, false),
+        _ => (0.8 * l.others, false),
     };
     let mut heads: Vec<[f32; 2]> = vec![];
     // (the plain line that stands for a chain between two)
@@ -548,7 +552,8 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
             pull: x.pull,
             flies: true,
             tied: r.place_of(x.by, t).filter(|_| r.visible_to(o.view, x.by, t)).map_or(from, |p| on(o, p, (from[1] - (o.ground)(from[0], from[2])) as f64)),
-            strength: strong(x.by, x.hits),
+            strength: strong(x.by, x.hits).0,
+            mine: strong(x.by, x.hits).1,
             scale: 1.,
             wide: 0.,
             lit: dark(r, o, x, t),
@@ -665,7 +670,7 @@ fn of_cast(r: &Replay, o: &Options, h: u8, x: &Shot) -> Option<Ms> {
 }
 /// What is seen around the things of a champion as long as they are there, as an axe that lies on the ground. `ally`: to which team it looks
 /// like one of theirs; to the other it can have another look, by the name with [`FOE`]. Gives the plain marks it stands for: where, and how large.
-fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ally: Team, strength: f32, s: &mut Stage) -> Vec<([f32; 2], f32)> {
+fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ally: Team, strength: Strong, s: &mut Stage) -> Vec<([f32; 2], f32)> {
     let (mut new, mut marks) = (vec![], vec![]);
     for a in s.actors.iter().filter(|a| a.id >= PLAYERS as Who) {
         let Some(u) = r.unit_body(a.id, t).map(|b| b.u).filter(|u| u.kind == UnitKind::Other && u.owner.map_or(u.team == side(h), |w| w == h)) else {
@@ -698,7 +703,8 @@ fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), a
                 pull: 0.,
                 flies: false,
                 tied: at,
-                strength,
+                strength: strength.0,
+                mine: strength.1,
                 scale: 1.,
                 wide: 0.,
                 lit: 0.,
@@ -713,7 +719,7 @@ fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), a
 }
 /// What champion `h` wears as long as it lasts on them, whoever it is from: a shield, say. Its look is that of who gave it, by the game's own name for
 /// what lasts. Only in replays that say what lasts on whom.
-fn worn<'a>(r: &Replay, t: f64, o: &Options, (h, ours): (u8, bool), file: &dyn Fn(&str) -> Option<&'a Effects>, strength: &dyn Fn(Who) -> f32, s: &mut Stage) {
+fn worn<'a>(r: &Replay, t: f64, o: &Options, (h, ours): (u8, bool), file: &dyn Fn(&str) -> Option<&'a Effects>, strength: &dyn Fn(Who) -> Strong, s: &mut Stage) {
     let Some(a) = s.actors.iter().find(|a| a.id == h as Who) else { return };
     let (sin, cos) = a.turn.sin_cos();
     let floor = a.height.unwrap_or_else(|| (o.ground)(a.at[0], a.at[1]));
@@ -791,7 +797,8 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, (h, ours): (u8, bool), file: &dyn F
                 pull: 0.,
                 flies: false,
                 tied: giver(by).unwrap_or(at),
-                strength: strength(by),
+                strength: strength(by).0,
+                mine: strength(by).1,
                 scale: 1.,
                 wide,
                 lit: 0.,
@@ -810,7 +817,7 @@ fn wide(r: &Replay, o: &Options, h: u8) -> f32 {
 /// The names under which the file of what belongs to nobody has the look of whoever carries this from a monster.
 pub const BOONS: [(Boon, &str); 4] = [(Boon::Red, "buff/red"), (Boon::Blue, "buff/blue"), (Boon::Baron, "buff/baron"), (Boon::Elder, "buff/elder")];
 /// What a champion who is in the picture has around the feet and on the body, for as long as the replay says that they carry the buff.
-fn carries<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Option<&'a Effects>, strength: f32, s: &mut Stage) {
+fn carries<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Option<&'a Effects>, strength: Strong, s: &mut Stage) {
     let (Some(a), Some(e)) = (s.actors.iter().find(|a| a.id == h as Who), file(SHARED)) else { return };
     let ms = t.max(0.) as Ms;
     if r.champion_body(h, t).is_none_or(|b| b.fell(ms).is_some()) {
@@ -839,7 +846,8 @@ fn carries<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Op
                 pull: 0.,
                 flies: false,
                 tied: at,
-                strength,
+                strength: strength.0,
+                mine: strength.1,
                 scale: 1.,
                 wide: 0.,
                 lit: 0.,
@@ -869,7 +877,7 @@ const SPARED: Ms = 10_000;
 /// The way of a state from `h` to whomever it may reach, told only by what is known at `t`: it never shows whom it will get. It grows on when the state itself
 /// is over sooner. Who is too far off when that is decided sees it end there, short of them. It spans the whole way from the start: its pictures slide along
 /// it and make it grow, as fast as the record says, from the end that a chain is not tied to.
-fn spreads<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Option<&'a Effects>, strength: &dyn Fn(Who) -> f32, s: &mut Stage) {
+fn spreads<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Option<&'a Effects>, strength: &dyn Fn(Who) -> Strong, s: &mut Stage) {
     let height = |a: &Actor| a.height.unwrap_or_else(|| (o.ground)(a.at[0], a.at[1]));
     let Some(floor) = s.actors.iter().find(|a| a.id == h as Who).map(height) else { return };
     let place = |who: Who, t: f64| r.place_of(who, t).filter(|_| r.visible_to(o.view, who, t));
@@ -911,7 +919,8 @@ fn spreads<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Op
                     pull: 0.,
                     flies: false,
                     tied: to,
-                    strength: strength(by),
+                    strength: strength(by).0,
+                    mine: strength(by).1,
                     scale: 1.,
                     wide: 0.,
                     lit: 0.,
@@ -964,7 +973,7 @@ fn spent(
     (by, h, name, what, gone): (Who, u8, &str, u32, Ms),
     (file, e): (&str, &Effects),
     (at, floor): ([f32; 2], f32),
-    strength: f32,
+    strength: Strong,
     out: &mut Vec<Played>,
 ) {
     let end = f64::from(gone);
@@ -985,7 +994,7 @@ fn went_off(r: &Replay, h: u8, x: &ovr_player::Lasts, gone: Ms) -> bool {
     x.name == GOES_OFF.0 && whose().and_then(gets).is_some()
 }
 /// The burst of what was on champion `h` until then, where they stand.
-fn bursts((h, what, gone): (u8, u32, Ms), t: f64, (file, e): (&str, &Effects), (at, floor): ([f32; 2], f32), strength: f32, out: &mut Vec<Played>) {
+fn bursts((h, what, gone): (u8, u32, Ms), t: f64, (file, e): (&str, &Effects), (at, floor): ([f32; 2], f32), strength: Strong, out: &mut Vec<Played>) {
     let (uses, end) = (e.of(what, On::Hits), f64::from(gone));
     let age = ((t - end) / 1000.) as f32;
     let at = [at[0], floor + CHEST as f32, at[1]];
@@ -1000,7 +1009,8 @@ fn bursts((h, what, gone): (u8, u32, Ms), t: f64, (file, e): (&str, &Effects), (
         ahead: [0., 1.],
         flies: false,
         tied: at,
-        strength,
+        strength: strength.0,
+        mine: strength.1,
         scale: 1.,
         wide: 0.,
         lit: 0.,
@@ -1061,7 +1071,7 @@ fn rounds(age: f32, lasts: f32, again: Option<f32>) -> Vec<(u32, f32)> {
     (0..=last).map(|i| (i, age - i as f32 * again.unwrap_or(0.))).filter(|x| (0. ..lasts).contains(&x.1)).collect()
 }
 /// What is seen on who casts.
-fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ours: bool, strength: f32, s: &mut Stage) {
+fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ours: bool, strength: Strong, s: &mut Stage) {
     if !e.uses.iter().any(|u| u.on == On::Casts) {
         return;
     }
@@ -1158,7 +1168,8 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
                     pull: 0.,
                     flies: false,
                     tied: long.map_or(left.unwrap_or(now), |l| [from[0] + sin * l, from[1], from[2] + cos * l]),
-                    strength,
+                    strength: strength.0,
+                    mine: strength.1,
                     scale: 1.,
                     wide: 0.,
                     lit: (crate::spells::cut(o, h) && (ground || left.is_some())).into(),
@@ -1214,7 +1225,8 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
                 pull: 0.,
                 flies: false,
                 tied: at,
-                strength,
+                strength: strength.0,
+                mine: strength.1,
                 scale: 1.,
                 wide: 0.,
                 lit: 0.,
@@ -1232,7 +1244,7 @@ fn recent(r: &Replay, h: u8, t: f64) -> impl Iterator<Item = &Cast> {
     old.into_iter().flatten().chain(r.casts(t, BACK)).filter(move |c| c.by == h && c.slot < SLOT_OTHER && c.t as f64 <= t && !broken(c, t))
 }
 /// What is seen where a spell lands. `known`: is their champion in the picture? If not, only on ground they see all of. `ours`: of the team that looks.
-fn grounds(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), (known, ours): (bool, bool), strength: f32, s: &mut Stage) -> Vec<Ms> {
+fn grounds(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), (known, ours): (bool, bool), strength: Strong, s: &mut Stage) -> Vec<Ms> {
     let (r, h, mut shown) = (f.r, f.by, vec![]);
     for c in recent(r, h, t) {
         let what = name_hash(&c.spell);
@@ -1283,7 +1295,8 @@ fn grounds(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), (known, our
                 pull: 0.,
                 flies: false,
                 tied: at,
-                strength,
+                strength: strength.0,
+                mine: strength.1,
                 scale: 1.,
                 wide: 0.,
                 lit: crate::spells::cut(o, h).into(),
@@ -1297,7 +1310,7 @@ fn grounds(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), (known, our
 }
 /// What is seen on whom a summoner spell is cast on: at once, whatever its record says of a windup. It stays where they stood if they fall to it, or go
 /// out of sight.
-fn given(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: &dyn Fn(Who) -> f32, there: &dyn Fn(Who) -> bool, s: &mut Stage) {
+fn given(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: &dyn Fn(Who) -> Strong, there: &dyn Fn(Who) -> bool, s: &mut Stage) {
     for c in recent(r, h, t).filter(|c| c.slot >= 4) {
         // (who falls to it is gone at the moment of the cast)
         let Some((to, when)) = c.target.and_then(|w| [c.t, c.t.saturating_sub(1)].map(f64::from).into_iter().find(|t| seen(r, o, w, *t)).map(|t| (w, t)))
@@ -1322,7 +1335,8 @@ fn given(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                 pull: 0.,
                 flies: false,
                 tied: on(o, from, CHEST),
-                strength: strength(to),
+                strength: strength(to).0,
+                mine: strength(to).1,
                 scale: 1.,
                 wide: 0.,
                 lit: 0.,
@@ -1342,7 +1356,7 @@ const HEALED: i32 = 15;
 const MENDS: f64 = 150.;
 /// What is seen on a friend whom a spell heals, when its shot arrives. The replay names no heal: the cast says for whom it was, and their health has to
 /// rise between it and the end of the shot (League gives it at the cast already). The team has to see who gives it, as with [`given`].
-fn heals(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: &dyn Fn(Who) -> f32, there: &dyn Fn(Who) -> bool, s: &mut Stage) {
+fn heals(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: &dyn Fn(Who) -> Strong, there: &dyn Fn(Who) -> bool, s: &mut Stage) {
     let friend = |w: Who| w < PLAYERS as Who && w != Who::from(h) && side(w as u8) == side(h);
     for m in r.recent_shots(t, AFTER).into_iter().filter(|m| m.by == h) {
         let uses = e.of(name_and(name_hash(&m.spell), HEALS), On::Hits);
@@ -1378,7 +1392,7 @@ fn reached(
     o: &Options,
     (h, file, e): (u8, &str, &Effects),
     (uses, to, at, ahead): (&[Use], Who, f64, [f32; 2]),
-    strength: f32,
+    strength: Strong,
     s: &mut Stage,
 ) {
     let (Some(then), Some(now)) = (r.place_of(to, at), r.place_of(to, t)) else { return };
@@ -1397,7 +1411,8 @@ fn reached(
             pull: 0.,
             flies: false,
             tied: on(o, now, up),
-            strength,
+            strength: strength.0,
+            mine: strength.1,
             scale: 1.,
             wide: 0.,
             lit: 0.,
@@ -1415,7 +1430,7 @@ const AT_ONCE: f64 = 40.;
 const TOUCHES: f64 = 160.;
 /// What is seen on whom a shot ended at before it had flown its whole way: a unit that was hurt at that moment and stood there, else a champion of the
 /// others who stood there and lost health then. Several shots of one cast show one hit on each. A shot of the others has to end on ground the team sees.
-fn ends(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: &dyn Fn(Who) -> f32, there: &dyn Fn(Who) -> bool, s: &mut Stage) {
+fn ends(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: &dyn Fn(Who) -> Strong, there: &dyn Fn(Who) -> bool, s: &mut Stage) {
     let mut hit: Vec<(Ms, Who)> = vec![];
     for m in r.recent_shots(t, AFTER).into_iter().filter(|m| m.by == h) {
         let uses = e.of(name_and(name_hash(&m.spell), ENDS), On::Hits);
@@ -1451,7 +1466,7 @@ fn falls(r: &Replay, h: u8, from: Ms, to: Ms) -> bool {
 /// The name under which the look of the way home is in the shared file. (League shows nothing around who begins to teleport.)
 const WAY_HOME: &str = "recall/way";
 /// What is seen around who sets out for home, until they are gone or break off; and where they come home. `there`: they are drawn.
-fn homeward(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: f32, there: bool, s: &mut Stage) {
+fn homeward(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: Strong, there: bool, s: &mut Stage) {
     let (who, [out, home]) = (Who::from(h), [On::Casts, On::Lands].map(|on| e.of(name_hash(WAY_HOME), on)));
     let Some(b) = r.champion_body(h, t).filter(|_| !out.is_empty()) else { return };
     // (the fast way home looks different in the game. Nothing says beforehand which one it is, and leaving it out would tell that they get there)
@@ -1478,7 +1493,8 @@ fn homeward(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects),
                     pull: 0.,
                     flies: false,
                     tied: at,
-                    strength,
+                    strength: strength.0,
+                    mine: strength.1,
                     scale: 1.,
                     wide: 0.,
                     lit: 0.,
@@ -1494,7 +1510,7 @@ fn homeward(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects),
 const TELEPORT: &str = "teleport";
 /// What is seen where a teleport ends, by who sees it end. The replay's own mark whether it came through is not there for teleports: one that did
 /// has flown until then, faster than anybody walks.
-fn arrives(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: f32, s: &mut Stage) {
+fn arrives(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: Strong, s: &mut Stage) {
     let (who, looks) = (Who::from(h), e.of(name_hash(TELEPORT), On::Lands));
     let Some(b) = r.champion_body(h, t).filter(|_| !looks.is_empty()) else { return };
     let flown = |from: f64, to: f64| r.place_of(who, from).zip(r.place_of(who, to)).map_or(0., |(a, b)| far(a, b));
@@ -1517,7 +1533,8 @@ fn arrives(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
                 pull: 0.,
                 flies: false,
                 tied: at,
-                strength,
+                strength: strength.0,
+                mine: strength.1,
                 scale: 1.,
                 wide: 0.,
                 lit: 0.,
@@ -1532,7 +1549,7 @@ fn arrives(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
 /// be drawn around who casts it, and where they aimed.
 const FLASH: &str = "flash";
 /// What is seen where a Flash starts, and where it ends: each only by who sees the champion there. Both places are the champion's own, never the aim.
-fn flashes(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: f32, there: bool, s: &mut Stage) {
+fn flashes(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: Strong, there: bool, s: &mut Stage) {
     let (who, looks) = (Who::from(h), [On::Casts, On::Lands].map(|on| e.of(name_hash(FLASH), on)));
     if looks.iter().all(|l| l.is_empty()) {
         return;
@@ -1561,7 +1578,8 @@ fn flashes(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
                     pull: 0.,
                     flies: false,
                     tied: at,
-                    strength,
+                    strength: strength.0,
+                    mine: strength.1,
                     scale: 1.,
                     wide: 0.,
                     lit: 0.,
@@ -1604,7 +1622,7 @@ fn struck<'a>(
     t: f64,
     o: &Options<'a>,
     (h, file, e): (u8, &str, &Effects),
-    strength: &dyn Fn(Who) -> f32,
+    strength: &dyn Fn(Who) -> Strong,
     there: &dyn Fn(Who) -> bool,
     s: &mut Stage,
 ) {
@@ -1690,7 +1708,8 @@ fn struck<'a>(
                 pull: 0.,
                 flies: false,
                 tied: on(o, from, CHEST),
-                strength: strength(to) * (1. - age / (AFTER as f32 / 1000.)).clamp(0., 0.25) * 4.,
+                strength: strength(to).0 * (1. - age / (AFTER as f32 / 1000.)).clamp(0., 0.25) * 4.,
+                mine: strength(to).1,
                 scale: 1.,
                 wide: 0.,
                 lit: 0.,
@@ -1733,7 +1752,7 @@ fn one_burst(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects)
     });
 }
 /// What is seen on champions that a spell hurt: the replay names the spell.
-fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: &dyn Fn(Who) -> f32, there: &dyn Fn(Who) -> bool, s: &mut Stage) {
+fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: &dyn Fn(Who) -> Strong, there: &dyn Fn(Who) -> bool, s: &mut Stage) {
     let of = r.meta().and_then(|m| o.timings.of(&m.players[h as usize].champion.to_lowercase()));
     let all: Vec<_> = r.dealt(h, t - (AFTER + AGAIN) as f64, t).collect();
     for (i, d) in all.iter().enumerate().filter(|(_, d)| t - (d.t as f64) < AFTER as f64 && there(d.to) && seen(r, o, d.to, d.t.into())) {
@@ -1777,7 +1796,8 @@ fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), str
                 pull: 0.,
                 flies: false,
                 tied: on(o, from, CHEST),
-                strength: strength(d.to) * (1. - age / (AFTER as f32 / 1000.)).clamp(0., 0.25) * 4.,
+                strength: strength(d.to).0 * (1. - age / (AFTER as f32 / 1000.)).clamp(0., 0.25) * 4.,
+                mine: strength(d.to).1,
                 scale: 1.,
                 wide: 0.,
                 lit: 0.,

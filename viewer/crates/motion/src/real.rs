@@ -117,6 +117,7 @@ mod tests {
             flies: false,
             tied: at,
             strength: 1.,
+            mine: false,
             scale: 1.,
             wide: 0.,
             lit: 0.,

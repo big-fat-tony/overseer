@@ -804,6 +804,50 @@ fn what_is_held_and_then_thrown_has_its_look() {
     assert_eq!([1900., 2300., 2600.].map(|t| there(true, t)), [vec![], vec![300.], vec![600.]]);
     assert!(there(false, 2300.).is_empty());
 }
+/// Two shots leave at 1.2 s, 1000 a second to the north, and the replay only has the one that begins so far east of whoever casts.
+fn along(name: &str, east: i16, seen: Vec<(Ms, Ms)>) -> (Replay, Timings, Effects) {
+    let area = Area { kind: Kind::Line, half: vec![60.], range: vec![900.], speed: Some(1000.), ..Default::default() };
+    let shot = Projectile { by: 0, slot: SLOT_PART, t: 1200, from: [east, 0], to: [east, 900], speed: 1000, end: None, spell: name.into() };
+    let (r, mut k) = changed(area.clone(), Some([0, 900]), None, vec![], |s| {
+        s.projectiles.push(shot.clone());
+        s.champions[0].seen = seen.clone();
+    });
+    k.characters[0].spells.push(Spell { name: name.into(), root: "s".into(), area: Area { flies: true, ..area }, ..Default::default() });
+    let mut e = on_spell(On::Flies);
+    e.uses = [name, "luluqmissile"].map(|n| Use { what: name_hash(n), on: On::Flies, effect: 1, start: 0., goes: false, at: [0.; 3] }).to_vec();
+    e.uses.sort_by_key(|u| (u.what, u.on));
+    (r, k, e)
+}
+#[test]
+fn what_flies_along_does_not_stand_for_ones_own_shot() {
+    let there = |name, east, seen: &[(Ms, Ms)], view| {
+        let (r, k, e) = along(name, east, seen.to_vec());
+        ages(&r, &k, &e, view, 1700.).iter().map(|x| [x.0[0].round(), x.0[2].round()]).collect::<Vec<_>>()
+    };
+    assert_eq!(there("another", 300, &[], None), [[300., 500.]]);
+    assert_eq!(there("luluqmissiletwo", 300, &[], None), [[300., 500.], [0., 500.]]);
+    assert_eq!(there("luluqmissiletwo", 20, &[], None), [[20., 500.]], "from the same place: one");
+    let own = |seen, view| there("luluqmissiletwo", 300, seen, view).contains(&[0., 500.]);
+    assert_eq!([own(&[], Some(Team::Blue)), own(&[(0, 29_000)], Some(Team::Red)), own(&[], Some(Team::Red))], [true, true, false], "nobody is told of one unseen");
+}
+#[test]
+fn both_shots_have_their_ground() {
+    let index = Index::default();
+    let of = |name, east| {
+        let (r, k, _) = along(name, east, vec![]);
+        let o = Options { timings: &k, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| true };
+        let c = r.casts(1300., 1000).next().unwrap();
+        let off = |x: f64| crate::spells::outside(&r, &o, c, 1300., [x, 400.]).unwrap().round();
+        // (where the lanes that are drawn lie, without their edges)
+        let mut lanes: Vec<i32> = crate::stage(&r, 1300., &o).shapes.iter().filter_map(|d| if let Shape::Band { from, half, .. } = d.shape { (half > 50.).then_some(from[0].round() as i32) } else { None }).collect();
+        lanes.sort();
+        lanes.dedup();
+        (off(0.), off(300.), off(180.), lanes)
+    };
+    assert_eq!(of("another", 300), (240., 0., 60., vec![300]));
+    assert_eq!(of("luluqmissiletwo", 300), (0., 0., 60., vec![0, 300]));
+    assert_eq!(of("luluqmissiletwo", 20).3, [20], "from the same place: one");
+}
 /// Begun at 1.0 s and to leave at 1.5 s, 1000 units a second to the north: who falls before that lets nothing go, unless the replay has the shot.
 #[test]
 fn who_falls_before_the_shot_leaves_lets_none_go() {

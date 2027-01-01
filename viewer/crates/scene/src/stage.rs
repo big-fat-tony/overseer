@@ -102,6 +102,8 @@ pub struct Stage {
     pub actors: Vec<Actor>,
     pub shapes: Vec<Drawn>,
     pub effects: Vec<crate::effects::Played>,
+    /// Where the one is whom the picture follows. None: nobody is followed, or they are not there.
+    pub about: Option<[f32; 2]>,
     /// The grounds of spells among the shapes, for who has something better to show there (`ovr_motion::Areas::Usual`).
     pub areas: Vec<Area>,
     /// Those of the shapes that are rings at whoever is hit, hurt, healed or shielded.

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/format", "crates/player", "crates/map", "crates/web", "crates/build", "crates/scene", "crates/render", "crates/motion", "crates/own", "crates/clean", "crates/mouse", "crates/train", "crates/league"]
-default-members = ["crates/format", "crates/player", "crates/map", "crates/scene", "crates/render", "crates/motion", "crates/own", "crates/clean", "crates/mouse", "crates/train", "crates/league"]
+members = ["crates/format", "crates/player", "crates/map", "crates/web", "crates/build", "crates/scene", "crates/render", "crates/motion", "crates/own", "crates/clean", "crates/mouse", "crates/train", "crates/league", "crates/laners"]
+default-members = ["crates/format", "crates/player", "crates/map", "crates/scene", "crates/render", "crates/motion", "crates/own", "crates/clean", "crates/mouse", "crates/train", "crates/league", "crates/laners"]
 
 [workspace.package]
 version = "0.1.0"

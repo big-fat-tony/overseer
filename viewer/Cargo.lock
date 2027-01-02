@@ -775,6 +775,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ovr-laners"
+version = "0.1.0"
+dependencies = [
+ "ovr-format",
+ "ovr-player",
+ "ovr-scene",
+ "ovr-train",
+ "serde_json",
+]
+
+[[package]]
 name = "ovr-league"
 version = "0.1.0"
 

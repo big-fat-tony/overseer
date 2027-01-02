@@ -1,0 +1,13 @@
+[package]
+name = "ovr-laners"
+description = "Measures how marksmen play the bottom lane, in recorded games and in rounds of the last hit game, with the same numbers for both"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ovr-format = { workspace = true }
+ovr-player = { workspace = true }
+ovr-scene = { workspace = true }
+ovr-train = { workspace = true }
+serde_json = { workspace = true }

@@ -98,7 +98,7 @@ fn what_is_marked_ends_at_the_light() {
     };
     let look = |lit| {
         let at = [1000., 60., 1000.];
-        let p = Played { file: "x".into(), effect: 0, seed: 1, age: 1., over: None, from: at, at, ahead: [0., 1.], pull: 0., flies: false, tied: at, strength: 1., mine: false, scale: 1., wide: 0., lit, of: None, worn: None, bone: 0 };
+        let p = Played { file: "x".into(), effect: 0, seed: 1, age: 1., over: None, from: at, at, ahead: [0., 1.], pull: 0., flies: false, tied: at, strength: 1., mine: false, scale: 1., wide: 0., lit, of: None, worn: None, bone: 0, up: 0. };
         Stage { effects: vec![p], ..Default::default() }
     };
     let bare = shot(&mut r, &Stage::default());

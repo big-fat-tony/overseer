@@ -3,6 +3,7 @@ use ovr_player::format::*;
 use ovr_scene::stage::{Actor, Drawn, Shape};
 use ovr_scene::{name_hash, Area, Course, Kind, Spell, Stops, Strike, Timing};
 
+mod aloft;
 mod borne;
 mod course;
 mod ground;
@@ -132,7 +133,7 @@ fn timings() -> Timings {
         paces: vec![(name_hash("Run"), 300.)],
         ..Default::default()
     };
-    Timings { patch: String::new(), characters: vec![one("sru_chaosminionranged"), one("test"), one("turret")] }
+    Timings { patch: String::new(), characters: vec![one("sru_chaosminionranged"), one("test"), one("turret")], ..Default::default() }
 }
 fn with(f: impl Fn(&dyn Fn(f64) -> Stage)) {
     let (r, timings, index) = (game(), timings(), Index::default());
@@ -402,7 +403,7 @@ fn drawn_colours(area: Area, change: impl Fn(&mut Cast, &mut Vec<Projectile>), d
     let one = |name: &str, area: Area| Spell { name: name.into(), root: "s".into(), slot: Some(0), area, ..Default::default() };
     let missile = Area { kind: Kind::Line, half: vec![60.], flies: true, ..Default::default() };
     let a = Timing { name: "a".into(), spells: vec![one("s", area), one("smis", missile)], ..Default::default() };
-    let (timings, index) = (Timings { patch: String::new(), characters: vec![a] }, Index::default());
+    let (timings, index) = (Timings { patch: String::new(), characters: vec![a], ..Default::default() }, Index::default());
     let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     stage(&r, t, &o).shapes
 }
@@ -419,7 +420,7 @@ fn leaps_and_casts(spells: Vec<Spell>, casts: Vec<Cast>, ranks: Vec<(Ms, u8, u8)
     let shown = ovr_player::format::Shown { ranks: vec![ranks], ..Default::default() };
     let mut r = Replay::default();
     r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, Some(&shown), &[segment])).unwrap();
-    let (timings, index) = (Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells, ..Default::default() }] }, Index::default());
+    let (timings, index) = (Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells, ..Default::default() }], ..Default::default() }, Index::default());
     f(&r, &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false });
 }
 fn of_s(name: &str, area: Area) -> Spell {
@@ -535,7 +536,7 @@ fn an_area_he_blinks_into_goes_with_him() {
         let mut r = Replay::default();
         r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &[segment])).unwrap();
         let area = Area { kind: Kind::Circle, radius: vec![500.], delay: Some(0.95), lasts: Some(3.), ..Default::default() };
-        let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }] };
+        let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }], ..Default::default() };
         let index = Index::default();
         let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         let s = stage(&r, t, &o);
@@ -559,7 +560,7 @@ fn a_lane_does_not_tell_of_a_flash_before_it() {
         let mut r = Replay::default();
         r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &[segment])).unwrap();
         let area = |flies| Area { kind: Kind::Line, range: vec![2000.], half: vec![60.], flies, ..Default::default() };
-        let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", area(false)), of_s("smis", area(true))], ..Default::default() }] };
+        let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", area(false)), of_s("smis", area(true))], ..Default::default() }], ..Default::default() };
         let index = Index::default();
         let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         let s = stage_with(&r, t, &o, Areas::Usual, false);
@@ -706,7 +707,7 @@ fn a_leap_ends_at_whom_he_runs_into() {
         let mut r = Replay::default();
         r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 2], ..Default::default() }, None, None, &[segment])).unwrap();
         let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", a)], ..Default::default() }];
-        let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
+        let (timings, index) = (Timings { patch: String::new(), characters, ..Default::default() }, Index::default());
         let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         discs(&r, &o, 1410., 200.) > 0
     };
@@ -733,7 +734,7 @@ fn a_leap_after_a_blow_flashes_as_it_hurts() {
     let mut r = Replay::default();
     r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 2], ..Default::default() }, None, None, &[segment])).unwrap();
     let characters = vec![Timing { name: "a".into(), spells: vec![of_s("s", a)], ..Default::default() }];
-    let (timings, index) = (Timings { patch: String::new(), characters }, Index::default());
+    let (timings, index) = (Timings { patch: String::new(), characters, ..Default::default() }, Index::default());
     let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     // the brightest whole lane of the leap
     let bright = |t| {
@@ -849,7 +850,7 @@ fn lands_at(area: Area, notes: &[(Ms, Ms, i16)], view: Option<Team>, change: imp
     let one = |name: &str, area| Spell { name: name.into(), root: "s".into(), slot: Some(0), area, ..Default::default() };
     let missile = Area { kind: Kind::Line, half: vec![60.], flies: true, ..Default::default() };
     let a = Timing { name: "a".into(), spells: vec![one("s", area), one("smis", missile)], ..Default::default() };
-    let (timings, index) = (Timings { patch: String::new(), characters: vec![a] }, Index::default());
+    let (timings, index) = (Timings { patch: String::new(), characters: vec![a], ..Default::default() }, Index::default());
     let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     crate::spells::landing(&r, &o, &cast(1000), t).map(|x| x.hits)
 }
@@ -1288,7 +1289,7 @@ fn nobody_is_seen_any_more_when_sight_of_them_ends() {
     let mut r = Replay::default();
     let meta = Meta { end: 30_000, players: vec![Player::default()], ..Default::default() };
     r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &[Segment { t0: 0, champions: vec![me], ..Default::default() }])).unwrap();
-    let (timings, index) = (Timings { patch: String::new(), characters: vec![] }, Index::default());
+    let (timings, index) = (Timings { patch: String::new(), characters: vec![], ..Default::default() }, Index::default());
     let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: Some(Team::Red), follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     assert_eq!([1999., 2000., 2001.].map(|t| fog::seen(&r, &o, 0, t)), [true, false, false]);
     assert_eq!(fog::known_place(&r, &o, 0, 2500.), Some([0., 0.]), "not where they blinked to just then");
@@ -1304,7 +1305,7 @@ fn a_blink_or_leap_out_of_the_dark_does_not_tell_from_where() {
         let segment = Segment { t0: 0, champions: std::iter::once(me).chain((0..5).map(|_| Champion { places: Places::new(&vec![[5000, 5000]; N + 1]), ..Default::default() })).collect(), ..Default::default() };
         let mut r = Replay::default();
         r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 6], ..Default::default() }, None, None, &[segment])).unwrap();
-        let (timings, index) = (Timings { patch: String::new(), characters: vec![] }, Index::default());
+        let (timings, index) = (Timings { patch: String::new(), characters: vec![], ..Default::default() }, Index::default());
         let o = Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: Some(Team::Red), follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
         stage(&r, t, &o).shapes.into_iter().map(|d| d.shape).collect::<Vec<_>>()
     };

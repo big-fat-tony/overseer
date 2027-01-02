@@ -258,7 +258,7 @@ pub fn timings(names: impl Iterator<Item = String>) -> Timings {
     let mut all: Vec<String> = names.map(|n| n.to_lowercase()).collect();
     all.sort();
     all.dedup();
-    Timings { patch: String::new(), characters: all.iter().map(|n| timing(n)).collect() }
+    Timings { patch: String::new(), characters: all.iter().map(|n| timing(n)).collect(), ..Default::default() }
 }
 
 #[cfg(test)]

@@ -134,8 +134,8 @@ pub struct World {
     pub stage: Stage,
     /// Milliseconds of the last picture: deciding who does what, making it.
     pub ms: [f64; 2],
-    /// Pairs of champions whose bars and words cover each other: where they belong, as drawn.
-    pub covered: std::cell::Cell<[u32; 2]>,
+    /// Pairs of champions whose bars and words cover each other.
+    pub covered: std::cell::Cell<u32>,
     /// What the champions' names, bars and spells took in the last picture.
     pub champions: RefCell<Vec<ovr_player::room::Room>>,
     /// The spells over the champions' bars in the last picture, in pixels of the canvas.
@@ -648,6 +648,13 @@ impl World {
             p[1] -= if lifted { self.renderer.bar_lift(a) as f64 * h * far } else { 0. } + tall;
             (p[0] > -80. && p[1] > -40. && p[0] < w + 80. && p[1] < h + 40.).then_some(p)
         };
+        let aloft = |id: u32| {
+            let a = self.stage.actors.iter().find(|a| a.id == id && a.lift > 0.)?;
+            let p = self.renderer.bar(a)?;
+            let [here, below] = [p, [p[0], p[1] - a.lift, p[2]]].map(|p| view.pixel(p.into()));
+            Some((below?[1] - here?[1]) as f64 / ratio)
+        };
+        let aloft = |id: u32| aloft(id).unwrap_or(0.);
         let control: Vec<String> = champions
             .iter()
             .map(|c| {
@@ -692,7 +699,7 @@ impl World {
                 let [width, height] = over::plain_size(&bar, size);
                 if let Some(at) = place(u.unit.id, over::stands(&bar, size), !matches!(bar, Bar::Ward { .. })).filter(|_| u.hp != Some(0)) {
                     unit_bars.insert(u.unit.id, [at[0].round() - width / 2., at[1].round(), width, height]);
-                    list.push(Over { at, side: side(colours, u.unit.team), hp: u.hp.zip(u.hp_max), reaches: r.reaches(u.unit.id, t, sight.team()), burst: None, bar });
+                    list.push(Over { at, aloft: 0., side: side(colours, u.unit.team), hp: u.hp.zip(u.hp_max), reaches: r.reaches(u.unit.id, t, sight.team()), burst: None, bar });
                 }
             }
             // (an inhibitor and a nexus have one while they can be attacked, as in the game)
@@ -726,7 +733,7 @@ impl World {
                         let Some(there) = over::held(&bar, size, at, h, panels) else { continue };
                         at = there;
                     }
-                    list.push(Over { at, side: side(colours, b.building.team), hp: hp.zip(b.building.hp_max), reaches, burst, bar });
+                    list.push(Over { at, aloft: 0., side: side(colours, b.building.team), hp: hp.zip(b.building.hp_max), reaches, burst, bar });
                 }
             }
         }
@@ -749,10 +756,10 @@ impl World {
                 let s = size;
                 desk.follow([step(x - 70. * s, false), step(y - 35. * s, false), step(x + 70. * s, true), step(y + 28. * s, true)]);
             }
-            list.push(Over { at, side: if colours.you(m.pov) != Some(x.player) { side(colours, player_team(x.player)) } else if colours.is_green() { Side::OwnGreen } else { Side::Own }, hp: x.hp.zip(x.hp_max), reaches: r.reaches(x.player as Who, t, sight.team()), burst: None, bar });
+            list.push(Over { at, aloft: aloft(x.player as u32), side: if colours.you(m.pov) != Some(x.player) { side(colours, player_team(x.player)) } else if colours.is_green() { Side::OwnGreen } else { Side::Own }, hp: x.hp.zip(x.hp_max), reaches: r.reaches(x.player as Who, t, sight.team()), burst: None, bar });
         }
-        // the nearer ones over the farther ones
-        list.sort_by(|a, b| matches!(a.bar, Bar::Champion { .. }).cmp(&matches!(b.bar, Bar::Champion { .. })).then(a.at[1].total_cmp(&b.at[1])));
+        // the nearer ones over the farther ones, also in the air
+        list.sort_by(|a, b| matches!(a.bar, Bar::Champion { .. }).cmp(&matches!(b.bar, Bar::Champion { .. })).then((a.at[1] + a.aloft).total_cmp(&(b.at[1] + b.aloft))));
         let stand = over::stand(c, &list, size);
         // under all bars, and nowhere on those of champions
         if eye.distance < 7000. {
@@ -760,15 +767,16 @@ impl World {
                 let [x, z] = champions.iter().find(|c| c.player == p)?.at.map(|v| v as f32);
                 view.pixel([x, self.renderer.ground(x, z), z].into()).map(|p| p.map(|v| v as f64 / ratio))
             };
-            desk.take(helpers::under::draw(c, k, [w, h], panels, &stand.rooms, labels, at)?);
+            desk.take(helpers::under::draw(c, k, [w, h], panels, &stand, labels, at)?);
         }
         // whom a tower shoots at
         let ms = t as Ms;
+        let lift = |p: Who| self.stage.actors.iter().find(|a| a.id == p).map_or(0., |a| a.lift);
         for b in r.buildings(t as Ms).filter(|b| b.standing) {
             let Some(x) = r.shot_at(&b, champions, sight.team(), ms) else { continue };
             let [bx, bz] = b.building.at.map(f32::from);
             let [cx, cz] = x.at.map(|v| v as f32);
-            let ends = [[bx, self.renderer.ground(bx, bz) + 480., bz], [cx, self.renderer.ground(cx, cz) + 90., cz]].map(|p| view.pixel(p.into()).map(|p| p.map(|v| v as f64 / ratio)));
+            let ends = [[bx, self.renderer.ground(bx, bz) + 480., bz], [cx, self.renderer.ground(cx, cz) + 90. + lift(x.player.into()), cz]].map(|p| view.pixel(p.into()).map(|p| p.map(|v| v as f64 / ratio)));
             if let [Some(a), Some(b)] = ends {
                 let strengths = ovr_motion::aims::strengths((bx - cx).hypot(bz - cz).into(), t);
                 over::beam(c, [a, b], "255,95,45", &strengths, 1.6 * k)?;
@@ -787,7 +795,7 @@ impl World {
             }
         }
         if !over::is_aside() {
-            self.champions.replace(stand.rooms.clone());
+            self.champions.replace(stand.clone());
         }
         let mut icons = vec![];
         let (covered, rooms) = over::paint(c, &list, size, stand, &mut icons)?;
@@ -821,6 +829,8 @@ impl World {
             (p[0] > -60. && p[1] > -60. && p[0] < w + 60. && p[1] < h + 60.).then_some(p)
         };
         let of = |p: Who| champions.iter().find(|c| c.player as Who == p);
+        // (who is thrown into the air takes along what floats over them)
+        let lift = |p: Who| self.stage.actors.iter().find(|a| a.id == p).map_or(0., |a| a.lift);
         let mut list: Vec<Float> = vec![];
 
         let mine = |p: Who| n.me.map(Who::from) == Some(p);
@@ -831,7 +841,7 @@ impl World {
         };
         let hits = of_whom.into_iter().flat_map(|me| r.numbers(t, HIT_MS, team, me, |w| self.stage.actors.iter().any(|a| a.id == w)));
         for hit in hits {
-            let at = if (hit.to as usize) < PLAYERS { of(hit.to).map(|c| (c.at, 190.)) } else { r.whereabouts(hit.to, t).map(|p| (p, 110.)) };
+            let at = if (hit.to as usize) < PLAYERS { of(hit.to).map(|c| (c.at, 190. + lift(hit.to))) } else { r.whereabouts(hit.to, t).map(|p| (p, 110.)) };
             let Some(p) = at.and_then(|(p, up)| pixel(p, up)) else { continue };
             let taken = n.damage == Whose::All || mine(hit.to);
             let way = match (hit.crit, taken) {
@@ -854,7 +864,7 @@ impl World {
         // (whom the team doesn't see is not there)
         let levels = if n.helpers.on(helpers::LEVELS) { r.levels(champions, t, LEVEL_MS, |w| self.stage.actors.iter().any(|a| a.id == w)) } else { vec![] };
         for (who, since, level) in levels {
-            if let Some(p) = of(who.into()).and_then(|c| pixel(c.at, 330.)) {
+            if let Some(p) = of(who.into()).and_then(|c| pixel(c.at, 330. + lift(who.into()))) {
                 let (up, alpha) = risen((t - since as f64) / LEVEL_MS as f64);
                 list.push(Float { id: ("level", since, who.into(), 0, level.into()), rise: (44. - up) * k, at: [p[0], p[1] - (40. + up) * k], text: format!("Level {level}"), colour: "#8fe3ff", size: 17. * k, alpha, coin: false });
             }

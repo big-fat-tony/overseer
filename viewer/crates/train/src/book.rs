@@ -291,7 +291,7 @@ mod tests {
     fn pack(name: &str, slot: u8, cast: f32, area: Area, part: Option<Area>) -> Timings {
         let whole = Spell { name: "whole".into(), root: "whole".into(), slot: Some(slot), cast: Some(cast), area, ..Default::default() };
         let part = part.map(|area| Spell { name: "part".into(), root: "whole".into(), area: Area { flies: true, ..area }, ..Default::default() });
-        Timings { patch: "1".into(), characters: vec![Timing { name: name.into(), spells: std::iter::once(whole).chain(part).collect(), ..Default::default() }] }
+        Timings { patch: "1".into(), characters: vec![Timing { name: name.into(), spells: std::iter::once(whole).chain(part).collect(), ..Default::default() }], ..Default::default() }
     }
     fn only(t: &Timings) -> Shot {
         let v = book(t);

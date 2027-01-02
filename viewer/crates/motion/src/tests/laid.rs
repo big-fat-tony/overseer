@@ -23,7 +23,7 @@ fn casts_after(windup: u16, way: fn(i16) -> [i16; 2], until: Ms, view: Option<Te
     let meta = Meta { end: 30_000, players: vec![Player { champion: "A".into(), ..Default::default() }], ..Default::default() };
     let mut r = Replay::default();
     r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &[segment])).unwrap();
-    let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }] };
+    let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }], ..Default::default() };
     let index = Index::default();
     let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| false };
     let one = |what: &str, effect| Use { what: name_hash(what), on: On::Marks, effect, start: 2., goes: false, at: [0.; 3] };
@@ -72,7 +72,7 @@ fn long_trail(again: bool, t: f64) -> Vec<f32> {
     let mut r = Replay::default();
     r.push(&write(&meta, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &all)).unwrap();
     let area = Area { kind: Kind::Line, half: vec![100.], lasts: Some(2.), course: Course::Walked, ..Default::default() };
-    let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }] };
+    let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![of_s("s", area)], ..Default::default() }], ..Default::default() };
     let index = Index::default();
     let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, bare: &[], lit: &|_, _| false };
     let uses = vec![Use { what: name_hash("s/laid"), on: On::Marks, effect: 0, start: 2., goes: false, at: [0.; 3] }];
@@ -145,7 +145,7 @@ fn a_mine_lies_where_it_arrived_until_it_hurts_somebody_they_see() {
         r.push(&write(&Meta { end: 30_000, players, ..Default::default() }, &tables, None, None, &[segment])).unwrap();
         let part = Spell { name: "s3".into(), root: "s".into(), ..of_s("s3", Area { flies: true, ..Default::default() }) };
         let whole = Spell { root: "s".into(), ..of_s("s", Area::default()) };
-        let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![whole, part], ..Default::default() }] };
+        let timings = Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells: vec![whole, part], ..Default::default() }], ..Default::default() };
         let index = Index::default();
         let o = Options { timings: &timings, index: &index, colours: Default::default(), model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, bare: &[], lit: &|_, _| lit };
         let uses = vec![Use { what: name_hash("s3/left"), on: On::Marks, effect: 0, start: 2., goes: false, at: [0.; 3] }];

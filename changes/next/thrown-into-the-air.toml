@@ -1,0 +1,5 @@
+kind = "new"
+text = "Champions who are thrown into the air now fly up and come down again, about as high and as long as in the game."
+where = "3D replay"
+test = "Jump to a knock-up. Does the champion rise and come down again, and does the bar stay over the head?"
+known = "About one throw in ten still stays on the ground. That comes with one of the next nightlies."

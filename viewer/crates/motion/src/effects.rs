@@ -146,10 +146,36 @@ fn sits(r: &Replay, t: f64, o: &Options, e: &Effects, u: &ovr_scene::effects::Us
 pub(crate) fn up_to(known: Option<f32>, bone: u32) -> f64 {
     known.map_or(if bone == name_hash(ovr_scene::GROUND) { 0. } else { CHEST }, f64::from)
 }
+/// How high somebody is in the air as far as the followed team knows: as they were when it saw them last. Only a champion is ever thrown.
+pub(crate) fn aloft(r: &Replay, t: f64, o: &Options, who: Who) -> f64 {
+    let Some(h) = u8::try_from(who).ok().filter(|h| usize::from(*h) < PLAYERS) else { return 0. };
+    crate::fog::last_seen(r, o, who, t).map_or(0., |t| crate::aloft::lift(r, t, o, h).into())
+}
+/// What hangs on somebody rises with them, as does the end of a bond that is tied to them. What of it lies on the ground is drawn there all the same.
+pub(crate) fn rise(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
+    if o.timings.throws.is_empty() {
+        return;
+    }
+    let all: Vec<(Who, [f32; 2], f32)> = s.actors.iter().filter(|a| a.id < PLAYERS as Who).map(|a| (a.id, a.at, a.lift)).collect();
+    let up: Vec<_> = all.iter().filter(|a| a.2 > 0.).collect();
+    for p in &mut s.effects {
+        if let Some((_, _, lift)) = up.iter().find(|u| (u.1[0] - p.tied[0]).hypot(u.1[1] - p.tied[2]) < 1.) {
+            p.tied[1] += lift;
+        }
+        let Some((who, _, lift)) = p.worn.and_then(|w| all.iter().find(|u| u.0 == w)) else { continue };
+        // (one that stays behind began where they were then, also if they are down again by now)
+        p.from[1] += if p.from == p.at { *lift } else { aloft(r, t - 1000. * f64::from(p.age), o, *who) as f32 };
+        p.at[1] += lift;
+        // (the ground of a spell stays on the ground)
+        if p.of.is_none() {
+            p.up = *lift;
+        }
+    }
+}
 /// How high a shot is that left at `up` and has `k` of its way behind it, 0-1: it arrives where a hit sits on whom it flies at.
-fn sinks(r: &Replay, t: f64, o: &Options, who: Who, (up, k): (f64, f64)) -> f64 {
+pub(crate) fn sinks(r: &Replay, t: f64, o: &Options, who: Who, (up, k): (f64, f64)) -> f64 {
     let there = unit::of_whom(r, t, o, who).and_then(|n| o.timings.of(&n)?.height(0)).map_or(CHEST, f64::from);
-    up + k * (there - up)
+    up + k * (there + aloft(r, t, o, who) - up)
 }
 
 /// Where they came into sight after `t`, at which nobody of the team that looks saw them: only from there on does it know of them. (That may be in the next
@@ -573,6 +599,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
             of: Some((x.by, x.slot)).filter(|s| s.0 < PLAYERS as Who && s.1 < SLOT_OTHER).map(|s| (s.0 as u8, s.1)),
             worn: None,
             bone: 0,
+            up: 0.,
         };
         for u in e.of(what, On::Flies).iter().chain(&with(r, o, x, e)) {
             if one.over.is_none() && !e.effects[u.effect as usize].faint {
@@ -607,13 +634,16 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
             let one = Played { lit: 0., of: None, pull: 0., ..one };
             for u in e.of(what, On::Hits).iter().filter(|u| over < e.effects[u.effect as usize].lasts.min(1.5)) {
                 // (it goes along with whom it hit, as long as they are in sight: else it would show where they went)
-                let at = r.place_of(who, alive(r, who, t)).filter(|_| there(who)).map_or(x.at, |p| on(o, p, sits(r, t, o, e, u, who)));
+                let now = r.place_of(who, alive(r, who, t)).filter(|_| there(who)).map(|p| on(o, p, sits(r, t, o, e, u, who)));
+                // (the shot ended as high as they were: [`rise`] is to say that once, and only of who is there)
+                let from = now.map_or(x.at, |_| [x.at[0], x.at[1] - aloft(r, x.end, o, who) as f32, x.at[2]]);
+                let at = now.unwrap_or(x.at);
                 s.effects.push(Played {
                     effect: u.effect,
                     seed: one.seed ^ 1,
                     age: over,
                     over: None,
-                    from: x.at,
+                    from,
                     at,
                     flies: false,
                     worn: Some(who),
@@ -672,6 +702,7 @@ pub fn effects<'a>(r: &'a Replay, t: f64, o: &Options<'a>, l: &Looks, s: &mut St
         Shape::Bolt { at, .. } => !heads.iter().any(|h| (h[0] - at[0]).hypot(h[1] - at[2]) < SAME),
         _ => true,
     });
+    rise(r, t, o, s);
     crate::real::instead(l.file, s);
 }
 /// When the cast went off that a shot belongs to.
@@ -726,6 +757,7 @@ fn bodies(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), a
                 of: None,
                 worn: Some(a.id),
                 bone: 0,
+                up: 0.,
             });
         }
     }
@@ -822,6 +854,7 @@ fn worn<'a>(r: &Replay, t: f64, o: &Options, (h, ours): (u8, bool), file: &dyn F
                 of: slot.map(|s| (by as u8, s)),
                 worn: Some(a.id),
                 bone: e.bone(u),
+                up: 0.,
             });
         }
     }
@@ -871,6 +904,7 @@ fn carries<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Op
                 of: None,
                 worn: Some(a.id),
                 bone: 0,
+                up: 0.,
             });
         }
     }
@@ -944,6 +978,7 @@ fn spreads<'a>(r: &Replay, t: f64, o: &Options, h: u8, file: &dyn Fn(&str) -> Op
                     of: None,
                     worn: None,
                     bone: 0,
+                    up: 0.,
                 });
             }
         }
@@ -1035,6 +1070,7 @@ fn bursts((h, what, gone): (u8, u32, Ms), t: f64, (file, e): (&str, &Effects), (
         of: None,
         worn: Some(h.into()),
         bone: 0,
+        up: 0.,
     }));
 }
 /// Whether a champion leapt, or was somewhere else at once, between two times (of the same piece of the replay or the one before).
@@ -1211,6 +1247,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
                     // (what stayed where it was lies on nobody any more)
                     worn: left.is_none().then_some(a.id),
                     bone: if gun.is_some() { 0 } else { e.bone(u) },
+                    up: 0.,
                 });
             }
         }
@@ -1269,6 +1306,7 @@ fn casts(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), ou
                 of: None,
                 worn: Some(a.id),
                 bone: e.bone(u),
+                up: 0.,
             });
         }
     }
@@ -1339,6 +1377,7 @@ fn grounds(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), (known, our
                 of: Some((h, c.slot)),
                 worn: None,
                 bone: 0,
+                up: 0.,
             });
         }
     }
@@ -1379,6 +1418,7 @@ fn given(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), st
                 of: None,
                 worn: Some(to),
                 bone: 0,
+                up: 0.,
             });
         }
     }
@@ -1457,6 +1497,7 @@ fn reached(
             of: None,
             worn: Some(to),
             bone: 0,
+            up: 0.,
         });
     }
 }
@@ -1547,8 +1588,10 @@ fn homeward(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects),
                     wide: 0.,
                     lit: 0.,
                     of: None,
-                    worn: Some(who),
+                    // (who is thrown leaves it on the ground where they set out)
+                    worn: (aloft(r, t, o, who) == 0.).then_some(who),
                     bone: 0,
+                    up: 0.,
                 });
             }
         }
@@ -1596,6 +1639,7 @@ fn sets_out(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects),
                 of: None,
                 worn: Some(a.id),
                 bone: e.bone(u),
+                up: 0.,
             });
         }
     }
@@ -1636,6 +1680,7 @@ fn arrives(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
                 of: None,
                 worn: Some(who),
                 bone: 0,
+                up: 0.,
             });
         }
     }
@@ -1681,6 +1726,7 @@ fn flashes(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), 
                     of: None,
                     worn: (u.on == On::Lands).then_some(who),
                     bone: 0,
+                    up: 0.,
                 });
             }
         }
@@ -1811,6 +1857,7 @@ fn struck<'a>(
                 of: None,
                 worn: Some(to),
                 bone: 0,
+                up: 0.,
             });
         }
     }
@@ -1899,6 +1946,7 @@ fn hits(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), str
                 of: None,
                 worn: Some(d.to),
                 bone: 0,
+                up: 0.,
             });
         }
     }

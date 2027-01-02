@@ -11,7 +11,7 @@ fn plays(spells: Vec<Spell>, change: impl Fn(&mut Segment), f: impl for<'a> Fn(&
     let meta = Meta { end: 30_000, players: vec![player("A"), player("B")], ..Default::default() };
     let mut r = Replay::default();
     r.push(&write(&meta, &Tables { players: vec![PlayerTable::default(); 2], ..Default::default() }, None, None, &[segment])).unwrap();
-    let (timings, index) = (Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells, ..Default::default() }] }, Index::default());
+    let (timings, index) = (Timings { patch: String::new(), characters: vec![Timing { name: "a".into(), spells, ..Default::default() }], ..Default::default() }, Index::default());
     f(&r, &Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view: None, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false });
 }
 fn out(r: &Replay, o: &Options, t: f64, p: [f64; 2]) -> f64 {

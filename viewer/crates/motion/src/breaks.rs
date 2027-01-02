@@ -62,6 +62,7 @@ fn of(a: &Actor, t: f64, o: &Options, l: &Looks, how: &str, began: Ms) -> Vec<Pl
             of: None,
             worn: None,
             bone: 0,
+            up: 0.,
         }
     })
     .collect()

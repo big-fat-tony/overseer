@@ -1,6 +1,6 @@
 //! What lies between the bodies: the spells, and the shots of attacks, minions and turrets.
 use crate::clips::Clips;
-use crate::effects::{attack, start};
+use crate::effects::{aloft, attack, start};
 use crate::spells::{colour as tone, hidden, spells, CHEST};
 use crate::{far, unit, Areas, Options};
 use ovr_player::format::{BuildingKind, Ms, Team, UnitKind};
@@ -76,7 +76,7 @@ pub fn shapes(r: &Replay, t: f64, o: &Options, (areas, hits): (Areas, bool), s: 
                     }
                     let attack = attack(o.timings, &name, a.slot, a.spell).unwrap_or_default();
                     let (from, up) = start(r, o, h, &attack, (f as f64, u), from);
-                    bolt(o, Flight { from, to, up: (up, CHEST), k, radius: 12., colour: colour(o.colours.shown(side(h))), lit }, s);
+                    bolt(o, Flight { from, to, up: (up, CHEST + aloft(r, t, o, u)), k, radius: 12., colour: colour(o.colours.shown(side(h))), lit }, s);
                 }
             }
         }
@@ -90,7 +90,7 @@ pub fn shapes(r: &Replay, t: f64, o: &Options, (areas, hits): (Areas, bool), s: 
             if let Some(to) = r.place_for(o.view, x.target, fell.map_or(t, |f| t.min(f64::from(f) - 1.))) {
                 let (from, long) = (from(x.went), (x.hit as f64 - x.went).max(1.));
                 let k = (t - x.went) / long;
-                bolt(o, Flight { from, to, up: (up, CHEST), k, radius, colour: colour(o.colours.shown(team)), lit: dark(r, o, team, from, to, k, long, t) }, s);
+                bolt(o, Flight { from, to, up: (up, CHEST + aloft(r, t, o, x.target)), k, radius, colour: colour(o.colours.shown(team)), lit: dark(r, o, team, from, to, k, long, t) }, s);
             }
         }
     };

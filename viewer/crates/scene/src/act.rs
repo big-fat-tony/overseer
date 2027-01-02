@@ -295,7 +295,7 @@ pub fn placed(m: &Model, who: &Actor, ground: f32) -> Matrix {
     let s = who.scale * if m.scale > 0. { m.scale } else { 1. };
     let (sin, cos) = who.turn.sin_cos();
     let [x, z] = who.at;
-    [cos * s, 0., sin * s, x, 0., s, 0., who.height.unwrap_or(ground), -sin * s, 0., cos * s, z]
+    [cos * s, 0., sin * s, x, 0., s, 0., who.height.unwrap_or(ground) + who.lift, -sin * s, 0., cos * s, z]
 }
 /// Where a bone is on the map; None: the model has no bone of this name (any case).
 pub fn bone_at(m: &Model, who: &Actor, ground: f32, bone: &str) -> Option<[f32; 3]> {
@@ -311,7 +311,7 @@ pub fn bone_of(m: &Model, who: &Actor, ground: f32, bone: u32) -> Option<[f32; 3
 pub const BAR_LIFT: f32 = 0.605 / 720.;
 /// What its health bar floats over, see [`crate::Size::bar_height`]; it doesn't move with the animation, as in the game.
 pub fn bar_at(m: &Model, who: &Actor, ground: f32) -> [f32; 3] {
-    [who.at[0], who.height.unwrap_or(ground) + m.size.bar_height * who.scale, who.at[1]]
+    [who.at[0], who.height.unwrap_or(ground) + who.lift + m.size.bar_height * who.scale, who.at[1]]
 }
 pub fn apply(m: &Matrix, p: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|r| m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3])
@@ -495,5 +495,14 @@ mod tests {
         let mut out = vec![];
         m.skeleton.skin_on(&m.pose(&a).pose, &placed(&m, &a, 7.), &mut out);
         assert_eq!(out[0][11].round(), 198.);
+    }
+    #[test]
+    fn body_and_bar_rise_over_where_it_stands() {
+        let (m, a) = (model(), who(&["Idle1"], 0.));
+        let up = Actor { lift: 300., ..a.clone() };
+        let rises = |f: &dyn Fn(&Actor) -> [f32; 3]| (0..3).map(|i| f(&up)[i] - f(&a)[i]).collect::<Vec<_>>();
+        assert_eq!(rises(&|a| bar_at(&m, a, 7.)), [0., 300., 0.]);
+        assert_eq!(rises(&|a| bone_at(&m, a, 7., "b0").unwrap()), [0., 300., 0.]);
+        assert_eq!(rises(&|a| apply(&placed(&m, a, 7.), [0.; 3])), [0., 300., 0.]);
     }
 }

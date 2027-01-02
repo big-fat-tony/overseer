@@ -8,8 +8,61 @@ pub struct Timings {
     pub patch: String,
     /// By name.
     pub characters: Vec<Timing>,
+    /// What throws somebody into the air, by [`Throw::what`]. It lies behind all that the characters have there.
+    #[serde(skip)]
+    pub throws: Vec<Throw>,
+}
+/// How fast somebody comes down again whom something throws into the air. Who is thrown by what is not in here is not known to rise.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Throw {
+    /// [`crate::name_hash`] of what lasts on them from the throw on; where one name stands for two throws, of that, "/" and the spell that hurts them then.
+    pub what: u32,
+    /// What the first numbers of `pulls` are.
+    pub by: By,
+    /// (`by`, how strongly they are pulled down), by the first: between two of them it goes evenly; outside of them, and beside one below 0, nobody
+    /// knows. Only one: it is always that. None: it throws, but how strongly nobody can tell.
+    pub pulls: Vec<(f32, f32)>,
+    /// How many seconds it usually takes, for one that ends too soon because of the next; 0: now this, now that.
+    pub usual: f32,
+}
+/// What it goes by how strongly a throw pulls somebody down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum By {
+    /// The seconds in the air.
+    #[default]
+    Time,
+    /// How far they are from who throws them.
+    Apart,
+    /// How far the shot with this [`crate::name_hash`] flew before.
+    Flown(u32),
+}
+impl Throw {
+    /// How strongly somebody is pulled down, by what `by` says. None: not known.
+    pub fn pull(&self, long: f32) -> Option<f32> {
+        // (so far outside of what is known it still counts as the nearest one)
+        let near = if self.by == By::Time { 0.02 } else { 0. };
+        let (first, last) = (self.pulls.first()?, self.pulls.last()?);
+        if self.pulls.len() == 1 {
+            return Some(first.1);
+        }
+        if !(first.0 - near..=last.0 + near).contains(&long) {
+            return None;
+        }
+        let long = long.clamp(first.0, last.0);
+        if let Some(just) = self.pulls.iter().find(|p| p.0 == long) {
+            return Some(just.1).filter(|g| *g >= 0.);
+        }
+        let w = self.pulls.windows(2).find(|w| long <= w[1].0)?;
+        if w[0].1 < 0. || w[1].1 < 0. {
+            return None;
+        }
+        Some(w[0].1 + (w[1].1 - w[0].1) * (long - w[0].0) / (w[1].0 - w[0].0).max(1e-6))
+    }
 }
 impl Timings {
+    pub fn throw(&self, what: u32) -> Option<&Throw> {
+        self.throws.binary_search_by_key(&what, |x| x.what).ok().map(|i| &self.throws[i])
+    }
     /// A file of this version, or of the one before. From 8 to 9 no type is another one, and all that 8 says means the same. The other way it does not,
     /// so a viewer of 8 must not get a file of 9: [`Course::Both`] where a missile bursts is a cross, [`Course::Comes`] a circle and the leap after it,
     /// `ahead` of a line may be behind the caster. If a type is another one with the next version, the older one has to stay here until the one after that.
@@ -268,6 +321,8 @@ impl Timings {
         for c in &mut self.characters {
             (c.heights, c.starts, c.wide) = installed.of(&c.name).map_or_else(Default::default, |i| (i.heights.clone(), i.starts.clone(), i.wide));
         }
+        // (and how high a spell throws somebody has not been another number in any patch so far)
+        self.throws = installed.throws.clone();
         self
     }
     /// They too are of one patch only.
@@ -403,7 +458,7 @@ fn a_windup_goes_by_level_and_by_the_share_of_attack_speed() {
 fn a_game_of_another_patch_gets_no_areas() {
     let spell =
         Spell { name: "q".into(), clip: "Spell1".into(), area: Area { kind: Kind::Line, range: vec![900.], ..Default::default() }, ..Default::default() };
-    let t = Timings { patch: "16.24.8469498".into(), characters: vec![Timing { name: "x".into(), spells: vec![spell], ..Default::default() }] };
+    let t = Timings { patch: "16.24.8469498".into(), characters: vec![Timing { name: "x".into(), spells: vec![spell], ..Default::default() }], ..Default::default() };
     assert!(t.are_of("16.24") && !t.are_of("16.22") && !t.are_of("16.2"));
     let s = &t.without_areas().characters[0].spells[0];
     assert_eq!((&s.area, s.clip.as_str()), (&Area::default(), "Spell1"));
@@ -415,7 +470,7 @@ fn a_game_of_another_patch_gets_no_areas() {
 #[test]
 fn platings_are_of_one_patch() {
     let some = Platings { full: 1000., lines: vec![700., 300.], falls: vec![710., 310.], until: Some(60.) };
-    let t = Timings { patch: "1.2".into(), characters: vec![some.entry("outer"), Timing { name: "x".into(), ..Default::default() }] };
+    let t = Timings { patch: "1.2".into(), characters: vec![some.entry("outer"), Timing { name: "x".into(), ..Default::default() }], ..Default::default() };
     let t = Timings::read(&crate::to_bytes(&t)).unwrap();
     assert_eq!((t.platings("outer"), t.platings("inner")), (Some(some), None));
     let other = t.without_areas();
@@ -466,7 +521,7 @@ fn a_shot_that_gains_speed() {
 #[test]
 fn what_pulls_a_shot_down_is_kept() {
     let pulls = vec![(crate::name_hash("lob"), 9000.)];
-    let t = Timings { patch: "1.2".into(), characters: vec![Timing { name: "x".into(), pulls, ..Default::default() }] };
+    let t = Timings { patch: "1.2".into(), characters: vec![Timing { name: "x".into(), pulls, ..Default::default() }], ..Default::default() };
     let back = Timings::read(&crate::to_bytes(&t)).unwrap();
     assert_eq!((back.characters[0].pull("LOB"), back.characters[0].pull("flat")), (9000., 0.));
     // a file without them reads as before
@@ -477,7 +532,7 @@ fn what_pulls_a_shot_down_is_kept() {
 fn where_a_shot_leaves_from_is_kept_behind_the_heights() {
     let mut starts = vec![(crate::name_hash("xattack"), 7), (crate::name_hash("xattack2"), 8), (crate::name_hash("xattack@31"), 9)];
     starts.sort_unstable();
-    let all = Timings { patch: "1.2".into(), characters: vec![Timing { name: "x".into(), heights: vec![(0, 34.)], starts, ..Default::default() }] };
+    let all = Timings { patch: "1.2".into(), characters: vec![Timing { name: "x".into(), heights: vec![(0, 34.)], starts, ..Default::default() }], ..Default::default() };
     let b = crate::to_bytes(&all);
     let back = Timings::read(&b).unwrap();
     assert_eq!(back, all);
@@ -490,7 +545,7 @@ fn where_a_shot_leaves_from_is_kept_behind_the_heights() {
 #[test]
 fn how_high_the_bones_stand_is_kept_and_goes_by_the_installed_models() {
     let of = |pulls: &[(u32, f32)], heights: &[(u32, f32)]| {
-        Timings { patch: "1.2".into(), characters: vec![Timing { name: "x".into(), pulls: pulls.to_vec(), heights: heights.to_vec(), ..Default::default() }] }
+        Timings { patch: "1.2".into(), characters: vec![Timing { name: "x".into(), pulls: pulls.to_vec(), heights: heights.to_vec(), ..Default::default() }], ..Default::default() }
     };
     let all = of(&[], &[(0, 34.), (9, 2.)]);
     let b = crate::to_bytes(&all);
@@ -505,11 +560,31 @@ fn how_high_the_bones_stand_is_kept_and_goes_by_the_installed_models() {
 }
 #[test]
 fn how_wide_somebody_is_lies_behind_all_the_rest() {
-    let of = |starts: Vec<(u32, u32)>, wide| Timings { patch: "1.2".into(), characters: vec![Timing { name: "x".into(), starts, wide, ..Default::default() }] };
+    let of = |starts: Vec<(u32, u32)>, wide| Timings { patch: "1.2".into(), characters: vec![Timing { name: "x".into(), starts, wide, ..Default::default() }], ..Default::default() };
     for starts in [vec![], vec![(1, 2)]] {
         let all = of(starts.clone(), 250.);
         assert_eq!(crate::from_bytes::<Timings>(&crate::to_bytes(&all)).unwrap(), all);
         // a file from before says nothing of it
         assert_eq!(crate::from_bytes::<Timings>(&crate::to_bytes(&of(starts, 0.))).unwrap().characters[0].wide, 0.);
     }
+}
+#[test]
+fn what_throws_somebody_is_kept_behind_all_the_rest() {
+    let of = |throws: Vec<Throw>, wide| Timings { patch: "1.2".into(), characters: vec![Timing { name: "x".into(), wide, ..Default::default() }], throws };
+    let steps = Throw { what: 9, by: By::Flown(7), pulls: vec![(0., 5.), (10., 5.), (11., -1.), (99., -1.), (100., 7.)], usual: 0. };
+    let all = of(vec![Throw { what: 3, pulls: vec![(0., 20.)], usual: 0.9, ..Default::default() }, Throw { what: 8, pulls: vec![(0.5, 60.), (1., 20.)], ..Default::default() }, steps.clone()], 0.);
+    let b = crate::to_bytes(&all);
+    let back = Timings::read(&b).unwrap();
+    assert_eq!(back, all);
+    assert_eq!([9., 50., 99., 100., 101.].map(|x| steps.pull(x)), [Some(5.), None, None, Some(7.), None], "nobody knows what lies between");
+    let pull = |what, long| back.throw(what).and_then(|t| t.pull(long));
+    assert_eq!([pull(3, 0.1), pull(3, 9.), pull(8, 0.5), pull(8, 0.75), pull(8, 1.01), pull(8, 1.1), pull(8, 0.4), pull(4, 1.)], [Some(20.), Some(20.), Some(60.), Some(40.), Some(20.), None, None, None]);
+    // a viewer from before reads the four lists of the characters as ever and no further
+    let (_, behind) = postcard::take_from_bytes::<Timings>(&b[8..]).unwrap();
+    let lists = |b| postcard::take_from_bytes::<Vec<Vec<(u32, f32)>>>(b).unwrap().1;
+    assert_eq!(postcard::from_bytes::<Vec<f32>>(lists(lists(lists(behind)))).unwrap(), [0.]);
+    // a file from before has none
+    let old = of(vec![], 70.);
+    assert_eq!(Timings::read(&crate::to_bytes(&old)).unwrap(), old);
+    assert_eq!(old.clone().as_tall_as(&all).throws, all.throws, "the numbers of an older patch");
 }

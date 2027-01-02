@@ -124,6 +124,7 @@ mod tests {
             of: Some((0, 0)),
             worn: None,
             bone: 0,
+            up: 0.,
         }
     }
     fn round(radius: f32) -> Shape {

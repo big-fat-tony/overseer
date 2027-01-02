@@ -316,7 +316,7 @@ fn no_ring_for_whom_the_team_does_not_see_and_his_place_is_that_of_the_last_look
         area: Area { kind: Kind::Line, half: vec![60.], ..Default::default() },
         ..Default::default()
     };
-    let timings = Timings { patch: String::new(), characters: vec![Timing { name: "test".into(), spells: vec![spell], ..Default::default() }] };
+    let timings = Timings { patch: String::new(), characters: vec![Timing { name: "test".into(), spells: vec![spell], ..Default::default() }], ..Default::default() };
     let index = Index::default();
     let o = |view| Options { timings: &timings, index: &index, model: &|_| None, things: &[], ground: &|_, _| 0., view, follow: None, colours: Default::default(), bare: &[], lit: &|_, _| false };
     let ring = |view| {
@@ -399,7 +399,7 @@ fn fallen(area: Area, aim: Option<Point>, target: Option<Who>, dealt: Vec<Dealt>
     r.finish().unwrap();
     let spell = Spell { name: "s".into(), root: "s".into(), slot: Some(0), area, ..Default::default() };
     let attacks = vec![Strike { spell: "a".into(), clip: String::new(), cast: 0.3, total: 1.2, missile: None }];
-    (r, Timings { patch: String::new(), characters: vec![Timing { name: "test".into(), attacks, spells: vec![spell], ..Default::default() }] })
+    (r, Timings { patch: String::new(), characters: vec![Timing { name: "test".into(), attacks, spells: vec![spell], ..Default::default() }], ..Default::default() })
 }
 fn on_spell(on: On) -> Effects {
     let mut e = looks();

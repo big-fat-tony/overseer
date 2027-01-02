@@ -3,6 +3,7 @@
 //! [`stage`] looks only at the time it is asked for: a jump to a moment gives the same as playing up to it. Nothing is remembered between two
 //! calls; what a body did a moment ago, and how far the change from it has come, is worked out anew from the times in the replay.
 pub mod aims;
+mod aloft;
 pub mod alone;
 mod borne;
 pub mod breaks;
@@ -87,6 +88,9 @@ const BLEND: f64 = 150.;
 const BLEND_QUICK: f64 = 90.;
 /// Degrees a second a body turns. The replay says where to and when, not how fast; this is a guess that looks right.
 const TURN: f64 = 1000.;
+/// How fast whoever is thrown into the air is pulled down, in units a second each second, for each 1 of what the table of the throws says of a spell.
+/// Measured on pictures of the game: 149 on three throws, 158 and 140 on two others.
+pub const FALL: f64 = 150.;
 
 /// The picture at `t` milliseconds of game time.
 pub fn stage(r: &Replay, t: f64, o: &Options) -> Stage {

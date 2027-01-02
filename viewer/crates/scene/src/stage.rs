@@ -25,6 +25,8 @@ pub struct Actor {
     /// x, y, z. None for y: on the ground.
     pub at: [f32; 2],
     pub height: Option<f32>,
+    /// So much higher is the body than where it stands: somebody is thrown into the air. What lies on the ground under it stays there.
+    pub lift: f32,
     /// Around the upright axis: 0 looks north (+z), a quarter turn looks east (+x).
     pub turn: f32,
     pub scale: f32,

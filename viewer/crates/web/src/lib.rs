@@ -1382,7 +1382,7 @@ impl Viewer {
             let [used, most] = count::used().map(|x| n(x as f64));
             #[cfg(not(feature = "count"))]
             let [used, most] = [JsValue::NULL; 2];
-            Some(object(&[("backend", w.renderer.backend().into()), ("draws", n(s.draws as f64)), ("triangles", n(s.triangles as f64)), ("actors", n(s.actors as f64)), ("memory", n(s.memory as f64)), ("wasm", n(wasm_bytes())), ("used", used), ("most", most), ("waiting", n((s.waiting + w.sparks.to_come()) as f64)), ("lost", lost.into()), ("covered", w.covered.get().iter().map(|x| JsValue::from(*x)).collect::<js_sys::Array>().into()), ("error", error), ("decide", n(w.ms[0])), ("draw", n(w.ms[1]))]))
+            Some(object(&[("backend", w.renderer.backend().into()), ("draws", n(s.draws as f64)), ("triangles", n(s.triangles as f64)), ("actors", n(s.actors as f64)), ("memory", n(s.memory as f64)), ("wasm", n(wasm_bytes())), ("used", used), ("most", most), ("waiting", n((s.waiting + w.sparks.to_come()) as f64)), ("lost", lost.into()), ("covered", w.covered.get().into()), ("error", error), ("decide", n(w.ms[0])), ("draw", n(w.ms[1]))]))
         });
         made.flatten().unwrap_or(JsValue::NULL)
     }

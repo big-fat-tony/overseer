@@ -868,6 +868,8 @@ pub struct Played {
     pub worn: Option<u32>,
     /// [`crate::name_hash`] of the bone of that one it goes with and turns with; 0: none, it is where `at` says.
     pub bone: u32,
+    /// So high over the ground is what it hangs on, where that is in the air: what lies flat of it lies that high, too.
+    pub up: f32,
 }
 
 /// 0-1, always the same for the same numbers.

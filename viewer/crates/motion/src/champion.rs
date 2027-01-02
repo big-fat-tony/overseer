@@ -74,6 +74,8 @@ impl PartialEq for Doing<'_> {
 }
 
 /// Milliseconds after its start at which an attack goes off, if it did: the shot leaves, or the blow lands.
+/// During the windup this is known only from later, and on purpose: the arm then lets go as the shot leaves. In a game cut off there the swing goes by attack
+/// speed alone, mostly up to a step of the game ahead. Nothing shows before the attack begins.
 fn went(k: &Clips, a: &Attack) -> Option<f64> {
     a.fired.or(a.hit).filter(|w| *w > a.t && (a.stopped.is_none_or(|s| s >= *w) || k.instead(a).is_some())).map(|w| (w - a.t) as f64)
 }
@@ -523,7 +525,7 @@ fn champion(r: &Replay, t: f64, o: &Options, acts: bool, h: u8) -> Option<Actor>
         // (a body stays where it fell, see below)
         let fell = b.fell(tc.max(0.) as Ms).and_then(|d| r.champion_body(h as u8, d as f64)?.at(d as f64));
         let at = fell.or_else(|| b.at(t)).map(|at| at.map(|x| x as f32));
-        return at.map(|at| Actor { id: h as u32, model: file, at, scale: 1., ..Default::default() });
+        return at.map(|at| Actor { id: h as u32, model: file, at, lift: crate::aloft::lift(r, t, o, h as u8), scale: 1., ..Default::default() });
     }
     let k = clips(r, o, &name, &file, &b, tc);
     let gaits = Gaits::default();
@@ -548,6 +550,7 @@ fn champion(r: &Replay, t: f64, o: &Options, acts: bool, h: u8) -> Option<Actor>
         model: file,
         at: at.map(|x| x as f32),
         height: None,
+        lift: crate::aloft::lift(r, t, o, h as u8),
         turn: (turn(&b, tc) as f32).to_radians(),
         scale: 1.,
         before: blended(tc, &now, long, before, |s| act(&b, &k, s, &walk, tc)),

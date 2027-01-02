@@ -1,7 +1,7 @@
 //! Health bars over the 3D picture, drawn as the game does.
 use ovr_player::above::Icon;
 use ovr_player::health::{lines, Burst};
-use ovr_player::room::{apart, pairs, Room};
+use ovr_player::room::{pairs, Room};
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::JsValue;
 use web_sys::{CanvasRenderingContext2d as Ctx, HtmlImageElement};
@@ -188,6 +188,8 @@ pub struct Chip {
 pub struct Over<'a> {
     /// Where the bar's middle goes, in pixels of the page, and the upper edge of the health: see [`stands`].
     pub at: [f64; 2],
+    /// How much higher that is, in pixels, because they are in the air. It does not change which bar lies over which.
+    pub aloft: f64,
     pub side: Side,
     /// (now, full); None: not known.
     pub hp: Option<(i32, i32)>,
@@ -566,33 +568,19 @@ fn spells(c: &Ctx, all: &[Chip], [x, y]: [f64; 2], k: f64, icons: &mut Vec<Icon>
     }
     Ok(())
 }
-/// Where the champions' bars stand so that none covers another.
-pub struct Stand {
-    /// Which of `all` they are, and how far each goes up.
-    who: Vec<usize>,
-    up: Vec<f64>,
-    /// How many pairs would cover each other where they belong.
-    before: u32,
-    /// With their words, as drawn.
-    pub rooms: Vec<Room>,
+/// What the bars of champions take with their words. They may lie over each other, as in the game.
+pub fn stand(c: &Ctx, all: &[Over], k: f64) -> Vec<Room> {
+    all.iter().filter_map(|o| room(c, o, k)).collect()
 }
-pub fn stand(c: &Ctx, all: &[Over], k: f64) -> Stand {
-    let (who, mut rooms): (Vec<usize>, Vec<Room>) = all.iter().enumerate().filter_map(|(i, o)| Some((i, room(c, o, k)?))).unzip();
-    let before = pairs(&rooms);
-    let up = apart(&rooms);
-    rooms.iter_mut().zip(&up).for_each(|(r, u)| (r[1], r[3]) = (r[1] - u, r[3] - u));
-    Stand { who, up, before, rooms }
-}
-/// `k`: size, 1 / [`UNIT`] is the size in the game's files; `stand`: of the same bars. Returns how many pairs of champions' bars and words cover each other: where they belong, and as drawn; and
-/// what all bars take. The spells over them go to `icons`.
-pub fn paint(c: &Ctx, all: &[Over], k: f64, Stand { who, up, before, mut rooms }: Stand, icons: &mut Vec<Icon>) -> Result<([u32; 2], Vec<Room>), JsValue> {
+/// `k`: size, 1 / [`UNIT`] is the size in the game's files; `rooms`: see [`stand`], of the same bars. Returns how many pairs of champions' bars and words cover each other, and what
+/// all bars take. The spells over them go to `icons`.
+pub fn paint(c: &Ctx, all: &[Over], k: f64, mut rooms: Vec<Room>, icons: &mut Vec<Icon>) -> Result<(u32, Vec<Room>), JsValue> {
     c.set_text_align("center");
     c.set_text_baseline("middle");
     // (names and levels belong to their bars)
     let from = NOTED.with_borrow(|n| n.as_ref().map_or(0, Vec::len));
-    for (i, o) in all.iter().enumerate() {
-        let [x, mut y] = o.at.map(f64::round);
-        y -= who.iter().position(|w| *w == i).map_or(0., |n| up[n].round());
+    for o in all {
+        let [x, y] = o.at.map(f64::round);
         match &o.bar {
             Bar::Plain { frame: f, lines } => {
                 let [w, h] = plain_size(&o.bar, k);
@@ -675,8 +663,8 @@ pub fn paint(c: &Ctx, all: &[Over], k: f64, Stand { who, up, before, mut rooms }
         }
     }
     NOTED.with_borrow_mut(|n| n.iter_mut().for_each(|n| n.truncate(from)));
-    let now = pairs(&rooms);
+    let covered = pairs(&rooms);
     rooms.extend(all.iter().filter_map(|o| plain_room(o, k)));
     rooms.iter().for_each(|r| mark(Kind::Bar, || *r));
-    Ok(([before, now], rooms))
+    Ok((covered, rooms))
 }

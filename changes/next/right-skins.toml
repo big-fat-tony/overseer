@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Some champions were shown in their usual skin although they wore another one: Yone, Yasuo and Vayne in many skins, and champions whose body Viego had taken. They now wear the right skin, with its model and effects."
+where = "3D replay, champions in a skin of their own"
+test = "Open a game with a Yone, a Yasuo or a Vayne, or one with a Viego on the other team. Does everybody wear the skin you saw in the loading screen?"
+known = "Only in games that were read with this version or a newer one. A chroma still shows in the colours of its skin. The usual skin stays in very short games. If Overseer showed you the others in their default skin while you played, the replay still shows the skin they had picked."

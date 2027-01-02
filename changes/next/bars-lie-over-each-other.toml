@@ -1,0 +1,5 @@
+kind = "better"
+text = "Health bars of champions who stand close together lie over each other, as in the game. Before, one of them moved up to make room."
+where = "3D replay, any fight"
+test = "Watch two champions walk through each other. Do their bars pass over each other without a jump?"
+known = "When bars overlap, the wrong one is sometimes on top."

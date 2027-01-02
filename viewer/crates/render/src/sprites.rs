@@ -360,7 +360,7 @@ impl With<'_> {
     fn cloth(&self, s: &Sprite, right: Vec3, up: Vec3, out: &mut Heap) {
         let n = ((right.length().max(up.length()) * 2. / STEP).ceil() as usize).clamp(1, 7);
         let paint = self.paint(s);
-        let high = (s.at.y - self.ground.at(s.at.x, s.at.z)).clamp(3., 20.);
+        let high = (s.at.y - self.p.up - self.ground.at(s.at.x, s.at.z)).clamp(3., 20.) + self.p.up;
         let c = |i: usize, j: usize| {
             let (x, y) = (i as f32 / n as f32 * 2. - 1., 1. - j as f32 / n as f32 * 2.);
             let mut at = s.at + right * x + up * y;
@@ -683,6 +683,7 @@ pub(crate) mod tests {
             of: None,
             worn: None,
             bone: 0,
+            up: 0.,
         }
     }
     fn drawn(e: Emitter, p: &Played) -> Vec<Corner> {

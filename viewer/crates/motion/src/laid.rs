@@ -141,6 +141,7 @@ pub(crate) fn laid(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
                     of: Some((f.by, c.slot)),
                     worn: None,
                     bone: 0,
+                    up: 0.,
                 });
             }
         }
@@ -186,6 +187,7 @@ pub(crate) fn around(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), o
                 of: Some((f.by, m.slot)),
                 worn: None,
                 bone: 0,
+                up: 0.,
             });
         }
     }
@@ -248,6 +250,7 @@ pub(crate) fn left(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
                 of: Some((f.by, m.slot)),
                 worn: None,
                 bone: 0,
+                up: 0.,
             });
         }
     }
@@ -300,6 +303,7 @@ pub(crate) fn lies(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
                 of: Some((f.by, m.slot)),
                 worn: None,
                 bone: 0,
+                up: 0.,
             });
         }
     }
@@ -354,6 +358,7 @@ pub(crate) fn held(f: &Of, t: f64, o: &Options, (file, e): (&str, &Effects), our
                 of: Some((f.by, c.slot)),
                 worn: Some(a.id),
                 bone: 0,
+                up: 0.,
             });
         }
     }

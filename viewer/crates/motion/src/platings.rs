@@ -187,7 +187,7 @@ mod tests {
     }
     fn timings(until: Option<f32>) -> Timings {
         let p = Platings { full: 1000., lines: vec![700., 300.], falls: vec![710., 310.], until };
-        Timings { patch: "1.2".into(), characters: vec![p.entry("outer")] }
+        Timings { patch: "1.2".into(), characters: vec![p.entry("outer")], ..Default::default() }
     }
     fn open() -> Cover {
         Cover::new(&Ground { low: [0.; 2], cell: 100., width: 100, height: 100, heights: vec![0.; 10_000], cells: vec![0; 10_000] })

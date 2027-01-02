@@ -2,7 +2,7 @@
 //! the other. Nothing of a game stands here or comes out of it but sums over many.
 //!
 //! [`trace`] is a lane looked at ten times a second, [`from_game`] and [`from_round`] make one; [`place`], [`farm`], [`trades`], [`casts`] and [`habits`] count, into
-//! [`numbers`], and [`table`] writes it down.
+//! [`numbers`], and [`table`] writes it down. [`supports`] counts the same of who plays beside them.
 pub mod casts;
 pub mod farm;
 pub mod from_game;
@@ -11,6 +11,7 @@ pub mod habits;
 pub mod hands;
 pub mod numbers;
 pub mod place;
+pub mod supports;
 pub mod table;
 pub mod trace;
 pub mod trades;

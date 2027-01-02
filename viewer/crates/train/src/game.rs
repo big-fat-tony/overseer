@@ -452,7 +452,7 @@ const KEPT: f64 = 8000.;
 /// Units by which an aim is moved at a time.
 const ASIDE: f64 = 20.;
 /// So far to the right of the way from `from` to `to`.
-fn aside(from: At, to: At, by: f64) -> At {
+pub(crate) fn aside(from: At, to: At, by: f64) -> At {
     let l = far(from, to).max(1.);
     [to[0] + (to[1] - from[1]) / l * by, to[1] - (to[0] - from[0]) / l * by]
 }
@@ -460,12 +460,14 @@ fn aside(from: At, to: At, by: f64) -> At {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn thrown(shot: &Shot, now: f64, from: At, me: &Walker, (level, how): (u32, Way), habit: &Habit, dice: &mut Dice, open: &dyn Fn(At, At) -> bool) -> Option<Aimed> {
     let who = Target { at: me.at, goes: me.goes(), speed: me.speed };
-    let to = aim(shot, from, &who, how, habit);
+    thrown_at(shot, now, (from, aim(shot, from, &who, how, habit)), me, react(level), dice, open)
+}
+/// The same aimed at a place, by somebody who leaves the player so many ms before they have to do something.
+pub(crate) fn thrown_at(shot: &Shot, now: f64, (from, to): (At, At), me: &Walker, react: f64, dice: &mut Dice, open: &dyn Fn(At, At) -> bool) -> Option<Aimed> {
     // Where it would leave no way out it goes a little beside: to one side or the other, no farther than needed. It is as large and as fast as ever.
     let side = if dice.roll() < 0.5 { 1. } else { -1. };
     let most = shot.size() + BODY;
     let beside = (0..).map(|i| f64::from(i) * ASIDE).take_while(|d| *d < most).flat_map(|d| [side * d, -side * d]);
-    let react = react(level);
     let aimed = |d| Aimed::new(shot, now, from, aside(from, to, d), me, open);
     // (moved, it still has to be one to get out of)
     let fits = |(d, a): &(f64, Aimed)| a.fair(now + react) && (*d == 0. || a.threat);

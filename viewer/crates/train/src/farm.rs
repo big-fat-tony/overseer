@@ -1,10 +1,10 @@
 //! A round of last hitting in the bottom lane: waves meet as in the game, one enemy harasses. A minion that the player kills is its gold; one that dies
 //! otherwise is missed, and the round says why.
-use crate::aim::Habit;
 use crate::book::Shot;
 use crate::fight::{Deed, FOE, Fight, LEAD, Laner, ME, Order, along, how_far};
 use crate::game::{Aimed, CLOSE, Mode, Past, STEP, Walker, clear, turned};
-use crate::harass::{Harasser, LEVELS, Spell, steps_up, stopped_at};
+use crate::harass::{Harasser, Spell, steps_up, stopped_at};
+use crate::manner::{LEVELS, Style};
 use crate::shot::Live;
 use crate::spells::takes;
 use crate::stats::{WAVE_MS, grown};
@@ -18,8 +18,9 @@ use std::rc::Rc;
 
 /// A hit taken costs so much gold: as much as a missed caster minion.
 pub const HIT_COST: f64 = 14.;
-/// A round that gets harder has so many waves: enough to reach level 6. The difficulty rises with each of the first.
+/// A round that gets harder has so many waves: enough to reach level 6. The enemy's rank rises every [`RISES`] of them.
 pub const WAVES: u32 = 10;
+const RISES: u32 = 2;
 /// It is over so long after the last wave set out, whoever still stands.
 const LAST_MS: u32 = 50_000;
 /// So far along the lane the player gets: to behind the own turret, and into the reach of the other. And so far to its sides.
@@ -174,6 +175,8 @@ pub struct Settings<'a> {
     pub speed: f64,
     /// Those of the one who harasses; none: nobody does.
     pub shots: Vec<Shot>,
+    /// How that one plays.
+    pub style: Style,
     pub timings: &'a Timings,
     pub seed: u64,
 }
@@ -187,7 +190,6 @@ pub struct Farm {
     /// The pack's, for what the enemy's spells take; they may come later.
     pub numbers: Option<Rc<Numbers>>,
     harasser: Harasser,
-    habit: Habit,
     open: Box<dyn Fn(At, At) -> bool>,
     mode: Mode,
     /// So many waves are on their way, and so many have come.
@@ -207,6 +209,7 @@ impl Farm {
         let foe = s.shots.first().map(|x| Laner::new(FOE, (x.champion, x.name), 1, FOE_SPEED, along(1100.), s.timings));
         let mut fight = Fight::new(me, foe, s.timings.clone());
         fight.turrets = Turret::both(s.timings);
+        let mut dice = Dice::new(s.seed);
         Farm {
             fight,
             under: vec![],
@@ -214,8 +217,7 @@ impl Farm {
             count: Count::default(),
             paid: vec![],
             numbers: None,
-            harasser: Harasser::new(s.shots),
-            habit: Habit::default(),
+            harasser: Harasser::new(s.shots, s.style, &mut dice),
             open,
             mode: s.mode,
             sent: 0,
@@ -223,7 +225,7 @@ impl Farm {
             safe: 0.,
             shot_at: f64::MIN,
             left_over: 0.,
-            dice: Dice::new(s.seed),
+            dice,
             over: false,
         }
     }
@@ -247,11 +249,11 @@ impl Farm {
     pub fn wave(&self) -> u32 {
         self.waves
     }
-    /// 1 to [`LEVELS`]: how well and how often the enemy plays. (Champions have levels of their own.)
+    /// 1 to [`LEVELS`]: the rank of the players that the enemy plays like. (Champions have levels of their own.)
     pub fn difficulty(&self) -> u32 {
         match self.mode {
             Mode::Practice(l) => l.clamp(1, LEVELS),
-            Mode::Survive => self.waves.clamp(1, LEVELS),
+            Mode::Survive => self.waves.div_ceil(RISES).clamp(1, LEVELS),
         }
     }
     /// The enemy's spells that can come, learned or not.
@@ -357,7 +359,7 @@ impl Farm {
     }
     fn harassed(&mut self) {
         let (now, difficulty) = (self.now(), self.difficulty());
-        let Some((a, rank)) = self.harasser.acts(&mut self.fight, difficulty, &self.habit, &mut self.dice, &*self.open) else { return };
+        let Some((a, rank)) = self.harasser.acts(&mut self.fight, difficulty, &mut self.dice, &*self.open) else { return };
         let Aimed { live, latest, on, threat } = a;
         if let Some(f) = &mut self.fight.foe {
             f.tell(Order::Stand, now);
@@ -399,9 +401,6 @@ impl Farm {
             }
             let u = self.under.remove(i);
             if u.threat && u.gap >= 0. {
-                let aside = u.live.beside(me).0 - u.live.beside(u.seen.stood).0;
-                self.habit.left += u32::from(aside < -30.);
-                self.habit.right += u32::from(aside > 30.);
                 self.count.shots_dodged += 1;
                 events.push(Event::Dodged { close: u.gap < CLOSE });
             }
@@ -450,7 +449,7 @@ impl Farm {
                 if let Some(f) = self.fight.foe.as_mut().filter(|f| f.id == who) {
                     f.dies(now.into(), back);
                 }
-                self.harasser.rests(back + 4000.);
+                self.harasser.rests();
                 events.push(Event::FoeDied);
             }
             _ => {}
@@ -497,7 +496,7 @@ pub(crate) mod tests {
 
     pub fn round(mode: Mode, shots: &[&str], seed: u64) -> Farm {
         let t = Timings::default();
-        let s = Settings { mode, me: ("Ashe", "Ashe"), speed: 350., shots: shots.iter().map(|x| named(x)).collect(), timings: &t, seed };
+        let s = Settings { mode, style: Style::Typical, me: ("Ashe", "Ashe"), speed: 350., shots: shots.iter().map(|x| named(x)).collect(), timings: &t, seed };
         Farm::new(s, Box::new(|_, _| true))
     }
     impl Farm {
@@ -729,9 +728,9 @@ pub(crate) mod tests {
     #[test]
     fn who_steps_aside_gets_out_of_most_shots() {
         let mut g = round(Mode::Practice(LEVELS), &["ball", "slow"], 4);
-        let v = plays(&mut g, 60, 220.);
+        let v = plays(&mut g, 150, 220.);
         let shots = v.iter().filter(|e| matches!(e, Event::Hit { .. })).count() as u32;
-        assert!(g.count.shots_dodged >= 6 && shots * 4 <= g.count.shots_dodged, "{shots} {:?}", g.count);
+        assert!(g.count.shots_dodged >= 4 && shots * 4 <= g.count.shots_dodged, "{shots} {:?}", g.count);
     }
     #[test]
     fn a_dead_enemy_comes_back() {

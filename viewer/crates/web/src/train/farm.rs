@@ -10,7 +10,7 @@ use ovr_player::format::{UnitKind, Who};
 use ovr_train::farm::{coins, Event, Farm, HIT_COST, WAVES};
 use ovr_train::farm_film::{self, Film};
 use ovr_train::fight::{FOE, ME, Order};
-use ovr_train::harass;
+use ovr_train::manner::{RANKS, Style};
 use ovr_train::heard::heard_farm;
 use ovr_train::lane::harasses;
 use ovr_train::setup::volume;
@@ -238,7 +238,7 @@ impl App {
         f.tell(&mut self.replay);
         let Some(g) = &f.round else { return };
         let (h, c) = (&self.hud, &g.count);
-        h.level.set(&if g.practice() { format!("Practice, difficulty {}", g.difficulty()) } else { format!("Wave {} of {WAVES}", g.wave()) });
+        h.level.set(&if g.practice() { format!("Practice, {}", RANKS[g.difficulty() as usize - 1]) } else { format!("Wave {} of {WAVES}", g.wave()) });
         h.time.set(&clock(g.now(), false));
         let me = &g.fight.me;
         h.points.set(&format!("Level {} ({:.0} %), {:.0} gold", me.level, (100. * xp::on_the_way(me.xp)).floor(), c.gold));
@@ -307,8 +307,8 @@ impl App {
         pick(&e, "survive", &format!("{WAVES} waves, harder and harder"), s.survive);
         pick(&e, "practice", "Endless practice", !s.survive);
         if !s.survive {
-            let e = line("Difficulty");
-            (1..=harass::LEVELS).for_each(|l| pick(&e, &format!("step {l}"), &l.to_string(), s.step == l));
+            let e = line("Enemy plays like");
+            RANKS.iter().zip(1..).for_each(|(name, l)| pick(&e, &format!("step {l}"), name, s.step == l));
         }
         let e = line("You play");
         self.show_me(&e);
@@ -318,6 +318,9 @@ impl App {
         let mut names: Vec<(&str, &str)> = self.book.iter().filter(|x| harasses(x.champion)).map(|x| (x.champion, x.name)).collect();
         names.dedup();
         names.iter().for_each(|(id, name)| pick(&e, &format!("against {id}"), name, s.against.as_deref() == Some(id)));
+        let e = line("How they play");
+        pick(&e, "typical", "Typical", s.style == Style::Typical);
+        pick(&e, "aggressive", "Aggressive", s.style == Style::Aggressive);
         let e = line("Help");
         pick(&e, "cooldowns", "Enemy's cooldowns over their bar", s.cooldowns);
         pick(&e, "ways", "Show where shots will go", s.ways);

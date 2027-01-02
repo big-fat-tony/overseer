@@ -3,6 +3,7 @@ use crate::book::{Shot, PLAYED};
 use crate::farm;
 use crate::lane::{five, one, shuffled, Lane, LANES};
 use crate::game::{Mode, Settings, LEVELS};
+use crate::manner::Style;
 use ovr_scene::Timings;
 
 /// Units a second: without boots, with boots, with the fast ones.
@@ -34,8 +35,10 @@ pub struct Setup {
     pub foes: Vec<String>,
     /// Who harasses while the player last hits; None: a thrown one.
     pub against: Option<String>,
-    /// The difficulty of last hitting without an end.
+    /// The rank that the enemy plays like while last hitting without an end.
     pub step: u32,
+    /// And whether it is one of those who attack a lot.
+    pub style: Style,
     /// Shows how long the enemy's spells still take, while last hitting.
     pub cooldowns: bool,
     /// Shows where a shot will go. Not as in the game.
@@ -48,16 +51,16 @@ pub struct Setup {
 }
 impl Default for Setup {
     fn default() -> Setup {
-        Setup { farm: false, survive: true, against: None, step: 2, lane: Lane::Mid, level: 3, me: "Ashe".into(), speed: 1, foes: vec![], cooldowns: true, ways: false, locked: true, sound: 2, skins: vec![] }
+        Setup { farm: false, survive: true, against: None, step: 2, style: Style::Typical, lane: Lane::Mid, level: 3, me: "Ashe".into(), speed: 1, foes: vec![], cooldowns: true, ways: false, locked: true, sound: 2, skins: vec![] }
     }
 }
 impl Setup {
     pub fn words(&self) -> String {
         let flag = |b: bool| u8::from(b);
         let lane = LANES.iter().position(|l| l.0 == self.lane).unwrap_or(0);
-        let Setup { level, me, speed, sound, step, .. } = self;
+        let Setup { level, me, speed, sound, step, style, .. } = self;
         let skins: Vec<String> = self.skins.iter().map(|(c, n)| format!("{c}:{n}")).collect();
-        let last_hit = format!("farm={} step={step} against={}", flag(self.farm), self.against.as_deref().unwrap_or(""));
+        let last_hit = format!("farm={} step={step} aggressive={} against={}", flag(self.farm), flag(*style == Style::Aggressive), self.against.as_deref().unwrap_or(""));
         format!("{last_hit} survive={} lane={lane} level={level} me={me} speed={speed} foes={} cooldowns={} ways={} locked={} sound={sound} skins={}", flag(self.survive), self.foes.join(","), flag(self.cooldowns), flag(self.ways), flag(self.locked), skins.join(","))
     }
     /// What cannot be read stays as usual.
@@ -68,7 +71,8 @@ impl Setup {
             let flag = |was: bool| n.map_or(was, |n| n == 1);
             match k {
                 "farm" => x.farm = flag(x.farm),
-                "step" => x.step = n.unwrap_or(x.step).clamp(1, crate::harass::LEVELS),
+                "step" => x.step = n.unwrap_or(x.step).clamp(1, crate::manner::LEVELS),
+                "aggressive" => x.style = if flag(false) { Style::Aggressive } else { Style::Typical },
                 "against" => x.against = Some(v.to_string()).filter(|v| !v.is_empty()),
                 "survive" => x.survive = flag(x.survive),
                 "lane" => x.lane = n.and_then(|n| LANES.get(n as usize)).map_or(x.lane, |l| l.0),
@@ -125,7 +129,7 @@ impl Setup {
     /// The same for last hitting.
     pub fn farming<'a>(&self, book: &[Shot], timings: &'a Timings, seed: u64) -> farm::Settings<'a> {
         let mode = if self.survive { Mode::Survive } else { Mode::Practice(self.step) };
-        farm::Settings { mode, me: self.played(), speed: SPEEDS[self.speed].0, shots: one(book, self.against.as_deref(), seed), timings, seed }
+        farm::Settings { mode, style: self.style, me: self.played(), speed: SPEEDS[self.speed].0, shots: one(book, self.against.as_deref(), seed), timings, seed }
     }
 }
 
@@ -139,7 +143,7 @@ mod tests {
     }
     #[test]
     fn is_the_same_after_a_restart() {
-        let x = Setup { farm: true, against: Some("Ezreal".into()), step: 5, survive: false, lane: Lane::Bot, level: 7, me: "Jhin".into(), speed: 2, foes: vec!["Lux".into(), "Leona".into()], cooldowns: false, ways: true, locked: false, sound: 0, skins: vec![("Jhin".into(), 4), ("Ashe".into(), 43)] };
+        let x = Setup { farm: true, against: Some("Ezreal".into()), step: 4, style: Style::Aggressive, survive: false, lane: Lane::Bot, level: 7, me: "Jhin".into(), speed: 2, foes: vec!["Lux".into(), "Leona".into()], cooldowns: false, ways: true, locked: false, sound: 0, skins: vec![("Jhin".into(), 4), ("Ashe".into(), 43)] };
         assert_eq!(Setup::parse(&x.words()), x);
         assert_eq!(Setup::parse(&Setup::default().words()), Setup::default());
     }

@@ -5,7 +5,8 @@ use ovr_train::farm::Farm;
 use ovr_train::fight::{self, FOE, Fight, ME};
 use std::collections::BTreeMap;
 
-/// Plays so many ms on. `hands`: what the player does before each look.
+const HANDS: u32 = 25;
+/// Plays so many ms on. `hands`: what the player does, asked every [`HANDS`] ms.
 pub fn trace(g: &mut Farm, ms: u32, mut hands: impl FnMut(&mut Farm)) -> Trace {
     let who = |g: &Farm| [ME, FOE].iter().filter_map(|w| g.fight.laner(*w)).map(laner).collect::<Vec<_>>();
     let mut t = Trace { from: g.now() as u32, laners: who(g), ..Default::default() };
@@ -26,8 +27,10 @@ pub fn trace(g: &mut Farm, ms: u32, mut hands: impl FnMut(&mut Farm)) -> Trace {
             much: h.much,
         }));
         blows = g.fight.now;
-        hands(g);
-        g.go_on(LOOK.into());
+        for _ in 0..LOOK / HANDS {
+            hands(g);
+            g.go_on(HANDS.into());
+        }
     }
     for (l, v) in t.laners.iter_mut().zip(attacks) {
         let on = |w: Who| if w < PLAYERS as Who { On::Laner(usize::from(w == FOE)) } else { numbers.get(&w).map_or(On::Other, |i| On::Minion(*i)) };

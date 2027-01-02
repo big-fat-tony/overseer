@@ -21,6 +21,7 @@ use ovr_player::{Colours, Replay};
 use ovr_scene::stage::{Drawn, Shape};
 use ovr_train::book::{Shot, PLAYED};
 use ovr_train::film::{self, Film, FIRST_FOE};
+use ovr_train::manner::Style;
 use ovr_train::game::{Event, Game, FLASH_AGAIN, LEVELS, LIVES};
 use ovr_train::rounds::{Round, Rounds, TREND};
 use ovr_train::heard::heard;
@@ -321,6 +322,7 @@ impl App {
             }
             "cooldowns" => self.set(|s| s.cooldowns = !s.cooldowns),
             "ways" => self.set(|s| s.ways = !s.ways),
+            "typical" | "aggressive" => self.set(|s| s.style = if what == "aggressive" { Style::Aggressive } else { Style::Typical }),
             "locked" => self.set(|s| s.locked = !s.locked),
             "foe" => self.set(|s| {
                 s.toggle(of);

@@ -224,6 +224,9 @@ impl Laner {
             deaths: vec![],
         }
     }
+    pub fn red(&self) -> bool {
+        self.id >= PLAYERS as Who / 2
+    }
     /// Stronger, and with that much more health.
     fn grow(&mut self, level: u32, now: u32, t: &Timings) {
         if level == self.level {
@@ -360,7 +363,7 @@ impl Fight {
     pub fn laner(&self, id: Who) -> Option<&Laner> {
         if id == ME { Some(&self.me) } else { self.foe.as_ref().filter(|f| f.id == id) }
     }
-    fn laner_mut(&mut self, id: Who) -> Option<&mut Laner> {
+    pub fn laner_mut(&mut self, id: Who) -> Option<&mut Laner> {
         if id == ME { Some(&mut self.me) } else { self.foe.as_mut().filter(|f| f.id == id) }
     }
     pub fn turret(&self, red: bool) -> Option<&Turret> {

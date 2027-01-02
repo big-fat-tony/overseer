@@ -175,12 +175,6 @@ impl<'a> UnitBody<'a> {
         &self.r.swings
     }
 }
-/// How far a recall or teleport is, 0 to 1. One that is broken off would have taken 8 seconds.
-pub fn recalled(&(from, to, done, _): &(Ms, Ms, bool, bool), t: f64) -> f64 {
-    let long = (to - from).max(1);
-    let whole = if done { long } else { long.max(8000) };
-    ((t - from as f64) / whole as f64).clamp(0., 1.)
-}
 /// For how many milliseconds a champion's body walks on after its death, until it bursts.
 fn walks_on(champion: &str) -> Ms {
     if champion.eq_ignore_ascii_case("kogmaw") {

@@ -22,7 +22,7 @@ impl StepIn {
         r.take(Section::Meta(of.meta().cloned().unwrap_or_default()));
         r.take(Section::Tables(of.tables().cloned().unwrap_or_default()));
         // (who is dead lies where they fell, and what lasts began long before)
-        (r.lasting, r.soldiers) = (of.lasting.clone(), of.soldiers);
+        (r.lasting, r.heights, r.fast_ways, r.soldiers) = (of.lasting.clone(), of.heights.clone(), of.fast_ways.clone(), of.soldiers);
         for k in 0..=until / SEGMENT_MS + 1 {
             r.share(of, k * SEGMENT_MS);
         }

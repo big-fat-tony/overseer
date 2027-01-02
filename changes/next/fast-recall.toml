@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "The bar and the sound of a recall go by which one it is, the usual one of 8 seconds or Baron's of 4, from the first moment. Before, a recall with Baron gave away from the start whether it would be broken off."
+where = "3D replay, recalls with the Baron buff and recalls that are broken off"
+test = "Jump to a recall with the Baron buff. Does the bar fill in 4 seconds, also when it is broken off?"
+known = "Your older games are read again by themselves, if their replay file is still there, one after the other, and have it after that. The fast one still has no sound, and the same ring as the usual one."

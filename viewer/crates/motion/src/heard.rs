@@ -61,8 +61,10 @@ pub fn heard(r: &Replay, timings: &Timings, view: Option<Team>, since: f64, t: f
         for (from, to, done, teleport) in b.c.recall.iter().copied() {
             if !teleport && new(from) && sees(h, from) {
                 let end = if view.is_none_or(|v| v == team_of(h)) { to } else { until_unseen(r, h, from, to) };
-                // (a fast one takes half as long and sounds different. What ends early, or goes on out of sight, does not say which it was.)
-                let usual = end - from > if done && end == to { SHORT_WAY + SHORT_WAY / 2 } else { SHORT_WAY + 500 };
+                // (a fast one takes half as long and sounds different. In a replay that does not say which it was, one that ends early, or goes on out of sight,
+                // does not tell.)
+                let old = || end - from > if done && end == to { SHORT_WAY + SHORT_WAY / 2 } else { SHORT_WAY + 500 };
+                let usual = r.way_home(h, from).map_or_else(old, |w| w > SHORT_WAY);
                 let at = r.place_of(h.into(), from.into()).filter(|_| usual);
                 out.extend(at.map(|at| Heard { until: Some(end.into()), ..one(h, from, Kind::Cast, RECALL, at) }));
             }

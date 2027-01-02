@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "A recall that is broken off in a fight no longer ends as if the champion got home: no arrival at the spot, and the bar over them runs at its usual pace until it stops."
+where = "3D replay, any recall that is broken off"
+test = "Jump to somebody who is hit or thrown in the last second of a recall. Does it just stop?"
+known = "Your older games are read again by themselves, if their replay file is still there, one after the other, and have it after that."

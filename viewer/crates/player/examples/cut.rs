@@ -142,6 +142,14 @@ fn cut(s: &Section, t: Ms) -> Option<Section> {
             x.size.iter_mut().for_each(|s| steps(s, t));
             Section::Gear(x)
         }
+        Section::FastWays(mut x) => {
+            x.of.iter_mut().for_each(|v| v.retain(|a| *a <= t));
+            Section::FastWays(x)
+        }
+        Section::Heights(mut x) => {
+            x.of.iter_mut().for_each(|v| v.retain(|f| f.t <= t));
+            Section::Heights(x)
+        }
         Section::Structures(mut x) => {
             for b in &mut x.nexuses {
                 steps(&mut b.hp, t);

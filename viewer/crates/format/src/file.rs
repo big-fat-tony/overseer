@@ -4,6 +4,8 @@ use crate::assumed::Assumed;
 use crate::bounce::Bounces;
 use crate::breakdown::{Breakdown, Inputs};
 use crate::fight::*;
+use crate::heights::Heights;
+use crate::ways::FastWays;
 use crate::gear::Gear;
 use crate::lasting::Lasting;
 use crate::orders::Orders;
@@ -51,6 +53,8 @@ const STRUCTURES: u8 = 25;
 const STATS: u8 = 26;
 const MORE_STATS: u8 = 27;
 const GEAR: u8 = 28;
+const HEIGHTS: u8 = 29;
+const FAST_WAYS: u8 = 30;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Section {
@@ -81,6 +85,8 @@ pub enum Section {
     Stats(Stats),
     MoreStats(MoreStats),
     Gear(Gear),
+    Heights(Heights),
+    FastWays(FastWays),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -226,6 +232,8 @@ pub fn with(mut file: Vec<u8>, s: &Section) -> Vec<u8> {
         Section::Stats(x) => section(f, STATS, x),
         Section::MoreStats(x) => section(f, MORE_STATS, x),
         Section::Gear(x) => section(f, GEAR, x),
+        Section::Heights(x) => section(f, HEIGHTS, x),
+        Section::FastWays(x) => section(f, FAST_WAYS, x),
     }
     file
 }
@@ -352,6 +360,18 @@ pub fn with_gear(mut file: Vec<u8>, g: &Gear) -> Vec<u8> {
     file
 }
 
+/// `file` with which ways home are fast at its end.
+pub fn with_fast_ways(mut file: Vec<u8>, x: &FastWays) -> Vec<u8> {
+    section(&mut file, FAST_WAYS, x);
+    file
+}
+
+/// `file` with how high the moves go at its end.
+pub fn with_heights(mut file: Vec<u8>, x: &Heights) -> Vec<u8> {
+    section(&mut file, HEIGHTS, x);
+    file
+}
+
 /// `file` with the effects that last at its end.
 pub fn with_lasting(mut file: Vec<u8>, l: &Lasting) -> Vec<u8> {
     section(&mut file, LASTING, l);
@@ -448,6 +468,8 @@ impl Reader {
                 MORE_STATS => Some(Section::MoreStats(open(kind, d, plain)?)),
                 STATS => Some(Section::Stats(open(kind, d, plain)?)),
                 GEAR => Some(Section::Gear(open(kind, d, plain)?)),
+                HEIGHTS => Some(Section::Heights(open(kind, d, plain)?)),
+                FAST_WAYS => Some(Section::FastWays(open(kind, d, plain)?)),
                 INPUTS => Some(Section::Inputs(open(kind, d, plain)?)),
                 SOLDIERS => Some(Section::Soldiers(open(kind, d, plain)?)),
                 FIGHTS => Some(Section::Fights(open(kind, d, plain)?)),
@@ -918,6 +940,28 @@ mod tests {
         r.push(&with_gear(write(&m, &t, None, None, &s), &g));
         all(&mut r, &mut got);
         assert_eq!(got.last(), Some(&Section::Gear(g)));
+    }
+    /// Section 30 as it was first written: a later program has to read the files of today. Change nothing here, add a section instead.
+    #[test]
+    fn which_ways_home_are_fast_has_a_section_of_its_own() {
+        let (m, t, _, s) = game();
+        let x = FastWays { of: vec![vec![], vec![5, 200]] };
+        let (mut r, mut got) = (Reader::default(), vec![]);
+        r.push(&with_fast_ways(write(&m, &t, None, None, &s), &x));
+        all(&mut r, &mut got);
+        assert_eq!(got.last(), Some(&Section::FastWays(x.clone())));
+        assert_eq!(postcard::to_allocvec(&x).unwrap(), [2, 0, 2, 5, 200, 1]);
+    }
+    /// Section 29 as it was first written: a later program has to read the files of today. Change nothing here, add a section instead.
+    #[test]
+    fn how_high_the_moves_go_has_a_section_of_its_own() {
+        let (m, t, _, s) = game();
+        let x = Heights { of: vec![vec![], vec![crate::Height { t: 5, whole: 200, pull: 300 }]] };
+        let (mut r, mut got) = (Reader::default(), vec![]);
+        r.push(&with_heights(write(&m, &t, None, None, &s), &x));
+        all(&mut r, &mut got);
+        assert_eq!(got.last(), Some(&Section::Heights(x.clone())));
+        assert_eq!(postcard::to_allocvec(&x).unwrap(), [2, 0, 1, 5, 200, 1, 172, 2]);
     }
     #[test]
     fn skips_kinds_it_does_not_know() {

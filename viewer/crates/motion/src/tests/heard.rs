@@ -94,6 +94,30 @@ fn the_way_home_ends_with_sight() {
     assert_eq!(of(3000, 7000, true, Some(Team::Red)), [is(7000., "home", None)], "the fast one sounds different");
     assert_eq!([of(3000, 6000, false, None), of(7000, 15_000, true, Some(Team::Blue)), of(9500, 17_500, true, Some(Team::Blue))], [vec![], vec![], vec![]]);
 }
+/// Nothing may tell beforehand that it will be broken off, or that it won't.
+#[test]
+fn a_way_home_sounds_the_same_until_it_ends() {
+    for fast in [false, true] {
+        let whole = if fast { 4000 } else { 8000 };
+        let of = |to, done| {
+            let file = with_fast_ways(write(&Meta { end: 30_000, players: vec![Player::default()], ..Default::default() }, &Tables { players: vec![PlayerTable::default()], ..Default::default() }, None, None, &[Segment {
+                champions: vec![Champion { places: Places::new(&vec![[0, 0]; N + 1]), seen: vec![(0, 20_000)], recall: vec![(1000, to, done, false)], ..Default::default() }],
+                ..Default::default()
+            }]), &FastWays { of: vec![if fast { vec![1000] } else { vec![] }] });
+            let mut r = Replay::default();
+            r.push(&file).unwrap();
+            r.finish().unwrap();
+            r
+        };
+        let through = of(1000 + whole, true);
+        for end in [1500, 3000, 4900] {
+            let broken = of(end, false);
+            let until = |r: &Replay| (0..end / 100).flat_map(|i| over(r, Some(Team::Blue), f64::from(i) * 100., f64::from(i + 1) * 100.)).map(|h| (h.t, h.kind, h.spell)).collect::<Vec<_>>();
+            assert_eq!(until(&broken), until(&through), "{fast} {end}");
+            assert_eq!(until(&broken).len(), usize::from(!fast), "the fast one sounds different");
+        }
+    }
+}
 #[test]
 fn a_turret_is_heard_and_whom_it_hits_only_in_sight() {
     let r = two(|_, t| {

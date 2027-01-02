@@ -1,6 +1,6 @@
 //! Who is thrown into the air: how high, and who gets to see it.
 use super::*;
-use ovr_player::format::{with_lasting, Effect, Lasting};
+use ovr_player::format::{with_heights, with_lasting, Effect, Height, Heights, Lasting};
 use ovr_scene::{By, Throw};
 
 /// Champion 0 of two stands at 100 200: what lasts on him (name, from), his moves (from, to, against his will), and what 1 hurts him with at 2.0 s.
@@ -21,8 +21,10 @@ struct Thrown<'a> {
     goes: i16,
     /// On the way home from 1.0 s, until the throw at 2.0 s breaks it off.
     home: bool,
+    /// What the replay itself says of his moves: (begins, all of it, pull). None: it is from before there was that.
+    told: Option<&'a [(Ms, Ms, u32)]>,
 }
-const ONCE: Thrown = Thrown { on: &[("up", 1950)], moves: &[(2000, 3000, true)], hurt: None, falls: None, seen: &[(0, 60_000)], plant: None, shot: None, hit: None, goes: 0, home: false };
+const ONCE: Thrown = Thrown { on: &[("up", 1950)], moves: &[(2000, 3000, true)], hurt: None, falls: None, seen: &[(0, 60_000)], plant: None, shot: None, hit: None, goes: 0, home: false, told: None };
 impl Thrown<'_> {
     fn game(&self) -> Replay {
         let segment = |k: Ms| {
@@ -50,7 +52,11 @@ impl Thrown<'_> {
         let names: Vec<String> = self.on.iter().map(|x| x.0.into()).collect();
         let on = self.on.iter().enumerate().map(|(i, x)| Effect { t: x.1, t1: x.1 + 1200, name: i as u16, by: Some(1) }).collect();
         let mut r = Replay::default();
-        r.push(&with_lasting(file, &Lasting { names, on: vec![on, vec![]] })).unwrap();
+        let mut file = with_lasting(file, &Lasting { names, on: vec![on, vec![]] });
+        if let Some(told) = self.told {
+            file = with_heights(file, &Heights { of: vec![told.iter().map(|x| Height { t: x.0, whole: x.1, pull: x.2 }).collect(), vec![]] });
+        }
+        r.push(&file).unwrap();
         r
     }
     /// How high he is drawn at each of these times for this team; None: he is not.
@@ -139,6 +145,40 @@ fn a_new_piece_of_the_replay_changes_nothing() {
 #[test]
 fn who_dies_in_the_air_comes_down() {
     assert_eq!(Thrown { falls: Some(2500), ..ONCE }.high(&[2500., 2750., 3000., 4000.]), [TOP, (TOP * 0.75).round(), 0., 0.]);
+}
+#[test]
+fn what_the_replay_says_goes_before_what_is_known_to_throw() {
+    let at = [2250., 2500., 2750.];
+    let all = |t: Thrown| t.heights(None, &at).into_iter().map(|h| h.unwrap().round()).collect::<Vec<_>>();
+    let arc = |pull: f64| at.map(|t| (150. * pull * (t / 1000. - 2.) * (3. - t / 1000.) / 2.).round() as f32).to_vec();
+    assert_eq!(all(Thrown { told: Some(&[(2000, 1000, 3000)]), ..ONCE }), arc(30.));
+    assert_eq!(all(Thrown { told: Some(&[(2000, 1000, 3000)]), on: &[], ..ONCE }), arc(30.), "also where no name is on them");
+    assert_eq!(all(Thrown { told: Some(&[]), ..ONCE }), [0.; 3], "they slide over the ground, whatever is on them");
+    assert_eq!(all(Thrown { told: Some(&[(2000, 1000, 3000)]), moves: &[(2000, 3000, false)], ..ONCE }), [0.; 3], "who leaps has a clip for that");
+}
+/// Nothing may show beforehand that a throw will be cut short.
+#[test]
+fn a_throw_that_is_cut_short_looks_the_same_until_then() {
+    let whole = Thrown { told: Some(&[(2000, 1000, 2000)]), ..ONCE };
+    let cut = Thrown { told: Some(&[(2000, 1000, 2000), (2400, 300, 1000)]), moves: &[(2000, 2400, true), (2400, 2700, true)], ..ONCE };
+    let before: Vec<f64> = (0..=40).map(|i| 2000. + 10. * f64::from(i) - f64::from(i / 40)).collect();
+    assert_eq!(whole.heights(None, &before), cut.heights(None, &before));
+    let [a, b] = [&whole, &cut].map(|x| x.heights(None, &[2400., 2690., 2710.]).into_iter().map(Option::unwrap).collect::<Vec<_>>());
+    assert!((a[0] - b[0]).abs() < 1., "and it goes on from where they are: {a:?} {b:?}");
+    assert!(b[1] > 0. && b[1] < a[1] && b[2] == 0., "{a:?} {b:?}");
+}
+/// The same of a second move that does not lift them itself: a slide, a leap of their own, or one of which the replay says nothing.
+#[test]
+fn what_follows_a_throw_looks_the_same_however_soon_it_ends() {
+    let at: Vec<f64> = (0..10).map(|i| 2400. + 10. * f64::from(i) - f64::from(i / 9)).collect();
+    for forced in [true, false] {
+        for told in [&[(2000, 1000, 2000), (2400, 500, 0)][..], &[(2000, 1000, 2000), (2400, 500, 700)], &[(2000, 1000, 2000)]] {
+            let until = |end| Thrown { told: Some(told), moves: &[(2000, 2400, true), (2400, end, forced)], ..ONCE }.heights(None, &at);
+            let (soon, late) = (until(2490), until(2900));
+            assert_eq!(soon, late, "{forced} {told:?}");
+            assert!(soon.iter().all(|h| h.unwrap() > 50.), "still in the air: {soon:?}");
+        }
+    }
 }
 #[test]
 fn only_who_sees_them_sees_them_rise() {

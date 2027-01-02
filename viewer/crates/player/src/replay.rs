@@ -147,6 +147,8 @@ pub struct Replay {
     pub(crate) assumed: Assumed,
     pub(crate) lasting: Lasting,
     pub(crate) gear: Gear,
+    pub(crate) heights: Heights,
+    pub(crate) fast_ways: FastWays,
     /// How large each player is, in thousandths, at each change.
     pub(crate) sizes: Vec<Rows>,
     pub(crate) stats: Option<crate::stats::Rows<8>>,
@@ -243,6 +245,14 @@ impl Replay {
             Section::Gear(mut x) => {
                 self.sizes = std::mem::take(&mut x.size).iter().map(Steps::rows).collect();
                 self.gear = x;
+            }
+            Section::Heights(x) => {
+                self.as_recorded();
+                self.heights = x;
+            }
+            Section::FastWays(x) => {
+                self.as_recorded();
+                self.fast_ways = x;
             }
             Section::Stats(x) => self.stats = Some((&x).into()),
             Section::MoreStats(x) => self.more_stats = Some((&x).into()),
@@ -418,7 +428,7 @@ impl Replay {
                     back: death.and_then(|d| d.1),
                     seen_by_enemy: during(&c.seen, ms),
                     control: c.control.iter().filter(|x| x.0 <= ms && ms < x.1).map(|x| x.2.as_str()).collect(),
-                    recall: c.recall.iter().find(|x| x.0 <= ms && ms < x.1).map(|x| (crate::recalled(x, t), x.3)),
+                    recall: c.recall.iter().find(|x| x.0 <= ms && ms < x.1).map(|x| (self.recalled(h as u8, x, t), x.3)),
                 })
             })
             .collect()

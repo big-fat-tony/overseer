@@ -1,0 +1,5 @@
+kind = "fixed"
+text = "Every throw goes as high as the recording says, also those that stayed on the ground because we could not tell, such as Vi's R, and those that are cut short."
+where = "3D replay, any fight"
+test = "Jump to a Vi R. Does whom she hits go up and come down again?"
+known = "Your older games are read again by themselves, if their replay file is still there, one after the other, and have it after that. They then show the right skins too. Vi herself stays on the ground in her R. Sion stays on the ground while he walks on after his death."

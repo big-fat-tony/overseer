@@ -1,4 +1,4 @@
-//! How high somebody is who is thrown into the air. It follows from the game and the time alone, so a jump to a moment shows what playing up to it does.
+//! How high somebody is who is thrown into the air: as the replay says, or for one from before it said so, by what is known to throw. It follows from the game and the time alone, so a jump to a moment shows what playing up to it does.
 use crate::{Options, FALL};
 use ovr_player::format::{Ms, PLACE_MS, PLAYERS};
 use ovr_player::{Lasts, Replay};
@@ -25,26 +25,40 @@ type Dash = (Ms, Ms, bool);
 ///
 /// Who sees them is not asked here: it is only for somebody who is drawn. Who dies in the air comes down as they would have; a body falls too.
 pub(crate) fn lift(r: &Replay, t: f64, o: &Options, h: u8) -> f32 {
-    if o.timings.throws.is_empty() {
+    if !known(r, o) {
         return 0.;
     }
     let now = dashes(r, h, t).filter(|d| f64::from(d.0) <= t && t < f64::from(d.1)).max_by_key(|d| d.0);
     now.map_or(0., |d| height(r, o, h, d, t, CHAIN) as f32)
 }
+/// Can anybody be in the air here? Without a word on it in the replay and without what throws nobody is.
+pub(crate) fn known(r: &Replay, o: &Options) -> bool {
+    r.tells_heights() || !o.timings.throws.is_empty()
+}
 fn dashes<'a>(r: &'a Replay, h: u8, t: f64) -> impl Iterator<Item = Dash> + 'a {
     r.champion_body(h, t).into_iter().flat_map(|b| b.c.dashes.iter().copied())
 }
 /// An arc that begins on the ground and ends there when the move does. Who is thrown again in the air keeps the height they have then, and it is gone
-/// bit by bit until they land; so it is with a move of which nothing is known.
+/// bit by bit until they would land; so it is with a move of which nothing is known.
 fn height(r: &Replay, o: &Options, h: u8, d: Dash, t: f64, chain: u8) -> f64 {
     let (began, ended) = (f64::from(d.0), f64::from(d.1));
     let before = dashes(r, h, began).filter(|p| p.0 < d.0 && p.1.abs_diff(d.0) <= MEETS).max_by_key(|p| p.0);
     let from = before.filter(|_| chain > 0).map_or(0., |p| height(r, o, h, p, began, chain - 1));
-    let (pull, long) = thrown(r, o, h, d).unwrap_or((0., (ended - began) / 1000.));
+    let (pull, long) = if r.tells_heights() {
+        match (r.height_of(h, d.0), before) {
+            // (who leaps has a clip for that)
+            (Some(x), _) => (if d.2 { f64::from(x.pull) / 100. } else { 0. }, f64::from(x.whole) / 1000.),
+            // nothing is said of it: they come down as they would have without it. Its own end must not be asked, it would tell beforehand when they land
+            (None, Some(p)) if chain > 0 => return height(r, o, h, p, t, chain - 1),
+            (None, _) => return 0.,
+        }
+    } else {
+        thrown(r, o, h, d).unwrap_or((0., (ended - began) / 1000.))
+    };
     let u = (t - began) / 1000.;
     (from * (1. - u / long) + FALL * pull * u * (long - u) / 2.).max(0.)
 }
-/// How strongly this move pulls them down again, and how many seconds all of it takes. None: not a throw, or not known, or what is known does not agree.
+/// How strongly this move pulls them down again, and how many seconds all of it takes, in a replay that does not say it itself. None: not a throw, or not known, or what is known does not agree.
 fn thrown(r: &Replay, o: &Options, h: u8, d: Dash) -> Option<(f64, f64)> {
     if !d.2 {
         return None;

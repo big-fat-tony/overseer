@@ -5,7 +5,7 @@
 //! one it hit stands in it, else a ring around that one. In between it stays faint. Hits that nobody took are not in the replay, and not shown.
 //!
 //! What is worked out and not in the replay: a spell that flies without a projectile in the replay takes the way over the speed of its data; a line
-//! without one goes from the caster through the aim as far as its range (or to the hit that ended it, if its kind ends there); a recall that was broken off would have taken 8 seconds.
+//! without one goes from the caster through the aim as far as its range (or to the hit that ended it, if its kind ends there); a recall takes as long as its kind does, also if it was broken off.
 use crate::borne::HANGS;
 use crate::course::{bow, on_bow};
 use crate::fog::{known_place, seen};
@@ -1654,7 +1654,7 @@ fn body(f: &Of, t: f64, o: &Options, p: &mut Paint) {
     let Some(me) = f.place(t) else { return };
     p.colour = colour(team, 3);
     for c in b.c.recall.iter().filter(|c| c.0 as f64 <= t && t < c.1 as f64) {
-        p.dial(me, ovr_player::recalled(c, t) as f32);
+        p.dial(me, f.r.recalled(f.by, c, t) as f32);
     }
     let back = b.dead.iter().filter_map(|d| d.1).map(|b| t - b as f64).filter(|s| (0. ..1000.).contains(s));
     for since in back {

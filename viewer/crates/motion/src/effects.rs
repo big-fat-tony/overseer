@@ -153,7 +153,7 @@ pub(crate) fn aloft(r: &Replay, t: f64, o: &Options, who: Who) -> f64 {
 }
 /// What hangs on somebody rises with them, as does the end of a bond that is tied to them. What of it lies on the ground is drawn there all the same.
 pub(crate) fn rise(r: &Replay, t: f64, o: &Options, s: &mut Stage) {
-    if o.timings.throws.is_empty() {
+    if !crate::aloft::known(r, o) {
         return;
     }
     let all: Vec<(Who, [f32; 2], f32)> = s.actors.iter().filter(|a| a.id < PLAYERS as Who).map(|a| (a.id, a.at, a.lift)).collect();
@@ -1558,7 +1558,7 @@ const WAY_HOME: &str = "recall/way";
 fn homeward(r: &Replay, t: f64, o: &Options, (h, file, e): (u8, &str, &Effects), strength: Strong, there: bool, s: &mut Stage) {
     let (who, [out, home]) = (Who::from(h), [On::Casts, On::Lands].map(|on| e.of(name_hash(WAY_HOME), on)));
     let Some(b) = r.champion_body(h, t).filter(|_| !out.is_empty()) else { return };
-    // (the fast way home looks different in the game. Nothing says beforehand which one it is, and leaving it out would tell that they get there)
+    // (the fast way home looks different in the game, and has the look of the usual one here: both by their beginning alone)
     for (from, to, done, _) in b.c.recall.iter().copied().filter(|c| !c.3 && f64::from(c.0) <= t && t < f64::from(c.1 + BACK)) {
         let (start, end) = (f64::from(from), f64::from(to));
         // (who saw them go sees it fade; to all others it was over when they lost sight of them)

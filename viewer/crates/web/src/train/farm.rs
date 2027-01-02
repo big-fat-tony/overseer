@@ -318,7 +318,7 @@ impl App {
         let mut names: Vec<(&str, &str)> = self.book.iter().filter(|x| harasses(x.champion)).map(|x| (x.champion, x.name)).collect();
         names.dedup();
         names.iter().for_each(|(id, name)| pick(&e, &format!("against {id}"), name, s.against.as_deref() == Some(id)));
-        let e = line("How they play");
+        let e = line("Style");
         pick(&e, "typical", "Typical", s.style == Style::Typical);
         pick(&e, "aggressive", "Aggressive", s.style == Style::Aggressive);
         let e = line("Help");

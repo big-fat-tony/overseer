@@ -1,6 +1,6 @@
 //! Last hits: how many of the other side's minions a marksman gets, and what else they attack.
 use crate::numbers::Numbers;
-use crate::trace::{LOOK, On, Trace, far};
+use crate::trace::{At, Attack, LOOK, Minion, On, Trace, far};
 
 /// Who is farther away when a minion dies is not there for it.
 const THERE: f64 = 1000.;
@@ -8,6 +8,23 @@ const THERE: f64 = 1000.;
 const PUSHES: f64 = 0.5;
 /// An attack is over after so long, in ms.
 const LANDS: u32 = 1100;
+
+const REASONS: [&str; 4] = ["had attacked it before", "had just attacked another one", "out of reach", "in reach and nothing done"];
+/// What they did instead when one died that somebody else got.
+fn missed(t: &Trace, a: usize, m: &Minion, (at, i): (u32, usize), place: At) -> &'static str {
+    let me = &t.laners[a];
+    let recent = || me.attacks.iter().filter(|x| !x.stopped && x.t <= at && x.t + 2000 > at);
+    let it = |x: &Attack| matches!(x.on, On::Minion(k) if std::ptr::eq(&t.minions[k], m));
+    if recent().any(it) {
+        REASONS[0]
+    } else if recent().any(|x| x.t + LANDS > at) {
+        REASONS[1]
+    } else if far(place, me.stands[i].at) > me.range + 113. {
+        REASONS[2]
+    } else {
+        REASONS[3]
+    }
+}
 
 pub fn measure(t: &Trace, (a, _): (usize, usize), fits: &[bool], n: &mut Numbers) {
     let me = &t.laners[a];
@@ -19,6 +36,10 @@ pub fn measure(t: &Trace, (a, _): (usize, usize), fits: &[bool], n: &mut Numbers
         if far(*p, me.stands[i].at) < THERE {
             died[usize::from(m.siege)] += 1.;
             got[usize::from(m.siege)] += f64::from(u8::from(by == Some(a)));
+            if by != Some(a) {
+                let why = missed(t, a, m, (at, i), *p);
+                REASONS.iter().for_each(|r| n.rate(&format!("missed: {r}"), f64::from(u8::from(*r == why)), 1.));
+            }
         }
     }
     n.rate("share of the minions near that they last hit", got[0] + got[1], died[0] + died[1]);
@@ -42,7 +63,6 @@ pub fn measure(t: &Trace, (a, _): (usize, usize), fits: &[bool], n: &mut Numbers
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::trace::Attack;
     use crate::trace::tests::{lane, middle, minion};
 
     #[test]
@@ -60,5 +80,6 @@ mod tests {
         assert_eq!([middle(&n, "last hits a minute"), middle(&n, "attacks on minions a minute")], [1., 2.]);
         assert_eq!([middle(&n, "- of them for a last hit that came"), middle(&n, "- of them on one with more than half its health")], [0.5, 0.5]);
         assert_eq!(middle(&n, "share of attacks broken off"), 1. / 3.);
+        assert_eq!(REASONS.map(|r| middle(&n, &format!("missed: {r}"))), [1., 0., 0., 0.]);
     }
 }

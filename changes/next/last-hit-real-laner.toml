@@ -1,0 +1,5 @@
+kind = "new"
+text = "The enemy in the last hit game now plays like a real marksman. It walks in short ways with turns, keeps its distance, goes for last hits, sometimes misses one, and trades as often as players do in real games. Choose the rank it plays like and whether it is typical or aggressive. Cooldowns and damage are the same for every rank."
+where = "Last hit game, start screen and the enemy"
+test = "Play a round against Gold, Platinum and one against Master and up, then one with Style on Aggressive. Does it feel like an opponent from your own games?"
+known = "You still have no spells of your own, and nobody has Flash, Heal or mana. Champions walk through minions. The enemy does not recall with low health."

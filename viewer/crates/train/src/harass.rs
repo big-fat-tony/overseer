@@ -213,7 +213,7 @@ mod tests {
             v.iter().filter(|d| matches!(d, Deed::Hit { by: FOE, on: ME, .. })).count()
         };
         let (typical, aggressive) = (hits(Style::Typical), hits(Style::Aggressive));
-        assert!(typical >= 2 && typical < 24 && aggressive > typical, "{typical} {aggressive}");
+        assert!((2..24).contains(&typical) && aggressive > typical, "{typical} {aggressive}");
     }
     #[test]
     fn aims_beside_to_the_side_they_walk_to() {

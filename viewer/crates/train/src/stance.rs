@@ -18,7 +18,7 @@ const STOP: [f64; 2] = [200., 300.];
 const PAST: f64 = 170.;
 const TURN: f64 = 0.85;
 /// They stand so far inside their reach before a last hit (games: 97 a second before, 138 when they attack).
-const READY: f64 = 110.;
+const READY: f64 = 170.;
 
 /// Somebody, and whom they have against them.
 #[derive(Clone, Copy)]
@@ -65,11 +65,11 @@ impl Stance {
         let more = (1. - keeps * keeps).sqrt();
         (self.ease, self.side) = (self.ease * keeps + more * dice.bell(), self.side * keeps + more * dice.bell());
     }
-    /// They feel fine where they are now: after an attack nobody runs back at once (games: 0 away in the middle).
+    /// They feel fine half way to where they are now: after an attack nobody runs back at once (games: 0 away in the middle).
     pub fn stays(&mut self, v: &View, m: &Manner) {
         let away = far(v.own.walk.at, v.other.walk.at) - v.other.reach(BODY);
         let share = m.share(away, v.other.hp / v.other.body.hp);
-        self.ease = (share / (1. - share)).ln() / 1.702;
+        self.ease = (self.ease + (share / (1. - share)).ln() / 1.702) / 2.;
     }
     /// Where they would like to be.
     pub fn wish(&self, v: &View, m: &Manner) -> At {
@@ -147,11 +147,13 @@ mod tests {
         }
     }
     #[test]
-    fn stays_where_it_attacked() {
-        let (f, mut s) = (lane(0., 700.), calm());
+    fn goes_back_only_half_the_way_after_an_attack() {
+        let (f, mut s) = (lane(0., 800.), calm());
         let v = of(&f, false);
+        let away = |s: &Stance| far(s.wish(&v, &usual()), v.other.walk.at);
+        let before = away(&s);
         s.stays(&v, &usual());
-        assert!((far(s.wish(&v, &usual()), v.other.walk.at) - 700.).abs() < 40.);
+        assert!(before > 1000. && away(&s) < before - 60. && away(&s) > 800.);
     }
     #[test]
     fn does_not_go_far_before_its_wave() {

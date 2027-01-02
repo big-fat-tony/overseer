@@ -93,10 +93,10 @@ const AGGRESSIVE: Manner = Manner {
     casts: 1.4,
     ..TYPICAL
 };
-/// Who attacks a minion at the moment is begun on so much less often (games).
-pub const FARMS: f64 = 0.72;
-/// An attack a minute on minions with more than half their health, by the wave (games).
-pub const PUSHES: [f64; 3] = [5.9, 6.6, 4.];
+/// Who attacks a minion at the moment is begun on so much less often (games: 0.72 where both are near, but then they seldom are).
+pub const FARMS: f64 = 0.3;
+/// So many attacks a minute on minions with more than half their health, by the wave (games: 5.9, 6.6 and 4; more here, for a last hit goes before).
+pub const PUSHES: [f64; 3] = [8., 12., 8.5];
 /// A distance is forgotten after about so long, in ms (games: after 1, 2 and 4 s it is alike by 0.78, 0.55 and 0.27).
 pub const FORGETS: f64 = 3200.;
 /// How far to the side of the middle of the lane, as a usual deviation (games: the middle half is 90 to 312 away).
@@ -107,7 +107,7 @@ pub const AIMS: Spread = Spread([-185., -139., -61., 6., 75., 145., 185.]);
 pub fn manner(level: u32, style: Style) -> Manner {
     let i = level.clamp(1, LEVELS) as usize - 1;
     let usual = if style == Style::Aggressive { AGGRESSIVE } else { TYPICAL };
-    let much = [0.75, 0.6, 0.6, 0.5][i];
+    let much = [0.75, 0.6, 0.57, 0.5][i];
     Manner {
         // (games: the middle is 539, 487, 487 and 477, and 503 of all)
         farther: [36., -16., -16., -26.][i],

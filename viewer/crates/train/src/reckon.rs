@@ -23,6 +23,10 @@ pub fn falls_to(f: &Fight, l: &Laner, m: &Minion, wrong: f64) -> bool {
     let left = left_at(f, m, f.t() + (takes(f, l, m) + wrong).max(0.));
     m.hp <= l.body.arm.ad || left > 0. && left <= l.body.arm.ad
 }
+/// It falls to others before an attack that is told now is there.
+pub fn lost(f: &Fight, l: &Laner, m: &Minion) -> bool {
+    left_at(f, m, f.t() + takes(f, l, m)) <= 0.
+}
 /// So many ms until one attack of `l` is enough for that minion, if that is soon.
 pub fn soon(f: &Fight, l: &Laner, m: &Minion, within: f64) -> Option<f64> {
     const LOOKS: f64 = 250.;

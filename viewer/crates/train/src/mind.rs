@@ -5,7 +5,7 @@ use crate::book::Shot;
 use crate::fight::{Fight, Laner, Minion, Order};
 use crate::harass::free;
 use crate::manner::{FARMS, Manner, PUSHES, THROWN, health, holds, wave};
-use crate::reckon::{falls_to, may, soon};
+use crate::reckon::{falls_to, lost, may, soon};
 use crate::stance::{Stance, View};
 use crate::{At, BODY, Dice, far};
 use ovr_format::Who;
@@ -14,8 +14,10 @@ use ovr_format::Who;
 const THINKS: f64 = 25.;
 /// What the other one does is seen so much later. About what people need for a choice; assumed.
 const SEES: [f64; 2] = [220., 450.];
-/// For a last hit they get ready so long before, and walk so far for it.
+/// A last hit is seen coming so long before, and they walk so far for it.
 const SOON: f64 = 3000.;
+/// They are in reach so long before it (games: well in reach a second before).
+const READY: f64 = 1200.;
 const FETCHES: f64 = 350.;
 /// They misjudge when an attack lands by so much, in ms, as a usual deviation. Assumed.
 const WRONG: f64 = 40.;
@@ -25,10 +27,14 @@ const WALKS_UP: f64 = 1500.;
 const TOO_FAR: f64 = 400.;
 /// A minion farther away than this does not count for how the waves are.
 const FIGHT: f64 = 1200.;
-/// A healthy one is attacked only if the next attack is there again before a last hit.
-const PASSES: f64 = 0.8;
-/// With little health they begin so much less often (games).
+/// A healthy one is attacked only if the next attack is there again before a last hit: after so many times as long as one takes.
+const PASSES: f64 = 1.1;
+/// They trust what they see more than what the minions will still do to it: with more health than so many of their attacks take they wait
+/// (games: it has 73 to 83 when they attack, about 1.3 times what an attack takes).
+const TRUSTS: f64 = 1.4;
+/// With little health they begin so much less often, and on somebody with little health so much more: about 7 attacks a minute, not 1.7 (games).
 const HURT: f64 = 0.75;
+const WEAK: f64 = 1.5;
 
 /// A spell as the mind knows it: which, and since when it can be cast; None: it cannot.
 pub type Ready<'a> = (&'a Shot, Option<f64>);
@@ -135,7 +141,8 @@ impl Mind {
         }
         let farms = v.other.swings.last().is_some_and(|s| s.on != v.own.id && s.begins + 600. > now);
         let hurt = health(v.own.hp / v.own.body.hp) == 0;
-        let rate = m.begins(outside) * if farms { FARMS } else { 1. } * if hurt { HURT } else { 1. };
+        let weak = health(v.other.hp / v.other.body.hp) == 0;
+        let rate = m.begins(outside) * if farms { FARMS } else { 1. } * if hurt { HURT } else { 1. } * if weak { WEAK } else { 1. };
         dice.roll() < rate * THINKS / 60_000.
     }
     /// Some(true): attacks the other one; Some(false): will again when it can.
@@ -177,23 +184,23 @@ impl Mind {
         let (f, own, now) = (v.f, v.own, v.f.t());
         let outside = |x: &Minion| far(x.at(now), own.walk.at) - own.reach(x.stats.radius);
         let near: Vec<&Minion> = f.of(!own.red()).filter(|x| outside(x) < FETCHES && may(f, own, (x.at(now), x.stats.radius))).collect();
-        let mut next: Option<(f64, &Minion, f64)> = None;
+        let mut next: Option<(f64, &Minion)> = None;
         for x in &near {
             let Some(ms) = soon(f, own, x, SOON) else { continue };
             let Some(wrong) = self.fetches(x.id, m.farms, dice) else { continue };
-            if next.is_none_or(|n| ms < n.0) {
-                next = Some((ms, x, wrong));
-            }
-        }
-        if let Some((_, x, wrong)) = next.filter(|_| own.rests(now) < THINKS) {
-            if falls_to(f, own, x, wrong) {
+            if own.rests(now) < THINKS && x.hp < TRUSTS * own.body.arm.ad && falls_to(f, own, x, wrong) {
                 return Order::Attack(x.id);
+            }
+            // (one that falls before the attack is there keeps nobody from the others)
+            if !lost(f, own, x) && next.is_none_or(|n| ms < n.0) {
+                next = Some((ms, x));
             }
         }
         if let Some(who) = self.pushing(v, &near, next.map(|n| n.0), dice) {
             return Order::Attack(who);
         }
-        self.stance.walks(v, m, next.map(|(_, x, _)| (x.at(now), x.stats.radius)), dice, open)
+        let ready = next.filter(|(ms, x)| *ms < READY + outside(x).max(0.) / own.walk.speed * 1000.);
+        self.stance.walks(v, m, ready.map(|(_, x)| (x.at(now), x.stats.radius)), dice, open)
     }
     /// A healthy minion to attack, to pass the time and move the wave.
     fn pushing(&mut self, v: &View, near: &[&Minion], last_hit: Option<f64>, dice: &mut Dice) -> Option<Who> {
@@ -204,7 +211,7 @@ impl Mind {
                 return Some(who);
             }
             self.push = None;
-            self.pushes = now + dice.wait(60_000. / PUSHES[wave(more(v.f, own))]) - PASSES * own.body.arm.period;
+            self.pushes = now + dice.wait(60_000. / PUSHES[wave(more(v.f, own))]) - own.body.arm.period;
         }
         if now < self.pushes || own.rests(now) > 0. || last_hit.is_some_and(|ms| ms < PASSES * own.body.arm.period) {
             return None;
